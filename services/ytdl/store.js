@@ -1,6 +1,7 @@
 // yt_jobs SQLite helpers. Schema lives in services/aiVideo/db.js.
 
 import { db } from '../aiVideo/db.js';
+import { emitJobUpdate } from '../events/jobEvents.js';
 
 const ALLOWED_UPDATES = new Set([
   'status', 'progress', 'title', 'duration', 'fileSize',
@@ -14,7 +15,9 @@ export function createJob({ url, format, quality }) {
     `INSERT INTO yt_jobs (url, format, quality, status, progress, createdAt)
      VALUES (?, ?, ?, 'queued', 0, ?)`
   ).run(url, format, quality, now);
-  return getJob(res.lastInsertRowid);
+  const row = getJob(res.lastInsertRowid);
+  if (row) emitJobUpdate(row.id, row);
+  return row;
 }
 
 export function getJob(id) {
@@ -62,6 +65,7 @@ export function updateJob(id, patch) {
   for (const c of cols) params[c] = patch[c];
   const set = cols.map(c => `${c} = @${c}`).join(', ');
   db.prepare(`UPDATE yt_jobs SET ${set} WHERE id = @id`).run(params);
+  emitJobUpdate(id, { id, ...Object.fromEntries(cols.map(c => [c, patch[c]])) });
   return getJob(id);
 }
 

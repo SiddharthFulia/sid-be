@@ -7,6 +7,7 @@
 
 import { db } from './db.js';
 import logger from '../../helpers/logger.js';
+import { emitJobUpdate } from '../events/jobEvents.js';
 
 export function createRoomJob({
   jobId,
@@ -19,6 +20,7 @@ export function createRoomJob({
       INSERT INTO room_jobs (jobId, status, sourceVideoUrl, sourcePublicId, createdAt)
       VALUES (?, 'analyzing', ?, ?, ?)
     `).run(jobId, sourceVideoUrl, sourcePublicId, now);
+    emitJobUpdate(jobId, { jobId, status: 'analyzing', createdAt: now });
     return { jobId, status: 'analyzing', createdAt: now };
   } catch (err) {
     logger.error(`[roomStore.create] ${err.message}`);
@@ -52,6 +54,7 @@ export function markAnalyzed(jobId, { analysisJson, keyframeUrls }) {
     typeof keyframeUrls === 'string' ? keyframeUrls : JSON.stringify(keyframeUrls || []),
     now, jobId
   );
+  emitJobUpdate(jobId, { jobId, status: 'analyzed', analyzedAt: now });
 }
 
 // Kick off the render phase. Stores the picked items + flips state
@@ -68,6 +71,11 @@ export function markRenderStart(jobId, pickedItems) {
     'Queued for the GPU worker',
     jobId
   );
+  emitJobUpdate(jobId, {
+    jobId, status: 'rendering',
+    progressMessage: 'Queued for the GPU worker',
+    renderStartedAt: now,
+  });
 }
 
 // Worker calls back here when the MP4 is up on Cloudinary.
@@ -79,16 +87,26 @@ export function markRenderComplete(jobId, { mp4Url, mp4PublicId, elapsedMs }) {
         progressMessage='Render complete'
     WHERE jobId=?
   `).run(mp4Url, mp4PublicId || null, elapsedMs || null, now, jobId);
+  emitJobUpdate(jobId, {
+    jobId, status: 'completed',
+    mp4Url, elapsedMs: elapsedMs || null,
+    renderCompletedAt: now,
+    progressMessage: 'Render complete',
+  });
 }
 
 export function markFailed(jobId, errMsg) {
   db.prepare(`UPDATE room_jobs SET status='failed', error=? WHERE jobId=?`)
     .run(String(errMsg).slice(0, 800), jobId);
+  emitJobUpdate(jobId, { jobId, status: 'failed', error: String(errMsg).slice(0, 800) });
 }
 
 export function updateProgress(jobId, message, workerId = null) {
   db.prepare(`UPDATE room_jobs SET progressMessage=?, workerId=COALESCE(?, workerId) WHERE jobId=?`)
     .run(String(message).slice(0, 240), workerId, jobId);
+  // No status field → emitted as a 'progress' event; the row keeps
+  // whatever status it already holds (analyzing / rendering / …).
+  emitJobUpdate(jobId, { jobId, progressMessage: String(message).slice(0, 240), workerId });
 }
 
 export function deleteRoomJob(jobId) {

@@ -34,7 +34,7 @@ export const postChat = async (req, res) => {
     success(res, result);
   } catch (err) {
     logger.error('Chat failed', err.message);
-    error(res, err.message);
+    error(res, 'Something went wrong on our side — please try again.', 500);
   }
 };
 
@@ -52,9 +52,9 @@ export const postGroqChat = async (req, res) => {
     success(res, result);
   } catch (err) {
     logger.error('Groq chat failed', err.message);
-    // Pass rate limit info if 429
+    // Pass rate limit info if 429 (user-facing); hide internals for 500s.
     const status = err.message.includes('429') ? 429 : 500;
-    error(res, err.message, status);
+    error(res, status === 429 ? err.message : 'Something went wrong on our side — please try again.', status);
   }
 };
 
@@ -70,7 +70,7 @@ export const postAI = async (req, res) => {
     success(res, result);
   } catch (err) {
     logger.error('AI query failed', err.message);
-    error(res, err.message);
+    error(res, 'Something went wrong on our side — please try again.', 500);
   }
 };
 
@@ -91,7 +91,7 @@ export const postGeminiChat = async (req, res) => {
     success(res, result);
   } catch (err) {
     logger.error('Gemini chat failed', err.message);
-    error(res, err.message);
+    error(res, 'Something went wrong on our side — please try again.', 500);
   }
 };
 
@@ -247,7 +247,7 @@ export const postPromptCoach = async (req, res) => {
   } catch (err) {
     logger.error('Prompt coach failed', err.message);
     const status = err.message.includes('429') ? 429 : 500;
-    return error(res, err.message, status);
+    return error(res, status === 429 ? err.message : 'Something went wrong on our side — please try again.', status);
   }
 };
 
@@ -266,7 +266,7 @@ export const postGeminiVision = async (req, res) => {
     success(res, result);
   } catch (err) {
     logger.error('Gemini vision failed', err.message);
-    error(res, err.message);
+    error(res, 'Something went wrong on our side — please try again.', 500);
   }
 };
 
@@ -285,7 +285,7 @@ export const postCreateConversation = (req, res) => {
     const { title, model, provider } = req.body || {};
     const conv = createConversation({ title, model, provider });
     return success(res, conv);
-  } catch (err) { return error(res, err.message); }
+  } catch (err) { return error(res, 'Something went wrong on our side — please try again.', 500); }
 };
 
 // GET /api/chat/conversations?archived=0&page=1
@@ -295,7 +295,7 @@ export const getListConversations = (req, res) => {
     const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
     const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 50, 1), 200);
     return success(res, listConversations({ archived, page, limit }));
-  } catch (err) { return error(res, err.message); }
+  } catch (err) { return error(res, 'Something went wrong on our side — please try again.', 500); }
 };
 
 // GET /api/chat/conversations/:chatId  → conversation + all messages
@@ -305,7 +305,7 @@ export const getOneConversation = (req, res) => {
     if (!conv) return error(res, 'Not found', 404);
     const messages = listMessages(conv.chatId);
     return success(res, { ...conv, messages });
-  } catch (err) { return error(res, err.message); }
+  } catch (err) { return error(res, 'Something went wrong on our side — please try again.', 500); }
 };
 
 // PATCH /api/chat/conversations/:chatId
@@ -348,7 +348,7 @@ export const patchConversation = (req, res) => {
     const conv = updateConversation(req.params.chatId, patch);
     if (!conv) return error(res, 'Not found', 404);
     return success(res, conv);
-  } catch (err) { return error(res, err.message); }
+  } catch (err) { return error(res, 'Something went wrong on our side — please try again.', 500); }
 };
 
 // DELETE /api/chat/conversations/:chatId — CASCADE removes messages too
@@ -357,7 +357,7 @@ export const deleteOneConversation = (req, res) => {
     const ok = deleteConversation(req.params.chatId);
     if (!ok) return error(res, 'Not found', 404);
     return success(res, { deleted: 1 });
-  } catch (err) { return error(res, err.message); }
+  } catch (err) { return error(res, 'Something went wrong on our side — please try again.', 500); }
 };
 
 // POST /api/chat/conversations/bulk  { action: 'delete' | 'archive', ids: [] }
@@ -379,7 +379,7 @@ export const postConversationsBulk = (req, res) => {
       return success(res, { affected });
     }
     return error(res, "action must be 'delete' | 'archive' | 'unarchive'", 400);
-  } catch (err) { return error(res, err.message); }
+  } catch (err) { return error(res, 'Something went wrong on our side — please try again.', 500); }
 };
 
 // Picks a small + fast local model from whatever the 5090 has loaded.
@@ -521,7 +521,7 @@ export const postCompactConversation = async (req, res) => {
     });
   } catch (err) {
     logger.error('Compact failed', err.message);
-    return error(res, err.message);
+    return error(res, 'Something went wrong on our side — please try again.', 500);
   }
 };
 
@@ -559,7 +559,7 @@ export const postCompactFinalize = (req, res) => {
     });
   } catch (err) {
     logger.error('Compact finalize failed', err.message);
-    return error(res, err.message);
+    return error(res, 'Something went wrong on our side — please try again.', 500);
   }
 };
 
@@ -802,7 +802,7 @@ export const postSendMessage = async (req, res) => {
     });
   } catch (err) {
     logger.error('Send message failed', err.message);
-    return error(res, err.message);
+    return error(res, 'Something went wrong on our side — please try again.', 500);
   }
 };
 
@@ -841,7 +841,7 @@ export const getLocalModels = async (_req, res) => {
       lastSeenAt: local.lastSeenAt || null,
       models,
     });
-  } catch (err) { return error(res, err.message); }
+  } catch (err) { return error(res, 'Something went wrong on our side — please try again.', 500); }
 };
 
 // Legacy single-shot endpoint — keep for backward compat / quick tests.
@@ -859,5 +859,5 @@ export const postChatLocal = async (req, res) => {
     const job = createChatJob({ model, messages, imageUrl });
     publishChatJob({ jobId: job.jobId, model }).catch(() => {});
     return success(res, { jobId: job.jobId, status: job.status, model });
-  } catch (err) { return error(res, err.message); }
+  } catch (err) { return error(res, 'Something went wrong on our side — please try again.', 500); }
 };

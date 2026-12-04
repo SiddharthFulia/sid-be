@@ -182,7 +182,7 @@ export const postCreateMeshJob = (req, res) => {
     });
   } catch (err) {
     logger.error('Mesh create failed', err.message);
-    return error(res, err.message);
+    return error(res, 'Something went wrong on our side — please try again.', 500);
   }
 };
 
@@ -209,7 +209,7 @@ export const listMeshJobsCtrl = (req, res) => {
     return success(res, { ...result, items: slim });
   } catch (err) {
     logger.error('Mesh list failed', err.message);
-    return error(res, err.message);
+    return error(res, 'Something went wrong on our side — please try again.', 500);
   }
 };
 
@@ -260,6 +260,6 @@ export const deleteMeshJobCtrl = (req, res) => {
     return success(res, { ok: true, jobId: req.params.jobId });
   } catch (err) {
     logger.error('Mesh delete failed', err.message);
-    return error(res, err.message);
+    return error(res, 'Something went wrong on our side — please try again.', 500);
   }
 };

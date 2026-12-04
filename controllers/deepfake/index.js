@@ -116,7 +116,7 @@ export const postCreateDeepfakeJob = async (req, res) => {
     return error(res, 'Unhandled deepfake kind', 400);
   } catch (err) {
     logger.error('Deepfake submit failed', err.message);
-    return error(res, err.message);
+    return error(res, 'Something went wrong on our side — please try again.', 500);
   }
 };
 
@@ -143,6 +143,6 @@ export const listDeepfakeJobsCtrl = (req, res) => {
     return success(res, result);
   } catch (err) {
     logger.error('Deepfake list failed', err.message);
-    return error(res, err.message);
+    return error(res, 'Something went wrong on our side — please try again.', 500);
   }
 };

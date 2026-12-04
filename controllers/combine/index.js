@@ -36,11 +36,17 @@ fs.mkdirSync(COMBINE_UPLOADS_DIR, { recursive: true });
 // (the file is read once at combine time, output written elsewhere).
 const uploadRegistry = new Map();
 
+// Async existence probe — request handlers must not block the event loop
+// on disk I/O (fs.existsSync/statSync stall every concurrent request
+// while the kernel seeks). Startup-time sync calls lower in this file
+// (mkdirSync / readdirSync) are fine — they run once before traffic.
+const fileExists = (p) => fs.promises.access(p).then(() => true, () => false);
+
 // Resolve a source-spec to a concrete URL the ffmpeg helper can fetch.
 // videoId hits the `videos` table for its Cloudinary videoUrl. A bare
 // url passes through. Also returns the source row's vault flag so the
 // controller can OR them together for the resulting combine row.
-function resolveSource(spec) {
+async function resolveSource(spec) {
   if (spec?.url) return { url: spec.url, title: spec.title || null, vault: 0 };
   if (spec?.videoId) {
     const row = db.prepare(
@@ -59,7 +65,7 @@ function resolveSource(spec) {
     const row = getCombine(parseInt(spec.combineId, 10));
     if (!row)                      throw new Error(`combineId ${spec.combineId} not found`);
     if (row.status !== 'completed') throw new Error(`combine ${spec.combineId} is ${row.status}, not completed`);
-    if (!row.outputPath || !fs.existsSync(row.outputPath)) {
+    if (!row.outputPath || !(await fileExists(row.outputPath))) {
       throw new Error(`combine ${spec.combineId} file no longer on disk`);
     }
     return {
@@ -71,7 +77,7 @@ function resolveSource(spec) {
   // uploadId — local file the user dragged in via POST /api/combine/upload.
   if (spec?.uploadId) {
     const localPath = uploadRegistry.get(spec.uploadId);
-    if (!localPath || !fs.existsSync(localPath)) {
+    if (!localPath || !(await fileExists(localPath))) {
       throw new Error(`uploadId ${spec.uploadId} not found (server restart?)`);
     }
     return {
@@ -94,7 +100,7 @@ export const postCreate = async (req, res) => {
     }
     // Resolve every source up-front so we 400 early if a videoId is bad.
     let resolved;
-    try { resolved = sources.map(resolveSource); }
+    try { resolved = await Promise.all(sources.map(resolveSource)); }
     catch (err) { return error(res, err.message, 400); }
 
     // Vault propagation — if ANY source is from the vault library, the
@@ -205,17 +211,21 @@ const slugify = (raw, id) => {
   return cleaned ? `${cleaned}-${id}` : `combined-${id}`;
 };
 
-export const streamFile = (req, res) => {
+export const streamFile = async (req, res) => {
   const id  = parseInt(req.params.id, 10);
   const row = getCombine(id);
   if (!row)                        return error(res, 'combine job not found', 404);
   if (row.vault && !req.vault)     return error(res, 'combine job not found', 404);
   if (row.status !== 'completed')  return error(res, `job is ${row.status}`, 400);
-  if (!row.outputPath || !fs.existsSync(row.outputPath)) {
+  if (!row.outputPath) {
     return error(res, 'file no longer on disk', 410);
   }
 
-  const stat = fs.statSync(row.outputPath);
+  // Async stat doubles as the existence check — identical 410 semantics
+  // to the old existsSync + statSync pair, without blocking the loop.
+  let stat;
+  try { stat = await fs.promises.stat(row.outputPath); }
+  catch { return error(res, 'file no longer on disk', 410); }
   const fileSize = stat.size;
   const range = req.headers.range;
   // Derive a meaningful filename from the row's title (Cinema renders
@@ -251,7 +261,7 @@ export const streamFile = (req, res) => {
   }
 };
 
-export const removeJob = (req, res) => {
+export const removeJob = async (req, res) => {
   const id  = parseInt(req.params.id, 10);
   const row = getCombine(id);
   if (!row) return error(res, 'combine job not found', 404);
@@ -259,7 +269,7 @@ export const removeJob = (req, res) => {
   // any other destructive op on a vault asset.
   if (row.vault && !req.vault) return error(res, 'combine job not found', 404);
   if (row.outputPath) {
-    try { fs.unlinkSync(row.outputPath); } catch {}
+    try { await fs.promises.unlink(row.outputPath); } catch {}
   }
   const ok = deleteCombine(id);
   return success(res, { ok });

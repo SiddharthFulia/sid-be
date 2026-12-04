@@ -137,7 +137,7 @@ export const postGenerateVideo = async (req, res) => {
     return handleAsyncWorker(req, res, opts, 'worker', 'worker');
   } catch (err) {
     logger.error('AI video generate failed', err.message);
-    return error(res, err.message, 500);
+    return error(res, 'Something went wrong on our side — please try again.', 500);
   }
 };
 
@@ -358,7 +358,7 @@ export const getJobStatus = async (req, res) => {
     }
     return error(res, 'Not found', 404);
   } catch (err) {
-    return error(res, err.message);
+    return error(res, 'Something went wrong on our side — please try again.', 500);
   }
 };
 
@@ -367,7 +367,7 @@ export const getTodayVideo = async (_req, res) => {
   try {
     return success(res, (await getLatestVideo()) || null);
   } catch (err) {
-    return error(res, err.message);
+    return error(res, 'Something went wrong on our side — please try again.', 500);
   }
 };
 
@@ -404,7 +404,7 @@ export const getVideoList = async (req, res) => {
     return success(res, result);
   } catch (err) {
     logger.error('List videos failed', err.message);
-    return error(res, err.message);
+    return error(res, 'Something went wrong on our side — please try again.', 500);
   }
 };
 
@@ -425,7 +425,7 @@ export const getJobQueue = async (req, res) => {
     return success(res, { items, total: items.length });
   } catch (err) {
     logger.error('Queue list failed', err.message);
-    return error(res, err.message);
+    return error(res, 'Something went wrong on our side — please try again.', 500);
   }
 };
 
@@ -516,7 +516,7 @@ export const getJobsFeed = async (req, res) => {
     });
   } catch (err) {
     logger.error('Jobs feed failed', err.message);
-    return error(res, err.message);
+    return error(res, 'Something went wrong on our side — please try again.', 500);
   }
 };
 
@@ -532,7 +532,7 @@ export const getFailuresList = (req, res) => {
     return success(res, result);
   } catch (err) {
     logger.error('Failures list failed', err.message);
-    return error(res, err.message);
+    return error(res, 'Something went wrong on our side — please try again.', 500);
   }
 };
 
@@ -585,7 +585,7 @@ export const deleteVideoById = async (req, res) => {
     });
   } catch (err) {
     logger.error('Delete failed', err.message);
-    return error(res, err.message);
+    return error(res, 'Something went wrong on our side — please try again.', 500);
   }
 };
 
@@ -845,7 +845,7 @@ export const getImageStatus = (req, res) => {
     }
     return success(res, { ...row, logs });
   } catch (err) {
-    return error(res, err.message);
+    return error(res, 'Something went wrong on our side — please try again.', 500);
   }
 };
 
@@ -874,7 +874,7 @@ export const getImageList = (req, res) => {
     result.visibility = effective;
     return success(res, result);
   } catch (err) {
-    return error(res, err.message);
+    return error(res, 'Something went wrong on our side — please try again.', 500);
   }
 };
 
@@ -893,7 +893,7 @@ export const deleteImage = async (req, res) => {
     ]).catch(e => logger.warn(`Cloudinary cleanup partial: ${e.message}`));
     return success(res, { ok: true });
   } catch (err) {
-    return error(res, err.message);
+    return error(res, 'Something went wrong on our side — please try again.', 500);
   }
 };
 
@@ -938,7 +938,7 @@ export const postImageBulkAction = async (req, res) => {
     return success(res, { ok: true, action, affected });
   } catch (err) {
     logger.error('Image bulk action failed', err.message);
-    return error(res, err.message);
+    return error(res, 'Something went wrong on our side — please try again.', 500);
   }
 };
 
@@ -979,7 +979,7 @@ export const postVideoBulkAction = async (req, res) => {
     return success(res, { ok: true, action, affected });
   } catch (err) {
     logger.error('Video bulk action failed', err.message);
-    return error(res, err.message);
+    return error(res, 'Something went wrong on our side — please try again.', 500);
   }
 };
 

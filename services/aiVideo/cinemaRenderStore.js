@@ -7,6 +7,7 @@
 
 import { randomUUID } from 'crypto';
 import { db } from './db.js';
+import { emitJobUpdate } from '../events/jobEvents.js';
 
 export function newRenderId() {
   return `cr_${Date.now()}_${randomUUID().slice(0, 8)}`;
@@ -76,6 +77,7 @@ export function createCinemaRender({ projectId, shotCount, vault = 0, provider, 
     completedAt: null,
   };
   insertStmt.run(row);
+  emitJobUpdate(row.renderId, row);
   return deserialize(selectStmt.get(row.renderId));
 }
 
@@ -99,6 +101,11 @@ export function updateCinemaRender(renderId, patch) {
   }
   const set = [...cols.map(c => `${c} = @${c}`), 'updatedAt = @updatedAt'].join(', ');
   db.prepare(`UPDATE cinema_renders SET ${set} WHERE renderId = @renderId`).run(params);
+  emitJobUpdate(renderId, {
+    renderId,
+    ...Object.fromEntries(cols.map(c => [c, patch[c]])),
+    updatedAt: params.updatedAt,
+  });
   return deserialize(selectStmt.get(renderId));
 }
 

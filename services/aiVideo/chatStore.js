@@ -5,6 +5,7 @@
 
 import { randomUUID } from 'crypto';
 import { db } from './db.js';
+import { emitJobUpdate } from '../events/jobEvents.js';
 
 export function newChatJobId() {
   return `chat_${Date.now()}_${randomUUID().slice(0, 8)}`;
@@ -61,6 +62,7 @@ export function createChatJob({ model, messages, imageUrl = null,
     maxTokens,
   };
   insertStmt.run(row);
+  emitJobUpdate(row.jobId, row);
   return row;
 }
 
@@ -73,9 +75,11 @@ export function updateChatJob(jobId, patch) {
   if (!existing) return null;
   const cols = Object.keys(patch).filter(c => COLUMNS.has(c));
   if (cols.length === 0) return existing;
+  const applied = Object.fromEntries(cols.map(c => [c, patch[c]]));
   const set = cols.map(c => `${c} = @${c}`).join(', ');
   db.prepare(`UPDATE chat_jobs SET ${set} WHERE jobId = @jobId`)
-    .run({ jobId, ...Object.fromEntries(cols.map(c => [c, patch[c]])) });
+    .run({ jobId, ...applied });
+  emitJobUpdate(jobId, { jobId, ...applied });
   return selectStmt.get(jobId);
 }
 

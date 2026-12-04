@@ -70,7 +70,7 @@ export const postLipsync = async (req, res) => {
     return success(res, { jobId: job.jobId, status: job.status, model });
   } catch (err) {
     logger.error('Lipsync submit failed', err.message);
-    return error(res, err.message);
+    return error(res, 'Something went wrong on our side — please try again.', 500);
   }
 };
 
@@ -114,7 +114,7 @@ export const postLipsyncBulkAction = async (req, res) => {
     return success(res, { ok: true, action, affected: removed });
   } catch (err) {
     logger.error('Lipsync bulk action failed', err.message);
-    return error(res, err.message);
+    return error(res, 'Something went wrong on our side — please try again.', 500);
   }
 };
 
@@ -294,7 +294,7 @@ export const postAudio = async (req, res) => {
     return success(res, { jobId: job.jobId, status: job.status, kind, model: resolvedModel });
   } catch (err) {
     logger.error('Audio submit failed', err.message);
-    return error(res, err.message);
+    return error(res, 'Something went wrong on our side — please try again.', 500);
   }
 };
 
@@ -342,7 +342,7 @@ export const postAudioBulkAction = async (req, res) => {
     return success(res, { ok: true, action, affected: removed });
   } catch (err) {
     logger.error('Audio bulk action failed', err.message);
-    return error(res, err.message);
+    return error(res, 'Something went wrong on our side — please try again.', 500);
   }
 };
 
@@ -608,7 +608,7 @@ Example 2 — surfer on big wave (4 shots):
     return success(res, { ...updated, shotPrompts });
   } catch (err) {
     logger.error('Cinema create failed', err.message);
-    return error(res, err.message);
+    return error(res, 'Something went wrong on our side — please try again.', 500);
   }
 };
 
@@ -645,7 +645,7 @@ export const postCinemaBulkAction = async (req, res) => {
     return success(res, { ok: true, action, affected: removed });
   } catch (err) {
     logger.error('Cinema bulk action failed', err.message);
-    return error(res, err.message);
+    return error(res, 'Something went wrong on our side — please try again.', 500);
   }
 };
 
@@ -877,7 +877,7 @@ Output STRICT JSON only (no markdown, no code fences, no preamble):
     return success(res, out);
   } catch (err) {
     logger.error('Cinema shot review failed', err.message);
-    return error(res, err.message);
+    return error(res, 'Something went wrong on our side — please try again.', 500);
   }
 };
 
@@ -989,7 +989,7 @@ Output STRICT JSON:
     return success(res, { saferAction, reason, riskBefore, riskAfter, engine });
   } catch (err) {
     logger.error('Cinema fix-action failed', err.message);
-    return error(res, err.message);
+    return error(res, 'Something went wrong on our side — please try again.', 500);
   }
 };
 
@@ -1034,7 +1034,7 @@ export const postCinemaRender = (req, res) => {
     return success(res, row);
   } catch (err) {
     logger.error('Cinema render create failed', err.message);
-    return error(res, err.message);
+    return error(res, 'Something went wrong on our side — please try again.', 500);
   }
 };
 
@@ -1142,7 +1142,7 @@ export const getCinemaRendersList = (req, res) => {
     return success(res, result);
   } catch (err) {
     logger.error('Cinema renders list failed', err.message);
-    return error(res, err.message);
+    return error(res, 'Something went wrong on our side — please try again.', 500);
   }
 };
 
@@ -1218,7 +1218,7 @@ export const getCinemaDiskStats = (req, res) => {
     });
   } catch (err) {
     logger.error('Cinema disk stats failed', err.message);
-    return error(res, err.message);
+    return error(res, 'Something went wrong on our side — please try again.', 500);
   }
 };
 
@@ -1279,7 +1279,7 @@ export const postCinemaRenderCancel = async (req, res) => {
     return success(res, { ok: true, renderId: row.renderId, cancelledShotJobs: cancelled });
   } catch (err) {
     logger.error('Cinema render cancel failed', err.message);
-    return error(res, err.message);
+    return error(res, 'Something went wrong on our side — please try again.', 500);
   }
 };
 

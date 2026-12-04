@@ -4,6 +4,7 @@
 
 import { randomUUID } from 'crypto';
 import { db } from './db.js';
+import { emitJobUpdate } from '../events/jobEvents.js';
 
 export function newImageId() {
   return `img_${Date.now()}_${randomUUID().slice(0, 8)}`;
@@ -89,6 +90,7 @@ export function createImage(data) {
     ...data,
   };
   insertStmt.run(row);
+  emitJobUpdate(row.imageId, row);
   return row;
 }
 
@@ -101,9 +103,11 @@ export function updateImage(imageId, patch) {
   if (!existing) return null;
   const cols = Object.keys(patch).filter(c => COLUMNS.has(c));
   if (cols.length === 0) return existing;
+  const applied = Object.fromEntries(cols.map(c => [c, patch[c]]));
   const set = cols.map(c => `${c} = @${c}`).join(', ');
   db.prepare(`UPDATE enhanced_images SET ${set} WHERE imageId = @imageId`)
-    .run({ imageId, ...Object.fromEntries(cols.map(c => [c, patch[c]])) });
+    .run({ imageId, ...applied });
+  emitJobUpdate(imageId, { imageId, ...applied });
   return selectStmt.get(imageId);
 }
 

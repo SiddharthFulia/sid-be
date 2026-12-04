@@ -68,7 +68,8 @@ export const postAnalyzeRoom = async (req, res) => {
     appendJobLog(jobId, 'room', 'Upload received · starting pipeline…');
     updateProgress(jobId, 'Upload received · starting pipeline…');
   } catch (e) {
-    return error(res, `Could not create job row: ${e.message}`, 500);
+    logger.error(`[room/analyze] job row create failed: ${e.message}`);
+    return error(res, 'Could not start the room job — please try again.', 500);
   }
 
   // Background pipeline. setImmediate (vs. raw promise) defers to the

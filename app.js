@@ -5,6 +5,7 @@ import path from 'path';
 import routes from './routes/index.js';
 import { NODE_ENV, FRONTEND_URL } from './helpers/constants.js';
 import { apiMetricsMiddleware } from './services/metrics/apiMetrics.js';
+import { notFound, errorHandler } from './middlewares/errorHandler.js';
 
 const app = express();
 
@@ -83,5 +84,15 @@ app.use(apiMetricsMiddleware);
 
 // Routes
 app.use('/api', routes);
+
+// 404 for any /api path the router above didn't match. Scoped to /api so
+// the static mounts (/generated-videos) keep their default behaviour.
+// Matched routes (including the SSE stream at /api/events/*) never reach
+// this — Express only falls through here when nothing else responded.
+app.use('/api', notFound);
+
+// Final error middleware — catches sync throws AND rejected async handler
+// promises (Express 5 auto-forwards those). Must be mounted last.
+app.use(errorHandler);
 
 export default app;

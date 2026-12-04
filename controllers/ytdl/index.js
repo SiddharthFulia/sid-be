@@ -57,7 +57,7 @@ export const postCreate = async (req, res) => {
     return success(res, { jobId: job.id, status: job.status, worker });
   } catch (err) {
     logger.error('yt-dl postCreate failed', err.message);
-    return error(res, err.message);
+    return error(res, 'Something went wrong on our side — please try again.', 500);
   }
 };
 
