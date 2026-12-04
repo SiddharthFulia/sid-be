@@ -15,6 +15,7 @@ import {
   postRenderRoom,
   getRoomStatus,
   getRoomList,
+  deleteRoom,
 } from '../../controllers/room/index.js';
 import {
   getSplatSample, listSplatSamples,
@@ -27,6 +28,7 @@ router.post(  '/room/analyze',       maybeVault, roomUploadMiddleware, postAnaly
 router.post(  '/room/render',        requireVault, postRenderRoom);
 router.get(   '/room/status/:jobId', getRoomStatus);
 router.get(   '/room/list',          maybeVault, getRoomList);
+router.delete('/room/:jobId',        requireVault, deleteRoom);
 
 // Splat-viewer sample-scene cache. Lazy-downloads from Hugging Face
 // using HF_TOKEN, caches to disk, streams with Range support.

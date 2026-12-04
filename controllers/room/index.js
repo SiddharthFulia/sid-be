@@ -21,7 +21,7 @@ import logger from '../../helpers/logger.js';
 import { analyzeRoom } from '../../services/aiVideo/roomPipeline.js';
 import {
   createRoomJob, getRoomJob, getRoomJobParsed, listRoomJobs,
-  markAnalyzed, markRenderStart, markFailed, updateProgress,
+  markAnalyzed, markRenderStart, markFailed, updateProgress, deleteRoomJob,
 } from '../../services/aiVideo/roomStore.js';
 import { listRecentLogs, appendLog as appendJobLog } from '../../services/aiVideo/logStore.js';
 import { uploadVideoBuffer } from '../../services/aiVideo/cloudinaryStore.js';
@@ -189,6 +189,14 @@ export const getRoomList = (req, res) => {
     analysis: safeJSON(r.analysisJson),
   }));
   return success(res, { items: rows });
+};
+
+// ── DELETE /api/room/:jobId ────────────────────────────────────
+export const deleteRoom = (req, res) => {
+  const row = getRoomJob(req.params.jobId);
+  if (!row) return error(res, 'Not found', 404);
+  deleteRoomJob(req.params.jobId);
+  return success(res, { deleted: true, jobId: req.params.jobId });
 };
 
 function safeJSON(s) { if (!s) return null; try { return JSON.parse(s); } catch (_) { return null; } }
