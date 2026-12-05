@@ -1,0 +1,101 @@
+// Local disk layout for Sentinel uploads:
+//   uploads/sentinel/<sid>/chunks/<i>.part   — in-flight chunked upload
+//   uploads/sentinel/<sid>/source.<ext>      — assembled source video
+//   uploads/sentinel/faces/<uuid>.<ext>      — enrolled face photos
+// Everything under a session dir is temp — the worker records + uploads
+// the durable artifacts to Cloudinary; the hourly sweeper reclaims disk.
+
+import fs from 'fs';
+import path from 'path';
+
+const ROOT = process.cwd();
+export const SENTINEL_UPLOADS_DIR = path.join(ROOT, 'uploads', 'sentinel');
+export const FACES_DIR = path.join(SENTINEL_UPLOADS_DIR, 'faces');
+fs.mkdirSync(FACES_DIR, { recursive: true });
+
+const VIDEO_EXTS = new Set(['.mp4', '.webm', '.mov', '.mkv', '.avi']);
+
+export const VIDEO_TYPES = {
+  '.mp4':  'video/mp4',
+  '.webm': 'video/webm',
+  '.mov':  'video/quicktime',
+  '.mkv':  'video/x-matroska',
+  '.avi':  'video/x-msvideo',
+};
+
+export function sessionDir(sid) {
+  return path.join(SENTINEL_UPLOADS_DIR, sid);
+}
+
+export function chunksDir(sid) {
+  return path.join(sessionDir(sid), 'chunks');
+}
+
+export function safeVideoExt(filename) {
+  const ext = path.extname(String(filename || '')).toLowerCase();
+  return VIDEO_EXTS.has(ext) ? ext : '.mp4';
+}
+
+export function countChunks(sid) {
+  try {
+    return fs.readdirSync(chunksDir(sid)).filter(n => n.endsWith('.part')).length;
+  } catch {
+    return 0;
+  }
+}
+
+export function findSourceFile(sid) {
+  const dir = sessionDir(sid);
+  try {
+    const name = fs.readdirSync(dir).find(n => n.startsWith('source.'));
+    return name ? path.join(dir, name) : null;
+  } catch {
+    return null;
+  }
+}
+
+// Concatenate every chunk in index order into source.<ext>. Returns the
+// assembled path, or null when any part is missing (client retries).
+export function assembleChunks(sid, totalChunks, originalName) {
+  const dir = chunksDir(sid);
+  const parts = [];
+  for (let i = 0; i < totalChunks; i++) {
+    const p = path.join(dir, `${i}.part`);
+    if (!fs.existsSync(p)) return null;
+    parts.push(p);
+  }
+  const outPath = path.join(sessionDir(sid), `source${safeVideoExt(originalName)}`);
+  const fd = fs.openSync(outPath, 'w');
+  try {
+    for (const p of parts) fs.writeSync(fd, fs.readFileSync(p));
+  } finally {
+    fs.closeSync(fd);
+  }
+  fs.rmSync(dir, { recursive: true, force: true });
+  return outPath;
+}
+
+export function removeSessionFiles(sid) {
+  try { fs.rmSync(sessionDir(sid), { recursive: true, force: true }); } catch {}
+}
+
+// Hourly sweeper: session dirs (chunks + assembled sources) whose last
+// write is older than maxAgeMs get removed. The faces dir is permanent
+// storage for enrolled photos, never swept.
+export function sweepExpiredUploads(maxAgeMs = 24 * 3600 * 1000) {
+  let removed = 0;
+  const cutoff = Date.now() - maxAgeMs;
+  let entries = [];
+  try { entries = fs.readdirSync(SENTINEL_UPLOADS_DIR, { withFileTypes: true }); } catch { return 0; }
+  for (const entry of entries) {
+    if (!entry.isDirectory() || entry.name === 'faces') continue;
+    const dir = path.join(SENTINEL_UPLOADS_DIR, entry.name);
+    try {
+      if (fs.statSync(dir).mtimeMs < cutoff) {
+        fs.rmSync(dir, { recursive: true, force: true });
+        removed++;
+      }
+    } catch {}
+  }
+  return removed;
+}

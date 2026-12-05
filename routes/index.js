@@ -38,6 +38,7 @@ import qrSavesRoutes       from './qrSaves/index.js';
 import tattooRoutes        from './tattoo/index.js';
 import visionRoutes        from './vision/index.js';
 import codeRunRoutes       from './codeRun/index.js';
+import sentinelRoutes      from './sentinel/index.js';
 
 const router = Router();
 
@@ -72,5 +73,6 @@ router.use('/', qrSavesRoutes);
 router.use('/', tattooRoutes);
 router.use('/', visionRoutes);
 router.use('/', codeRunRoutes);
+router.use('/', sentinelRoutes);
 
 export default router;

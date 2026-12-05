@@ -6,8 +6,10 @@ import logger from './helpers/logger.js';
 import { preloadModels } from './services/ollama.js';
 import { startCrons } from './master_cron_server.js';
 import { disconnect as disconnectRabbit } from './services/aiVideo/messageQueue.js';
+import { initSentinelRelay } from './services/sentinel/relay.js';
 
 const server = http.createServer(app);
+initSentinelRelay(server);
 
 server.listen(PORT, () => {
   logger.info(`Server running on port ${PORT}`);
