@@ -51,6 +51,7 @@ function lead(said, results, messages) {
     if (n === 1) return { calls: [['delegate', { tasks: [{ specialist: 'critic', title: 'Check it', goal: 'Check the earlier results for mistakes.', useResults: ['t1', 't2'] }] }]] };
     return { text: 'Final answer from the team.' };
   }
+  if (/forgetful/.test(said)) return { text: 'Here is your slogan.' };
   if (/remember/.test(said)) {
     if (n === 0) return { calls: [['save_memory', { text: 'Likes green tea' }], ['write_document', { title: 'Tea notes', content: '# Tea\n\nGreen tea.' }]] };
     if (n === 2) return { calls: [['write_document', { docId: /doc_[\w-]+/.exec(results.map((r) => r.content).join(' '))[0], append: 'Steep for two minutes.' }]] };
@@ -96,8 +97,10 @@ export async function fakeFetch(url, init = {}) {
     for (const t of m.tool_calls || []) JSON.parse(t.function.arguments);
   }
   let plan;
+  const onlySave = /asked to have something remembered/.test(system);
   if (Array.isArray(body.messages.at(-1)?.content)) plan = { text: 'A small red square.' };
   else if (/one specialist on a team/.test(system)) plan = specialist(body.messages[1].content, results);
+  else if (onlySave) plan = /unlucky/.test(said) ? 'refused' : { calls: [['save_memory', { text: 'Their bike is green' }]] };
   else plan = lead(said, results, body.messages);
   if (/flaky/.test(said) && ++flaky % 2 === 1) plan = 'broken';
   if (plan === 'busy') return json({ error: { message: 'rate limited' } }, 429, { 'retry-after': '16' });

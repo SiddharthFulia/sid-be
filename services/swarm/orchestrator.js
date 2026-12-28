@@ -16,6 +16,31 @@ import { memoriesFor } from './memory.js';
 import { getDocument, listDocuments } from './documents.js';
 import { noteTool, annotate, evidenceNote, checkAnswer, normalUrl, urlsIn } from './evidence.js';
 
+// "Remember that…", "and don't forget my…", but not "do you remember…?".
+const ASKS_TO_REMEMBER = /(?:^|[.!?,;:\n]\s*|\b(?:and|also|please|then|you|to)\s+)(?:please\s+|also\s+)?(?<!\bdo you )(?:remember(?!\s+(?:when|how|what|why|where|who|the time)\b)|don['’]?t forget|do not forget|keep in mind|make a note|take a note)\b/i;
+export const asksToRemember = (text) => ASKS_TO_REMEMBER.test(text);
+
+/**
+ * In a message with several requests a model can forget this one. When nothing was
+ * saved, ask once more for only that. The answer is already written, so a failure
+ * here doesn't touch it.
+ */
+async function saveForgotten(message, ctx) {
+  if (ctx.remembered || !asksToRemember(message)) return;
+  try {
+    const tools = { save_memory: TOOLS.save_memory };
+    const r = await complete({
+      role: 'worker', tools: [schemaOf(tools.save_memory)], maxTokens: 400, temperature: 0, signal: ctx.signal, patienceMs: 4_000,
+      messages: [
+        { role: 'system', content: 'The person asked to have something remembered. Call save_memory once for each fact they want kept, at most 3, using only their own words. Never save passwords or keys. If there is nothing to save, reply "none".' },
+        { role: 'user', content: message.slice(0, 4_000) },
+      ],
+    });
+    ctx.spend(r);
+    if (r.toolCalls.length) { repairCalls(r); await useTools('lead', { ...r, toolCalls: r.toolCalls.slice(0, 3) }, tools, ctx); }
+  } catch (err) { ctx.checkStop(); logger.warn(`[swarm] memory was not saved: ${err.message}`); }
+}
+
 const LEAD_TOOLS = ['web_search', 'open_page', 'run_code', 'weather', 'exchange_rate', 'save_memory', 'search_memory', 'find_documents', 'read_document', 'write_document', 'create_image'];
 
 const delegateSchema = (max) => ({
@@ -215,6 +240,7 @@ export async function orchestrate({ workspaceId, message, history, imageUrl, doc
     const r = await complete({ role: 'lead', messages, tools: schemas, toolChoice: last ? 'none' : 'auto', maxTokens: 2_000, temperature: 0.35, signal: ctx.signal, onText: ctx.onAnswer });
     ctx.spend(r);
     if (!r.toolCalls.length || (last && r.text.trim())) {
+      await saveForgotten(message, ctx);
       const answer = checkAnswer(r.text.trim(), ctx);
       if (r.finish === 'length') return `${answer}…\n\n*The answer hit the length limit. Say “continue” for the rest.*`;
       return answer;

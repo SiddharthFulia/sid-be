@@ -19,6 +19,7 @@ export default [
     async run({ text }, ctx) {
       if (ctx.count('memories') > 5) return { ok: false, text: 'That is enough new memories for one message.' };
       const memory = addMemory({ workspaceId: ctx.workspaceId, text: checked(ctx, text), source: 'agent' });
+      ctx.remembered = true;
       ctx.emit('memory.saved', { memory });
       return { text: `Saved: ${memory.text}`, detail: memory.text };
     },

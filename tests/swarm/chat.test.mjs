@@ -58,6 +58,20 @@ test('a swarm runs in parallel, in waves, and survives a failing specialist', as
   assert.deepEqual(trace.data.events.map((e) => e.seq), events.filter((e) => e.seq).map((e) => e.seq));
 });
 
+test('a request to remember is kept even when the lead agent skips it', async () => {
+  const p = stack.person();
+  const say = async (text) => { const { run } = await p.say(text); return (await p.watch(run.runId)).events; };
+  const events = await say('forgetful: write a slogan, and remember that my bike is green.');
+  assert.deepEqual(events.filter((e) => e.type === 'memory.saved').map((e) => e.memory.text), ['Their bike is green']);
+  assert.equal(events.at(-1).message.content, 'Here is your slogan.');
+  assert.equal((await p.call('GET', '/memory')).data.items.length, 1);
+
+  const question = await say('forgetful: do you remember my bike?');
+  assert.ok(!question.some((e) => e.type === 'memory.saved'), 'a question saves nothing');
+  const failed = await say('forgetful unlucky: write a slogan, and remember that my hat is red.');
+  assert.equal(failed.at(-1).message.content, 'Here is your slogan.', 'the answer survives when saving fails');
+});
+
 test('agents save memory and documents; other workspaces see nothing', async () => {
   const p = stack.person(); const other = stack.person();
   const { chat, run } = await p.say('remember my tea');
