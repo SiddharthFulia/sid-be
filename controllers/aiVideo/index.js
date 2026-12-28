@@ -12,6 +12,7 @@ import {
 import { getWorkerStatus, isWorkerOnline } from '../../services/aiVideo/jobStore.js';
 import { tryWakeWorker } from '../../services/aiVideo/wakeWorker.js';
 import { tokenInfo as zskyTokenInfo, isConfigured as zskyConfigured } from '../../services/aiVideo/zskyAuth.js';
+import { publicImage } from '../../services/swarm/safeFetch.js';
 import logger from '../../helpers/logger.js';
 import { publishJob, publishImageJob } from '../../services/aiVideo/messageQueue.js';
 import { listFailures } from '../../services/aiVideo/failureStore.js';
@@ -708,6 +709,7 @@ export const postImageEnhance = async (req, res) => {
       'sdxl-polish', 'sdxl-t2i', 'flux-kontext-edit',
       'flux-dev-t2i', 'flux-schnell',
       'custom-sdxl', 'custom-t2i',
+      'supir-upscale', 'iclight-relight', 'flux-fill',
     ]);
     if (eng === 'atelier' && workflow && !ATELIER_WORKFLOWS.has(workflow)) {
       return error(res, `unknown atelier workflow: ${workflow}`, 400);
@@ -803,10 +805,7 @@ const FALLBACK_PROMPT = (
 
 async function runCloudEnhance(job) {
   // Fetch source as base64 for Gemini
-  const imgRes = await fetch(job.sourceUrl);
-  if (!imgRes.ok) throw new Error(`source fetch ${imgRes.status}`);
-  const buf = Buffer.from(await imgRes.arrayBuffer());
-  const mime = imgRes.headers.get('content-type') || 'image/jpeg';
+  const { type: mime, buffer: buf } = await publicImage(job.sourceUrl);
   const inputBase64 = `data:${mime};base64,${buf.toString('base64')}`;
 
   let out;

@@ -109,6 +109,7 @@ export async function analyze({ fen, multiPv = 3, depth = 12, thinkMs = DEFAULT_
   const t = Math.min(Math.max(parseInt(thinkMs, 10) || DEFAULT_THINK_MS, 50), MAX_THINK_MS);
   const whiteToMove = fenSideToMoveIsWhite(fen);
 
+  const startedAt = Date.now();
   return withEngine(async (engine) => {
     await engine.setoption('MultiPV', String(n));
     await engine.position(fen);
@@ -134,6 +135,7 @@ export async function analyze({ fen, multiPv = 3, depth = 12, thinkMs = DEFAULT_
     return {
       bestmove: result.bestmove || null,
       variations,
+      ...telemetry(byMultipv.get(1), startedAt),
     };
   });
 }
@@ -150,6 +152,7 @@ export async function play({ fen, elo = 1500, thinkMs = 400, uciChess960 = false
   const t = Math.min(Math.max(parseInt(thinkMs, 10) || 400, 50), MAX_THINK_MS);
   const whiteToMove = fenSideToMoveIsWhite(fen);
 
+  const startedAt = Date.now();
   return withEngine(async (engine) => {
     await engine.setoption('UCI_LimitStrength', 'true');
     await engine.setoption('UCI_Elo', String(e));
@@ -171,11 +174,29 @@ export async function play({ fen, elo = 1500, thinkMs = 400, uciChess960 = false
       eloUsed: e,
       thinkMs: t,
       score: lastInfo ? normalizeScore(lastInfo.score, whiteToMove) : null,
+      ...telemetry(lastInfo, startedAt),
     };
   });
 }
 
-export function engineStatus() {
+// Engine telemetry for the FE Engine panel, from the deepest scored info line.
+function telemetry(info, startedAt) {
+  return {
+    depth: info?.depth ?? null,
+    seldepth: info?.seldepth ?? null,
+    nodes: info?.nodes ?? null,
+    nps: info?.nps ?? null,
+    hashfull: info?.hashfull ?? null,   // 0-1000 (per-mille of hash table used)
+    elapsedMs: Date.now() - startedAt,
+  };
+}
+
+// Spawns the binary once if nothing has used it yet, so the first status
+// check already says 'ok' or 'missing' instead of 'unknown'.
+export async function engineStatus() {
+  if (_binaryStatus === 'unknown') {
+    try { await withEngine(async () => {}); } catch { /* status is set above */ }
+  }
   return {
     path: STOCKFISH_PATH,
     status: _binaryStatus,

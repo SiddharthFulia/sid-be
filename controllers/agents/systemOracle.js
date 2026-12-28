@@ -80,7 +80,8 @@ export async function getSystemOracleContext(_req, res) {
 
 // ── SSE streaming handler ─────────────────────────────────────
 // Streams Groq tokens as they arrive using Server-Sent Events. Body: same
-// as the non-streaming variant — { question, model? }.
+// as the non-streaming variant — { question, model? }, plus `history`
+// ([{ role, content }]) so follow-up questions have something to refer to.
 //
 // Event stream:
 //   event: meta            — { requestId, model, contextSize, assembledAt }
@@ -96,7 +97,7 @@ export async function getSystemOracleContext(_req, res) {
 // hardcoded to stream: false. Duplicating the fetch call is cheaper than
 // refactoring the whole helper for a single new caller.
 export async function postSystemOracleStream(req, res) {
-  // Accept `message` (matches /api/chat, /api/groq, /api/gemini shape) OR
+  // Accept `message` (matches the /api/groq, /api/gemini shape) OR
   // `question` (original Oracle contract) so the FE can use either.
   const question = String(req.body?.message || req.body?.question || '').trim();
   if (!question) {
@@ -105,6 +106,13 @@ export async function postSystemOracleStream(req, res) {
   if (!GROQ_API_KEY) {
     return res.status(503).json({ error: 'Groq API key not configured' });
   }
+
+  // Kept short: the free tier allows ~8k input tokens a minute and the
+  // snapshot already takes most of that.
+  const history = (Array.isArray(req.body?.history) ? req.body.history : [])
+    .filter((m) => ['user', 'assistant'].includes(m?.role) && typeof m.content === 'string' && m.content)
+    .slice(-6)
+    .map((m) => ({ role: m.role, content: m.content.slice(0, 800) }));
 
   const requestId = randomUUID();
   const model = resolveModel(req.body);
@@ -150,6 +158,7 @@ export async function postSystemOracleStream(req, res) {
         model,
         messages: [
           { role: 'system', content: system },
+          ...history,
           { role: 'user',   content: question },
         ],
         max_tokens:  1500,

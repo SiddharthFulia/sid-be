@@ -17,7 +17,7 @@ import {
   postTriggerKeepAlive,
   getKeepAliveStatusHandler,
 } from '../../controllers/admin/keepAlive.js';
-import { postTriggerCityGraphsCron } from '../../controllers/admin/cityGraphsCron.js';
+import { postTriggerCityGraphsCron, getCityGraphsCronProgress } from '../../controllers/admin/cityGraphsCron.js';
 import { getApiUsage } from '../../controllers/admin/apiUsage.js';
 
 const router = Router();
@@ -53,6 +53,7 @@ router.get( '/admin/keep-alive/status',  requireVault, getKeepAliveStatusHandler
 // 03:15 UTC; this endpoint fires the exact same routine on demand so we
 // don't have to wait. Vault-gated so anon visitors can't spam Overpass.
 router.post('/admin/city-graphs/cron/trigger', requireVault, postTriggerCityGraphsCron);
+router.get( '/admin/city-graphs/cron/status',  requireVault, getCityGraphsCronProgress);
 
 // Per-endpoint API metrics — aggregated hourly buckets from api_metrics.
 // Populated by the apiMetrics middleware wired in app.js.

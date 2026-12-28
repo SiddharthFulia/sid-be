@@ -40,7 +40,6 @@ const GROQ_MODEL_CATALOG = [
   { id: 'openai/gpt-oss-20b',       tier: 'fast',      provider: 'Groq' },
   { id: 'openai/gpt-oss-120b',      tier: 'reasoning', provider: 'Groq' },
   { id: 'qwen/qwen3.8-27b',         tier: 'balanced',  provider: 'Groq' },
-  { id: 'groq/compound',            tier: 'agentic',   provider: 'Groq' },
 ];
 
 const __filename = fileURLToPath(import.meta.url);

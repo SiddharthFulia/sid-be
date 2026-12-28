@@ -12,7 +12,6 @@ const MODEL_DEFAULTS = {
   'openai/gpt-oss-20b':     { temperature: 0.2, maxTokens: 2000 },
   'openai/gpt-oss-120b':    { temperature: 0.1, maxTokens: 4000 },
   'qwen/qwen3.8-27b':       { temperature: 0.1, maxTokens: 4000 },
-  'groq/compound':          { temperature: 0.1, maxTokens: 4000 },
 };
 
 /**

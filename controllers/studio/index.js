@@ -1120,7 +1120,7 @@ export const patchCinemaRender = (req, res) => {
   if (Array.isArray(shotJobIds))  patch.shotJobIds  = shotJobIds;
   if (combineJobId != null)       patch.combineJobId = combineJobId;
   if (finalDownloadHref)          patch.finalDownloadHref = finalDownloadHref;
-  if (errorMsg)                   patch.error = String(errorMsg).slice(0, 800);
+  if (errorMsg !== undefined)     patch.error = errorMsg ? String(errorMsg).slice(0, 800) : null;
   const terminal = status && ['completed', 'failed', 'cancelled'].includes(status);
   if (terminal) patch.completedAt = new Date().toISOString();
   const updated = updateCinemaRender(req.params.renderId, patch);

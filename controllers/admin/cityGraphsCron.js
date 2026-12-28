@@ -3,19 +3,18 @@
 //  · POST /api/admin/city-graphs/cron/trigger — fire the same routine the
 //    monthly cron runs, on demand. Vault-gated at the route level.
 //
-// This handler awaits the full run, so the caller sees the completion
-// summary in the response. On a fresh DB with all 10 cities that's up to
-// ~90 s (~5-10 s per Overpass hit + 6 s etiquette pause). curl's default
-// timeout is more than long enough; the FE admin panel bumps its fetch
-// timeout separately.
+//  · GET /api/admin/city-graphs/cron/status — progress of that run.
 //
-// We picked "await + return summary" (vs "fire-and-forget + poll status")
-// because the caller is always an admin who wants immediate feedback —
-// there's no user-facing latency to protect here.
+// The catalogue has ~150 cities at 10-15 s each (Overpass hit + 6 s etiquette
+// pause), so a full pass takes tens of minutes. No HTTP request survives that
+// long behind Nginx, so the trigger starts the run and returns at once; the
+// admin panel polls the status route.
 
+import logger from '../../helpers/logger.js';
 import {
   runCityGraphsRefresh,
   isCityGraphsCronRunning,
+  getCityGraphsCronStatus,
 } from '../../services/cron/cityGraphs.js';
 
 export async function postTriggerCityGraphsCron(_req, res) {
@@ -27,8 +26,12 @@ export async function postTriggerCityGraphsCron(_req, res) {
       message: 'city-graphs refresh already in flight — try again once it finishes',
     });
   }
-  const result = await runCityGraphsRefresh({ trigger: 'manual' });
-  // 200 even if a subset failed — the run itself completed. The caller
-  // inspects `failed[]` to see which cities need attention.
-  return res.status(200).json(result);
+  // The run records per-city failures itself; this only catches a crash.
+  runCityGraphsRefresh({ trigger: 'manual' })
+    .catch((err) => logger.error(`city-graphs manual run crashed: ${err.message}`));
+  return res.status(202).json(getCityGraphsCronStatus());
+}
+
+export function getCityGraphsCronProgress(_req, res) {
+  return res.status(200).json(getCityGraphsCronStatus());
 }

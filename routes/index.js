@@ -39,6 +39,7 @@ import tattooRoutes        from './tattoo/index.js';
 import visionRoutes        from './vision/index.js';
 import codeRunRoutes       from './codeRun/index.js';
 import sentinelRoutes      from './sentinel/index.js';
+import swarmRoutes         from './swarm/index.js';
 
 const router = Router();
 
@@ -74,5 +75,6 @@ router.use('/', tattooRoutes);
 router.use('/', visionRoutes);
 router.use('/', codeRunRoutes);
 router.use('/', sentinelRoutes);
+router.use('/', swarmRoutes);
 
 export default router;

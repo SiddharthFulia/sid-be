@@ -40,20 +40,11 @@ function checkAuth(req) {
 
 export const postRegister = async (req, res) => {
   if (!checkAuth(req)) return error(res, 'Invalid worker token', 401);
-  const { workerId, role, ollamaModels } = req.body || {};
+  const { workerId, role } = req.body || {};
   if (!workerId) return error(res, 'workerId is required', 400);
   const r = normalizeRole(role);
-  const extras = {};
-  if (Array.isArray(ollamaModels)) {
-    // Defensive — cap at 200 entries and only keep name/size to stop
-    // workers from accidentally spamming the heartbeat with bloat.
-    extras.ollamaModels = ollamaModels.slice(0, 200).map(m => ({
-      name: String(m?.name || '').slice(0, 120),
-      size: typeof m?.size === 'number' ? m.size : null,
-    })).filter(m => m.name);
-  }
-  const status = await recordWorkerHeartbeat(workerId, r, extras);
-  logger.info(`GPU worker registered: ${workerId} (role=${r}, models=${extras.ollamaModels?.length ?? '-'})`);
+  const status = await recordWorkerHeartbeat(workerId, r);
+  logger.info(`GPU worker registered: ${workerId} (role=${r})`);
   return success(res, status);
 };
 
@@ -424,133 +415,8 @@ export const postAudioFailed = (req, res) => {
   return success(res, row);
 };
 
-// ─── Chat (Ollama on 5090) ────────────────────────────────────
-// Worker posts back the assistant reply + token counts here.
-import { getChatJob, updateChatJob } from '../../services/aiVideo/chatStore.js';
-import {
-  appendMessage as appendChatMessage,
-  getConversation as getChatConversation,
-} from '../../services/aiVideo/chatConversations.js';
-import { generateImage as runImageGen } from '../../services/imageGen/index.js';
-import { uploadChatAttachment as cdnUploadDataUrl } from '../../services/aiVideo/cloudinaryStore.js';
-
-// Mirrors maybeRenderImage in ai.js — kept local to avoid a circular
-// import. Caller passes the conversation's chosen Cloudflare model
-// slug; null falls back to Flux Schnell inside the imageGen service.
-const IMAGE_MARKER_RE_W = /```\s*generate-image\s*\n([\s\S]*?)\n\s*```/i;
-async function maybeRenderImageW(reply, { model } = {}) {
-  if (!reply) return null;
-  const m = String(reply).match(IMAGE_MARKER_RE_W);
-  if (!m) return null;
-  const imagePrompt = m[1].trim();
-  if (!imagePrompt) return null;
-  try {
-    const img = await runImageGen(imagePrompt, { provider: 'cloudflare', model });
-    const up = await cdnUploadDataUrl(img.image);
-    const cleaned = reply.replace(m[0], '').trim()
-                 || `🎨 Generated: "${imagePrompt}"`;
-    logger.info(`IMAGE GEN (worker) | model=${img.model} | prompt="${imagePrompt.slice(0, 80)}…" | url=${up.url}`);
-    return { cleanedContent: cleaned, imageUrl: up.url, imagePrompt };
-  } catch (e) {
-    logger.warn(`Image gen (worker) failed: ${e.message}`);
-    return null;
-  }
-}
-
-export const postChatJob = (req, res) => {
-  // Lets the worker pull the full chat_jobs row (including messages JSON
-  // and imageUrl) — the queue trigger only carries the jobId.
-  if (!checkAuth(req)) return error(res, 'Invalid worker token', 401);
-  const row = getChatJob(req.params.jobId);
-  if (!row) return error(res, 'Chat job not found', 404);
-  // Inflate messages JSON for the worker's convenience.
-  let messages = [];
-  try { messages = JSON.parse(row.messages); } catch {}
-  return success(res, { ...row, messages });
-};
-
-export const postChatProgress = (req, res) => {
-  if (!checkAuth(req)) return error(res, 'Invalid worker token', 401);
-  const { jobId } = req.body || {};
-  if (!jobId) return error(res, 'jobId required', 400);
-  // Promote queued → processing on first progress ping so the FE poller
-  // sees the status transition.
-  const row = updateChatJob(jobId, { status: 'processing', startedAt: new Date().toISOString() });
-  if (!row) return error(res, 'Chat job not found', 404);
-  return success(res, { ok: true });
-};
-
-export const postChatComplete = async (req, res) => {
-  if (!checkAuth(req)) return error(res, 'Invalid worker token', 401);
-  const { jobId, reply, elapsedMs, tokensIn, tokensOut } = req.body || {};
-  if (!jobId || typeof reply !== 'string') return error(res, 'jobId + reply required', 400);
-
-  // Image-gen fence → render only when the parent conversation has
-  // opted in. Compact-summary jobs have chatId=null so they're skipped
-  // automatically; non-opted-in chats still see the marker as plain
-  // text but no Cloudflare call is made.
-  let finalReply = reply;
-  let imageUrl = null;
-  const row0 = getChatJob(jobId);
-  if (row0?.chatId) {
-    const conv = getChatConversation(row0.chatId);
-    if (conv?.imageGenEnabled) {
-      const rendered = await maybeRenderImageW(reply, { model: conv.imageGenModel || undefined });
-      if (rendered) {
-        finalReply = rendered.cleanedContent;
-        imageUrl   = rendered.imageUrl;
-      }
-    }
-  }
-
-  const row = updateChatJob(jobId, {
-    status: 'completed',
-    reply: finalReply,
-    elapsedMs: typeof elapsedMs === 'number' ? elapsedMs : null,
-    tokensIn: typeof tokensIn === 'number' ? tokensIn : null,
-    tokensOut: typeof tokensOut === 'number' ? tokensOut : null,
-    completedAt: new Date().toISOString(),
-  });
-  if (!row) return error(res, 'Chat job not found', 404);
-  // If the job belongs to a conversation, append the assistant message
-  // to chat_messages so the conversation thread updates in place.
-  if (row.chatId) {
-    try {
-      appendChatMessage({
-        chatId: row.chatId,
-        role: 'assistant',
-        content: finalReply,
-        imageUrl,
-        model: row.model,
-        provider: row.provider || null,
-        tokensIn: typeof tokensIn === 'number' ? tokensIn : null,
-        tokensOut: typeof tokensOut === 'number' ? tokensOut : null,
-        elapsedMs: typeof elapsedMs === 'number' ? elapsedMs : null,
-        jobId,
-      });
-    } catch (e) {
-      logger.warn(`Chat ${jobId}: assistant append failed: ${e.message}`);
-    }
-  }
-  logger.info(`Chat ${jobId} done in ${elapsedMs ?? '?'}ms · ${finalReply.length} chars${imageUrl ? ' | +image' : ''}`);
-  return success(res, row);
-};
-
-export const postChatFailed = (req, res) => {
-  if (!checkAuth(req)) return error(res, 'Invalid worker token', 401);
-  const { jobId, error: errMsg } = req.body || {};
-  if (!jobId) return error(res, 'jobId required', 400);
-  const row = updateChatJob(jobId, {
-    status: 'failed', error: String(errMsg || 'unknown').slice(0, 800),
-    completedAt: new Date().toISOString(),
-  });
-  if (!row) return error(res, 'Chat job not found', 404);
-  logger.warn(`Chat ${jobId} failed: ${errMsg}`);
-  return success(res, row);
-};
-
 // ─── Mesh generation (text→3D on 5090) ─────────────────────────
-// Same shape as the chat callbacks. Worker GETs the full mesh_jobs row
+// Worker GETs the full mesh_jobs row
 // when it pulls from QUEUE_MESH (which only carries the jobId), then
 // streams progress + final GLB URL back.
 import { getMeshJob, updateMeshJob } from '../../services/aiVideo/meshStore.js';

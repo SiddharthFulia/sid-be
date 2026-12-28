@@ -4,6 +4,7 @@
 // live in their own libraries, no NSFW gate.
 
 import { Router } from 'express';
+import { limitAssist } from '../../middlewares/limitAssist.js';
 import { maybeVault, requireVault } from '../../services/auth/vault.js';
 import {
   postLipsync, getLipsyncStatus, getLipsyncList, deleteLipsync, postLipsyncBulkAction,
@@ -33,13 +34,13 @@ router.delete('/audio/:jobId',             requireVault, deleteAudio);
 router.post(  '/audio/bulk',               requireVault, postAudioBulkAction);
 
 // Cinema (multi-shot project)
-router.post(  '/cinema',                   maybeVault, postCinema);
+router.post(  '/cinema',                   maybeVault, limitAssist, postCinema);
 router.get(   '/cinema/status/:projectId', maybeVault, getCinemaStatus);
 router.get(   '/cinema/list',              maybeVault, getCinemaList);
 router.delete('/cinema/:projectId',        requireVault, deleteCinema);
 router.patch( '/cinema/:projectId',                       maybeVault, patchCinemaShots);
-router.post(  '/cinema/:projectId/shots/:shotIndex/review',     maybeVault, postCinemaShotReview);
-router.post(  '/cinema/:projectId/shots/:shotIndex/fix-action', maybeVault, postCinemaFixAction);
+router.post(  '/cinema/:projectId/shots/:shotIndex/review',     maybeVault, limitAssist, postCinemaShotReview);
+router.post(  '/cinema/:projectId/shots/:shotIndex/fix-action', maybeVault, limitAssist, postCinemaFixAction);
 router.post(  '/cinema/bulk',                             requireVault, postCinemaBulkAction);
 
 // Cinema renders (per-attempt resumable state). Listed BEFORE the

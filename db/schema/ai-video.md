@@ -139,6 +139,7 @@ reference, not a FK.
 | `title` `duration` `fileSize` `fileName` `filePath` `thumbnail` | | metadata |
 | `error` | TEXT | |
 | `pid` | INTEGER | yt-dlp process id (kill via /cancel) |
+| `ownerHash` | TEXT | sha256 of the browser's private key; only that key or the vault can see, save or delete the job |
 | `worker` | TEXT | `cobalt` (default) \| `home` (5090) |
 | `createdAt` `completedAt` | TEXT | |
 

@@ -9,7 +9,7 @@
 //   ?category=osint   optional filter — only endpoints in this category
 //   ?minCalls=1       drop endpoints below this call count in the summary
 
-import { summarizeEndpoints, totalsForWindow, hourlyBuckets } from '../../services/metrics/apiMetrics.js';
+import { summarizeEndpoints, totalsForWindow, hourlyBuckets, endpointTrends } from '../../services/metrics/apiMetrics.js';
 import { API_CATALOG } from '../../services/apiCatalog/index.js';
 import { success, error } from '../../helpers/res_helper.js';
 import logger from '../../helpers/logger.js';
@@ -51,12 +51,14 @@ export async function getApiUsage(req, res) {
     let summary = summarizeEndpoints({ hours24: hours, hours7d: 24 * 7 });
     if (category) summary = summary.filter(r => r.category === category);
     if (minCalls) summary = summary.filter(r => r.calls_24h >= minCalls);
-    summary = summary.map(annotate);
+    const trends = endpointTrends(bucketHours);
+    summary = summary.map(r => ({ ...annotate(r), hourly: trends.byEndpoint.get(r.endpoint) || null }));
 
     return success(res, {
       window_hours: hours,
       totals:       totalsForWindow(hours),
       endpoints:    summary,
+      hours:        trends.hours,   // axis for every endpoint's `hourly`
       buckets:      hourlyBuckets(bucketHours),
     });
   } catch (err) {

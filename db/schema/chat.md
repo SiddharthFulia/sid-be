@@ -2,7 +2,8 @@
 
 Source: `services/aiVideo/db.js`.
 
-Multi-turn AI Chat surface. Three tables: threads, messages, inference jobs.
+Threads and messages of the agent chat (`services/swarm`, which adds its own
+tables and the `workspaceId` column in `services/swarm/schema.js`).
 CASCADE from `chat_conversations` → `chat_messages` wipes threads cleanly.
 
 ## `chat_conversations`
@@ -12,14 +13,14 @@ CASCADE from `chat_conversations` → `chat_messages` wipes threads cleanly.
 | `chatId` | TEXT PK | uuid |
 | `title` | TEXT | auto from first user line |
 | `model` | TEXT | default model for new turns |
-| `provider` | TEXT | `cloud-groq` \| `cloud-gemini` \| `oracle-ollama` \| `5090` |
+| `provider` | TEXT | `swarm`; older rows keep the lane they used |
 | `pinned` | INTEGER | 0/1 — pinned-first sidebar sort |
 | `archived` | INTEGER | 0/1 |
 | `vault` | INTEGER | 0/1 |
 | `temperature` | REAL | per-thread sampler override |
 | `maxTokens` | INTEGER | per-thread cap |
-| `imageGenEnabled` | INTEGER | 0/1 — draw-mode toggle |
-| `imageGenModel` | TEXT | e.g. `flux-schnell` |
+| `imageGenEnabled` | INTEGER | 0/1 — draw-mode toggle (older threads) |
+| `imageGenModel` | TEXT | e.g. `flux-schnell` (older threads) |
 | `createdAt` `updatedAt` | TEXT | ISO |
 
 ### Indexes
@@ -43,8 +44,8 @@ Every user + assistant turn. FK CASCADE from `chat_conversations`.
 | `docName` `docText` | TEXT | attached document |
 | `model` `provider` | TEXT | resolved at send time |
 | `tokensIn` `tokensOut` `elapsedMs` | INTEGER | telemetry |
-| `jobId` | TEXT | linked `chat_jobs.jobId` |
-| `compacted` | INTEGER | 0/1 — hidden from context after summarization |
+| `jobId` | TEXT | unused, kept for older rows |
+| `compacted` | INTEGER | 0/1 — older rows replaced by a summary message, hidden from context |
 | `createdAt` | TEXT | ISO |
 
 ### Indexes
@@ -52,32 +53,10 @@ Every user + assistant turn. FK CASCADE from `chat_conversations`.
 | Name | Columns | Query |
 |---|---|---|
 | `idx_chat_msgs_chat` | `(chatId, createdAt ASC)` | thread render (ascending on purpose) |
-| **NEW** `idx_chat_msgs_job` | `(jobId)` | worker callback → append reply |
 
-## `chat_jobs`
+## Legacy: `chat_jobs`
 
-Async Ollama inference queue for 5090. Cloud providers write directly to
-`chat_messages` and skip this table.
-
-| Column | Type | Purpose |
-|---|---|---|
-| `jobId` | TEXT PK | uuid |
-| `status` | TEXT | `queued`/`processing`/`completed`/`failed` |
-| `model` | TEXT NOT NULL | Ollama model id |
-| `messages` | TEXT NOT NULL | JSON `[{role,content}]` |
-| `imageUrl` | TEXT | vision |
-| `reply` | TEXT | assistant output |
-| `elapsedMs` `tokensIn` `tokensOut` | INTEGER | |
-| `error` `workerId` `logs` | TEXT | |
-| `chatId` `messageId` | TEXT | back-refs to conversation + message |
-| `provider` | TEXT | forwarded to router |
-| `temperature` | REAL | per-message override |
-| `maxTokens` | INTEGER | |
-| `createdAt` `startedAt` `completedAt` | TEXT | |
-
-### Indexes
-
-| Name | Columns |
-|---|---|
-| `idx_chat_status_created` | `(status, createdAt DESC)` |
-| **NEW** `idx_chat_jobs_chat` | `(chatId, createdAt DESC)` |
+Databases created before the agent chat still contain this table (jobs of the
+removed 5090 chat lane). It is no longer created and nothing writes to it.
+`deleteConversation()` still removes its rows for a deleted conversation when
+the table exists. Never drop it.

@@ -2,10 +2,9 @@ import { GROQ_API_KEY } from '../helpers/constants.js';
 
 const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions';
 
-// Legacy aliases → current Groq catalog. Groq deprecated every Llama-3.x
-// text model in Sep 2026 (only meta-llama vision variants survived). Map
-// old FE strings onto the OpenAI GPT-OSS family so nothing on the site
-// dies with a 400 "model does not exist".
+// Legacy aliases → current Groq catalog. Groq no longer serves the Llama
+// models. Map old FE strings onto the OpenAI GPT-OSS family so nothing on
+// the site dies with a "model does not exist" error.
 const MODELS = {
   'llama-3.1-8b':          'openai/gpt-oss-20b',
   'llama-3.1-8b-instant':  'openai/gpt-oss-20b',
@@ -14,7 +13,6 @@ const MODELS = {
   'gpt-oss-20b':           'openai/gpt-oss-20b',
   'gpt-oss-120b':          'openai/gpt-oss-120b',
   'qwen':                  'qwen/qwen3.8-27b',
-  'compound':              'groq/compound',
 };
 
 // Gemini-alias → Groq text model mapping. Lets `/api/gemini` accept the
@@ -30,11 +28,10 @@ const GEMINI_ALIAS_TO_GROQ = {
   'gemini-2.5-flash-lite': 'openai/gpt-oss-20b',
 };
 
-// Groq's current multimodal (vision-capable) model. Llama-4 Scout replaced
-// the retired `llama-3.2-90b-vision-preview` lane on Groq. Override via
-// the GROQ_VISION_MODEL env var if Groq rotates this in the future.
+// Groq's current vision-capable model. Override via the GROQ_VISION_MODEL
+// env var if Groq rotates this in the future.
 export const GROQ_VISION_MODEL = process.env.GROQ_VISION_MODEL
-  || 'meta-llama/llama-4-scout-17b-16e-instruct';
+  || 'qwen/qwen3.8-27b';
 
 export async function chatGroq(message, history = [], model = 'openai/gpt-oss-20b', options = {}) {
   if (!GROQ_API_KEY) throw new Error('Groq API key not configured');
@@ -85,7 +82,7 @@ export async function chatGroq(message, history = [], model = 'openai/gpt-oss-20
  * §76 follow-up — `/api/gemini` was returning 503 since we disabled native
  * Gemini to save cost. This helper accepts Gemini's `model` aliases
  * (`gemini-flash`, `gemini-pro`, etc.) and silently rewrites them to a
- * Groq-hosted Llama equivalent. Response envelope mirrors `chatGemini`'s
+ * Groq-hosted equivalent. Response envelope mirrors `chatGemini`'s
  * shape — same `reply` / `model` / `tokens` / `totalTokens` fields — but
  * adds `provider: 'gemini-via-groq'` and `originalModel` so the FE can
  * tell the call was rerouted.
@@ -135,8 +132,8 @@ export async function chatGroqAsGemini(message, history = [], model = 'gemini-fl
 }
 
 /**
- * Gemini-vision-compatible image analysis routed through Groq's multimodal
- * Llama model. Accepts the same `imageBase64` + `prompt` arguments as
+ * Gemini-vision-compatible image analysis routed through Groq's vision
+ * model (GROQ_VISION_MODEL). Accepts the same `imageBase64` + `prompt` arguments as
  * `analyzeImageGemini` and returns the same envelope shape with
  * `provider: 'gemini-via-groq'`.
  *
@@ -173,7 +170,10 @@ export async function analyzeImageGroqAsGemini(imageBase64, prompt = 'Describe t
           ],
         },
       ],
-      max_tokens: 500,
+      // Qwen is a reasoning model and its thinking counts against max_tokens.
+      // Turn it off and leave room for a full description.
+      max_tokens: 2048,
+      ...(visionModel.startsWith('qwen/') ? { reasoning_effort: 'none' } : {}),
       temperature: 0.4,
       stream: false,
     }),

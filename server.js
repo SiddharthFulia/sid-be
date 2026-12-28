@@ -1,26 +1,27 @@
 import 'dotenv/config';
 import http from 'http';
 import app from './app.js';
-import { PORT, OLLAMA_URL } from './helpers/constants.js';
+import { PORT } from './helpers/constants.js';
 import logger from './helpers/logger.js';
-import { preloadModels } from './services/ollama.js';
 import { startCrons } from './master_cron_server.js';
 import { disconnect as disconnectRabbit } from './services/aiVideo/messageQueue.js';
 import { initSentinelRelay } from './services/sentinel/relay.js';
+import { startSwarm, stopSwarm } from './services/swarm/queue.js';
+import { closeStreams } from './controllers/swarm/index.js';
 
 const server = http.createServer(app);
 initSentinelRelay(server);
 
 server.listen(PORT, () => {
   logger.info(`Server running on port ${PORT}`);
-  logger.info(`Ollama: ${OLLAMA_URL}`);
   logger.info(`Health: http://localhost:${PORT}/api/health`);
 
-  preloadModels();
   // Fire-and-forget cron registration — runs after listen() so any
   // startup logs from individual jobs land after the "Server running"
   // line, keeping the boot log readable.
   startCrons().catch(err => logger.error(`cron boot failed: ${err.message}`));
+  // Agent chat: listens for replies from the consumer and sweeps lost runs.
+  startSwarm();
   // Keep-alive consumer lives in its own PM2 process now — see
   // consumers/index.js + ecosystem.config.cjs. Nothing to start here.
 });
@@ -47,6 +48,8 @@ async function shutdown(signal) {
     process.exit(1);
   }, 8000);
   forceExitTimer.unref();
+  stopSwarm();       // hand any run this process was doing back to the queue
+  closeStreams();    // open event streams would keep server.close() waiting
 
   try {
     await new Promise((resolve) => server.close((err) => {

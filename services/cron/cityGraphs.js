@@ -51,6 +51,13 @@ export function isCityGraphsCronRunning() {
   return running;
 }
 
+// Progress of the current (or last) run since boot, for the admin panel.
+let progress = null;
+
+export function getCityGraphsCronStatus() {
+  return { running, total: CITY_CATALOG.length, ...progress };
+}
+
 export async function runCityGraphsRefresh({ trigger = 'cron' } = {}) {
   if (running) {
     logger.warn(`city-graphs cron: refused — a previous ${trigger} run is still in flight`);
@@ -66,6 +73,7 @@ export async function runCityGraphsRefresh({ trigger = 'cron' } = {}) {
   const startedAt = Date.now();
   const ok = [];
   const failed = [];
+  progress = { trigger, startedAt, ok, failed };
 
   logger.info(
     `city-graphs cron: starting ${trigger} run — ${CITY_CATALOG.length} cities, ` +
@@ -103,6 +111,7 @@ export async function runCityGraphsRefresh({ trigger = 'cron' } = {}) {
 
   const finishedAt = Date.now();
   const durationMs = finishedAt - startedAt;
+  progress.finishedAt = finishedAt;
   logger.info(
     `city-graphs cron: ${trigger} run complete — ok=${ok.length} failed=${failed.length} ` +
     `in ${(durationMs / 1000).toFixed(1)}s`,

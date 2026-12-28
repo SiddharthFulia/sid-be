@@ -6,9 +6,14 @@
 //   GET    /api/yt-dl/file/:id      streamed download
 //   DELETE /api/yt-dl/:id           cancel / remove + delete file
 //
+// Downloads are private. Each browser makes a random key and sends it as
+// X-Client-Key (or ?k= on the file link, which the browser opens by itself).
+// A job answers only to that key, or to the vault.
+//
 // No queue: yt-dlp is spawned inline. Concurrency cap is a soft check
 // against the count of 'processing' rows.
 
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { success, error } from '../../helpers/res_helper.js';
@@ -23,6 +28,20 @@ const ALLOWED_FORMATS = new Set(['mp3', 'mp4']);
 const ALLOWED_AUDIO_Q = new Set(['128', '192', '320']);
 const ALLOWED_VIDEO_Q = new Set(['360', '720', '1080', 'best']);
 const ALLOWED_WORKERS = new Set(['cobalt', 'home']);
+
+const ownerOf = (req) => {
+  const key = req.get('x-client-key') || req.query.k;
+  return typeof key === 'string' && /^[\w-]{24,100}$/.test(key)
+    ? crypto.createHash('sha256').update(`ytdl:${key}`).digest('hex') : null;
+};
+// Someone else's job looks exactly like one that doesn't exist.
+const findJob = (req) => {
+  const row = getJob(parseInt(req.params.id, 10));
+  if (!row || req.vault) return row;
+  const owner = ownerOf(req);
+  return owner && row.ownerHash === owner ? row : null;
+};
+const publicRow = ({ filePath, pid, ownerHash, ...safe }) => safe;
 
 export const postCreate = async (req, res) => {
   try {
@@ -39,7 +58,7 @@ export const postCreate = async (req, res) => {
     //   • home   → publish to RabbitMQ (yt_queue); the 5090 worker pulls
     //     the row via /gpu-worker/yt-job/:jobId and runs yt-dlp on its
     //     residential IP, then POSTs progress/complete callbacks.
-    const job = createJob({ url: String(url).trim(), format, quality });
+    const job = createJob({ url: String(url).trim(), format, quality, ownerHash: ownerOf(req) });
     updateJob(job.id, { worker });
     if (worker === 'home') {
       const ok = await publishYtJob({ jobId: job.id });
@@ -62,12 +81,9 @@ export const postCreate = async (req, res) => {
 };
 
 export const getStatus = (req, res) => {
-  const id = parseInt(req.params.id, 10);
-  const row = getJob(id);
+  const row = findJob(req);
   if (!row) return error(res, 'job not found', 404);
-  // Don't leak the absolute filesystem path to the client.
-  const { filePath: _fp, pid: _pid, ...safe } = row;
-  return success(res, safe);
+  return success(res, publicRow(row));
 };
 
 // GET /api/yt-dl/list?status=&page=&pageSize=
@@ -79,10 +95,11 @@ export const getList = (req, res) => {
     ? req.query.status : undefined;
   const page     = parseInt(req.query.page, 10)     || 1;
   const pageSize = parseInt(req.query.pageSize, 10) || parseInt(req.query.limit, 10) || 30;
-  const result = listJobs({ status, page, pageSize });
+  const ownerHash = req.vault ? undefined : ownerOf(req) || 'nobody';
+  const result = listJobs({ status, page, pageSize, ownerHash });
   return success(res, {
     ...result,
-    items: result.items.map(({ filePath, pid, ...safe }) => safe),
+    items: result.items.map(publicRow),
   });
 };
 
@@ -108,8 +125,8 @@ const safelyDeleteFile = (id, filePath) => {
 };
 
 export const streamFile = (req, res) => {
-  const id  = parseInt(req.params.id, 10);
-  const row = getJob(id);
+  const row = findJob(req);
+  const id  = row?.id;
   if (!row)                       return error(res, 'job not found', 404);
   if (row.status !== 'completed') return error(res, `job is ${row.status}`, 400);
   if (!row.filePath || !fs.existsSync(row.filePath)) {
@@ -173,9 +190,9 @@ export const streamFile = (req, res) => {
 };
 
 export const removeJob = (req, res) => {
-  const id  = parseInt(req.params.id, 10);
-  const row = getJob(id);
+  const row = findJob(req);
   if (!row) return error(res, 'job not found', 404);
+  const { id } = row;
 
   // If still processing, kill the spawned yt-dlp first.
   if (row.status === 'processing' && row.pid) {

@@ -8,7 +8,6 @@ import {
   postImageComplete, postImageFailed, postImageProgress,
   postLipsyncProgress, postLipsyncComplete, postLipsyncFailed,
   postAudioProgress, postAudioComplete, postAudioFailed,
-  postChatJob, postChatProgress, postChatComplete, postChatFailed,
   postMeshJob, postMeshProgress, postMeshComplete, postMeshCompleteBinary, postMeshFailed,
   postDeepfakeJob, postDeepfakeProgress, postDeepfakeComplete, postDeepfakeFailed,
   postYtJob, postYtProgress, postYtComplete, postYtFailed,
@@ -37,12 +36,6 @@ router.post('/gpu-worker/lipsync-failed',   postLipsyncFailed);
 router.post('/gpu-worker/audio-progress',   postAudioProgress);
 router.post('/gpu-worker/audio-complete',   postAudioComplete);
 router.post('/gpu-worker/audio-failed',     postAudioFailed);
-
-// AI Chat worker callbacks (Ollama on 5090).
-router.get( '/gpu-worker/chat-job/:jobId',  postChatJob);
-router.post('/gpu-worker/chat-progress',    postChatProgress);
-router.post('/gpu-worker/chat-complete',    postChatComplete);
-router.post('/gpu-worker/chat-failed',      postChatFailed);
 
 // Mesh worker callbacks (text → 3D on 5090).
 router.get( '/gpu-worker/mesh-job/:jobId',  postMeshJob);

@@ -33,7 +33,10 @@ module.exports = {
       instances:         1,
       autorestart:       true,
       watch:             false,
-      max_memory_restart: '256M',
+      // Runs the agent chat (services/swarm): several model streams at once.
+      max_memory_restart: '512M',
+      // Time to hand unfinished runs back to the queue on a deploy.
+      kill_timeout:      8000,
       min_uptime:        '10s',
       max_restarts:      10,
       env: {

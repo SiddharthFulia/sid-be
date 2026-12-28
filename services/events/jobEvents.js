@@ -1,7 +1,7 @@
 // Job-lane SSE emitter — the single choke point between the SQLite job
 // stores and the SSE hub. Every store calls emitJobUpdate() right after
 // its DB write succeeds, so "DB updated → event fires" holds for every
-// lane (image / chat / mesh / lipsync / audio / deepfake / room / ytdl /
+// lane (image / mesh / lipsync / audio / deepfake / room / ytdl /
 // cinema) without each controller having to remember to broadcast.
 //
 // The video lane is NOT routed through here — controllers/gpuWorker
@@ -17,7 +17,7 @@
 //
 // Payload = the patch, sanitized: Buffers / typed arrays, base64 data
 // URLs, and any field whose serialized size exceeds ~2KB are stripped so
-// a 100MB glbBlob (or a 50k-char chat transcript) never hits the wire.
+// a 100MB glbBlob (or a 50k-char transcript) never hits the wire.
 // The FE treats events as "something changed, refetch" — a slim payload
 // is all it needs.
 //

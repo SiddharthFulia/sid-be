@@ -12,6 +12,7 @@ import { postImageGen, postImageEdit, postTTS, postSummarize } from '../../contr
 import { postMusicGenerate, postSpeechToText } from '../../controllers/aiVideo/index.js';
 import { postExport } from '../../controllers/export/index.js';
 import { maybeVault } from '../../services/auth/vault.js';
+import { limitAssist } from '../../middlewares/limitAssist.js';
 import { listLogs } from '../../services/aiVideo/logStore.js';
 import { success, error } from '../../helpers/res_helper.js';
 
@@ -21,7 +22,7 @@ const router = Router();
 router.post('/generate-image', postImageGen);
 router.post('/image-edit',     postImageEdit);
 router.post('/tts',            postTTS);
-router.post('/summarize',      postSummarize);
+router.post('/summarize',      limitAssist, postSummarize);
 
 // Music + speech-to-text — public, no auth needed
 router.post('/music/generate', postMusicGenerate);

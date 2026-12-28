@@ -19,12 +19,12 @@
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
-import { Readable } from 'stream';
-import { pipeline } from 'stream/promises';
 import { spawn } from 'child_process';
 import { success, error } from '../../helpers/res_helper.js';
 import logger from '../../helpers/logger.js';
 import { chatGroq } from '../../services/groq.js';
+import { mayReadFile, signFileLink } from '../../services/auth/vault.js';
+import { downloadPublic } from '../../services/swarm/safeFetch.js';
 
 // Style libraries — kept small + concrete so users can pick without
 // being overwhelmed. Each entry is a sentence fragment that gets
@@ -223,6 +223,12 @@ function writeSidecar(id, data) {
   catch (e) { logger.warn(`[realism/sidecar] ${id}: ${e.message}`); }
 }
 
+// Links for a row the caller may see. Private rows get a link that expires.
+function links({ id, vault }) {
+  const t = vault ? `?t=${signFileLink(`realism:${id}`)}` : '';
+  return { url: `/api/realism/file/${id}.mp4${t}`, poster: `/api/realism/poster/${id}.jpg${t}` };
+}
+
 // POST /api/realism/save-from-url   { url, title, model, resolution, steps, jobId }
 // Streams the remote video down to local disk + writes a sidecar.
 // Returns the saved row (with our internal id + local URL).
@@ -237,12 +243,10 @@ export const postSaveFromUrl = async (req, res) => {
   const resolution = String(req.body?.resolution || '').slice(0, 20);
   const steps = parseInt(req.body?.steps, 10) || null;
   const sourceJobId = String(req.body?.jobId || '').slice(0, 80);
-  const vault = req.vault?.unlocked ? 1 : 0;
+  const vault = req.vault ? 1 : 0;
 
   try {
-    const fetchRes = await fetch(url);
-    if (!fetchRes.ok) throw new Error(`upstream ${fetchRes.status}`);
-    await pipeline(Readable.fromWeb(fetchRes.body), fs.createWriteStream(dest));
+    await downloadPublic(url, dest, { kind: 'video', maxBytes: 300 * 1024 * 1024 });
     const stat = fs.statSync(dest);
     const meta = {
       id, ext: '.mp4',
@@ -253,11 +257,7 @@ export const postSaveFromUrl = async (req, res) => {
     };
     writeSidecar(id, meta);
     logger.info(`[realism/save-from-url] ${id} · ${title} · ${(stat.size / (1024 * 1024)).toFixed(1)} MB`);
-    return success(res, {
-      ...meta,
-      url:    `/api/realism/file/${id}.mp4`,
-      poster: `/api/realism/poster/${id}.jpg`,
-    });
+    return success(res, { ...meta, ...links(meta) });
   } catch (e) {
     try { fs.unlinkSync(dest); } catch (_) {}
     logger.error(`[realism/save-from-url] ${id} failed: ${e.message}`);
@@ -267,17 +267,13 @@ export const postSaveFromUrl = async (req, res) => {
 
 // GET /api/realism/list  — vault-aware
 export const getRealismList = (req, res) => {
-  const isVault = !!req.vault?.unlocked;
+  const isVault = !!req.vault;
   const items = fs.readdirSync(LIB_DIR)
     .filter((n) => n.endsWith('.json'))
     .map((n) => readSidecar(path.parse(n).name))
     .filter((m) => !!m && (isVault || !m.vault))
     .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
-    .map((m) => ({
-      ...m,
-      url:    `/api/realism/file/${m.id}.mp4`,
-      poster: `/api/realism/poster/${m.id}.jpg`,
-    }));
+    .map((m) => ({ ...m, ...links(m) }));
   return success(res, { items, count: items.length, vaultUnlocked: isVault });
 };
 
@@ -289,7 +285,7 @@ export const getRealismFile = (req, res) => {
   const fp  = videoPath(id);
   if (!fs.existsSync(fp)) return error(res, 'Not found', 404);
   const meta = readSidecar(id);
-  if (meta?.vault && !req.vault?.unlocked) return error(res, 'Vault required', 401);
+  if (meta?.vault && !mayReadFile(req, `realism:${id}`)) return error(res, 'Vault required', 401);
 
   const stat = fs.statSync(fp);
   res.setHeader('Content-Type', 'video/mp4');
@@ -318,11 +314,11 @@ export const getRealismPoster = async (req, res) => {
   if (!/^[a-f0-9]{16}\.jpg$/i.test(raw)) return error(res, 'Bad id', 400);
   const id   = path.parse(raw).name;
   const fp   = posterPath(id);
+  const meta = readSidecar(id);
+  if (meta?.vault && !mayReadFile(req, `realism:${id}`)) return error(res, 'Vault required', 401);
   if (!fs.existsSync(fp)) {
     const src = videoPath(id);
     if (!fs.existsSync(src)) return error(res, 'Not found', 404);
-    const meta = readSidecar(id);
-    if (meta?.vault && !req.vault?.unlocked) return error(res, 'Vault required', 401);
     try {
       await new Promise((resolve, reject) => {
         const p = spawn('ffmpeg', [
@@ -339,7 +335,7 @@ export const getRealismPoster = async (req, res) => {
     }
   }
   res.setHeader('Content-Type', 'image/jpeg');
-  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.setHeader('Cache-Control', meta?.vault ? 'private, max-age=300' : 'public, max-age=86400');
   fs.createReadStream(fp).pipe(res);
 };
 

@@ -286,17 +286,25 @@ migrateLegacyJson();
 
 // ── In-place ALTERs for existing databases ───────────────────────────
 // SQLite doesn't support `IF NOT EXISTS` on ADD COLUMN, so we probe + try.
+const deferredColumns = [];
 function addColumnIfMissing(table, column, definition) {
   const cols = db.prepare(`PRAGMA table_info(${table})`).all();
-  // Empty array → table doesn't exist yet. Skip silently: it'll be
-  // created by a later `db.exec(CREATE TABLE IF NOT EXISTS ${table})`
-  // pass in this same file, with the column already baked in. Without
-  // this guard the boot crashes on dev DBs that haven't seen every
-  // table yet (e.g. fresh clones, stale local snapshots).
-  if (!cols.length) return;
+  // Empty array → table doesn't exist yet (fresh database): a later
+  // `CREATE TABLE IF NOT EXISTS` in this file makes it. Try again at the
+  // end of the file, otherwise the first boot runs without the column and
+  // the stores fail to prepare their statements.
+  if (!cols.length) {
+    deferredColumns.push([table, column, definition]);
+    return;
+  }
   if (cols.some(c => c.name === column)) return;
-  db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
-  logger.info(`SQLite: added column ${table}.${column}`);
+  // The API and the consumer can both get here at the same moment.
+  try {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+    logger.info(`SQLite: added column ${table}.${column}`);
+  } catch (err) {
+    if (!/duplicate column/i.test(err.message)) throw err;
+  }
 }
 addColumnIfMissing('jobs', 'withMusic',   'INTEGER NOT NULL DEFAULT 0');
 addColumnIfMissing('jobs', 'musicPrompt', 'TEXT');
@@ -452,23 +460,19 @@ addColumnIfMissing('audio_jobs', 'sourceUrl',  'TEXT');
 // Worker writes this after running Demucs (4-stem) + Whisper on the vocals.
 addColumnIfMissing('audio_jobs', 'stems', 'TEXT');
 
-// ─── Chat conversations + messages (multi-turn 5090 chat) ────
-// Each conversation is a thread the user can resume at /ai/<id>. Lives
+// ─── Chat conversations + messages (agent chat) ──────────────
+// Each conversation is a thread the user can resume at /ai/chat. Lives
 // across sessions — sidebar lists them all. Schema kept lean:
 //   chat_conversations: metadata (title, default model, timestamps)
 //   chat_messages:      every user + assistant turn, with optional
 //                       image/doc URL + per-message model override
 //                       (a chat can switch models mid-thread)
-//
-// chat_jobs (below) stays as the async inference queue — each user
-// message creates a chat_job, worker calls Ollama, BE appends the
-// assistant message to chat_messages on completion.
 db.exec(`
   CREATE TABLE IF NOT EXISTS chat_conversations (
     chatId      TEXT PRIMARY KEY,
     title       TEXT NOT NULL DEFAULT 'New chat',
     model       TEXT,                 -- default model for new messages
-    provider    TEXT,                 -- 'cloud-groq' | 'cloud-gemini' | 'oracle-ollama' | '5090'
+    provider    TEXT,                 -- 'swarm' (older rows keep the lane they used)
     pinned      INTEGER NOT NULL DEFAULT 0,
     archived    INTEGER NOT NULL DEFAULT 0,
     vault       INTEGER NOT NULL DEFAULT 0,
@@ -490,34 +494,10 @@ db.exec(`
     tokensIn    INTEGER,
     tokensOut   INTEGER,
     elapsedMs   INTEGER,
-    jobId       TEXT,                 -- chat_jobs row that produced this assistant message
+    jobId       TEXT,                 -- unused since the agent chat; kept for older rows
     createdAt   TEXT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS idx_chat_msgs_chat ON chat_messages(chatId, createdAt ASC);
-`);
-
-// ─── Chat jobs (Ollama inference queue) ──────────────────────
-// CREATE must come BEFORE addColumnIfMissing — on a fresh BE the
-// ALTER calls used to run first and fail with "no such table".
-db.exec(`
-  CREATE TABLE IF NOT EXISTS chat_jobs (
-    jobId       TEXT PRIMARY KEY,
-    status      TEXT NOT NULL,           -- queued | processing | completed | failed
-    model       TEXT NOT NULL,           -- ollama model id (e.g. qwen2.5:32b-instruct-q4_K_M)
-    messages    TEXT NOT NULL,           -- JSON array of {role, content}
-    imageUrl    TEXT,                    -- Cloudinary URL for vision models
-    reply       TEXT,                    -- assistant text (set on completion)
-    elapsedMs   INTEGER,                 -- inference time on the 5090
-    tokensIn    INTEGER,
-    tokensOut   INTEGER,
-    error       TEXT,
-    workerId    TEXT,
-    logs        TEXT,
-    createdAt   TEXT NOT NULL,
-    startedAt   TEXT,
-    completedAt TEXT
-  );
-  CREATE INDEX IF NOT EXISTS idx_chat_status_created ON chat_jobs(status, createdAt DESC);
 `);
 
 // ─── Mesh jobs (text → 3D mesh on 5090, e.g. Shap-E) ─────────
@@ -787,21 +767,9 @@ addColumnIfMissing('chess_matches', 'blackLastSeenAt', 'TEXT');
 // unlimited takebacks throughout a match — there's no counter.
 addColumnIfMissing('chess_matches', 'takebackRequest', 'TEXT');
 
-// `chatId` links the job back to its conversation so the BE knows where
-// to append the assistant reply on completion. Lazy-added so existing
-// rows from before the conversations feature shipped don't get nuked.
-addColumnIfMissing('chat_jobs', 'chatId',      'TEXT');
-addColumnIfMissing('chat_jobs', 'messageId',   'TEXT');
-addColumnIfMissing('chat_jobs', 'provider',    'TEXT');
-// Optional inference overrides forwarded to the worker. NULL = the
-// worker uses Ollama's per-model defaults.
-addColumnIfMissing('chat_jobs', 'temperature', 'REAL');
-addColumnIfMissing('chat_jobs', 'maxTokens',   'INTEGER');
-
-// `compacted = 1` marks a message as part of a compacted slice — it stays
-// in the table for auditing but is excluded from listMessages() and from
-// the history sent to the model. The compaction handler inserts a new
-// role='system' message holding the summary in its place.
+// `compacted = 1` marks a message in an older conversation that was replaced
+// by a role='system' summary message. It stays in the table but is excluded
+// from listMessages() and from the history sent to the model.
 addColumnIfMissing('chat_messages', 'compacted', 'INTEGER NOT NULL DEFAULT 0');
 // Per-conversation generation overrides. NULL = model default (BE doesn't
 // forward the param). Set by the user from the "⚙ Advanced" popover.
@@ -926,6 +894,8 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS idx_yt_jobs_status_created ON yt_jobs(status, createdAt DESC);
 `);
+// Hash of the private key of the browser that asked for the download.
+addColumnIfMissing('yt_jobs', 'ownerHash', 'TEXT');
 
 // ─── Unified log feed (added 2026-05) ─────────────────────────
 // Lives in its own table so the main job tables stay lean — without this,
@@ -1017,3 +987,6 @@ db.exec(`
 `);
 
 logger.info(`SQLite: ${DB_PATH} ready`);
+
+// Columns whose table was created further down than their ALTER.
+for (const args of deferredColumns.splice(0)) addColumnIfMissing(...args);

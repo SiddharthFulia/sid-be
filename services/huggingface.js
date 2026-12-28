@@ -1,38 +1,8 @@
-import { HF_TOKEN, GOOGLE_TTS_KEY } from '../helpers/constants.js';
-
-const HF_API = 'https://router.huggingface.co/hf-inference/models';
+import { GOOGLE_TTS_KEY } from '../helpers/constants.js';
 
 // Image generation moved to ./imageGen/* (multi-provider). Re-export for any
 // legacy imports — prefer importing from services/imageGen/index.js.
 export { generateImage } from './imageGen/huggingface.js';
-
-/**
- * Summarize text using BART
- */
-export async function summarizeText(text, model = 'facebook/bart-large-cnn') {
-  if (!HF_TOKEN) throw new Error('Hugging Face token not configured');
-
-  const res = await fetch(`${HF_API}/${model}`, {
-    method: 'POST',
-    headers: {
-      'Authorization': `Bearer ${HF_TOKEN}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({ inputs: text, parameters: { max_length: 150, min_length: 30 } }),
-  });
-
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.error || `HF Summarize error: ${res.status}`);
-  }
-
-  const data = await res.json();
-  return {
-    summary: data[0]?.summary_text || '',
-    model,
-    provider: 'huggingface',
-  };
-}
 
 // ═══ Google Cloud TTS — with cost protection ═══
 

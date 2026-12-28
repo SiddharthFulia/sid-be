@@ -9,16 +9,21 @@ const ALLOWED_UPDATES = new Set([
   'worker',
 ]);
 
-export function createJob({ url, format, quality }) {
+export function createJob({ url, format, quality, ownerHash = null }) {
   const now = new Date().toISOString();
   const res = db.prepare(
-    `INSERT INTO yt_jobs (url, format, quality, status, progress, createdAt)
-     VALUES (?, ?, ?, 'queued', 0, ?)`
-  ).run(url, format, quality, now);
+    `INSERT INTO yt_jobs (url, format, quality, ownerHash, status, progress, createdAt)
+     VALUES (?, ?, ?, ?, 'queued', 0, ?)`
+  ).run(url, format, quality, ownerHash, now);
   const row = getJob(res.lastInsertRowid);
-  if (row) emitJobUpdate(row.id, row);
+  if (row) announce(row.id, row);
   return row;
 }
+
+// The event stream is open to anyone who knows a job number, so it only says
+// that something changed. The link, title and file stay behind the owner check.
+const announce = (id, { status, progress }) =>
+  emitJobUpdate(id, { id, ...(status && { status }), ...(progress !== undefined && { progress }) });
 
 export function getJob(id) {
   return db.prepare('SELECT * FROM yt_jobs WHERE id = ?').get(id) || null;
@@ -27,7 +32,8 @@ export function getJob(id) {
 // Paginated. Returns { items, total, page, pageSize, pages } — matches
 // the contract every other library list endpoint on this BE uses.
 // Legacy `limit` arg still honoured (treated as pageSize, page 1).
-export function listJobs({ status, page = 1, pageSize, limit } = {}) {
+// `ownerHash` limits the list to one browser's jobs.
+export function listJobs({ status, page = 1, pageSize, limit, ownerHash } = {}) {
   const requested = pageSize ?? limit ?? 30;
   const pg = Math.max(parseInt(page, 10) || 1, 1);
   const ps = Math.min(Math.max(parseInt(requested, 10) || 30, 1), 1000);
@@ -36,6 +42,7 @@ export function listJobs({ status, page = 1, pageSize, limit } = {}) {
   const where = [];
   const params = [];
   if (status && status !== 'all') { where.push('status = ?'); params.push(status); }
+  if (ownerHash) { where.push('ownerHash = ?'); params.push(ownerHash); }
   const whereClause = where.length ? `WHERE ${where.join(' AND ')}` : '';
 
   const items = db.prepare(
@@ -65,7 +72,7 @@ export function updateJob(id, patch) {
   for (const c of cols) params[c] = patch[c];
   const set = cols.map(c => `${c} = @${c}`).join(', ');
   db.prepare(`UPDATE yt_jobs SET ${set} WHERE id = @id`).run(params);
-  emitJobUpdate(id, { id, ...Object.fromEntries(cols.map(c => [c, patch[c]])) });
+  announce(id, patch);
   return getJob(id);
 }
 

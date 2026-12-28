@@ -11,7 +11,10 @@
 //
 // Adding a new BE-owned queue:
 //   1. Drop a file next to this one exporting a default object with
-//      { queue, dlx, failed, prefetch, handle }
+//      { queue, dlx, failed, prefetch, handle }, plus optionally
+//      setup(channel) for extra queues and shutdown() to wind work down.
+//      handle(payload, ctx) may return { ack: false } to leave a message
+//      unacknowledged so the broker delivers it again.
 //   2. Add it to the HANDLERS array below
 //   3. Push. PM2 picks up the change on the next deploy.
 //
@@ -21,9 +24,11 @@ import 'dotenv/config';
 import amqplib from 'amqplib';
 import logger from '../helpers/logger.js';
 import keepAlive from './keepAlive.js';
+import agentRuns from './agentRuns.js';
 
 const HANDLERS = [
   keepAlive,
+  agentRuns,
   // Drop new handlers here.
 ];
 
@@ -73,6 +78,7 @@ async function connect() {
           durable: true,
           deadLetterExchange: h.dlx,
         });
+        await h.setup?.(channel);
       }
       reconnectAttempt = 0;
       const names = HANDLERS.map((h) => h.queue).join(', ');
@@ -92,7 +98,8 @@ async function subscribeAll() {
     await connect();
     for (const h of HANDLERS) {
       await channel.prefetch(h.prefetch || 1);
-      await channel.consume(h.queue, (msg) => onMessage(h, msg), { noAck: false });
+      const from = channel;
+      await from.consume(h.queue, (msg) => onMessage(h, msg, from), { noAck: false });
     }
   } catch (err) {
     logger.error(`[consumer] subscribe failed: ${err.message}`);
@@ -100,26 +107,38 @@ async function subscribeAll() {
   }
 }
 
-async function onMessage(handler, msg) {
+const inFlight = new Set();
+
+// Publishing uses whatever channel is open now; acks must go to `from`, the
+// channel that delivered the message, which may be gone after a reconnect.
+const publish = (queue, content, options) => channel.sendToQueue(queue, content, options);
+
+function onMessage(handler, msg, from) {
   if (!msg) return;
+  const work = run(handler, msg, from).finally(() => inFlight.delete(work));
+  inFlight.add(work);
+}
+
+async function run(handler, msg, from) {
   const started = Date.now();
   let payload = {};
   try {
     payload = JSON.parse(msg.content.toString() || '{}');
   } catch {
     logger.warn(`[consumer/${handler.queue}] unparseable — DLQ`);
-    try { channel.nack(msg, false, false); } catch {}
+    try { from.nack(msg, false, false); } catch {}
     return;
   }
 
   try {
-    await handler.handle(payload);
-    try { channel.ack(msg); } catch {}
+    const result = await handler.handle(payload, { publish, replyTo: msg.properties.replyTo, redelivered: msg.fields.redelivered });
+    if (result?.ack === false) return;
+    try { from.ack(msg); } catch {}
     logger.info(`[consumer/${handler.queue}] handled id=${payload.requestId || '-'} in ${Date.now() - started}ms`);
   } catch (err) {
     const permanent = err instanceof PermanentError;
     logger.error(`[consumer/${handler.queue}] ${permanent ? 'permanent' : 'transient'} error: ${err.message}`);
-    try { channel.nack(msg, false, !permanent); } catch {}
+    try { from.nack(msg, false, !permanent); } catch {}
   }
 }
 
@@ -129,6 +148,8 @@ async function shutdown(signal) {
   if (shuttingDown) return;
   shuttingDown = true;
   logger.info(`[consumer] ${signal} — draining`);
+  for (const h of HANDLERS) h.shutdown?.();
+  await Promise.race([Promise.allSettled([...inFlight]), sleep(5_000)]);
   try { if (channel)    await channel.close(); }    catch {}
   try { if (connection) await connection.close(); } catch {}
   process.exit(0);

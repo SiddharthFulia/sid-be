@@ -33,7 +33,8 @@ function validateParams(params) {
   for (const k of keys) {
     const v = Number(params[k]);
     if (!Number.isFinite(v)) return `params.${k} must be a finite number`;
-    if (v <= 0) return `params.${k} must be > 0`;
+    // g = 0 (weightless) is a valid setup; lengths and masses can't be zero.
+    if (k === 'g' ? v < 0 : v <= 0) return `params.${k} must be ${k === 'g' ? '>=' : '>'} 0`;
   }
   return null;
 }

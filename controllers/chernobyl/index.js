@@ -19,7 +19,7 @@ import crypto from 'crypto';
 
 import { success, error } from '../../helpers/res_helper.js';
 import logger from '../../helpers/logger.js';
-import { simulate, SCENARIOS, CONSTANTS } from '../../services/physics/reactor.js';
+import { simulate, operatorSetup, SCENARIOS, CONSTANTS } from '../../services/physics/reactor.js';
 
 // ─── Hard limits ──────────────────────────────────────────────────────
 const MAX_DURATION       = 300;    // s
@@ -101,6 +101,24 @@ function validateInitial(initial) {
   return null;
 }
 
+// Control-desk settings, in slider units. Only read for scenario 'custom':
+// the presets are scripted and carry their own starting state.
+const DESK_LIMITS = { rod: [0, 100], flow: [500, 12000], power: [50, 4200], xenon: [0, 4] };
+const DESK_NOMINAL = { rod: 60, flow: 8000, power: 3200, xenon: 1 };
+
+function readDesk(body) {
+  const keys = Object.keys(DESK_LIMITS);
+  if (!keys.some((k) => body[k] !== undefined)) return { desk: null };
+  const desk = {};
+  for (const k of keys) {
+    const v = Number(body[k] ?? DESK_NOMINAL[k]);
+    const [lo, hi] = DESK_LIMITS[k];
+    if (!Number.isFinite(v) || v < lo || v > hi) return { err: `${k} must be between ${lo} and ${hi}` };
+    desk[k] = v;
+  }
+  return { desk };
+}
+
 // ─── POST /api/chernobyl/simulate ─────────────────────────────────────
 // Body: { scenario, duration, dt, control?, initial? }
 //   scenario: 'nominal' | 'az5-scram' | 'xenon-transient'
@@ -109,6 +127,8 @@ function validateInitial(initial) {
 //   dt:       seconds (default 0.05, min 0.001, max 1)
 //   control:  optional array of timed actions (see reactor.js)
 //   initial:  optional partial initial state override
+//   rod (% withdrawn), flow (kg/s), power (MW), xenon (× equilibrium):
+//             control-desk settings, used when scenario = 'custom'
 //
 // Preset scenarios prefill initial+control from SCENARIOS[]; any body
 // fields (duration, dt, control, initial) override them.
@@ -123,7 +143,11 @@ export const postSimulate = async (req, res) => {
 
     // Base config from preset (if any).
     const preset = SCENARIOS.find((s) => s.id === scenario);
-    const base = preset ? preset.build() : { initial: {}, duration: 60, dt: 0.05, control: [] };
+    const { desk, err: dErr } = preset ? { desk: null } : readDesk(body);
+    if (dErr) return error(res, dErr, 400);
+    const base = preset
+      ? preset.build()
+      : { initial: {}, control: [], ...(desk ? operatorSetup(desk) : {}), duration: 60, dt: 0.05 };
 
     // Overlay body overrides.
     const duration = Number(body.duration ?? base.duration);

@@ -81,6 +81,7 @@ const C_FUEL       = 3.2e7;                      // J/K  effective fuel capacity
 const C_COOL       = 1.5e9;                      // J/K  coolant heat capacity
 const H_FC         = 1.07e7;                     // W/K  fuel→coolant transfer
 const M_DOT_CP     = 1.07e8;                     // W/K  ṁ·c_p at nominal flow
+const FLOW_NOMINAL = 8000;                       // kg/s  coolant flow at multiplier 1.0
 const T_INLET      = 543;                        // K   (270 °C — RBMK feed)
 const T_SAT        = 600;                        // K   (~327 °C — well above nominal 300 °C hot leg)
 const T_VOID_WIN   = 40;                         // K width of void ramp — voids build up gradually
@@ -115,6 +116,7 @@ export function initialState({
   n = 1, rod = 0.5, Tf = 900, Tc = 550,
   Xe, I,             // optional overrides — otherwise compute equilibrium
   balanceRod = true, // auto-balance rod for ρ=0 at t=0 (nominal ops)
+  rhoTrim = 0,       // constant shim-bank reactivity (see operatorSetup)
 } = {}) {
   // Precursor equilibrium at n:  c_i = n  (in normalized form — see below)
   const c = KEEPIN_LAMBDA.map(() => n);
@@ -161,6 +163,7 @@ export function initialState({
     Tf, Tc,
     rod: rod0,
     rodPrev: rod0,
+    rhoTrim,
     // t_op — how long the reactor had been running before shutdown (s). Used
     // by the Way-Wigner decay-heat term. Default: 1 year steady state.
     tOp: 365 * 24 * 3600,
@@ -294,6 +297,9 @@ function fastStepRK4(n, c, h, rho) {
 // windows still get several inner steps.
 const FAST_DT_MAX = 1e-4;          // s — one prompt neutron lifetime
 const FAST_STEPS_MIN = 5;
+// Point kinetics has no upper bound, but a core does: past ~300× nominal it no
+// longer exists. Without a cap a prompt burst reports 10²⁰ MW.
+const N_MAX = 300;
 
 function advanceFast(n, c, H, rho) {
   const nsteps = Math.max(FAST_STEPS_MIN, Math.ceil(H / FAST_DT_MAX));
@@ -305,6 +311,7 @@ function advanceFast(n, c, H, rho) {
     ni = step.n;
     ci = step.c;
     if (!Number.isFinite(ni) || ni < 0) ni = 0;
+    if (ni > N_MAX) ni = N_MAX;
     for (let j = 0; j < 6; j++) if (ci[j] < 0) ci[j] = 0;
   }
   return { n: ni, c: ci };
@@ -371,7 +378,7 @@ function slowStepRK4(state, h, ctx) {
 export function stepRK4(state, h, ctx) {
   const { rodCmd, rodSlewRate, tipBump } = ctx;
   const voidF   = voidFraction(state.Tc);
-  const rhoRod  = rodWorth(state.rod) + tipBump;
+  const rhoRod  = rodWorth(state.rod) + state.rhoTrim + tipBump;
   const rhoVoid = voidReactivity(voidF);
   const rhoDopp = dopplerReactivity(state.Tf);
   const rhoXe   = xenonReactivity(state.Xe);
@@ -561,7 +568,10 @@ export function simulate({
       void: diag.voidF,
       rod_pos: s.rod,
       xenon: s.Xe,
+      xenon_rel: s.Xe / XE_EQ_AT_N1,
       iodine: s.I,
+      flow: flowMult * FLOW_NOMINAL,
+      precursors: s.c1 + s.c2 + s.c3 + s.c4 + s.c5 + s.c6,
       rho_total:   diag.rho,
       rho_control: diag.rhoRod,
       rho_void:    diag.rhoVoid,
@@ -574,7 +584,7 @@ export function simulate({
   // Initial diagnostic sample.
   {
     const voidF   = voidFraction(state.Tc);
-    const rhoRod  = rodWorth(state.rod);
+    const rhoRod  = rodWorth(state.rod) + state.rhoTrim;
     const rhoVoid = voidReactivity(voidF);
     const rhoDopp = dopplerReactivity(state.Tf);
     const rhoXe   = xenonReactivity(state.Xe);
@@ -655,7 +665,7 @@ export function simulate({
 
     // Compute diagnostics on the *new* state for event detection & sampling.
     const voidF   = voidFraction(state.Tc);
-    const rhoRod  = rodWorth(state.rod) + tipBump;
+    const rhoRod  = rodWorth(state.rod) + state.rhoTrim + tipBump;
     const rhoVoid = voidReactivity(voidF);
     const rhoDopp = dopplerReactivity(state.Tf);
     const rhoXe   = xenonReactivity(state.Xe);
@@ -706,6 +716,33 @@ export function simulate({
         I:  state.I,
       },
     },
+  };
+}
+
+// ─── Operator settings → simulate() inputs ────────────────────────────
+// The control desk speaks in slider units: rod % withdrawn, coolant kg/s,
+// power MW, and xenon relative to full-power equilibrium. The reactor
+// starts in thermal balance at the chosen power and nominal flow, then the
+// flow setting takes effect. The shim trim makes the desk's nominal state
+// (rods 60 % out, full power, equilibrium xenon) exactly critical, so any
+// other setting shows its real reactivity surplus or deficit.
+const DESK_CRITICAL_ROD = 0.60;
+export function operatorSetup({ rod, flow, power, xenon }) {
+  const n  = power / P_NOMINAL_MW;
+  const Tc = T_INLET + (power * 1e6) / M_DOT_CP;
+  const Tf = Tc + (power * 1e6) / H_FC;
+  const TcFull = T_INLET + (P_NOMINAL_MW * 1e6) / M_DOT_CP;
+  const TfFull = TcFull + (P_NOMINAL_MW * 1e6) / H_FC;
+  const rhoTrim = -(rodWorth(DESK_CRITICAL_ROD) + voidReactivity(voidFraction(TcFull))
+    + dopplerReactivity(TfFull) + XE_REACTIVITY_AT_EQ);
+  return {
+    initial: {
+      n, rod: rod / 100, Tf, Tc,
+      Xe: xenon * XE_EQ_AT_N1,
+      I: GAMMA_I / LAMBDA_I,          // built up during earlier full-power running
+      balanceRod: false, rhoTrim,
+    },
+    control: flow === FLOW_NOMINAL ? [] : [{ t: 0, action: 'flow', value: flow / FLOW_NOMINAL }],
   };
 }
 

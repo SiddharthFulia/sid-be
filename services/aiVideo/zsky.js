@@ -1,3 +1,4 @@
+import { publicImage } from '../swarm/safeFetch.js';
 import { ZSKY_API_KEY, ZSKY_API_URL } from '../../helpers/constants.js';
 import { getAccessToken, isConfigured as zskyAuthConfigured, forceRefresh } from './zskyAuth.js';
 
@@ -71,12 +72,7 @@ async function buildHeaders({ forceTokenRefresh = false } = {}) {
 }
 
 async function urlToBase64(imageUrl) {
-  const r = await fetch(imageUrl, { signal: AbortSignal.timeout(30000) });
-  if (!r.ok) throw new Error(`Failed to fetch image_url: ${r.status}`);
-  const ct = r.headers.get('content-type') || '';
-  if (!ct.startsWith('image/')) throw new Error(`image_url did not return an image (got ${ct})`);
-  const ab = await r.arrayBuffer();
-  return Buffer.from(ab).toString('base64');
+  return (await publicImage(imageUrl)).buffer.toString('base64');
 }
 
 async function downloadResult(result) {

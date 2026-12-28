@@ -61,11 +61,7 @@ export const TABLE_CONTEXT = {
   },
   chat_conversations: {
     purpose: 'AI chat threads.',
-    notes: ['archived ∈ {0,1}; provider ∈ {5090, cloud-groq, cloud-gemini}'],
-  },
-  chat_jobs: {
-    purpose: 'Per-message chat-inference jobs.',
-    notes: ['status ∈ {queued, processing, completed, failed}'],
+    notes: ['archived ∈ {0,1}; pinned ∈ {0,1}; provider is "swarm" for the agent chat, older rows keep their old lane'],
   },
   combine_jobs: {
     purpose: 'ffmpeg multi-video concat jobs.',

@@ -26,6 +26,8 @@ import { spawn } from "child_process";
 import multer from "multer";
 import logger from "../../helpers/logger.js";
 import { success, error } from "../../helpers/res_helper.js";
+import { mayReadFile, signFileLink } from "../../services/auth/vault.js";
+import { probeClip } from "../../services/ffmpeg/probe.js";
 
 const ROOT      = process.cwd();
 const LIB_DIR   = path.join(ROOT, "data", "edit-library");
@@ -62,6 +64,12 @@ function writeSidecar(id, data) {
   }
 }
 
+// Links for a row the caller may see. Private rows get a link that expires.
+function links(m) {
+  const t = m.vault ? `?t=${signFileLink(`edit:${m.id}`)}` : "";
+  return { url: `/api/edit/file/${m.id}${m.ext || ".mp4"}${t}`, poster: `/api/edit/poster/${m.id}.jpg${t}` };
+}
+
 function findVideoFile(id) {
   for (const ext of VALID_EXTS) {
     const p = path.join(LIB_DIR, `${id}${ext}`);
@@ -80,7 +88,7 @@ export const postEditUpload = (req, res) => {
   const fullName = req.file.filename;
   const id       = path.parse(fullName).name;
   const ext      = path.extname(fullName);
-  const vault    = req.vault?.unlocked ? 1 : 0;
+  const vault    = req.vault ? 1 : 0;
 
   const meta = {
     id,
@@ -95,17 +103,13 @@ export const postEditUpload = (req, res) => {
   writeSidecar(id, meta);
 
   logger.info(`[edit/upload] ${id} · ${(req.file.size / (1024 * 1024)).toFixed(1)} MB · vault=${vault}`);
-  return success(res, {
-    ...meta,
-    url:    `/api/edit/file/${id}${ext}`,
-    poster: `/api/edit/poster/${id}.jpg`,
-  });
+  return success(res, { ...meta, ...links(meta) });
 };
 
 // ─── GET /api/edit/list ──────────────────────────────────────
 // Vault-aware: anonymous callers never see vault=1 rows.
 export const getEditList = (_req, res) => {
-  const isVault = !!_req.vault?.unlocked;
+  const isVault = !!_req.vault;
   const entries = fs.readdirSync(LIB_DIR)
     .filter((n) => n.endsWith(".json"))
     .map((n) => {
@@ -115,11 +119,7 @@ export const getEditList = (_req, res) => {
     .filter((m) => !!m && (isVault || !m.vault))
     .sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""));
 
-  const items = entries.map((m) => ({
-    ...m,
-    url:    `/api/edit/file/${m.id}${m.ext || ".mp4"}`,
-    poster: `/api/edit/poster/${m.id}.jpg`,
-  }));
+  const items = entries.map((m) => ({ ...m, ...links(m) }));
   return success(res, { items, count: items.length, vaultUnlocked: isVault });
 };
 
@@ -133,7 +133,7 @@ export const getEditFile = (req, res) => {
   const meta = readSidecar(id);
 
   // Vault rows aren't streamed to anonymous callers.
-  if (meta?.vault && !req.vault?.unlocked) return error(res, "Vault required", 401);
+  if (meta?.vault && !mayReadFile(req, `edit:${id}`)) return error(res, "Vault required", 401);
 
   const stat = fs.statSync(found.path);
   res.setHeader("Content-Type",  found.ext === ".webm" ? "video/webm" : "video/mp4");
@@ -164,12 +164,12 @@ export const getEditPoster = async (req, res) => {
   if (!/^[a-f0-9]{16}\.jpg$/i.test(raw)) return error(res, "Bad id", 400);
   const id   = path.parse(raw).name;
   const dest = path.join(LIB_DIR, `${id}.jpg`);
+  const meta = readSidecar(id);
+  if (meta?.vault && !mayReadFile(req, `edit:${id}`)) return error(res, "Vault required", 401);
 
   if (!fs.existsSync(dest)) {
     const found = findVideoFile(id);
     if (!found) return error(res, "Not found", 404);
-    const meta = readSidecar(id);
-    if (meta?.vault && !req.vault?.unlocked) return error(res, "Vault required", 401);
 
     try {
       await new Promise((resolve, reject) => {
@@ -194,7 +194,7 @@ export const getEditPoster = async (req, res) => {
   }
 
   res.setHeader("Content-Type", "image/jpeg");
-  res.setHeader("Cache-Control", "public, max-age=86400");
+  res.setHeader("Cache-Control", meta?.vault ? "private, max-age=300" : "public, max-age=86400");
   fs.createReadStream(dest).pipe(res);
 };
 
@@ -282,10 +282,10 @@ function expandSegments(clips, segments) {
     const end = Number.isFinite(e) && e > s ? e : dur;
     const mode = seg.trimMode === "remove" ? "remove" : "keep";
     if (mode === "remove") {
-      if (s > 0)         out.push({ path: c.path, ss: 0, t: s });
-      if (end < dur)     out.push({ path: c.path, ss: end, t: dur - end });
+      if (s > 0)         out.push({ clip: c, path: c.path, ss: 0, t: s });
+      if (end < dur)     out.push({ clip: c, path: c.path, ss: end, t: dur - end });
     } else {
-      out.push({ path: c.path, ss: s, t: Math.max(0.05, end - s) });
+      out.push({ clip: c, path: c.path, ss: s, t: Math.max(0.05, end - s) });
     }
   });
   return out;
@@ -326,6 +326,17 @@ function buildVideoFilter(aspect, custom) {
   ].join(",");
 }
 
+// The size a clip has after buildVideoFilter, or null when it can't be told.
+function croppedSize(info, aspect, custom) {
+  if (!info?.width) return null;
+  let { width: w, height: h } = info;
+  const [aw, ah] = String(aspect).split(":").map(Number);
+  if (aspect === "custom" && custom) { w *= custom.w; h *= custom.h; }
+  else if (aw && ah) { if (w / h > aw / ah) w = (h * aw) / ah; else h = (w * ah) / aw; }
+  const even = (n) => Math.max(2, Math.floor(n / 2) * 2);
+  return { w: even(w), h: even(h) };
+}
+
 function ffmpegRun(args, label = "ffmpeg") {
   return new Promise((resolve, reject) => {
     const proc = spawn("ffmpeg", args, { stdio: ["ignore", "ignore", "pipe"] });
@@ -355,9 +366,10 @@ export const postEditProcess = async (req, res) => {
   const qualityKey  = String(req.body?.quality || "balanced");
   const quality     = QUALITY_MAP[qualityKey] || QUALITY_MAP.balanced;
   const fpsKey      = String(req.body?.fps || "source");
-  const musicVolume = Math.max(0, Math.min(1, parseFloat(req.body?.musicVolume) || 0.7));
+  const mv          = parseFloat(req.body?.musicVolume);
+  const musicVolume = Number.isFinite(mv) ? Math.max(0, Math.min(1, mv)) : 0.7;
   const title       = (req.body?.title || "Untitled edit").slice(0, 120);
-  const vault       = req.vault?.unlocked ? 1 : 0;
+  const vault       = req.vault ? 1 : 0;
 
   let segments = [];
   try { segments = JSON.parse(req.body?.segments || "[]"); } catch (_) {}
@@ -382,18 +394,24 @@ export const postEditProcess = async (req, res) => {
     h: Math.max(0.02, Math.min(1, parseFloat(req.body?.cropH) || 1)),
   } : null;
   const vf       = buildVideoFilter(aspect, custom);
-  const fpsFilter = (fpsKey !== "source") ? `fps=${parseFloat(fpsKey)}` : null;
+  const fps      = parseFloat(fpsKey);
+  const fpsFilter = fps >= 1 && fps <= 120 ? `fps=${fps}` : null;
 
   try {
     // Each input window becomes one -ss / -t pair pointing at the
     // matching local file. Then a single filter_complex concats every
     // window into one stream pair, applies crop + fps + music mix.
+    // -ss and -t belong before the -i they cut.
     const args = ["-y"];
-    windows.forEach((w) => {
-      args.push("-ss", w.ss.toFixed(2));
-      args.push("-i", w.path);
-      args.push("-t", w.t.toFixed(2));
-    });
+    windows.forEach((w) => args.push("-ss", w.ss.toFixed(2), "-t", w.t.toFixed(2), "-i", w.path));
+
+    // Clips may differ in size, and some have no sound. The joined video takes
+    // the first clip's shape; others are fitted inside it with black bars.
+    await Promise.all(clipsIn.map(async (c) => { c.info = await probeClip(c.path); }));
+    const sizes = windows.map((w) => croppedSize(w.clip.info, aspect, custom));
+    const [first] = sizes;
+    const mixed = sizes.every(Boolean) && sizes.some((z) => z.w !== first.w || z.h !== first.h);
+    const fit = mixed ? `,scale=${first.w}:${first.h}:force_original_aspect_ratio=decrease,pad=${first.w}:${first.h}:(ow-iw)/2:(oh-ih)/2` : "";
     const musicInputIdx = windows.length;
     if (musicIn) args.push("-i", musicIn);
 
@@ -405,10 +423,12 @@ export const postEditProcess = async (req, res) => {
     const labels = windows.map((_, i) => `[v${i}]`);
     const audioLabels = windows.map((_, i) => `[a${i}]`);
     const filterParts = [];
-    windows.forEach((_, i) => {
+    windows.forEach((w, i) => {
       const pre = prepChain ? `,${prepChain}` : "";
-      filterParts.push(`[${i}:v]format=yuv420p${pre}[v${i}]`);
-      filterParts.push(`[${i}:a]aresample=async=1[a${i}]`);
+      filterParts.push(`[${i}:v]format=yuv420p${pre}${fit},setsar=1[v${i}]`);
+      filterParts.push(w.clip.info?.hasAudio === false
+        ? `anullsrc=channel_layout=stereo:sample_rate=48000,atrim=duration=${w.t.toFixed(2)}[a${i}]`
+        : `[${i}:a]aresample=async=1[a${i}]`);
     });
     const concatInputs = windows.map((_, i) => `${labels[i]}${audioLabels[i]}`).join("");
     filterParts.push(
@@ -422,7 +442,7 @@ export const postEditProcess = async (req, res) => {
       filterParts.push(
         `[outa]volume=${(1 - musicVolume * 0.6).toFixed(2)}[aSrc]`,
         `[${mIdx}:a]volume=${musicVolume.toFixed(2)}[aMus]`,
-        `[aSrc][aMus]amix=inputs=2:duration=shortest:dropout_transition=0[outaMix]`
+        `[aSrc][aMus]amix=inputs=2:duration=first:dropout_transition=0[outaMix]`
       );
       audioMap = "[outaMix]";
     }
@@ -457,15 +477,11 @@ export const postEditProcess = async (req, res) => {
     };
     writeSidecar(id, meta);
 
-    return success(res, {
-      ...meta,
-      url:    `/api/edit/file/${id}.mp4`,
-      poster: `/api/edit/poster/${id}.jpg`,
-    });
+    return success(res, { ...meta, ...links(meta) });
   } catch (e) {
     logger.error(`[edit/process] failed: ${e.message}`);
     try { fs.unlinkSync(out); } catch (_) {}
-    return error(res, e.message || "Render failed", 500);
+    return error(res, "The video could not be rendered. Try again, or with other clips.", 500);
   } finally {
     try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (_) {}
   }

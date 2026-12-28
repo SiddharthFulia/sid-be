@@ -1,5 +1,5 @@
 // Mesh-job SQLite store for the text-to-3D lane (Shap-E on the 5090, with
-// room for future models like LGM / TripoSR). Mirrors chatStore.js exactly:
+// room for future models like LGM / TripoSR).
 // FE posts prompt + model + steps, BE creates a row, queues it to mesh_queue,
 // worker pulls + runs the pipeline + uploads the GLB to Cloudinary + posts
 // back the URL. FE polls /api/mesh/status/:jobId until completed.

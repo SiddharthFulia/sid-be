@@ -43,10 +43,6 @@ const INDEXES = [
   // Chat
   ['chat_conversations', 'idx_chat_conv_pinned_updated',
     'CREATE INDEX IF NOT EXISTS idx_chat_conv_pinned_updated ON chat_conversations(pinned DESC, archived, updatedAt DESC)'],
-  ['chat_messages', 'idx_chat_msgs_job',
-    'CREATE INDEX IF NOT EXISTS idx_chat_msgs_job ON chat_messages(jobId)'],
-  ['chat_jobs', 'idx_chat_jobs_chat',
-    'CREATE INDEX IF NOT EXISTS idx_chat_jobs_chat ON chat_jobs(chatId, createdAt DESC)'],
 
   // Mesh
   ['mesh_jobs', 'idx_mesh_model_status_created',

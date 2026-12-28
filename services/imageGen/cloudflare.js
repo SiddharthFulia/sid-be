@@ -4,15 +4,17 @@ import { CF_ACCOUNT_ID, CF_API_TOKEN } from '../../helpers/constants.js';
  * Cloudflare Workers AI — FLUX.1-schnell. Free tier: ~10k neurons/day.
  * Returns base64 data URL.
  */
-export async function generateImage(prompt, model = '@cf/black-forest-labs/flux-1-schnell') {
+export async function generateImage(prompt, model = '@cf/black-forest-labs/flux-1-schnell', { signal } = {}) {
   if (!CF_ACCOUNT_ID || !CF_API_TOKEN) {
     throw new Error('Cloudflare Workers AI not configured (CF_ACCOUNT_ID + CF_API_TOKEN required)');
   }
 
   const url = `https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/ai/run/${model}`;
 
+  const limit = AbortSignal.timeout(60_000);
   const res = await fetch(url, {
     method: 'POST',
+    signal: signal ? AbortSignal.any([signal, limit]) : limit,
     headers: {
       'Authorization': `Bearer ${CF_API_TOKEN}`,
       'Content-Type': 'application/json',

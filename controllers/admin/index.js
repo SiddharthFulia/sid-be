@@ -39,7 +39,12 @@ const KNOWN_TABLES = [
   'games_scores',
   'chat_conversations',
   'chat_messages',
-  'chat_jobs',
+  'swarm_runs',
+  'swarm_events',
+  'swarm_memories',
+  'swarm_documents',
+  'swarm_document_versions',
+  'swarm_lane_usage',
 ];
 
 // Whitelist of purgeable queues. Discovery for /admin/queues is dynamic
@@ -53,13 +58,15 @@ const KNOWN_QUEUES = [
   'image_failed_queue',
   'lipsync_queue',
   'audio_queue',
-  'chat_queue',
   'mesh_queue',
   'deepfake_queue',
   'yt_queue',
   'room_queue',
   'keep_alive',
   'keep_alive_failed_queue',
+  'agent_runs',
+  'agent_runs_retry',
+  'agent_runs_failed_queue',
 ];
 
 // ─── Server stats ───────────────────────────────────────────────
@@ -194,8 +201,6 @@ export const getWorkers = async (_req, res) => {
       role:       entry?.role || role,
       lastSeenAt: entry?.lastSeenAt || null,
       status:     isWorkerOnline(entry) ? 'online' : 'stale',
-      // Helpful extras for the panel — count of loaded Ollama models if reported.
-      ollamaModels: Array.isArray(entry?.ollamaModels) ? entry.ollamaModels.length : null,
     }));
     return success(res, { workers: rows });
   } catch (err) {
@@ -220,7 +225,7 @@ export const getActivityTimeseries = async (req, res) => {
     const days = Number.isFinite(rawDays) && rawDays > 0 && rawDays <= 365 ? rawDays : 14;
 
     // Tables that have a createdAt column (per the brief). cinema_projects,
-    // games_players, chat_conversations, chat_jobs are excluded — only the
+    // games_players and chat_conversations are excluded — only the
     // user-activity-bearing tables ship.
     const ACTIVITY_TABLES = [
       'jobs',
@@ -520,6 +525,9 @@ import { v2 as cloudinary } from 'cloudinary';
 let _cloudinaryConfigured = false;
 function _ensureCloudinary() {
   if (_cloudinaryConfigured) return;
+  if (!process.env.CLOUDINARY_CLOUD_NAME || !process.env.CLOUDINARY_API_KEY || !process.env.CLOUDINARY_API_SECRET) {
+    throw new Error('Cloudinary is not configured on this server.');
+  }
   cloudinary.config({
     cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
     api_key:    process.env.CLOUDINARY_API_KEY,
@@ -528,6 +536,9 @@ function _ensureCloudinary() {
   });
   _cloudinaryConfigured = true;
 }
+
+// The SDK's Admin API rejects with `{ error: { message } }`, not an Error.
+const _cloudinaryError = (err) => err?.error?.message || err?.message || 'Cloudinary request failed.';
 
 let _usageCache = { ts: 0, value: null };
 const USAGE_CACHE_MS = 60 * 1000;
@@ -559,8 +570,8 @@ export const getCloudinaryUsage = async (req, res) => {
     _usageCache = { ts: now, value: compact };
     return success(res, { ...compact, cached: false });
   } catch (err) {
-    logger.error('cloudinary usage failed', err.message);
-    return error(res, err.message, 502);
+    logger.error('cloudinary usage failed', _cloudinaryError(err));
+    return error(res, _cloudinaryError(err), 502);
   }
 };
 
@@ -599,8 +610,8 @@ export const getCloudinaryResources = async (req, res) => {
     }));
     return success(res, { items, nextCursor: r?.next_cursor || null, prefix, resourceType: resource_type });
   } catch (err) {
-    logger.error('cloudinary list failed', err.message);
-    return error(res, err.message, 502);
+    logger.error('cloudinary list failed', _cloudinaryError(err));
+    return error(res, _cloudinaryError(err), 502);
   }
 };
 
@@ -628,7 +639,7 @@ export const postCloudinaryDelete = async (req, res) => {
       rateLimit:  r?.rate_limit_remaining || null,
     });
   } catch (err) {
-    logger.error('cloudinary delete failed', err.message);
-    return error(res, err.message, 502);
+    logger.error('cloudinary delete failed', _cloudinaryError(err));
+    return error(res, _cloudinaryError(err), 502);
   }
 };

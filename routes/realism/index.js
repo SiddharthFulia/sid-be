@@ -3,6 +3,7 @@
 // and we want the user to iterate quickly while tuning prompts.
 
 import { Router } from 'express';
+import { limitAssist } from '../../middlewares/limitAssist.js';
 import { maybeVault, requireVault } from '../../services/auth/vault.js';
 import {
   postEnrichPrompt, getRealismPresets,
@@ -12,7 +13,7 @@ import {
 
 const router = Router();
 
-router.post(  '/realism/enrich-prompt',   postEnrichPrompt);
+router.post(  '/realism/enrich-prompt',   limitAssist, postEnrichPrompt);
 router.get(   '/realism/presets',         getRealismPresets);
 
 // Local-storage library

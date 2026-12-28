@@ -96,6 +96,17 @@ export function getMatch(id) {
   return selectStmt.get(id) || null;
 }
 
+// Clocks as of right now. The row only stores what was left after the last
+// move, so the side to move still has its thinking time to deduct.
+export function liveClocks(row) {
+  const clocks = { whiteMs: row.whiteMs, blackMs: row.blackMs };
+  if (!row.baseMs || row.status !== 'active' || !row.lastMoveAt) return clocks;
+  const key = row.sideToMove === 'w' ? 'whiteMs' : 'blackMs';
+  const elapsed = Date.now() - new Date(row.lastMoveAt).getTime();
+  clocks[key] = Math.max(0, (row[key] ?? row.baseMs) - elapsed);
+  return clocks;
+}
+
 // Public view — strips session tokens so polling can't leak them.
 // Parses the takebackRequest JSON blob into an object (or null) so the
 // FE doesn't have to JSON.parse it on every poll.
@@ -106,7 +117,7 @@ export function publicView(row) {
   if (takebackRequest) {
     try { parsedTakeback = JSON.parse(takebackRequest); } catch { parsedTakeback = null; }
   }
-  return { ...rest, takebackRequest: parsedTakeback };
+  return { ...rest, ...liveClocks(row), takebackRequest: parsedTakeback };
 }
 
 export function joinMatch(id, blackName = null) {

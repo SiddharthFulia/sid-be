@@ -13,7 +13,7 @@ db/
 ├── schema/
 │   ├── ai-video.md           ← jobs, videos, failures, combined_videos, yt_jobs
 │   ├── images.md             ← enhanced_images
-│   ├── chat.md               ← chat_conversations, chat_messages, chat_jobs
+│   ├── chat.md               ← chat_conversations, chat_messages
 │   ├── mesh.md               ← mesh_jobs
 │   ├── deepfake-audio.md     ← deepfake_jobs, lipsync_jobs, audio_jobs
 │   ├── room.md               ← room_jobs

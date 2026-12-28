@@ -15,6 +15,7 @@ import path from 'path';
 import crypto from 'crypto';
 import multer from 'multer';
 import { success, error } from '../../helpers/res_helper.js';
+import { checkUrl } from '../../services/swarm/safeFetch.js';
 import logger from '../../helpers/logger.js';
 import { combineVideos } from '../../services/ffmpeg/combine.js';
 import {
@@ -47,7 +48,8 @@ const fileExists = (p) => fs.promises.access(p).then(() => true, () => false);
 // url passes through. Also returns the source row's vault flag so the
 // controller can OR them together for the resulting combine row.
 async function resolveSource(spec) {
-  if (spec?.url) return { url: spec.url, title: spec.title || null, vault: 0 };
+  // Local paths come only from the ids below, never from the request.
+  if (spec?.url) return { url: checkUrl(String(spec.url)).href, title: spec.title || null, vault: 0 };
   if (spec?.videoId) {
     const row = db.prepare(
       'SELECT videoId, videoUrl, prompt, vault FROM videos WHERE videoId = ?'

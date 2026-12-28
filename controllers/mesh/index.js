@@ -1,4 +1,4 @@
-// Text-to-3D mesh generation lane. Same shape as the chat lane:
+// Text-to-3D mesh generation lane:
 //   1. FE POSTs prompt + model + steps → BE creates a mesh_jobs row
 //      and publishes a trigger to QUEUE_MESH.
 //   2. Worker pulls the row, runs the pipeline (e.g. Shap-E), uploads

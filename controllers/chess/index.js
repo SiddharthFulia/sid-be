@@ -15,7 +15,7 @@ import { Chess } from 'chess.js';
 import { bestMove, analyze, play, engineStatus } from '../../services/chess/engine.js';
 import { createGame, getGame, updateGame, deleteGame, listGames, bulkCreateGames, listCollections } from '../../services/chess/gameStore.js';
 import {
-  createMatch, getMatch, publicView, joinMatch, updateMatch, sessionSide,
+  createMatch, getMatch, publicView, joinMatch, updateMatch, sessionSide, liveClocks,
 } from '../../services/chess/matchStore.js';
 import { listOpenings, findBySlug, findByEco, computeFen, identifyOpening } from '../../services/chessOpenings.js';
 import { db } from '../../services/aiVideo/db.js';
@@ -70,7 +70,7 @@ export const postPlay = async (req, res) => {
   }
 };
 
-export const getStatus = (_req, res) => success(res, engineStatus());
+export const getStatus = async (_req, res) => success(res, await engineStatus());
 
 // ─── Variants lane (Chess960 / King-of-the-Hill / Three-Check) ──────
 // One endpoint for all three playable variants. The FE owns rules logic
@@ -270,6 +270,12 @@ export const postJoinMatch = (req, res) => {
 // 60s of total silence (no GET poll from either side) auto-aborts the
 // match so closed-tab matches don't sit "active" forever.
 const ABORT_STALE_MS = 60_000;
+// An open challenge gets longer: sharing the link means leaving the tab, and
+// browsers pause or throttle polling in background tabs.
+const WAITING_STALE_MS = 10 * 60_000;
+// The lobby only lists challenges whose creator is still around.
+const LOBBY_STALE_MS = 2 * 60_000;
+const msSince = (iso) => Date.now() - new Date(iso).getTime();
 
 // On every terminal transition (completed | aborted) where ≥1 move was
 // played, snapshot the match into chess_games under the "Live Matches"
@@ -325,10 +331,24 @@ export const getMatchState = (req, res) => {
   // 'active' aborts only when BOTH sides have been silent past the cutoff.
   // 'completed' / 'aborted' are terminal — nothing to do.
   if (row.status === 'waiting' || row.status === 'active') {
+    // Out of time — the opponent wins even if the flagged side never moves.
+    const clocks = liveClocks(row);
+    if (row.baseMs && row.status === 'active' && (clocks.whiteMs <= 0 || clocks.blackMs <= 0)) {
+      const flagged = updateMatch(row.id, {
+        ...clocks,
+        status: 'completed',
+        result: clocks.whiteMs <= 0 ? '0-1' : '1-0',
+        completedAt: nowIso,
+        takebackRequest: null,
+      });
+      archiveMatchToGames(flagged);
+      return success(res, publicView(flagged));
+    }
+    const staleMs = row.status === 'waiting' ? WAITING_STALE_MS : ABORT_STALE_MS;
     const wAnchor = row.whiteLastSeenAt || row.createdAt;
     const bAnchor = row.blackLastSeenAt || row.lastMoveAt || row.createdAt;
-    const wStale  = wAnchor ? (now - new Date(wAnchor).getTime() > ABORT_STALE_MS) : true;
-    const bStale  = bAnchor ? (now - new Date(bAnchor).getTime() > ABORT_STALE_MS) : true;
+    const wStale  = wAnchor ? msSince(wAnchor) > staleMs : true;
+    const bStale  = bAnchor ? msSince(bAnchor) > staleMs : true;
     const shouldAbort = row.status === 'waiting'
       ? wStale
       : (wStale && bStale);
@@ -383,7 +403,8 @@ export const postMatchMove = (req, res) => {
       }
     }
 
-    const chess = new Chess(row.fen);
+    // Replay from the start (not just the FEN) so threefold repetition counts.
+    const { chess } = replayToPly(row.pgn, row.moveCount);
     let move;
     try {
       move = chess.move({
@@ -500,13 +521,16 @@ export const postTakebackRequest = (req, res) => {
     if (!side) return error(res, 'invalid session for this match', 403);
     if (row.moveCount < 1) return error(res, 'no moves to take back yet', 400);
 
-    // Default: revert one move (go back one ply). Allow caller to override
-    // for multi-ply takebacks (e.g. revert opponent's move + your reply).
-    // Clamp to [0, currentPly - 1] so we always actually undo something.
+    // Default: revert to just before the requester's own last move — one ply
+    // while the opponent is thinking, two once they've replied. Allow the
+    // caller to override. Clamp to [0, currentPly - 1] so we always actually
+    // undo something.
     const currentPly = row.moveCount;
+    const isRequestersTurn = (row.sideToMove === 'w' ? 'white' : 'black') === side;
+    if (isRequestersTurn && currentPly < 2) return error(res, 'you have no move to take back yet', 400);
     let target = (typeof plyToRevertTo === 'number' && Number.isFinite(plyToRevertTo))
       ? Math.floor(plyToRevertTo)
-      : currentPly - 1;
+      : currentPly - (isRequestersTurn ? 2 : 1);
     if (target < 0) target = 0;
     if (target >= currentPly) target = currentPly - 1;
 
@@ -538,6 +562,7 @@ function replayToPly(pgnSanString, plyTarget) {
     chess.move(san);
   }
   return {
+    chess,
     pgn:        kept.join(' '),
     fen:        chess.fen() || TAKEBACK_STARTING_FEN,
     sideToMove: chess.turn(),  // 'w' | 'b'
@@ -811,7 +836,8 @@ export const listLiveMatches = (req, res) => {
   try {
     const rows = db
       .prepare(`SELECT * FROM chess_matches WHERE status = 'waiting' ORDER BY createdAt DESC LIMIT 20`)
-      .all();
+      .all()
+      .filter(r => msSince(r.whiteLastSeenAt || r.createdAt) < LOBBY_STALE_MS);
     return success(res, { items: rows.map(publicView) });
   } catch (err) {
     logger.error('chess listLiveMatches failed', err.message);

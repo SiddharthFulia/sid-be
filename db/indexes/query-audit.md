@@ -30,8 +30,6 @@ index after a refactor.
 | Sidebar list | `archived=0` | `updatedAt DESC` | `idx_chat_conv_updated` |
 | Sidebar with pinned-first | `archived=0` | `pinned DESC, updatedAt DESC` | **`idx_chat_conv_pinned_updated`** (new) |
 | Thread render | `chatId=?` | `createdAt ASC` | `idx_chat_msgs_chat` |
-| Worker callback → find message by jobId | `jobId=?` | — | **`idx_chat_msgs_job`** (new) |
-| Per-thread job history | `chatId=?` | `createdAt DESC` | **`idx_chat_jobs_chat`** (new) |
 
 ## Mesh
 

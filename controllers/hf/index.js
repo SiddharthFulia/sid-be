@@ -1,5 +1,7 @@
 import { success, error } from '../../helpers/res_helper.js';
-import { summarizeText, textToSpeech } from '../../services/huggingface.js';
+import { textToSpeech } from '../../services/huggingface.js';
+import { summarizeText } from '../../services/summarize.js';
+import { CapacityError } from '../../services/swarm/errors.js';
 import { generateImage, PROVIDERS } from '../../services/imageGen/index.js';
 import { editImage } from '../../services/imageGen/imageEdit.js';
 import logger from '../../helpers/logger.js';
@@ -66,16 +68,17 @@ export const postTTS = async (req, res) => {
 
 export const postSummarize = async (req, res) => {
   try {
-    const { text, model } = req.body;
-    if (!text) return error(res, 'Text is required', 400);
+    const { text } = req.body || {};
+    if (typeof text !== 'string' || !text.trim()) return error(res, 'Text is required', 400);
 
     const start = Date.now();
-    const result = await summarizeText(text, model);
+    const result = await summarizeText(text.trim());
 
-    logger.info(`HF SUMMARIZE RES | ${Date.now() - start}ms`);
+    logger.info(`SUMMARIZE RES | ${Date.now() - start}ms`);
     success(res, result);
   } catch (err) {
     logger.error('Summarize failed', err.message);
-    error(res, err.message);
+    if (err instanceof CapacityError) return error(res, 'The free AI models are busy right now. Please try again in a few minutes.', 429);
+    error(res, 'The summary could not be made. Please try again.', 502);
   }
 };

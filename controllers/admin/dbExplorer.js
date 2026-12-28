@@ -101,7 +101,11 @@ export const postAsk = async (req, res) => {
     if (!vet.ok) {
       // Return 400 with the generated SQL so the user can see what the
       // model tried (and refine the question) — but DO NOT execute it.
-      return error(res, `Generated SQL was rejected: ${vet.reason}`, 400, {
+      // An empty query is the model saying the table can't answer this.
+      const msg = String(gen.sql || '').trim()
+        ? `Generated SQL was rejected: ${vet.reason}`
+        : `No query for that${focusTable ? ` in ${focusTable}` : ''}.`;
+      return error(res, msg, 400, {
         generatedSql: gen.sql,
         explanation:  gen.explanation,
         chart:        gen.chart || null,

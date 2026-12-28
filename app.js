@@ -9,9 +9,8 @@ import { notFound, errorHandler } from './middlewares/errorHandler.js';
 
 const app = express();
 
-// CORS — PATCH is required for the chat conversation rename / tune /
-// image-gen toggle endpoints. Without it the browser preflight on PATCH
-// returns 'Failed to fetch' and the FE never even reaches the BE.
+// CORS — PATCH is used by the agent chat (rename / pin). Without it the
+// browser preflight fails and the FE never even reaches the BE.
 const corsOptions = NODE_ENV === 'production'
   ? { origin: [FRONTEND_URL, 'https://www.siddharthfulia.com', 'http://localhost:3000'],
       methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'] }
@@ -35,6 +34,7 @@ app.use(cors(corsOptions));
 const NO_COMPRESSION_PATHS = [
   /^\/api\/events\//,                              // SSE — server-sent events
   /^\/api\/agents\/[^/]+\/stream$/,                // SSE — agent output stream
+  /^\/api\/swarm\/runs\/[^/]+\/events$/,            // SSE — agent chat
   /^\/api\/city-graphs\/[^/]+\/graph\.json\.gz$/,  // pre-gzipped BLOB (manual header)
   /^\/api\/qr-saves\/[^/]+$/,                      // base64 png_data_url — poor ratio
   /^\/api\/job-logs\//,                            // polled at 500 ms — keep raw

@@ -90,7 +90,7 @@ const FIXTURE_OVERRIDES = {
   // Games — difficulty enum: easy|medium|hard|classic
   'POST /api/games/scores':              { body: { playerName: `smoke-${Date.now()}`, score: 1000, distance: 5000, difficulty: 'easy', revived: false } },
   // Agents — POST /agents/:id needs an { input } payload; we pick db-query
-  'POST /api/agents/:id':                { body: { input: { question: 'how many chat_jobs are there' } }, pathValues: { id: 'db-query' } },
+  'POST /api/agents/:id':                { body: { input: { question: 'how many chat_messages are there' } }, pathValues: { id: 'db-query' } },
 
   // Auth vault login — will 401 with a bogus password → treat as pass
   'POST /api/auth/vault-login':          { body: { password: 'wrong-password-smoke-test' }, expect: [200, 401] },
@@ -98,12 +98,7 @@ const FIXTURE_OVERRIDES = {
   // Export needs {format, data}
   'POST /api/export':                    { body: { format: 'json', data: [{ a: 1 }, { a: 2 }], filename: 'smoke.json', title: 'smoke' } },
 
-  // AI — /api/chat and /api/ai want `message` not `prompt`
-  'POST /api/chat':                      { body: { message: 'hi', model: 'phi3:mini' } },
-  // /api/ai expects `messages` array (Ollama raw chat format), not `message`
-  'POST /api/ai':                        { body: { messages: [{ role: 'user', content: 'hi' }] } },
-  // /api/chat/local — needs both messages[] AND model
-  'POST /api/chat/local':                { body: { messages: [{ role: 'user', content: 'hi' }], model: 'llama3.2:1b' } },
+  // AI — these want `message`, not `prompt`
   'POST /api/groq':                      { body: { message: 'hi', model: 'openai/gpt-oss-120b' } },
   // Gemini falls through to Groq which is currently returning deprecated-model errors — allow 500 upstream
   'POST /api/gemini':                    { body: { message: 'hi', model: 'gemini-flash' }, expect: [200, 500] },
@@ -276,7 +271,7 @@ function classifyResponse(entry, res, json, text, override) {
   if (status === 501)              return { outcome: 'SKIP', reason: 'auth-not-configured (501)' };
   if (status === 401 || status === 403) return { outcome: 'SKIP', reason: `auth-required (${status})` };
 
-  // 503 upstream/worker down (Stockfish, face-service, ollama) — skip
+  // 503 upstream/worker down (Stockfish, face-service) — skip
   if (status === 503)              return { outcome: 'SKIP', reason: `upstream-down (503): ${errText.slice(0, 80)}` };
 
   // 502 bad gateway (worker unreachable) — skip

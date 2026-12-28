@@ -14,10 +14,9 @@ import { spawn } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
-import https from 'https';
-import http from 'http';
 import { fileURLToPath } from 'url';
 import logger from '../../helpers/logger.js';
+import { downloadPublic } from '../swarm/safeFetch.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname  = path.dirname(__filename);
@@ -29,27 +28,7 @@ fs.mkdirSync(COMBINED_DIR, { recursive: true });
 // Used to pull Cloudinary-hosted videos onto disk so ffmpeg can read
 // them (ffmpeg can stream from HTTP too, but that's flaky on Oracle's
 // shared bandwidth and re-buffers during the concat). Disk-local first.
-function downloadTo(url, dest) {
-  return new Promise((resolve, reject) => {
-    const file = fs.createWriteStream(dest);
-    const client = url.startsWith('https') ? https : http;
-    const req = client.get(url, (res) => {
-      if (res.statusCode === 301 || res.statusCode === 302) {
-        // Follow one redirect (Cloudinary occasionally does this).
-        downloadTo(res.headers.location, dest).then(resolve, reject);
-        return;
-      }
-      if (res.statusCode !== 200) {
-        reject(new Error(`HTTP ${res.statusCode} downloading ${url}`));
-        return;
-      }
-      res.pipe(file);
-      file.on('finish', () => file.close(() => resolve(dest)));
-    });
-    req.on('error', reject);
-    file.on('error', (err) => { fs.unlink(dest, () => reject(err)); });
-  });
-}
+const downloadTo = (url, dest) => downloadPublic(url, dest, { kind: 'video', maxBytes: 500 * 1024 * 1024, timeoutMs: 300_000 });
 
 // Run ffmpeg + collect stderr (where it writes progress lines). Resolves
 // on exit 0 with the stderr text, rejects with the same text on non-zero.

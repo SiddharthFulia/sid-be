@@ -10,10 +10,11 @@
 // value-add layers on top of that data.
 
 import { Router } from 'express';
+import { limitAssist } from '../../middlewares/limitAssist.js';
 import { postRecommend } from '../../controllers/pathfinding/recommend.js';
 
 const router = Router();
 
-router.post('/pathfinding/recommend', postRecommend);
+router.post('/pathfinding/recommend', limitAssist, postRecommend);
 
 export default router;

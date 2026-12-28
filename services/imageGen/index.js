@@ -6,7 +6,7 @@ export const PROVIDERS = ['cloudflare', 'huggingface'];
 /**
  * Dispatch image generation to the requested provider.
  * @param {string} prompt
- * @param {object} opts - { provider, model }
+ * @param {object} opts - { provider, model, signal }
  */
 export async function generateImage(prompt, opts = {}) {
   const provider = (opts.provider || 'cloudflare').toLowerCase();
@@ -14,7 +14,7 @@ export async function generateImage(prompt, opts = {}) {
   switch (provider) {
     case 'cloudflare':
     case 'cf':
-      return cfGenerate(prompt, opts.model);
+      return cfGenerate(prompt, opts.model, { signal: opts.signal });
     case 'huggingface':
     case 'hf':
       return hfGenerate(prompt, opts.model);

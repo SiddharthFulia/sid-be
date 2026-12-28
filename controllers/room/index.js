@@ -8,9 +8,8 @@
 //
 // Analyze runs inline on the BE because it only needs ffmpeg, the
 // existing Python face service, and Groq — no GPU. End-to-end ~10-15s
-// on a 20s source video. Render dispatches to the existing RabbitMQ
-// queue (re-using `chat_queue` with a `kind:'room-render'` discriminator)
-// so the same worker process picks it up.
+// on a 20s source video. Render publishes to its own RabbitMQ queue,
+// `room_queue`, which the 5090 worker consumes alongside its other lanes.
 
 import fs from 'fs';
 import path from 'path';

@@ -243,3 +243,35 @@ export function hourlyBuckets(hours = 24) {
     cache_hits: Number(r.cache_hits || 0),
   }));
 }
+
+/**
+ * Per-endpoint hourly series for the APIs tab: one slot per hour, oldest
+ * first, all endpoints on the same `hours` axis. Latency is null for an
+ * hour with no calls. There are no percentiles: only sum + max are stored.
+ */
+export function endpointTrends(hours = 24) {
+  const last  = Math.floor(Date.now() / HOUR_MS) * HOUR_MS;
+  const since = last - (hours - 1) * HOUR_MS;
+  const byEndpoint = new Map();
+  const rows = db.prepare(`
+    SELECT endpoint, hour_bucket, calls, latency_sum_ms, latency_max_ms
+      FROM api_metrics
+     WHERE hour_bucket >= ?
+  `).all(since);
+  for (const r of rows) {
+    const i = Math.round((Number(r.hour_bucket) - since) / HOUR_MS);
+    if (i < 0 || i >= hours) continue;
+    let t = byEndpoint.get(r.endpoint);
+    if (!t) {
+      t = { calls: Array(hours).fill(0), avg_ms: Array(hours).fill(null), max_ms: Array(hours).fill(null) };
+      byEndpoint.set(r.endpoint, t);
+    }
+    t.calls[i]  = Number(r.calls || 0);
+    t.avg_ms[i] = r.calls ? Math.round(Number(r.latency_sum_ms) / r.calls) : null;
+    t.max_ms[i] = Number(r.latency_max_ms || 0);
+  }
+  return {
+    hours: Array.from({ length: hours }, (_, i) => new Date(since + i * HOUR_MS).toISOString()),
+    byEndpoint,
+  };
+}
