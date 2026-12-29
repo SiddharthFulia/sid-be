@@ -78,17 +78,6 @@ export function deleteConversation(chatId) {
   return tx(chatId) > 0;
 }
 
-export function deleteConversations(ids) {
-  if (!Array.isArray(ids) || !ids.length) return 0;
-  const placeholders = ids.map(() => '?').join(',');
-  const tx = db.transaction((arr) => {
-    if (hasLegacyChatJobs) db.prepare(`DELETE FROM chat_jobs WHERE chatId IN (${placeholders})`).run(...arr);
-    return db.prepare(`DELETE FROM chat_conversations WHERE chatId IN (${placeholders})`)
-      .run(...arr).changes;
-  });
-  return tx(ids);
-}
-
 // ─── Messages ──────────────────────────────────────────────────
 
 const msgInsertStmt = db.prepare(`INSERT INTO chat_messages

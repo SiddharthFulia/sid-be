@@ -28,7 +28,6 @@ const insertStmt = db.prepare(`INSERT INTO deepfake_jobs (
 )`);
 
 const selectStmt = db.prepare('SELECT * FROM deepfake_jobs WHERE jobId = ?');
-const deleteStmt = db.prepare('DELETE FROM deepfake_jobs WHERE jobId = ?');
 
 const COLUMNS = new Set([
   'status', 'kind', 'model',
@@ -85,10 +84,6 @@ export function updateDeepfakeJob(jobId, patch) {
     .run({ jobId, ...applied });
   emitJobUpdate(jobId, { jobId, ...applied });
   return selectStmt.get(jobId);
-}
-
-export function deleteDeepfakeJob(jobId) {
-  return deleteStmt.run(jobId).changes > 0;
 }
 
 // Paginated. Returns { items, total, page, pageSize, pages } so the FE

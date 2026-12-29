@@ -155,12 +155,3 @@ export function listMeshJobs({ status, page = 1, pageSize = 24, limit } = {}) {
 
   return { items, total: Number(totalRow?.n || 0), page: pg, pageSize: ps };
 }
-
-// Cheap GC — older completed/failed rows after N days. Call from a cron
-// if you want; not wired by default.
-export function pruneOldMeshJobs(maxAgeDays = 7) {
-  const cutoff = new Date(Date.now() - maxAgeDays * 86400 * 1000).toISOString();
-  return db.prepare(
-    `DELETE FROM mesh_jobs WHERE status IN ('completed', 'failed') AND createdAt < ?`
-  ).run(cutoff).changes;
-}

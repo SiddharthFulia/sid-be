@@ -76,22 +76,3 @@ export function deleteCombine(id) {
   const r = db.prepare('DELETE FROM combined_videos WHERE id = ?').run(id);
   return r.changes > 0;
 }
-
-// Bulk vault toggle — mirror of setVideosVault.
-export function setCombinesVault(ids, vault) {
-  if (!Array.isArray(ids) || ids.length === 0) return 0;
-  const v = vault ? 1 : 0;
-  const placeholders = ids.map(() => '?').join(',');
-  const stmt = db.prepare(`UPDATE combined_videos SET vault = ? WHERE id IN (${placeholders})`);
-  return stmt.run(v, ...ids).changes;
-}
-
-// Sweep helpers — terminal rows + files older than N hours.
-export function listExpiredCombines(hours = 48) {
-  return db.prepare(
-    `SELECT * FROM combined_videos
-     WHERE status IN ('completed','failed')
-       AND completedAt IS NOT NULL
-       AND completedAt < datetime('now', ?)`
-  ).all(`-${hours} hours`);
-}

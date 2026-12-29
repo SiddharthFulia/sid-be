@@ -39,8 +39,6 @@ const countByProviderStmt = db.prepare(
 const countByProviderPublicStmt = db.prepare(
   'SELECT COUNT(*) AS n FROM failures WHERE originalProvider = ? AND vault = 0'
 );
-const deleteStmt = db.prepare('DELETE FROM failures WHERE id = ?');
-const deleteByVideoStmt = db.prepare('DELETE FROM failures WHERE videoId = ?');
 
 export function recordFailure({ job, error, workerId }) {
   if (!job?.videoId) return;
@@ -89,12 +87,4 @@ export function listFailures({ provider, page = 1, limit = 20, vault = false } =
     page,
     limit,
   };
-}
-
-export function deleteFailure(id) {
-  return deleteStmt.run(id).changes > 0;
-}
-
-export function deleteFailuresByVideo(videoId) {
-  return deleteByVideoStmt.run(videoId).changes;
 }

@@ -57,10 +57,6 @@ export function tagJobsToRender(renderId, jobIds = []) {
   }
 }
 
-export function untagJob(jobId) {
-  if (jobId) jobIdToRenderId.delete(jobId);
-}
-
 /**
  * Append a single log line. Truncates msg at 300 chars to keep rows small.
  * If the jobId has been tagged with a cinema renderId (via
