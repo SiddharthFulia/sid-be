@@ -186,3 +186,9 @@ export async function dropMedia(m) {
   db.transaction(() => { cancelJobs(m.mediaId); db.prepare('DELETE FROM editor_media WHERE mediaId = ?').run(m.mediaId); }).immediate();
   await remove(mediaDir(m.mediaId));
 }
+export async function deleteMedia(workspaceId, mediaId, force) {
+  const m = mediaFor(workspaceId, mediaId);
+  const projects = db.prepare('SELECT p.projectId AS id, p.title FROM editor_project_media u JOIN editor_projects p ON p.projectId = u.projectId WHERE u.mediaId = ? ORDER BY p.updatedAt DESC').all(m.mediaId);
+  if (projects.length && !force) throw new EditorError(409, 'IN_USE', `This file is used in ${projects.map((p) => `"${p.title}"`).slice(0, 5).join(', ')}${projects.length > 5 ? ` and ${projects.length - 5} more` : ''}.`, { data: { projects } });
+  await dropMedia(m);
+}

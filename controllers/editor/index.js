@@ -42,6 +42,7 @@ export const putChunk = async (req, res) => ok(res, await media.putChunk(req.wor
 export const postComplete = async (req, res) => ok(res, await media.completeUpload(req.workspaceId, req.params.id));
 export const listMedia = (req, res) => ok(res, media.listMedia(req.workspaceId));
 export const getMedia = (req, res) => { const m = media.mediaFor(req.workspaceId, req.params.id); ok(res, { ...media.mediaShape(m), ...(m.status === 'uploading' ? { received: media.receivedOf(m) } : {}) }); };
+export const deleteMedia = async (req, res) => { await media.deleteMedia(req.workspaceId, req.params.id, req.query.force === '1'); ok(res, { deleted: true }); };
 
 // ── Errors ─────────────────────────────────────────────────────
 
