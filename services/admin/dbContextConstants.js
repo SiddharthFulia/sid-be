@@ -41,21 +41,25 @@ export const TABLE_CONTEXT = {
       'JOIN chess_puzzle_users on user_id, chess_puzzles on puzzle_id',
     ],
   },
-  ai_videos: {
-    purpose: 'Generated AI videos.',
+  videos: {
+    purpose: 'Finished AI videos.',
+    notes: ['provider ∈ {zsky, worker, optimized, local}'],
+  },
+  jobs: {
+    purpose: 'AI video jobs that wait, run or failed. A finished one moves to videos.',
     notes: [
-      'provider ∈ {zsky, worker, optimized, beast}',
       'status ∈ {queued, processing, completed, failed}',
+      'provider = who renders, originalProvider = what the visitor picked',
     ],
   },
   mesh_jobs: {
     purpose: '3D mesh generation jobs.',
     notes: [
-      'engine ∈ {shap-e, triposr, trellis, trellis-v2, hunyuan3d}',
+      'model ∈ {shap-e, triposr, trellis, trellis-v2, hunyuan3d}',
       'status ∈ {queued, processing, completed, failed}',
     ],
   },
-  image_jobs: {
+  enhanced_images: {
     purpose: 'Image enhancement / FLUX jobs.',
     notes: ['type ∈ {fast,slow}; engine ∈ {cloud,5090}'],
   },
@@ -86,7 +90,7 @@ export const TABLE_CONTEXT = {
     purpose: 'Free-tier use per day and AI model lane.',
     notes: ['remaining = requests left today, null if unknown'],
   },
-  combine_jobs: {
+  combined_videos: {
     purpose: 'ffmpeg multi-video concat jobs.',
     notes: ['sources is JSON array'],
   },
@@ -96,7 +100,7 @@ export const TABLE_CONTEXT = {
   },
   cinema_renders: {
     purpose: 'Cinema render attempts (resumable per-render state).',
-    notes: ['shotJobIds joins to ai_videos'],
+    notes: ['shotJobIds is a JSON array of videoIds, see jobs and videos'],
   },
   games_players: { purpose: 'Endless-runner players.' },
   games_scores: {
@@ -107,7 +111,7 @@ export const TABLE_CONTEXT = {
     purpose: 'AI Room Designer jobs (sweep video → render).',
     notes: ['status ∈ {queued, analyzing, ready, rendering, completed, failed}'],
   },
-  ytdl_jobs: {
+  yt_jobs: {
     purpose: 'YouTube downloader jobs (yt-dlp).',
   },
 };
