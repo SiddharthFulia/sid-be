@@ -26,6 +26,10 @@ editor.delete('/projects/:id', c.deleteProject);
 editor.post('/projects/:id/duplicate', c.postDuplicate);
 editor.put('/projects/:id/overlays/:key', c.ownProject, c.readPicture, c.putOverlay);
 
+editor.post('/projects/:id/renders', c.postRender);
+editor.get('/renders', c.listRenders);
+editor.get('/renders/:id', c.getRender);
+
 editor.use(c.editorErrors);
 
 const router = Router();

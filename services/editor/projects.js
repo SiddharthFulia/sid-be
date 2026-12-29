@@ -13,6 +13,7 @@ import { assertRoom, takeProject, takeOverlay } from './limits.js';
 import { cancelJobs } from './jobs.js';
 import { mediaShape, dropMedia, shorten, text } from './media.js';
 import { fileLink } from './links.js';
+import { listRenders } from './renders.js';
 
 const getStmt = db.prepare('SELECT * FROM editor_projects WHERE projectId = ? AND workspaceId = ?');
 /** The row, or the same 404 for a missing project and for somebody else's. */
@@ -76,6 +77,7 @@ export function projectShape(p) {
     id: p.projectId, title: p.title, rev: p.rev, doc: JSON.parse(p.doc), createdAt: p.createdAt, updatedAt: p.updatedAt,
     media: mediaOf(p.projectId).map(mediaShape),
     overlays: db.prepare('SELECT * FROM editor_overlays WHERE projectId = ?').all(p.projectId).map((o) => overlayShape(p.projectId, o)),
+    renders: listRenders(p.projectId),
   };
 }
 export function openProject(workspaceId, projectId) {
@@ -195,3 +197,4 @@ export async function dropUnusedOverlays(p, ms) {
   }
   return old.length;
 }
+

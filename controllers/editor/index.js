@@ -18,6 +18,7 @@ import { workerOnline } from '../../services/editor/jobs.js';
 import { fileKey } from '../../services/editor/links.js';
 import * as media from '../../services/editor/media.js';
 import * as projects from '../../services/editor/projects.js';
+import * as renders from '../../services/editor/renders.js';
 
 const ok = (res, data, status = 200) => success(res, data, 'ok', status);
 const who = (req) => ({ workspaceId: req.workspaceId, ipHash: req.ipHash });
@@ -67,6 +68,12 @@ export const deleteProject = async (req, res) => ok(res, { deleted: true, ...awa
 export const ownProject = (req, _res, next) => { projects.projectFor(req.workspaceId, req.params.id); next(); };
 export const putOverlay = async (req, res) => ok(res, await projects.putOverlay(who(req), req.params.id, req.params.key, req.body));
 
+// ── Exports ────────────────────────────────────────────────────
+
+export const postRender = (req, res) => ok(res, renders.createRender(who(req), req.params.id, req.body), 202);
+export const listRenders = (req, res) => ok(res, renders.allRenders(req.workspaceId));
+export const getRender = (req, res) => ok(res, renders.renderShape(renders.renderFor(req.workspaceId, req.params.id)));
+
 // ── Files ──────────────────────────────────────────────────────
 
 const MADE = { proxy: 1, poster: 1, strip: 1, peaks: 1, clean: 1 };
@@ -84,6 +91,8 @@ function locate(kind, id, which) {
     if (which === 'source') return { file: media.sourcePath(m), type: (m.kind === 'audio' && FORMATS[m.format].audioMime) || FORMATS[m.format].mime, name: m.name };
     return Object.hasOwn(MADE, which) ? { file: media.madePath(m, which) } : null;
   }
+  const r = kind === 'r' && which === 'file' ? db.prepare("SELECT * FROM editor_renders WHERE renderId = ? AND status = 'done'").get(id) : null;
+  return r && { file: renders.outPath(r), name: renders.downloadName(r), attach: true };
 }
 
 /** One file for a signed link. Range requests, readable by a canvas on the page's site. */
@@ -99,6 +108,7 @@ export function getFile(req, res) {
     'Access-Control-Allow-Origin': '*', 'Access-Control-Expose-Headers': 'Content-Length, Content-Range, Accept-Ranges',
     'Cache-Control': 'private, max-age=43200',
   });
+  if (req.query.download === '1' && found.name) res.set('Content-Disposition', renders.dispositionOf(found.name));
   res.sendFile(path.basename(found.file), { root: path.dirname(found.file), cacheControl: false }, (err) => {
     // The visitor moved on, or the file went away while it was being sent.
     if (err && !res.headersSent) res.status(err.status === 416 ? 416 : 404).end();
