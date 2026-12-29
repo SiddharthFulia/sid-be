@@ -68,6 +68,8 @@ test('the summarizer answers, says when it cut the text, and is limited per addr
   const long = await call('POST', '/summarize', { ip: '203.0.113.7', body: { text: 'word '.repeat(5000) } });
   assert.equal(long.body.data.truncated, true); assert.equal(long.body.data.readChars, 16_000);
   for (const text of ['', '   ', 7, undefined]) assert.equal((await call('POST', '/summarize', { ip: '203.0.113.8', body: { text } })).status, 400);
+  // The limit counts per clock minute, so the 14 requests must fall into one.
+  const left = 60_000 - (Date.now() % 60_000); if (left < 5000) await new Promise((r) => { setTimeout(r, left + 50); });
   const codes = [];
   for (let i = 0; i < 14; i++) codes.push((await call('POST', '/summarize', { ip: '203.0.113.9', body: { text: 'x' } })).status);
   assert.equal(codes.filter((c) => c === 200).length, 12); assert.deepEqual(codes.slice(12), [429, 429]);
