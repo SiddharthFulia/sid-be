@@ -10,7 +10,8 @@ const BASE_URL = 'https://generativelanguage.googleapis.com/v1beta';
 // Cinema fix-action, /gemini/vision) or reports the error (image enhance,
 // which has no Groq equivalent) so the FE doesn't silently rack up API spend.
 const GEMINI_ENABLED = (process.env.GEMINI_ENABLED || '').trim() === '1';
-const DISABLED_ERR = 'Gemini is disabled on this BE to save cost. Set GEMINI_ENABLED=1 in .env to re-enable.';
+// Visitors may read this one, so it names no setting.
+const DISABLED_ERR = 'The Gemini cloud model is disabled here to save cost.';
 
 const MODELS = {
   'gemini-flash': 'gemini-2.5-flash',

@@ -218,12 +218,12 @@ export async function analyzeTattooWithGemini({ imageBase64, mimeType }) {
   if (!GEMINI_ENABLED) {
     // Explicit signal to the controller so it can surface a friendly message
     // instead of a generic 502.
-    const err = new Error('Gemini is disabled on this BE. Set GEMINI_ENABLED=1 in .env.');
+    const err = new Error('The Gemini cloud model is disabled here to save cost.');
     err.code = 'GEMINI_DISABLED';
     throw err;
   }
   if (!GEMINI_API_KEY) {
-    const err = new Error('GEMINI_API_KEY is not configured.');
+    const err = new Error('The Gemini cloud model is not set up here.');
     err.code = 'GEMINI_MISSING_KEY';
     throw err;
   }

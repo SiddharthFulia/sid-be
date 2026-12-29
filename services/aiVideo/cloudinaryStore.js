@@ -12,7 +12,7 @@ let _configured = false;
 function configure() {
   if (_configured) return;
   if (!CLOUDINARY_CLOUD_NAME || !CLOUDINARY_API_KEY || !CLOUDINARY_API_SECRET) {
-    throw new Error('Cloudinary not configured — set CLOUDINARY_CLOUD_NAME / _API_KEY / _API_SECRET in .env');
+    throw new Error('Cloudinary not configured on this server');
   }
   cloudinary.config({
     cloud_name: CLOUDINARY_CLOUD_NAME,

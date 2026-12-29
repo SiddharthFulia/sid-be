@@ -90,7 +90,7 @@ export async function transcribeViaHF({ buf, mime = 'audio/mpeg', language = '' 
     // Without a token, Whisper-large-v3 returns 401 immediately. Fail
     // fast with an actionable message instead of forwarding HF's terse
     // "Invalid credentials in Authorization header".
-    throw new Error('HF_TOKEN is not configured on the BE — set it in .env to enable transcription');
+    throw new Error('Transcription is not set up on this server');
   }
 
   const sendMime = _normalizeMime(mime);
