@@ -1,13 +1,12 @@
 // RabbitMQ (CloudAMQP/LavinMQ) publisher for video generation jobs.
 //
 // Design notes:
-//  • RabbitMQ delivers the *trigger*; inflight-jobs.json remains the single
+//  • RabbitMQ delivers the *trigger*; the job rows in SQLite are the single
 //    source of truth for job state. Publishing failures degrade gracefully —
-//    workers keep polling /api/gpu-worker/next-job over HTTP as a fallback,
-//    so the system stays correct even if the broker is unreachable.
-//  • Three queues: fast (5090 Optimized), quality (5090 Beast), failed (DLQ).
-//    Both work queues dead-letter to `video.dlx` → `video_failed_queue` so
-//    the FE can list permanently-failed jobs from a single place later.
+//    the video worker keeps polling /api/gpu-worker/next-job over HTTP.
+//  • Video has two work queues: fast (5090 Optimized) and quality (5090 Beast).
+//    The other lanes have one each. Every lane dead-letters to an exchange and
+//    a failed queue; both video queues share `video.dlx` → `video_failed_queue`.
 //  • Lazy connection: we connect on first publish, not on BE boot. Boots
 //    survive even when the broker is down; the cost shifts to first publish.
 //  • One connection per process; one channel per connection. No pooling —
@@ -24,18 +23,18 @@ const QUEUE_IMAGE = 'image_enhance_queue';
 const QUEUE_IMAGE_FAILED = 'image_failed_queue';
 const QUEUE_LIPSYNC = 'lipsync_queue';
 const QUEUE_AUDIO   = 'audio_queue';
-export const QUEUE_MESH    = 'mesh_queue';
-export const QUEUE_DEEPFAKE = 'deepfake_queue';
-export const QUEUE_YT      = 'yt_queue';
-export const QUEUE_ROOM    = 'room_queue';
+const QUEUE_MESH    = 'mesh_queue';
+const QUEUE_DEEPFAKE = 'deepfake_queue';
+const QUEUE_YT      = 'yt_queue';
+const QUEUE_ROOM    = 'room_queue';
 const EXCHANGE_DLX = 'video.dlx';
 const EXCHANGE_IMAGE_DLX = 'image.dlx';
 const EXCHANGE_LIPSYNC_DLX = 'lipsync.dlx';
 const EXCHANGE_AUDIO_DLX   = 'audio.dlx';
-export const EXCHANGE_MESH_DLX = 'mesh.dlx';
-export const EXCHANGE_DEEPFAKE_DLX = 'deepfake.dlx';
-export const EXCHANGE_YT_DLX       = 'yt.dlx';
-export const EXCHANGE_ROOM_DLX     = 'room.dlx';
+const EXCHANGE_MESH_DLX = 'mesh.dlx';
+const EXCHANGE_DEEPFAKE_DLX = 'deepfake.dlx';
+const EXCHANGE_YT_DLX       = 'yt.dlx';
+const EXCHANGE_ROOM_DLX     = 'room.dlx';
 
 let connection = null;
 let channel = null;
@@ -182,11 +181,6 @@ async function ensureChannel() {
 }
 
 /**
- * Close channel + connection cleanly. Called from the SIGTERM/SIGINT handlers
- * registered below so PM2 restarts don't leak connections (CloudAMQP free
- * tier caps at 40 connections — leaks would lock us out within a day).
- */
-/**
  * Return the currently-open channel (or null if the broker isn't wired up).
  * Callers that want to assert their own queues + publish/consume without
  * needing to duplicate the connection state machine live here.
@@ -198,7 +192,11 @@ export async function getChannel() {
   return ensureChannel();
 }
 
-/** Called by server.js from the SIGTERM/SIGINT handler. Idempotent. */
+/**
+ * Close channel + connection cleanly, so PM2 restarts don't leak connections
+ * (CloudAMQP free tier caps at 40 — leaks would lock us out within a day).
+ * Called by server.js from the SIGTERM/SIGINT handler. Idempotent.
+ */
 export async function disconnect() {
   if (shuttingDown) return;
   shuttingDown = true;
@@ -228,8 +226,7 @@ export async function disconnect() {
 // Shutdown handlers live in server.js now — HTTP server needs to close
 // FIRST (stop accepting new requests) before we tear down the RMQ channel
 // (so in-flight publishes still land). server.js calls disconnect() in the
-// right order. Setting shuttingDown here disables the reconnect loop when
-// the owner asks for it — exposed via markShuttingDown().
+// right order; that also stops the reconnect loop.
 
 // ── Eager connect on module load ──────────────────────────────────────
 // `ensureChannel()` is normally lazy — first publish opens the connection.
@@ -239,8 +236,8 @@ export async function disconnect() {
 // the worker's HTTP polling path still works without the broker.
 if (isConfigured()) {
   ensureChannel()
-    // ensureChannel() already logs "RabbitMQ ready — both video queues connected"
-    // on success. We just swallow the promise here; warnings are logged inside.
+    // ensureChannel() logs success and failure itself, so the promise is
+    // just swallowed here.
     .then(() => {})
     .catch(() => {});
 } else {
@@ -465,21 +462,3 @@ export async function publishJob({ provider, role, jobId, videoId }) {
   logger.error(`RabbitMQ publish to ${target} failed after ${PUBLISH_MAX_ATTEMPTS} attempts: ${lastErr}`);
   return false;
 }
-
-/**
- * Best-effort: returns the count of jobs sitting in `video_failed_queue`.
- * Used by the FE library tab to show a "failed" badge without consuming
- * the messages.
- */
-export async function getFailedCount() {
-  const ch = await ensureChannel();
-  if (!ch) return 0;
-  try {
-    const info = await ch.checkQueue(QUEUE_FAILED);
-    return info.messageCount || 0;
-  } catch {
-    return 0;
-  }
-}
-
-export { QUEUE_FAST, QUEUE_QUALITY, QUEUE_FAILED };
