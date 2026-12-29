@@ -56,6 +56,9 @@ export const totalBytes = (now = Date.now()) => allStmt.get({ idle: now - 3600_0
 // Announced but not here yet: free space that is already promised.
 const promised = () => db.prepare("SELECT COALESCE(SUM(MAX(0, bytes - chunkBytes * (SELECT COUNT(*) FROM editor_chunks c WHERE c.mediaId = m.mediaId))), 0) AS n FROM editor_media m WHERE status = 'uploading' AND updatedAt > ?").get(Date.now() - 3600_000).n;
 
+/** How many bytes this workspace can still add before one of the three limits below is reached. */
+export const roomLeft = (workspaceId) => Math.max(0, Math.floor(Math.min(LIMITS.maxWorkspaceBytes - usedBytes(workspaceId), LIMITS.maxTotalBytes - totalBytes(), freeBytes() - promised() - LIMITS.minFreeBytes)));
+
 export function assertDisk(bytes = 0) {
   if (freeBytes() - promised() - bytes < LIMITS.minFreeBytes) throw new EditorError(507, 'DISK_FULL', 'The server is short of space right now, so it takes no new files. Please try again later.');
 }

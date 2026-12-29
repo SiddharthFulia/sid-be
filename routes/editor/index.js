@@ -13,6 +13,7 @@
 //   Render   { id, projectId, title, status: queued|running|done|failed|stopped, position, progress 0..1, format, height, quality,
 //              range: { from, to }, url, bytes, outWidth, outHeight, durationSec, error, createdAt, startedAt, finishedAt, expiresAt }
 //
+//   GET  /limits -> every limit, usedBytes, rendersLeft, workerOnline, and roomBytes: what this workspace can still add (0 when the server is full).
 //   POST /media { name, bytes, fingerprint? } -> { media, received: [index], resumed }. The same fingerprint finds the unfinished
 //        or finished upload again. Then PUT every chunk (raw, media.chunkBytes each, any order, several at once; X-Chunk-Sha256
 //        optional), POST complete, and poll GET /media/:id until it is ready or failed.

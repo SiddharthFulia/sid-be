@@ -12,8 +12,8 @@ import { LIMITS } from '../../services/editor/config.js';
 import { DOC, ID } from '../../services/editor/spec.js';
 import { EditorError, notFound } from '../../services/editor/errors.js';
 import { FORMATS } from '../../services/editor/sniff.js';
-import { isId } from '../../services/editor/storage.js';
-import { takeCall, takeChunk, takeFile, rendersLeft, usedBytes } from '../../services/editor/limits.js';
+import { freeBytes, isId } from '../../services/editor/storage.js';
+import { takeCall, takeChunk, takeFile, rendersLeft, roomLeft, usedBytes } from '../../services/editor/limits.js';
 import { workerOnline } from '../../services/editor/jobs.js';
 import { fileKey } from '../../services/editor/links.js';
 import * as media from '../../services/editor/media.js';
@@ -40,6 +40,7 @@ export function getLimits(req, res) {
   const L = LIMITS;
   ok(res, {
     chunkBytes: L.chunkBytes, maxFileBytes: L.maxFileBytes, maxWorkspaceBytes: L.maxWorkspaceBytes, usedBytes: usedBytes(req.workspaceId),
+    roomBytes: roomLeft(req.workspaceId), serverFreeGB: Math.floor(freeBytes() / 1024 ** 3),
     maxProjects: L.maxProjects, maxOutputSec: L.maxOutputSec, keepDays: L.keepDays, rendersPerDay: L.rendersPerDay, rendersLeft: rendersLeft(who(req)),
     renderKeepDays: L.renderKeepDays, uploadHours: L.uploadHours, maxMediaSec: L.maxMediaSec, maxOverlayBytes: L.overlayBytes, maxOverlaySide: L.overlaySide,
     maxFiles: L.filesPerWorkspace, rendersAtOnce: L.rendersAtOnce, maxDocBytes: DOC.bytes, workerOnline: workerOnline(),
