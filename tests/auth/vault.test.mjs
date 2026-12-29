@@ -83,3 +83,20 @@ test('several processes that start together agree on one secret', async () => {
   const run = () => new Promise((done) => { let out = ''; const p = spawn(process.execPath, ['-e', code], { cwd: dir }); p.stdout.on('data', (d) => { out += d; }); p.on('close', () => done(crypto.createHash('sha256').update(out.split('SECRET:')[1] || `nothing ${Math.random()}`).digest('hex'))); });
   const got = await Promise.all(Array.from({ length: 6 }, run)); assert.equal(new Set(got).size, 1); fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('production warns about a password that stands in the public code, and never prints it', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const file = new URL('../../services/auth/vault.js', import.meta.url);
+  const known = fs.readFileSync(file, 'utf8').match(/PUBLIC_PASSWORD = '([^']*)'/)[1];
+  const start = (env) => {
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', `await import(${JSON.stringify(file.href)}); process.exit(0)`], { encoding: 'utf8', env: { ...process.env, NODE_ENV: 'production', VAULT_JWT_SECRET: 'x'.repeat(40), ...env } });
+    return r.stdout + r.stderr;
+  };
+  for (const password of [known, known.toUpperCase(), `${known} `, '']) {
+    const out = start({ VAULT_PASSWORD: password });
+    assert.match(out, /vault password or VAULT_JWT_SECRET/);
+    assert.doesNotMatch(out, new RegExp(`\\b${known}\\b`, 'i'));
+  }
+  assert.doesNotMatch(start({ VAULT_PASSWORD: 'a long one of my own' }), /vault password or/);
+  assert.match(start({ VAULT_PASSWORD: 'a long one of my own', VAULT_JWT_SECRET: '' }), /vault password or/);
+});

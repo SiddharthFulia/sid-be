@@ -20,13 +20,14 @@ import jwt from 'jsonwebtoken';
 import logger from '../../helpers/logger.js';
 import { linkSecret } from './linkSecret.js';
 
-const VAULT_PASSWORD = process.env.VAULT_PASSWORD || 'Siddharth';
+const PUBLIC_PASSWORD = 'Siddharth';   // for local work only: this file is public
+const VAULT_PASSWORD = process.env.VAULT_PASSWORD || PUBLIC_PASSWORD;
 // Fallback to a derived string so dev works without explicit config. In prod
 // you MUST set VAULT_JWT_SECRET to something high-entropy.
 const VAULT_JWT_SECRET = process.env.VAULT_JWT_SECRET
   || `dev-fallback-${VAULT_PASSWORD}-please-set-VAULT_JWT_SECRET-in-prod`;
-if (process.env.NODE_ENV === 'production' && !(process.env.VAULT_PASSWORD && process.env.VAULT_JWT_SECRET)) {
-  logger.warn('[auth] VAULT_PASSWORD or VAULT_JWT_SECRET is not set: the vault runs on values anyone can read in the code');
+if (process.env.NODE_ENV === 'production' && (VAULT_PASSWORD.trim().toLowerCase() === PUBLIC_PASSWORD.toLowerCase() || !process.env.VAULT_JWT_SECRET)) {
+  logger.warn('[auth] The vault password or VAULT_JWT_SECRET is one that anyone can read in the public code. Set both in .env');
 }
 const TOKEN_TTL = '30d';   // 30-day window — short enough that a stolen
                             // token can't sit useful forever, long enough
