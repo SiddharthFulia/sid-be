@@ -204,7 +204,7 @@ export const listMeshJobsCtrl = (req, res) => {
       : undefined;
     const page = parseInt(req.query.page, 10) || 1;
     const pageSize = parseInt(req.query.pageSize, 10) || parseInt(req.query.limit, 10) || 24;
-    const result = listMeshJobs({ status, page, pageSize });
+    const result = listMeshJobs({ status, page, pageSize, leftovers: false });
     const slim = result.items.map(({ logs: _logs, ...rest }) => rest);
     return success(res, { ...result, items: slim });
   } catch (err) {

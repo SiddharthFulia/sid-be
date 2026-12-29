@@ -5,6 +5,7 @@ import {
   newVideoId, createInflightJob, getInflightJob, listInflightJobs, removeInflightJob,
   setInflightVault, removeInflightJobs,
 } from '../../services/aiVideo/storage.js';
+import { isLeftover } from '../../services/aiVideo/leftovers.js';
 import {
   uploadVideoBuffer, listVideos, getVideo, deleteVideo,
   getLatestVideo, isCloudinaryConfigured, uploadSourceImage,
@@ -331,7 +332,7 @@ export const getVideoList = async (req, res) => {
       // Vault filter: hide vault items unless caller is authenticated (req.vault).
       // This applies to in-flight AND failed jobs — vault content stays vault.
       if (!req.vault) {
-        inflight = inflight.filter(j => !j.vault);
+        inflight = inflight.filter(j => !j.vault && !isLeftover(j));
       }
       if (inflight.length) {
         // Prepend in-flight jobs to first page (limit total to `limit`)
@@ -361,7 +362,8 @@ export const getJobQueue = async (req, res) => {
       .filter(j => ['queued', 'processing'].includes(j.status))
       .filter(j => !provider || (j.originalProvider || j.provider) === provider)
       // Hide vault items from anonymous viewers
-      .filter(j => req.vault || !j.vault)
+      // ... and the ones that stopped long ago without saying so
+      .filter(j => req.vault || (!j.vault && !isLeftover(j)))
       .sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
     return success(res, { items, total: items.length });
   } catch (err) {
