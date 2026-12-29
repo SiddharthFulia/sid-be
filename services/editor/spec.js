@@ -361,3 +361,42 @@ function table(size, fn, channels) {
 export const buildLut = (clip, size = LUT_SIZE) => table(size, (c) => adjustColor(removeSpill(c, clip.chroma), clip.color, clip.look, clip.lookAmount), 3);
 /** The same for keyAlpha: one number per entry. The page may call keyAlpha per pixel instead. */
 export const buildKeyLut = (clip, size = KEY_LUT_SIZE) => table(size, (c) => keyAlpha(c, clip.chroma), 1);
+
+// ── Effects on the picture ─────────────────────────────────────
+
+/** Gaussian blur: sigma as a fraction of the picture's height on screen (layer.h). */
+export const blurSigma = (clip) => clip.color.blur * 0.05;
+/** Sharpen: colour * (1 + 4k) - k * (up + down + left + right), one output pixel away, edges repeated. */
+export const sharpenAmount = (clip) => clip.color.sharpen * 0.75;
+/** Pixelate: the picture in this many cells, each cell in its average colour. */
+export function pixelGrid(clip, w, h) {
+  if (!(clip.pixelate > 0)) return null;
+  const short = Math.round(120 * (8 / 120) ** clip.pixelate);
+  return w >= h ? { cols: Math.max(1, Math.round((short * w) / h)), rows: short } : { cols: short, rows: Math.max(1, Math.round((short * h) / w)) };
+}
+/** Vignette at u, v of the picture: mix the colour this far towards black (above 0) or white (below 0). */
+export function vignetteAt(clip, u, v) {
+  const d = Math.hypot(u - 0.5, v - 0.5) / Math.SQRT1_2;
+  return Math.abs(clip.color.vignette) * 0.85 * smooth(0.3, 1, d);
+}
+
+// Grain: colour + (tile - 128) / 255 * grain, the same number on r, g and b.
+// The tile repeats, one tile pixel covers grainCell(H) output pixels (nearest),
+// and it jumps to another place every frame.
+export const GRAIN_TILE = 256;
+let tile = null;
+export function grainTile() {
+  if (tile) return tile;
+  tile = new Uint8Array(GRAIN_TILE * GRAIN_TILE);
+  let s = 0x9e3779b9;
+  const rnd = () => { s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  for (let i = 0; i < tile.length; i += 1) {
+    let n = 0;
+    for (let k = 0; k < 6; k += 1) n += rnd();
+    tile[i] = clamp(Math.round(128 + (n - 3) * 40), 0, 255);
+  }
+  return tile;
+}
+export const grainCell = (H) => Math.max(1, Math.round(H / 540));
+/** Where the tile starts in a frame of the timeline, in tile pixels. */
+export const grainOffset = (frame) => ({ x: (frame * 97) % GRAIN_TILE, y: (frame * 57) % GRAIN_TILE });
