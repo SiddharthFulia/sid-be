@@ -28,6 +28,16 @@ export function video(file, { w = 640, h = 360, fps = 30, seconds = 3, tone = 44
   run(['-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', `${w}x${h}`, '-r', String(fps), '-i', '-', ...(tone ? ['-f', 'lavfi', '-i', `sine=${tone}:r=48000:d=${seconds}`, '-c:a', /webm$/.test(file) ? 'libopus' : 'aac', '-b:a', '160k'] : []), ...bt709(sar), ...codec, '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', ...more, file], frames);
   return file;
 }
+/**
+ * Marks an MP4 the way a phone does: stored lying down, "turn me" in its header.
+ * Written by hand, because the ffmpeg option for it is new in 6.0.
+ */
+export function turned(from, to, clockwise, w, h) {
+  const b = fs.readFileSync(from); const at = b.indexOf('tkhd'); const matrix = at + 4 + (b[at + 4] ? 52 : 40);
+  const [a, c, x, y] = { 90: [0, 1, h, 0], 180: [-1, 0, w, h], 270: [0, -1, 0, w] }[clockwise];
+  [a, c, 0, -c, a, 0, x, y].forEach((v, i) => b.writeInt32BE(v * 65536, matrix + i * 4));
+  fs.writeFileSync(to, b); return to;
+}
 export function photo(file, { w = 800, h = 600, draw = chart, alpha } = {}) {
   if (!alpha) run(['-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', `${w}x${h}`, '-i', '-', '-frames:v', '1', ...(/jpg$/.test(file) ? ['-q:v', '1', '-pix_fmt', 'yuvj444p'] : []), file], pixels(w, h, -1, draw));
   else {

@@ -4,7 +4,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startLocal, clip, drawing, project, videoSource, photoSource } from './local.mjs';
-import { video, photo, framesOf, probe, run } from './clips.mjs';
+import { video, photo, turned, framesOf, probe, run } from './clips.mjs';
 import { compare, pixelAt, chart } from './reference.mjs';
 import { TRANSITIONS, LOOKS, BLENDS, MASKS, FITS } from '../../services/editor/spec.js';
 
@@ -178,18 +178,22 @@ test('blur, sharpen, pixelate and grain do what their formulas say', async () =>
   }
 });
 
-test('a phone video with a rotation flag stands upright', async () => {
-  // Stored lying down, marked "turn by 90"
-  run(['-i', L.file('v.mp4'), '-c', 'copy', '-an', L.file('plain.mp4')]);
-  run(['-display_rotation', '90', '-i', L.file('plain.mp4'), '-c', 'copy', L.file('turned.mp4')]);
-  const id = await L.add(L.file('turned.mp4')); const row = L.row(id);
-  assert.deepEqual([row.width, row.height], [360, 640]);
-  // 90 counter-clockwise: the right edge of the stored picture is on top
-  sources[id] = (u, x, t) => videoSource(30, 3)(1 - x, u, t);
-  await same('upright', project([[clip(id)]]));
-  await same('upright, cropped, turned', project([[clip(id, { crop: { l: 0.1, t: 0.3, r: 0, b: 0 }, rotation: 25, flipH: true })]]));
-  const proxy = probe(L.media.madePath(row, 'proxy')).streams.find((s) => s.codec_type === 'video');
-  assert.deepEqual([proxy.width, proxy.height], [540 > 360 ? 360 : 540, 640]);
+test('a phone video with a rotation flag stands upright, whichever way it was held', async () => {
+  run(['-i', L.file('v.mp4'), '-c', 'copy', '-an', L.file('plain.mp4')]); const show = videoSource(30, 3);
+  // What the stored picture shows at a place of the upright one
+  const ways = { 90: (u, x, t) => show(x, 1 - u, t), 180: (u, x, t) => show(1 - u, 1 - x, t), 270: (u, x, t) => show(1 - x, u, t) };
+  for (const [way, source] of Object.entries(ways)) {
+    const id = await L.add(turned(L.file('plain.mp4'), L.file(`turned${way}.mp4`), way, 640, 360)); const row = L.row(id); const size = way === '180' ? [640, 360] : [360, 640]; sources[id] = source;
+    assert.deepEqual([row.rotation, row.width, row.height], [Number(way), ...size]);
+    const out = probe(await same(`turned ${way}`, project([[clip(id)]]))).streams[0]; assert.deepEqual([out.tags?.rotate, out.side_data_list], [undefined, undefined]);
+    await same(`turned ${way}, cropped, at an angle`, project([[clip(id, { crop: { l: 0.1, t: 0.3, r: 0, b: 0 }, rotation: 25, flipH: true })]]));
+    // The preview is upright too, and no longer says "turn me": a browser would turn it once more
+    const proxy = L.media.madePath(row, 'proxy'); const v0 = probe(proxy).streams.find((s) => s.codec_type === 'video'); assert.deepEqual([v0.width, v0.height, v0.tags?.rotate, v0.side_data_list], [...size, undefined, undefined]);
+    for (const [what, b, w] of [['preview', framesOf(proxy, [30])[30], size[0]]]) {
+      const h = b.length / 3 / w; assert.equal(h / w, size[1] / size[0]);
+      for (const [u, x] of [[0.2, 0.2], [0.8, 0.2], [0.2, 0.8], [0.8, 0.8]]) { const at = (Math.floor(x * h) * w + Math.floor(u * w)) * 3; source(u, x, 1).slice(0, 2).forEach((c, i) => assert.ok(Math.abs(b[at + i] - c * 255) < 14, `${what} of ${way} at ${u}, ${x}: ${b[at + i]} instead of ${Math.round(c * 255)}`)); }
+    }
+  }
 });
 
 test('pixels that are not square, and files that say nothing about them', async () => {

@@ -109,6 +109,22 @@ async function preparePicture(m, src, facts, options) {
   return { width: w, height: h };
 }
 
+/**
+ * Clears the "turn me" flag of an MP4 we made. ffmpeg copies it from the source
+ * onto the picture that is upright already, and players would turn it once more.
+ */
+function markUpright(file) {
+  const fd = fs.openSync(file, 'r+');
+  try {
+    const box = (at) => { const b = Buffer.alloc(16); fs.readSync(fd, b, 0, 16, at); const size = b.readUInt32BE(0); return { at, type: b.toString('latin1', 4, 8), head: size === 1 ? 16 : 8, end: at + (size === 1 ? Number(b.readBigUInt64BE(8)) : size || Infinity) }; };
+    const inside = (from, to, type) => { const found = []; for (let b = box(from); b.at < to && b.end > b.at; b = box(b.end)) if (b.type === type) found.push(b); return found; };
+    for (const moov of inside(0, fs.fstatSync(fd).size, 'moov')) for (const trak of inside(moov.at + moov.head, moov.end, 'trak')) for (const tkhd of inside(trak.at + trak.head, trak.end, 'tkhd')) {
+      const flat = Buffer.alloc(36); flat.writeUInt32BE(0x10000, 0); flat.writeUInt32BE(0x10000, 16); flat.writeUInt32BE(0x40000000, 32);
+      fs.writeSync(fd, flat, 0, 36, tkhd.end - 44);      // the last fields are the matrix, the width and the height
+    }
+  } finally { fs.closeSync(fd); }
+}
+
 async function prepareVideo(m, src, facts, options) {
   const { info } = facts;
   const short = Math.min(facts.width, facts.height); const k = Math.min(1, 540 / short);
@@ -125,11 +141,14 @@ async function prepareVideo(m, src, facts, options) {
     TURN[facts.rotation], 'setsar=1', 'format=yuv420p', TAGS].filter(Boolean).join(',');
   const gop = Math.max(6, Math.round(fps / 2));
   const total = Math.max(1, facts.durationSec * fps);
-  await make(madePath(m, 'proxy'), (out) => ffmpeg([...readUpload(src, m.format, ['-noautorotate', '-threads', String(RUN.threads)]),
-    '-map', `0:${info.index}`, ...(facts.hasAudio ? ['-map', `0:${info.audioIndex}`] : []), '-t', String(LIMITS.maxMediaSec), '-vf', chain,
-    '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '25', '-maxrate', '4M', '-bufsize', '8M', '-g', String(gop), '-keyint_min', String(gop), '-sc_threshold', '0', '-bf', '0', '-pix_fmt', 'yuv420p', ...BT709, '-threads', String(RUN.threads),
-    ...(facts.hasAudio ? soundArgs(info) : []), '-map_metadata', '-1', '-map_chapters', '-1', '-sn', '-dn', '-movflags', '+faststart', '-f', 'mp4', out],
-  { ...options, onProgress: (p) => options.progress(0.05 + 0.8 * Math.min(1, p.frame / total)), maxBytes: 3 * 1024 ** 3 }));
+  await make(madePath(m, 'proxy'), async (out) => {
+    await ffmpeg([...readUpload(src, m.format, ['-noautorotate', '-threads', String(RUN.threads)]),
+      '-map', `0:${info.index}`, ...(facts.hasAudio ? ['-map', `0:${info.audioIndex}`] : []), '-t', String(LIMITS.maxMediaSec), '-vf', chain,
+      '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '25', '-maxrate', '4M', '-bufsize', '8M', '-g', String(gop), '-keyint_min', String(gop), '-sc_threshold', '0', '-bf', '0', '-pix_fmt', 'yuv420p', ...BT709, '-threads', String(RUN.threads),
+      ...(facts.hasAudio ? soundArgs(info) : []), '-map_metadata', '-1', '-map_chapters', '-1', '-sn', '-dn', '-movflags', '+faststart', '-f', 'mp4', out],
+    { ...options, onProgress: (p) => options.progress(0.05 + 0.8 * Math.min(1, p.frame / total)), maxBytes: 3 * 1024 ** 3 });
+    if (facts.rotation) markUpright(out);
+  });
   const durationSec = await readSeconds(madePath(m, 'proxy'), 'mov', options);
   if (!(durationSec > 0)) throw new FileError('This video has no readable picture.');
 
