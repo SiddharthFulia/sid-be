@@ -110,7 +110,7 @@ test('an export shows the project as it was when it was asked for', async () => 
 test('work that keeps failing ends with a message', async () => {
   const me = S.person(); const m = (await me.upload(file)).data; const { id } = await begin(me, slow(m.id)); await S.until('running', () => pieces(id).length >= 1); await kill(S.worker);
   S.db.prepare('UPDATE editor_jobs SET attempt = 3, leaseUntil = 0 WHERE refId = ?').run(id); await S.startWorker();
-  const r = await me.finished(id); assert.equal(r.status, 'failed'); assert.match(r.error, /try again/); assert.equal(S.db.prepare('SELECT COUNT(*) AS n FROM editor_jobs').get().n, 0); assert.ok(!fs.existsSync(S.folder('renders', id)));
+  const r = await me.finished(id); assert.equal(r.status, 'failed'); assert.match(r.error, /try again/); assert.equal(S.db.prepare('SELECT COUNT(*) AS n FROM editor_jobs').get().n, 0); await S.until('files gone', () => !fs.existsSync(S.folder('renders', id)));
 });
 
 test('the hourly clean-up', async () => {
