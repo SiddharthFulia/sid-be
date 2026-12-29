@@ -4,6 +4,6 @@ const HIDDEN = new Set([
   'vid_1781073341367_e3c2b8da', // dancing cat test clip
 ]);
 
-export const isHidden = (videoId) => HIDDEN.has(videoId);
+const isHidden = (videoId) => HIDDEN.has(videoId);
 
 export const publicOnly = (videos) => videos.filter((v) => !isHidden(v.videoId));

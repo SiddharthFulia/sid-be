@@ -5,7 +5,7 @@ import { randomUUID } from 'crypto';
 import { db } from './db.js';
 import { emitJobUpdate } from '../events/jobEvents.js';
 
-export function newLipsyncJobId() {
+function newLipsyncJobId() {
   return `lip_${Date.now()}_${randomUUID().slice(0, 8)}`;
 }
 

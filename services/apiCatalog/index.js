@@ -493,7 +493,7 @@ let _catalog = null;
  * at first call, which lines up with when the express server has already
  * finished booting).
  */
-export function getCatalog() {
+function getCatalog() {
   if (_catalog) return _catalog;
   const merged = [
     ...buildOsintCatalog(),

@@ -301,7 +301,7 @@ export async function askGroqForSql(question, { focusTable = null } = {}) {
 // that isn't a real chartable spec — the FE will then fall back to the
 // table view. Keeps the FE strictly typed: { type, xKey, yKeys[], title }.
 const VALID_CHART_TYPES = new Set(['bar', 'line', 'pie', 'area', 'scatter']);
-export function sanitizeChartSpec(raw) {
+function sanitizeChartSpec(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const type = String(raw.type || '').toLowerCase().trim();
   if (!VALID_CHART_TYPES.has(type)) return null;

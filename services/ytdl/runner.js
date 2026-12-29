@@ -140,7 +140,7 @@ function safeFilename(name) {
 
 // Public entry point — controller calls scheduleNext() after creating a
 // row, which calls this for each free slot.
-export async function startDownload(job) {
+async function startDownload(job) {
   updateJob(job.id, { status: 'processing', progress: 0 });
   try {
     const body = buildCobaltBody({ url: job.url, format: job.format, quality: job.quality });
@@ -203,7 +203,7 @@ export function scheduleNext() {
 // ─── Orphan recovery ────────────────────────────────────────────────
 // On boot, any row still flagged 'processing' is stale (the BE was
 // restarted mid-download). Mark them failed so the FE shows truth.
-export function recoverOrphans() {
+function recoverOrphans() {
   try {
     const res = db.prepare(
       `UPDATE yt_jobs

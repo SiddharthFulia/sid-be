@@ -9,7 +9,7 @@ import { randomUUID } from 'crypto';
 import { db } from './db.js';
 import { emitJobUpdate } from '../events/jobEvents.js';
 
-export function newDeepfakeJobId() {
+function newDeepfakeJobId() {
   return `df_${Date.now()}_${randomUUID().slice(0, 8)}`;
 }
 

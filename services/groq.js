@@ -30,7 +30,7 @@ const GEMINI_ALIAS_TO_GROQ = {
 
 // Groq's current vision-capable model. Override via the GROQ_VISION_MODEL
 // env var if Groq rotates this in the future.
-export const GROQ_VISION_MODEL = process.env.GROQ_VISION_MODEL
+const GROQ_VISION_MODEL = process.env.GROQ_VISION_MODEL
   || 'qwen/qwen3.8-27b';
 
 export async function chatGroq(message, history = [], model = 'openai/gpt-oss-20b', options = {}) {

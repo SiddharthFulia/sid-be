@@ -17,7 +17,7 @@ import os from 'os';
 import { downloadPublic } from '../swarm/safeFetch.js';
 
 const ROOT = process.cwd();
-export const COMBINED_DIR = path.join(ROOT, 'data', 'combined-videos');
+const COMBINED_DIR = path.join(ROOT, 'data', 'combined-videos');
 fs.mkdirSync(COMBINED_DIR, { recursive: true });
 
 // Download a remote URL to a temp file. Returns the local path.

@@ -80,7 +80,7 @@ function load() {
   }
 }
 
-export function getAll() {
+function getAll() {
   return load();
 }
 

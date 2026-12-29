@@ -6,7 +6,7 @@ import { randomUUID } from 'crypto';
 import { db } from './db.js';
 import { emitJobUpdate } from '../events/jobEvents.js';
 
-export function newImageId() {
+function newImageId() {
   return `img_${Date.now()}_${randomUUID().slice(0, 8)}`;
 }
 

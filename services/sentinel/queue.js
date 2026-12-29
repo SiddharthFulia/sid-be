@@ -6,7 +6,7 @@
 import { getChannel } from '../aiVideo/messageQueue.js';
 import logger from '../../helpers/logger.js';
 
-export const QUEUE_LIVE_PROCESS = 'live.process';
+const QUEUE_LIVE_PROCESS = 'live.process';
 
 const PUBLISH_MAX_ATTEMPTS = 3;
 const PUBLISH_RETRY_BASE_MS = 200;

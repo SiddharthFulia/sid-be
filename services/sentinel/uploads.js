@@ -9,7 +9,7 @@ import fs from 'fs';
 import path from 'path';
 
 const ROOT = process.cwd();
-export const SENTINEL_UPLOADS_DIR = path.join(ROOT, 'uploads', 'sentinel');
+const SENTINEL_UPLOADS_DIR = path.join(ROOT, 'uploads', 'sentinel');
 export const FACES_DIR = path.join(SENTINEL_UPLOADS_DIR, 'faces');
 fs.mkdirSync(FACES_DIR, { recursive: true });
 
@@ -23,7 +23,7 @@ export const VIDEO_TYPES = {
   '.avi':  'video/x-msvideo',
 };
 
-export function sessionDir(sid) {
+function sessionDir(sid) {
   return path.join(SENTINEL_UPLOADS_DIR, sid);
 }
 
@@ -31,7 +31,7 @@ export function chunksDir(sid) {
   return path.join(sessionDir(sid), 'chunks');
 }
 
-export function safeVideoExt(filename) {
+function safeVideoExt(filename) {
   const ext = path.extname(String(filename || '')).toLowerCase();
   return VIDEO_EXTS.has(ext) ? ext : '.mp4';
 }

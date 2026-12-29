@@ -28,7 +28,7 @@ import { db } from '../../services/aiVideo/db.js';
 // a network round-trip. Cleaned by removeUpload (or never — these are
 // small enough not to matter for now).
 const ROOT = process.cwd();
-export const COMBINE_UPLOADS_DIR = path.join(ROOT, 'data', 'combine-uploads');
+const COMBINE_UPLOADS_DIR = path.join(ROOT, 'data', 'combine-uploads');
 fs.mkdirSync(COMBINE_UPLOADS_DIR, { recursive: true });
 
 // In-memory registry of uploaded files. Keyed by uploadId → absolute

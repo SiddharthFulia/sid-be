@@ -15,9 +15,9 @@ import { listKeepAliveHistory } from './history.js';
 import { listAllQueues } from '../rabbitmq/managementApi.js';
 import logger from '../../helpers/logger.js';
 
-export const QUEUE_KEEP_ALIVE = 'keep_alive';
-export const EXCHANGE_KEEP_ALIVE_DLX = 'keep_alive.dlx';
-export const QUEUE_KEEP_ALIVE_FAILED = 'keep_alive_failed_queue';
+const QUEUE_KEEP_ALIVE = 'keep_alive';
+const EXCHANGE_KEEP_ALIVE_DLX = 'keep_alive.dlx';
+const QUEUE_KEEP_ALIVE_FAILED = 'keep_alive_failed_queue';
 
 /**
  * Publish one keep-alive message. Returns true on success. Asserts the

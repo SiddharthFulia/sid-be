@@ -54,7 +54,7 @@ db.exec(`
 // ── Difficulty brackets (offset from the user's CURRENT rating) ────
 // User's rating is the FLOOR. Easy is the gentle stretch; hard is the wall.
 // Lower-bound is +1 on every tier so we never serve a puzzle below the user.
-export const DIFFICULTY_BRACKETS = {
+const DIFFICULTY_BRACKETS = {
   easy:   { min: 20,  max: 100 },
   medium: { min: 200, max: 400 },
   hard:   { min: 500, max: 800 },
@@ -226,7 +226,7 @@ export function recordAttempt({ userId, puzzleId, success, attemptsUsed, viewedS
   return { user: getPuzzleUser(userId), ratingDelta: delta };
 }
 
-export function listRecentAttempts(userId, limit = 10) {
+function listRecentAttempts(userId, limit = 10) {
   return db.prepare(`
     SELECT a.*, p.rating AS puzzle_rating, p.themes
     FROM chess_puzzle_attempts a

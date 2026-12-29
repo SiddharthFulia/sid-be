@@ -48,7 +48,7 @@ export function getPlayerById(id) {
   return selectPlayerByIdStmt.get(id) || null;
 }
 
-export function touchPlayer(id) {
+function touchPlayer(id) {
   updatePlayerLastPlayedStmt.run(new Date().toISOString(), id);
 }
 

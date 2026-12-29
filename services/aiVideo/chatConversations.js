@@ -4,8 +4,8 @@
 import { randomUUID } from 'crypto';
 import { db } from './db.js';
 
-export function newChatId() { return `cv_${Date.now()}_${randomUUID().slice(0, 8)}`; }
-export function newMessageId() { return `mg_${Date.now()}_${randomUUID().slice(0, 8)}`; }
+function newChatId() { return `cv_${Date.now()}_${randomUUID().slice(0, 8)}`; }
+function newMessageId() { return `mg_${Date.now()}_${randomUUID().slice(0, 8)}`; }
 
 // ─── Conversations ─────────────────────────────────────────────
 
