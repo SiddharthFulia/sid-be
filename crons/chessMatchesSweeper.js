@@ -8,7 +8,7 @@
 //
 //   2. Any terminal match (completed | aborted) older than 24 hours:
 //      the game lives forever in chess_games (live matches with ≥1 move
-//      auto-copy on termination, see controllers/v1/chess.js), so the
+//      auto-copy on termination, see controllers/chess/index.js), so the
 //      chess_matches row is just URL plumbing past day +1. After 24h
 //      the /chess/m/<id> URL falls back to a clean 404.
 //

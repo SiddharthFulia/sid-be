@@ -5,13 +5,11 @@
 // the parse-on-boot cost is negligible (<50ms on a modern CPU) and the
 // memory footprint is small enough to not bother with a sharded loader.
 //
-// Source: lichess-org/chess-openings (CC0). Pre-processed at build time
-// (see scripts/build-openings.mjs — also embedded as a one-shot script
-// in commands.txt) into JSON with these fields per record:
+// Source: lichess-org/chess-openings (CC0), pre-processed once into JSON
+// with these fields per record:
 //   { eco, name, slug, pgn, moves }
 //
 // Public API:
-//   getAll()              → entire array (cheap reference, do not mutate)
 //   listOpenings(opts)    → paginated + optional name search
 //   findBySlug(slug)      → single record or null
 //   findByEco(eco)        → first match by ECO code (canonical name)

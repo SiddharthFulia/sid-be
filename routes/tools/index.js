@@ -2,9 +2,9 @@
 // own folder. Each handler lives in its existing controller; we just
 // gather them here so the route file stays readable.
 //
-//   /generate-image · /image-edit · /tts · /summarize  → controllers/hf.js
-//   /music/generate · /stt                              → controllers/aiVideo.js
-//   /export                                             → controllers/export.js
+//   /generate-image · /image-edit · /tts · /summarize  → controllers/hf/index.js
+//   /music/generate · /stt                              → controllers/aiVideo/index.js
+//   /export                                             → controllers/export/index.js
 //   /job-logs/:lane/:jobId                              → inline
 
 import { Router } from 'express';

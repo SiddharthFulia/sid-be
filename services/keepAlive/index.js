@@ -2,7 +2,7 @@
 //
 // The consumer used to live here too, embedded in the API process. It moved
 // to `consumers/keepAlive.js` (a standalone PM2 process) so a hung probe
-// can't hold up an HTTP request. See `consumers/README.md` for rationale.
+// can't hold up an HTTP request. See the header of `consumers/index.js`.
 //
 // This module now only handles:
 //   1. Publishing keep_alive messages (called by the nightly cron and by

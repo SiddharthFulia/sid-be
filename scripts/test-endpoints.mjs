@@ -143,7 +143,6 @@ const BINARY_ONLY_ENDPOINTS = new Set([
 // Endpoints whose "success" isn't a JSON 200 (streams, SSE, binary).
 const STREAM_ENDPOINTS = new Set([
   'GET /api/events/job/:jobId',
-  'GET /api/agents/system/stream',
   'POST /api/agents/system/stream',
   'GET /api/mesh/file/:jobId',
   'GET /api/combine/file/:id',

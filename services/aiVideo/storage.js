@@ -1,6 +1,5 @@
-// Inflight-job store. Same API as the original JSON-backed module — every
-// caller (controllers/v1/aiVideo.js, gpuWorker.js) keeps working unchanged.
-// Now persisted in SQLite (services/aiVideo/db.js) for proper indexes,
+// Inflight-job store, used by controllers/aiVideo and controllers/gpuWorker.
+// Persisted in SQLite (services/aiVideo/db.js) for proper indexes,
 // concurrent reads while a worker streams /job-progress updates, and
 // O(log n) status lookups instead of O(n) full-file rewrites.
 
