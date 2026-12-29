@@ -380,7 +380,7 @@ export const getVideoList = async (req, res) => {
     const provider = req.query.provider;
     const includeInflight = req.query.inflight !== 'false' && page === 1;
 
-    const result = await listVideos({ provider, page, limit });
+    const result = await listVideos({ provider, page, limit, includeHidden: !!req.vault });
 
     if (includeInflight) {
       let inflight = await listInflightJobs();
