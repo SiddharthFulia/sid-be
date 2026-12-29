@@ -10,6 +10,7 @@
 //   fetchLandsat()    api.nasa.gov/planetary/earth (dead)  → CMR lookup + GIBS WMS
 
 import { NASA_API_KEY } from '../helpers/constants.js';
+import { keep, read } from './keptAnswers.js';
 
 const UA = 'Mozilla/5.0 (compatible; api-proxy/1.0)';
 // For the proxied and OSINT sources: says what we are, not whose site this is.
@@ -31,17 +32,30 @@ const withStatus = (status, message) => Object.assign(new Error(message), { stat
 export const upstreamError = (status, text = '') => withStatus(status, `Upstream ${status}: ${text}`);
 
 // One value per key, shared between concurrent callers. If a refresh fails the
-// last good value is served instead of an error.
+// last good value is served instead of an error. A source that failed is left
+// alone for five minutes while there is an old value, and after a 429 always.
+// `disk` keeps the value over a restart.
 const memo = new Map();
-async function cached(key, ttlMs, loader) {
+async function cached(key, ttlMs, loader, { disk = false } = {}) {
+  if (disk && !memo.has(key)) memo.set(key, read(key));
   const hit = memo.get(key);
   if (hit?.value !== undefined && Date.now() - hit.ts < ttlMs) return hit.value;
   if (hit?.pending) return hit.pending;
+  if (hit?.quietUntil > Date.now()) {
+    if (hit.value !== undefined) return hit.value;
+    throw hit.refusal;
+  }
   const pending = loader()
-    .then((value) => { memo.set(key, { value, ts: Date.now() }); return value; })
+    .then((value) => {
+      memo.set(key, { value, ts: Date.now() });
+      if (disk) keep(key, value);
+      return value;
+    })
     .catch((err) => {
-      memo.set(key, { ...hit, pending: undefined });
-      if (hit?.value !== undefined) return hit.value;
+      const old = hit?.value !== undefined;
+      const quiet = old || err.status === 429 ? Math.min(ttlMs, 5 * MIN) : 0;
+      memo.set(key, { ...hit, pending: undefined, quietUntil: Date.now() + quiet, refusal: err });
+      if (old) return hit.value;
       throw err;
     });
   memo.set(key, { ...hit, pending });
@@ -67,8 +81,8 @@ export const fetchIss = () => cached('iss', 4000, async () => {
 });
 
 // ─── People in space ───────────────────────────────────────────
-// The Space Devs allows 15 anonymous calls an hour, crews change every few
-// months: refresh every 6 h.
+// The Space Devs allows 15 anonymous calls an hour, shared with the launches in
+// launches.js, and crews change every few months: refresh every 6 h.
 const STATION_NAMES = { 'International Space Station': 'ISS', 'Tiangong space station': 'Tiangong' };
 export const fetchCrew = () => cached('crew', 6 * 60 * MIN, async () => {
   const d = await getJson('https://ll.thespacedevs.com/2.3.0/expeditions/?is_active=true&mode=detailed');
@@ -80,8 +94,8 @@ export const fetchCrew = () => cached('crew', 6 * 60 * MIN, async () => {
     }
   }
   if (!people.size) throw new Error('No crew data returned');
-  return { message: 'success', number: people.size, people: [...people.values()] };
-});
+  return { message: 'success', number: people.size, people: [...people.values()], as_of: new Date(Date.now()).toISOString() };
+}, { disk: true });
 
 // ─── Solar flares (last 30 days, DONKI field names) ────────────
 export async function fetchFlares({ startDate, endDate } = {}) {
@@ -178,7 +192,7 @@ export const fetchCountries = () => cached('countries', 24 * 60 * MIN, async () 
       timezones: more.timezones || [],
     };
   });
-});
+}, { disk: true });
 
 export async function fetchCountry({ name = '' } = {}) {
   const q = String(name).trim().toLowerCase();
