@@ -207,66 +207,6 @@ async function handleZsky(req, res, opts) {
   });
 }
 
-// ─── Generic hosted-sync handler (Luma; pattern-ready for Fal/Replicate later) ───
-async function handleHostedSync(req, res, opts, providerName, generateFn) {
-  const start = Date.now();
-  logger.info(`${providerName.toUpperCase()} REQ | "${opts.prompt.slice(0, 60)}"`);
-
-  let result;
-  try {
-    result = await generateFn(opts.prompt, opts);
-  } catch (err) {
-    logger.error(`${providerName} failed`, err.message);
-    if (err.contentPolicy) return error(res, err.message, 400);
-    if (/rate limit|too many/i.test(err.message)) return error(res, err.message, 429);
-    if (/credits exhausted|invalid|revoked|not configured/i.test(err.message)) return error(res, err.message, 503);
-    return error(res, err.message, 502);
-  }
-
-  if (!result.buffer) return error(res, `${providerName} returned no video buffer`, 502);
-
-  const videoId = newVideoId();
-  const caption = opts.generateCaption
-    ? await generateGroqCaption(opts.prompt).catch(() => null)
-    : null;
-
-  const meta = {
-    prompt: opts.prompt,
-    provider: providerName,
-    duration: opts.duration,
-    resolution: opts.resolution,
-    aspectRatio: opts.aspectRatio,
-    style: opts.style,
-    audio: opts.audio,
-    caption,
-    model: result.model || opts.style,
-    createdAt: new Date().toISOString(),
-  };
-
-  let upload;
-  try {
-    upload = await uploadVideoBuffer(result.buffer, videoId, meta);
-  } catch (err) {
-    logger.error('Cloudinary upload failed', err.message);
-    return error(res, `Cloudinary upload failed: ${err.message}`, 502);
-  }
-
-  const elapsedMs = Date.now() - start;
-  logger.info(`${providerName.toUpperCase()} RES | ${videoId} | ${elapsedMs}ms`);
-  return success(res, {
-    success: true,
-    videoId,
-    status: 'completed',
-    provider: providerName,
-    videoUrl: upload.secure_url,
-    publicId: upload.public_id,
-    bytes: upload.bytes,
-    durationSec: upload.duration,
-    elapsedMs,
-    ...meta,
-  });
-}
-
 // ─── Worker: async, queue + Telegram + polling ────────────
 async function handleAsyncWorker(req, res, opts, role, originalProvider) {
   // originalProvider preserves the FE-facing label ('optimized' | 'local')
