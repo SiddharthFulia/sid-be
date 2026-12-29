@@ -73,6 +73,8 @@ export const putOverlay = async (req, res) => ok(res, await projects.putOverlay(
 export const postRender = (req, res) => ok(res, renders.createRender(who(req), req.params.id, req.body), 202);
 export const listRenders = (req, res) => ok(res, renders.allRenders(req.workspaceId));
 export const getRender = (req, res) => ok(res, renders.renderShape(renders.renderFor(req.workspaceId, req.params.id)));
+export const postStop = async (req, res) => ok(res, await renders.stopRender(req.workspaceId, req.params.id));
+export const deleteRender = async (req, res) => { await renders.deleteRender(req.workspaceId, req.params.id); ok(res, { deleted: true }); };
 
 // ── Files ──────────────────────────────────────────────────────
 

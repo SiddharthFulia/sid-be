@@ -7,9 +7,9 @@ import { db } from './schema.js';
 import { LIMITS } from './config.js';
 import { EditorError, invalid, notFound } from './errors.js';
 import { FORMATS, HEIGHTS, QUALITIES, GIF, compile, soundsOf, hasPicture, outputSize } from './spec.js';
-import { renderDir, projectDir, makeDir, newId, isId } from './storage.js';
+import { renderDir, projectDir, makeDir, newId, isId, remove } from './storage.js';
 import { assertRoom, takeRender } from './limits.js';
-import { enqueue, positionOf } from './jobs.js';
+import { enqueue, cancelJobs, positionOf } from './jobs.js';
 import { shorten } from './media.js';
 import { projectFor, mediaIdsOf, overlayKeysOf } from './projects.js';
 import { fileLink } from './links.js';
@@ -103,6 +103,26 @@ export function createRender(who, projectId, body = {}) {
   enqueue('render', renderId);
   return renderShape(renderFor(who.workspaceId, renderId));
 }
+
+export async function stopRender(workspaceId, renderId) {
+  const r = renderFor(workspaceId, renderId);
+  const now = Date.now();
+  const waiting = db.transaction(() => {
+    if (!['queued', 'running'].includes(r.status)) return false;
+    db.prepare(`UPDATE editor_renders SET stopRequested = 1 WHERE renderId = ? AND status IN ${ACTIVE}`).run(r.renderId);
+    const { changes } = db.prepare("UPDATE editor_renders SET status = 'stopped', doc = NULL, drawings = NULL, ipHash = NULL, finishedAt = ? WHERE renderId = ? AND status = 'queued'").run(now, r.renderId);
+    if (changes) cancelJobs(r.renderId);
+    return changes > 0;
+  }).immediate();
+  if (waiting) await remove(renderDir(r.renderId));
+  return renderShape(renderFor(workspaceId, renderId));
+}
+
+export async function dropRender(r) {
+  db.transaction(() => { cancelJobs(r.renderId); db.prepare('DELETE FROM editor_renders WHERE renderId = ?').run(r.renderId); }).immediate();
+  await remove(renderDir(r.renderId));
+}
+export const deleteRender = (workspaceId, renderId) => dropRender(renderFor(workspaceId, renderId));
 
 /** A name for the download that every browser and file system accepts. */
 export function downloadName(r) {

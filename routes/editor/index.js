@@ -29,6 +29,8 @@ editor.put('/projects/:id/overlays/:key', c.ownProject, c.readPicture, c.putOver
 editor.post('/projects/:id/renders', c.postRender);
 editor.get('/renders', c.listRenders);
 editor.get('/renders/:id', c.getRender);
+editor.post('/renders/:id/stop', c.postStop);
+editor.delete('/renders/:id', c.deleteRender);
 
 editor.use(c.editorErrors);
 
