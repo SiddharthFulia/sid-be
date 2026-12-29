@@ -10,7 +10,7 @@ import { DOC, ID, checkDoc, emptyDoc, compile } from './spec.js';
 import { checkPng } from './sniff.js';
 import { projectDir, makeDir, newId, isId, remove } from './storage.js';
 import { assertRoom, takeProject, takeOverlay } from './limits.js';
-import { mediaShape, text } from './media.js';
+import { mediaShape, shorten, text } from './media.js';
 import { fileLink } from './links.js';
 
 const getStmt = db.prepare('SELECT * FROM editor_projects WHERE projectId = ? AND workspaceId = ?');
@@ -120,6 +120,19 @@ export function saveProject(workspaceId, projectId, body) {
     if (next) linkMedia(p.projectId, workspaceId, body.doc);
     return { rev: body.rev + 1, title, updatedAt: now };
   }).immediate();
+}
+
+export async function duplicateProject(who, projectId) {
+  const p = projectFor(who.workspaceId, projectId);
+  const doc = JSON.parse(p.doc);
+  const overlays = db.prepare('SELECT * FROM editor_overlays WHERE projectId = ?').all(p.projectId);
+  assertRoom(who.workspaceId, overlays.reduce((n, o) => n + o.bytes, 0));
+  const id = insertTx.immediate(who, `${shorten(p.title, LIMITS.titleChars - 7)} (copy)`, doc, readDoc(doc));
+  for (const o of overlays) {
+    try { await fs.promises.copyFile(path.join(projectDir(p.projectId), o.file), path.join(makeDir(projectDir(id)), o.file)); } catch { continue; }
+    db.prepare('INSERT OR REPLACE INTO editor_overlays (projectId, key, file, sha256, bytes, width, height, createdAt) VALUES (@projectId, @key, @file, @sha256, @bytes, @width, @height, @createdAt)').run({ ...o, projectId: id, createdAt: Date.now() });
+  }
+  return projectShape(projectFor(who.workspaceId, id));
 }
 
 // ── Drawings ───────────────────────────────────────────────────
