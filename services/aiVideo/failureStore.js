@@ -1,8 +1,7 @@
 // Permanent-failure audit log. Every time a worker NACKs a job without
 // requeue (Cloudinary upload broken, ComfyUI workflow rejected, etc.), the
-// gpuWorker controller writes one row here. The FE reads /api/ai-video/failures
-// to show a Failures tab so the user can see "what jobs died and why" without
-// scrolling through completed videos.
+// gpuWorker controller writes one row here. /api/ai-video/jobs lists them
+// (status=failed), so the user can see "what jobs died and why".
 //
 // Decoupled from the `jobs` table so we keep the history even after the
 // underlying job is cleaned up (e.g. by a future TTL job-eviction cron).
@@ -18,27 +17,6 @@ const insertStmt = db.prepare(`INSERT INTO failures (
   @resolution, @duration, @steps, @imageUrl, @error, @attemptCount, @workerId,
   @failedAt, @createdAt, @durationMs, @vault
 )`);
-
-const listStmt = db.prepare(
-  'SELECT * FROM failures ORDER BY failedAt DESC LIMIT @limit OFFSET @offset'
-);
-const listPublicStmt = db.prepare(
-  'SELECT * FROM failures WHERE vault = 0 ORDER BY failedAt DESC LIMIT @limit OFFSET @offset'
-);
-const listByProviderStmt = db.prepare(
-  'SELECT * FROM failures WHERE originalProvider = @provider ORDER BY failedAt DESC LIMIT @limit OFFSET @offset'
-);
-const listByProviderPublicStmt = db.prepare(
-  'SELECT * FROM failures WHERE originalProvider = @provider AND vault = 0 ORDER BY failedAt DESC LIMIT @limit OFFSET @offset'
-);
-const countStmt = db.prepare('SELECT COUNT(*) AS n FROM failures');
-const countPublicStmt = db.prepare('SELECT COUNT(*) AS n FROM failures WHERE vault = 0');
-const countByProviderStmt = db.prepare(
-  'SELECT COUNT(*) AS n FROM failures WHERE originalProvider = ?'
-);
-const countByProviderPublicStmt = db.prepare(
-  'SELECT COUNT(*) AS n FROM failures WHERE originalProvider = ? AND vault = 0'
-);
 
 export function recordFailure({ job, error, workerId }) {
   if (!job?.videoId) return;
@@ -63,28 +41,4 @@ export function recordFailure({ job, error, workerId }) {
     durationMs: created ? Date.now() - created : null,
     vault: job.vault ? 1 : 0,
   });
-}
-
-export function listFailures({ provider, page = 1, limit = 20, vault = false } = {}) {
-  const offset = (Math.max(page, 1) - 1) * limit;
-  // `vault` here means "caller is authenticated and may see vault items".
-  // When false, public-only stmts hide vault rows from anonymous visitors.
-  if (provider) {
-    const stmt = vault ? listByProviderStmt : listByProviderPublicStmt;
-    const cnt  = vault ? countByProviderStmt : countByProviderPublicStmt;
-    return {
-      items: stmt.all({ provider, limit, offset }),
-      total: cnt.get(provider).n,
-      page,
-      limit,
-    };
-  }
-  const stmt = vault ? listStmt : listPublicStmt;
-  const cnt  = vault ? countStmt : countPublicStmt;
-  return {
-    items: stmt.all({ limit, offset }),
-    total: cnt.get().n,
-    page,
-    limit,
-  };
 }

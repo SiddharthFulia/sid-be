@@ -6,7 +6,7 @@ import { Router } from 'express';
 import { maybeVault, requireVault } from '../../services/auth/vault.js';
 import {
   postGenerateVideo, getJobStatus, getTodayVideo, getVideoList, getVideoProviders,
-  deleteVideoById, postUploadSourceImage, getJobQueue, getFailuresList, getJobsFeed,
+  deleteVideoById, postUploadSourceImage, getJobsFeed,
   postVideoBulkAction,
 } from '../../controllers/aiVideo/index.js';
 
@@ -15,8 +15,6 @@ const router = Router();
 router.get( '/ai-video/status/:jobId', maybeVault, getJobStatus);
 router.get( '/ai-video/today',                     getTodayVideo);
 router.get( '/ai-video/list',          maybeVault, getVideoList);
-router.get( '/ai-video/queue',         maybeVault, getJobQueue);
-router.get( '/ai-video/failures',      maybeVault, getFailuresList);
 router.get( '/ai-video/jobs',          maybeVault, getJobsFeed);
 router.get( '/ai-video/providers',                 getVideoProviders);
 router.post('/ai-video/generate',      maybeVault, postGenerateVideo);

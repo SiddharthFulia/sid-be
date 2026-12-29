@@ -16,7 +16,6 @@ import { tokenInfo as zskyTokenInfo, isConfigured as zskyConfigured } from '../.
 import { publicImage } from '../../services/swarm/safeFetch.js';
 import logger from '../../helpers/logger.js';
 import { publishJob, publishImageJob } from '../../services/aiVideo/messageQueue.js';
-import { listFailures } from '../../services/aiVideo/failureStore.js';
 import { enhanceImageGemini } from '../../services/gemini.js';
 import { generateMusicViaHF } from '../../services/aiVideo/musicGen.js';
 import { transcribeViaHF } from '../../services/aiVideo/speechToText.js';
@@ -349,28 +348,6 @@ export const getVideoList = async (req, res) => {
   }
 };
 
-// ─── Queue inspection (live in-flight jobs across all providers) ──
-// Returns every queued/processing job so the FE can render a "what's
-// running" panel. Sorted by createdAt asc so the worker's actual pickup
-// order matches what the user sees.
-export const getJobQueue = async (req, res) => {
-  try {
-    const provider = req.query.provider;
-    let items = await listInflightJobs();
-    items = items
-      .filter(j => ['queued', 'processing'].includes(j.status))
-      .filter(j => !provider || (j.originalProvider || j.provider) === provider)
-      // Hide vault items from anonymous viewers
-      // ... and the ones that stopped long ago without saying so
-      .filter(j => req.vault || (!j.vault && !isLeftover(j)))
-      .sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
-    return success(res, { items, total: items.length });
-  } catch (err) {
-    logger.error('Queue list failed', err.message);
-    return error(res, 'Something went wrong on our side — please try again.', 500);
-  }
-};
-
 // ─── Unified jobs feed (queued + processing + completed + failed) ──
 // Single endpoint for the FE Jobs tab. Reads straight from SQLite (jobs +
 // videos + failures) so it's a few ms even with paging — no Cloudinary
@@ -458,22 +435,6 @@ export const getJobsFeed = async (req, res) => {
     });
   } catch (err) {
     logger.error('Jobs feed failed', err.message);
-    return error(res, 'Something went wrong on our side — please try again.', 500);
-  }
-};
-
-// ─── Failures audit log ────────────────────────────────────────
-// Permanently-failed jobs land here (worker NACKs without requeue, or
-// max-attempts exceeded). The FE Failures tab reads this endpoint.
-export const getFailuresList = (req, res) => {
-  try {
-    const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
-    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 20, 1), 100);
-    const provider = req.query.provider;
-    const result = listFailures({ provider, page, limit, vault: !!req.vault });
-    return success(res, result);
-  } catch (err) {
-    logger.error('Failures list failed', err.message);
     return error(res, 'Something went wrong on our side — please try again.', 500);
   }
 };
