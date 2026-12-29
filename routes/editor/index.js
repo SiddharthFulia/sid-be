@@ -5,6 +5,7 @@ import { requireWorkspace } from '../../services/editor/workspace.js';
 import * as c from '../../controllers/editor/index.js';
 
 const editor = Router();
+editor.get('/files/:kind/:id/:which', c.getFile);
 
 editor.use(requireWorkspace, c.countCall);
 editor.get('/limits', c.getLimits);

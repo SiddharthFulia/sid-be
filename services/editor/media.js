@@ -16,6 +16,10 @@ const parse = (text) => { try { return JSON.parse(text) || {}; } catch { return 
 const chunkCount = (m) => Math.ceil(m.bytes / m.chunkBytes);
 export const uploadPath = (id) => path.join(mediaDir(id), 'upload.part');
 export const sourcePath = (m) => path.join(mediaDir(m.mediaId), `source.${FORMATS[m.format].ext}`);
+export const madePath = (m, which) => path.join(mediaDir(m.mediaId), {
+  proxy: m.kind === 'audio' ? 'proxy.m4a' : m.kind === 'image' ? (m.alpha ? 'proxy.png' : 'proxy.jpg') : 'proxy.mp4',
+  poster: m.alpha ? 'poster.png' : 'poster.jpg', strip: 'strip.jpg', peaks: 'peaks.dat', clean: 'clean.m4a',
+}[which]);
 
 const getStmt = db.prepare('SELECT * FROM editor_media WHERE mediaId = ? AND workspaceId = ?');
 /** The row, or the same 404 for a missing file and for somebody else's. */

@@ -2,12 +2,20 @@
 // Nothing here runs ffmpeg: slow work goes to workers/videoEditor.js.
 
 import express from 'express';
+import fs from 'fs';
+import path from 'path';
 import { success } from '../../helpers/res_helper.js';
+import { mayReadFile } from '../../services/auth/vault.js';
+import { ipHash } from '../../services/swarm/workspace.js';
+import { db } from '../../services/editor/schema.js';
 import { LIMITS } from '../../services/editor/config.js';
-import { DOC } from '../../services/editor/spec.js';
+import { DOC, ID } from '../../services/editor/spec.js';
 import { EditorError, notFound } from '../../services/editor/errors.js';
-import { takeCall, takeChunk, rendersLeft, usedBytes } from '../../services/editor/limits.js';
+import { FORMATS } from '../../services/editor/sniff.js';
+import { isId } from '../../services/editor/storage.js';
+import { takeCall, takeChunk, takeFile, rendersLeft, usedBytes } from '../../services/editor/limits.js';
 import { workerOnline } from '../../services/editor/jobs.js';
+import { fileKey } from '../../services/editor/links.js';
 import * as media from '../../services/editor/media.js';
 
 const ok = (res, data, status = 200) => success(res, data, 'ok', status);
@@ -43,6 +51,40 @@ export const postComplete = async (req, res) => ok(res, await media.completeUplo
 export const listMedia = (req, res) => ok(res, media.listMedia(req.workspaceId));
 export const getMedia = (req, res) => { const m = media.mediaFor(req.workspaceId, req.params.id); ok(res, { ...media.mediaShape(m), ...(m.status === 'uploading' ? { received: media.receivedOf(m) } : {}) }); };
 export const deleteMedia = async (req, res) => { await media.deleteMedia(req.workspaceId, req.params.id, req.query.force === '1'); ok(res, { deleted: true }); };
+
+// ── Files ──────────────────────────────────────────────────────
+
+const MADE = { proxy: 1, poster: 1, strip: 1, peaks: 1, clean: 1 };
+const TYPES = { '.mp4': 'video/mp4', '.m4a': 'audio/mp4', '.jpg': 'image/jpeg', '.png': 'image/png', '.dat': 'application/json; charset=utf-8', '.webm': 'video/webm', '.gif': 'image/gif', '.mp3': 'audio/mpeg' };
+
+function locate(kind, id, which) {
+  if (!isId(id)) return null;
+  if (kind === 'm') {
+    const m = db.prepare("SELECT * FROM editor_media WHERE mediaId = ? AND status = 'ready'").get(id);
+    if (!m) return null;
+    if (which === 'source') return { file: media.sourcePath(m), type: (m.kind === 'audio' && FORMATS[m.format].audioMime) || FORMATS[m.format].mime, name: m.name };
+    return Object.hasOwn(MADE, which) ? { file: media.madePath(m, which) } : null;
+  }
+}
+
+/** One file for a signed link. Range requests, readable by a canvas on the page's site. */
+export function getFile(req, res) {
+  takeFile(ipHash(req));
+  const { kind, id, which } = req.params;
+  if (!ID.test(which) || !ID.test(id) || !mayReadFile({ query: req.query }, fileKey(kind, id, which))) throw new EditorError(403, 'LINK', 'This link is not valid any more. Reload the page.');
+  const found = locate(kind, id, which);
+  if (!found || !fs.existsSync(found.file)) throw notFound('That file');
+  res.set({
+    'Content-Type': found.type || TYPES[path.extname(found.file)] || 'application/octet-stream',
+    'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; sandbox", 'Cross-Origin-Resource-Policy': 'cross-origin',
+    'Access-Control-Allow-Origin': '*', 'Access-Control-Expose-Headers': 'Content-Length, Content-Range, Accept-Ranges',
+    'Cache-Control': 'private, max-age=43200',
+  });
+  res.sendFile(path.basename(found.file), { root: path.dirname(found.file), cacheControl: false }, (err) => {
+    // The visitor moved on, or the file went away while it was being sent.
+    if (err && !res.headersSent) res.status(err.status === 416 ? 416 : 404).end();
+  });
+}
 
 // ── Errors ─────────────────────────────────────────────────────
 
