@@ -13,14 +13,17 @@
 
 import fs from 'fs';
 import path from 'path';
-import { cornersOf, needsLut, buildLut, buildKeyLut, LUT_SIZE, KEY_LUT_SIZE, blurSigma, sharpenAmount, pixelGrid, vignetteAt, grainTile, grainCell, GRAIN_TILE, rasterMask, rasterGate, gateAlpha } from './spec.js';
+import { rgbOf, cornersOf, needsLut, buildLut, buildKeyLut, LUT_SIZE, KEY_LUT_SIZE, blurSigma, sharpenAmount, pixelGrid, vignetteAt, grainTile, grainCell, GRAIN_TILE, rasterMask, rasterGate, gateAlpha, BACKDROP } from './spec.js';
 import { readUpload, readOwn } from './ffmpeg.js';
 import { sourcePath, madePath } from './media.js';
 import { colorsIn, toSdr, TURN } from './prepare.js';
 
 const GOOD = 'flags=bicubic+accurate_rnd+full_chroma_int+full_chroma_inp';
+const TAGS = 'setsar=1,setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709';
+const TO_VIDEO = `scale=out_color_matrix=bt709:out_range=tv:${GOOD},format=yuv420p,${TAGS}`;
 const even = (v) => Math.max(2, Math.round(v / 2) * 2);
 const f = (v, digits = 5) => { const t = Number(v).toFixed(digits); if (!/^-?\d+(\.\d+)?$/.test(t)) throw new Error(`not a number: ${v}`); return t.includes('.') ? t.replace(/\.?0+$/, '') || '0' : t; };
+const hex = (color) => `0x${rgbOf(color).map((v) => Math.round(v * 255).toString(16).padStart(2, '0')).join('')}`;
 
 class Graph {
   constructor({ dir, name, fps, threads }) { Object.assign(this, { dir, name, fps, threads }); this.inputs = []; this.count = 0; this.lines = []; this.labels = 0; this.files = []; this.tables = new Map(); }
@@ -254,4 +257,89 @@ function picture(g, item, frames, W, H, alpha) {
   if (!upright) return { ...fade(g, item, place(g, item, p, w, h, W, H), W, H, W, H), x: 0, y: 0, full: true };
   if (item.gated || item.covers || item.clip.blend !== 'normal') { return { ...fade(g, item, toCanvas(g, p, w, h, x, y, W, H), W, H, W, H), x: 0, y: 0, full: true }; }
   return { ...fade(g, item, p, w, h, W, H), x, y, full: x === 0 && y === 0 && w === W && h === H };
+}
+
+function backdrop(g, item, frames, W, H) {
+  const { media: m, clip } = item;
+  const cw = m.width * (1 - clip.crop.l - clip.crop.r); const ch = m.height * (1 - clip.crop.t - clip.crop.b);
+  const sw = even(W / 8); const sh = even(H / 8); const k = Math.max(sw / cw, sh / ch);
+  const { filters, scale, rgb } = shapeFilters(item, Math.max(sw, even(cw * k)), Math.max(sh, even(ch * k)), true);
+  const light = f(BACKDROP.light);
+  let p = { ...frames, alpha: true, veil: m.alpha, pre: m.alpha };
+  p.at = g.add(p.at, [m.alpha && `format=gbrap,${PRE}`, ...filters, scale, ...rgb, p.backwards && 'reverse', p.backwards && 'setpts=N', `crop=${sw}:${sh}`, `gblur=sigma=${f(BACKDROP.blur * sh, 3)}:steps=2`, `colorchannelmixer=rr=${light}:gg=${light}:bb=${light}`]);
+  p = fade(g, item, p, sw, sh, W, H);
+  p.at = g.add(p.at, `scale=${W}:${H}:flags=bilinear`);
+  return { ...p, x: 0, y: 0, full: true };
+}
+
+function cover(g, item, W, H) {
+  let p = { still: true, alpha: true, at: g.colour([`color=c=${hex(item.color)}:s=16x16:r=${g.fps}`, 'format=gbrap', 'trim=end_frame=1']) };
+  p = fade(g, item, p, 16, 16, W, H);
+  p.at = g.add(p.at, `scale=${W}:${H}:flags=neighbor`);
+  return { ...p, x: 0, y: 0, full: true };
+}
+
+// ── Step 16: everything together ───────────────────────────────
+
+/** Moves an item to its place in the piece and says how an overlay should end it. */
+function timing(g, item, p, N) {
+  if (p.still) return { at: item.a ? g.add(p.at, `setpts=${item.a}`) : p.at, extra: `:eof_action=repeat${item.a + item.n < N ? `:enable='lt(n,${item.a + item.n})'` : ''}` };
+  return { at: item.a ? g.add(p.at, `setpts=N+${item.a}`) : p.at, extra: ':eof_action=pass' };
+}
+
+function blendOver(g, item, base, p, N) {
+  p = run(g, p, item.n);
+  if (item.n < N) p.at = g.add(p.at, `tpad=start=${item.a}:stop=${N - item.a - item.n}:start_mode=add:stop_mode=add:color=black@0`);
+  const [paint, veil] = g.add(p.at, 'split', 2);
+  const colour = g.add(paint, 'mergeplanes=0x000102:gbrp');
+  const mask = g.add(veil, 'mergeplanes=0x030303:gbrp');
+  const [below, keep] = g.add(base, 'split', 2);
+  // The base comes first: ffmpeg's "overlay" looks at its first input the way the
+  // canvas mode of that name looks at the picture below.
+  const mixed = g.add([below, colour], `blend=all_mode=${item.clip.blend}:shortest=1`);
+  return g.add([keep, mixed, mask], 'maskedmerge');
+}
+
+/** Nothing but one plain video that fills the frame: no trip through RGB. */
+const isPlain = (item, W, H) => item.kind === 'picture' && item.covers && item.fixed && item.media.kind === 'video' && !item.clip.overlay && item.clip.pixelate === 0 && !needsLut(item.clip)
+  && ['blur', 'sharpen', 'vignette', 'grain'].every((k) => item.clip.color[k] === 0) && Math.abs(item.frames[0].rotation % 360) < 0.01
+  && Math.abs(item.frames[0].w - W) < 1 && Math.abs(item.frames[0].h - H) < 1 && Math.abs(item.frames[0].cx - W / 2) < 0.6 && Math.abs(item.frames[0].cy - H / 2) < 0.6;
+
+/** The command for one piece: { inputs, script, output label, files }. */
+export function buildPiece({ piece, W, H, fps, background, dir, name, threads }) {
+  const g = new Graph({ dir, name, fps, threads });
+  const { items, n: N } = piece;
+  const done = (at) => ({ inputs: g.inputs, script: `${g.lines.join(';\n')}\n`, out: at, files: g.files });
+
+  if (items.length === 1 && isPlain(items[0], W, H)) {
+    const p = sourceFrames(g, items[0], N);
+    const { filters, scale } = shapeFilters(items[0], W, H, false);
+    return done(g.add(run(g, p, N).at, [...filters, `${scale}:out_color_matrix=bt709:out_range=tv`, 'format=yuv420p', p.backwards && 'reverse', p.backwards && 'setpts=N', TAGS]));
+  }
+
+  // A picture and its own blurred backdrop read the file once.
+  const read = new Map();
+  const framesOf = (item) => {
+    const twin = items.find((o) => o !== item && o.clip === item.clip && o.kind !== item.kind && o.a === item.a && o.n === item.n);
+    if (!twin) return sourceFrames(g, item, item.n);
+    if (!read.has(item.clip)) { const p = sourceFrames(g, item, item.n); read.set(item.clip, { p, two: g.add(p.at, 'split', 2) }); }
+    const { p, two } = read.get(item.clip);
+    return { ...p, at: two.shift() };
+  };
+
+  let base = null;
+  for (const item of items) {
+    const bottom = base === null && (item.covers || (item.kind === 'backdrop' && item.whole && item.steady && item.frames[0].opacity > 0.998));
+    let p;
+    if (item.kind === 'cover') p = cover(g, item, W, H);
+    else if (item.kind === 'backdrop') p = backdrop(g, item, framesOf(item), W, H);
+    else p = picture(g, item, item.clip.overlay ? null : framesOf(item), W, H, !(bottom && item.fixed && Math.abs(item.frames[0].rotation % 360) < 0.01 && workSize(item, W, H).exact));
+    if (bottom && p.full) { p = run(g, p, N); base = p.alpha ? g.add(p.at, 'mergeplanes=0x000102:gbrp') : p.at; continue; }
+    base ??= g.colour([`color=c=${hex(background.color)}:s=${W}x${H}:r=${fps}`, 'format=gbrp', `trim=end_frame=${N}`]);
+    if (item.kind === 'picture' && item.clip.blend !== 'normal') { base = blendOver(g, item, base, p, N); continue; }
+    const { at, extra } = timing(g, item, p, N);
+    base = g.add([base, at], `overlay=x=${p.x}:y=${p.y}:eval=init:format=gbrp:alpha=straight${extra}`);
+  }
+  base ??= g.colour([`color=c=${hex(background.color)}:s=${W}x${H}:r=${fps}`, 'format=gbrp', `trim=end_frame=${N}`]);
+  return done(g.add(base, TO_VIDEO));
 }
