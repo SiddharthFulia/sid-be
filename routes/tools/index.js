@@ -16,9 +16,10 @@ import { success, error } from '../../helpers/res_helper.js';
 
 const router = Router();
 
-// Hosted pictures (services/imageGen): make one, change a photo, and what works right now
-router.post('/generate-image', postImageGen);
-router.post('/image-edit',     postImageEdit);
+// Hosted pictures (services/imageGen): make one, change a photo, and what works right now.
+// Making and changing share a limit per address; the vault owner has none.
+router.post('/generate-image', maybeVault, postImageGen);
+router.post('/image-edit',     maybeVault, postImageEdit);
 router.get( '/image-tools',    getImageTools);
 router.post('/tts',            postTTS);
 router.post('/summarize',      limitAssist, postSummarize);

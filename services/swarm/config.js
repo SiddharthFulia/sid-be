@@ -25,6 +25,9 @@ export const LIMITS = {
   // The site's other AI helpers, per address
   assistPerMinute: int('ASSIST_PER_MINUTE', 12),
   assistPerDay:    int('ASSIST_PER_DAY', 80),
+  // Pictures made or changed (one edit costs about 1/80 of the shared free day), per address
+  picturesPerMinute: int('PICTURES_PER_MINUTE', 4),
+  picturesPerDay:    int('PICTURES_PER_DAY', 20),
 
   messageChars: 8_000,
   imageBytes:   8 * 1024 * 1024,

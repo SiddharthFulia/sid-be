@@ -64,6 +64,18 @@ export function takeAssist(ipHash) {
   if (!result.ok) throw new SwarmError(429, 'RATE_LIMIT', 'That is a lot of AI requests from one place. Please try again later.', { retryAfterMs: result.retryAfterMs });
 }
 
+/** For the public picture tools: making and changing count together. */
+export function takePicture(ipHash) {
+  const result = take([
+    { name: `picture:ip:${ipHash}`, ms: MINUTE, limit: LIMITS.picturesPerMinute },
+    { name: `picture:ip:${ipHash}`, ms: DAY,    limit: LIMITS.picturesPerDay },
+  ]);
+  if (result.ok) return;
+  throw new SwarmError(429, 'RATE_LIMIT', result.rule.ms === DAY
+    ? "You've used today's free pictures. They start again at midnight UTC."
+    : 'That was a lot of pictures at once. Wait a minute, then try again.', { retryAfterMs: result.retryAfterMs });
+}
+
 export const takeImage = (workspaceId, limit) => take([{ name: `img:ws:${workspaceId}`, ms: DAY, limit }]).ok;
 
 export function messageAllowance({ workspaceId, ipHash }, now = Date.now()) {
