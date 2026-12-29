@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { startLocal, clip, drawing, project, videoSource, photoSource } from './local.mjs';
 import { video, photo, framesOf } from './clips.mjs';
 import { compare, chart } from './reference.mjs';
-import { FITS } from '../../services/editor/spec.js';
+import { LOOKS, BLENDS, MASKS, FITS } from '../../services/editor/spec.js';
 
 const [W, H] = [854, 480];
 let L; let v; let v25; let p; let cut; let tall; let green; const sources = {};
@@ -87,4 +87,33 @@ test('drawings, also ones that change over time', async () => {
   await same('two drawings in turn', project([[clip(v)], [words]]), { frames: [0, 11, 12, 20, 21, 29] });
   await same('a drawing for a moment', project([[clip(v)], [drawing('card2', { start: 0.3, out: 0.4 })]]), { frames: [8, 9, 20, 21] });
   await assert.rejects(L.render(project([[drawing('nowhere')]])), /missing/);
+});
+
+test('every colour slider in both directions', async () => {
+  for (const key of ['brightness', 'contrast', 'saturation', 'temperature', 'tint', 'hue', 'gamma', 'vignette']) for (const value of [-0.6, 0.6]) await same(`${key} ${value}`, project([[clip(p, { fit: 'cover', out: 0.1, color: { [key]: value } })]]), { mean: 4.2, frames: [1] });
+  await same('all together on a video', project([[clip(v, { out: 0.3, look: 'warm', lookAmount: 0.5, color: { brightness: 0.1, contrast: 0.15, saturation: 0.2, temperature: -0.3, tint: 0.2, hue: 0.1, gamma: 0.2, vignette: 0.4 } })]]), { mean: 4 });
+});
+
+test('every look', async () => {
+  const names = Object.keys(LOOKS);      // all on one timeline
+  const doc = project([names.map((look, i) => clip(p, { fit: 'cover', start: i * 0.5, out: 0.5, look, lookAmount: i % 3 === 0 ? 0.5 : 1 }))]);
+  await same('looks', doc, { frames: names.map((_, i) => i * 15 + 7), mean: 4.5 });
+});
+
+test('every blend mode', async () => {
+  for (const blend of BLENDS) {
+    await same(`${blend}`, project([[clip(p, { fit: 'cover' })], [clip(v, { out: 0.3, scale: 0.7, blend, opacity: 0.8 })]], {}), { frames: [0, 5], mean: 4 });
+    await same(`${blend}, turned, for a moment, transparent`, project([[clip(p, { fit: 'cover' })], [clip(cut, { start: 0.2, out: 0.3, blend, rotation: 20 })]]), { frames: [0, 5, 6, 14, 15], mean: 4 });
+  }
+});
+
+test('every shape mask', async () => {
+  for (const type of MASKS) for (const feather of [0, 0.4]) await same(`${type} ${feather}`, project([[clip(p, { fit: 'cover', out: 0.2 })], [clip(v, { out: 0.2, scale: 0.8, mask: { type, feather, radius: 0.5 } })]]), { frames: [3], used: 0.6 });
+  await same('a turned heart on a transparent photo', project([[clip(v)], [clip(cut, { rotation: 30, mask: { type: 'heart', feather: 0.2 } })]]), { used: 0.6 });
+});
+
+test('green screen', async () => {
+  await same('green screen', project([[clip(p, { fit: 'cover' })], [clip(green, { chroma: { on: true, color: '#1abf33', similarity: 0.3, blend: 0.2 } })]]), {});
+  await same('green screen with colours, turned', project([[clip(v)], [clip(green, { rotation: 12, chroma: { on: true, color: '#1abf33', similarity: 0.25, blend: 0.1 }, color: { contrast: 0.2, vignette: 0.3 } })]]), { mean: 4 });
+  await same('soft edge of the key', project([[clip(p, { fit: 'cover' })], [clip(v, { chroma: { on: true, color: '#30d060', similarity: 0.2, blend: 0.5 } })]]), { mean: 4 });
 });
