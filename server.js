@@ -5,7 +5,7 @@ import { PORT } from './helpers/constants.js';
 import logger from './helpers/logger.js';
 import { startCrons } from './master_cron_server.js';
 import { disconnect as disconnectRabbit } from './services/aiVideo/messageQueue.js';
-import { initSentinelRelay } from './services/sentinel/relay.js';
+import { closeRelay, initSentinelRelay } from './services/sentinel/relay.js';
 import { startSwarm, stopSwarm } from './services/swarm/queue.js';
 import { closeStreams } from './controllers/swarm/index.js';
 import { startEditor, stopEditor } from './services/editor/devWorker.js';
@@ -54,6 +54,7 @@ async function shutdown(signal) {
   stopSwarm();       // hand any run this process was doing back to the queue
   stopEditor();
   closeStreams();    // open event streams would keep server.close() waiting
+  closeRelay();      // and so would the live video sockets
 
   try {
     await new Promise((resolve) => server.close((err) => {

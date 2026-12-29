@@ -230,6 +230,11 @@ function rejectUpgrade(socket, status, text) {
   socket.destroy();
 }
 
+/** Tells every open socket that the server restarts. An open one keeps server.close() waiting. */
+export function closeRelay() {
+  for (const ws of wss.clients) ws.close(1012, 'service restart');
+}
+
 export function initSentinelRelay(server) {
   server.on('upgrade', (req, socket, head) => {
     let url;
