@@ -56,6 +56,7 @@ test('a job that waited for days and only started or failed now is no leftover',
   assert.equal(isLeftover({ status: 'processing', createdAt: ago(72), startedAt: ago(1) }, now), false);
   assert.equal(isLeftover({ status: 'failed', createdAt: ago(72), startedAt: ago(30), completedAt: ago(2) }, now), false);
   assert.equal(isLeftover({ status: 'processing', createdAt: ago(72), startedAt: ago(25) }, now), true);
+  for (const createdAt of [now - 30 * 24 * 3_600_000, String(now - 30 * 24 * 3_600_000), 0, '', null, undefined]) assert.equal(isLeftover({ status: 'queued', createdAt }, now), false, `created: ${createdAt}`);
 });
 
 test('the hourly sweep removes old waiting and stuck jobs from every queue, and nothing else', () => {
@@ -76,13 +77,16 @@ test('the hourly sweep removes old waiting and stuck jobs from every queue, and 
     const result = RESULT[table] || 'outputUrl';
     const cols = [key, 'status', 'createdAt', 'startedAt', result, ...must.filter((c) => c !== result)];
     const add = db.prepare(`INSERT INTO ${table} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`);
+    // Milliseconds sort before every date, as a number and as the text these
+    // columns make of it. They must not count as old.
+    add.run('sweep-odd-time', 'queued', now, null, null, ...cols.slice(5).map(() => 'x'));
     for (const [id, status, created, started, url] of rows) add.run(id, status, ago(created), started && ago(started), url, ...cols.slice(5).map(() => 'x'));
   }
   const gone = removeOldQueued(db, now);
   for (const [table, key] of Object.entries(KEYS)) {
     assert.deepEqual(gone[table].filter((id) => id.startsWith('sweep-')).sort(), rows.filter((r) => r[5]).map((r) => r[0]).sort(), table);
     const left = db.prepare(`SELECT ${key} AS id FROM ${table} WHERE ${key} LIKE 'sweep-%' ORDER BY id`).all().map((r) => r.id);
-    assert.deepEqual(left, rows.filter((r) => !r[5]).map((r) => r[0]).sort(), table);
+    assert.deepEqual(left, [...rows.filter((r) => !r[5]).map((r) => r[0]), 'sweep-odd-time'].sort(), table);
     db.prepare(`DELETE FROM ${table} WHERE ${key} LIKE 'sweep-%'`).run();
   }
   assert.deepEqual(removeOldQueued(db, now), {});

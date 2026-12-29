@@ -16,13 +16,20 @@ const LAST_SIGN = 'COALESCE(completedAt, startedAt, createdAt)';
 
 const before = (status, now) => new Date(now - KEEP[status]).toISOString();
 
-/** True for a failed, stuck or forgotten job. */
-export const isLeftover = (job, now = Date.now()) => Object.hasOwn(KEEP, job.status)
-  && String(job.completedAt || job.startedAt || job.createdAt) < before(job.status, now);
+// Times are ISO strings, so text order is time order. Anything that doesn't look
+// like one is left alone: a number of milliseconds would look ancient. Its type
+// says nothing, a TEXT column turns the number into text.
+const ISO = /^20\d\d-\d\d-\d\dT/;
+const IS_ISO = `${LAST_SIGN} GLOB '20[0-9][0-9]-[0-9][0-9]-[0-9][0-9]T*'`;
 
-// Times are ISO strings, so text order is time order.
+/** True for a failed, stuck or forgotten job. */
+export const isLeftover = (job, now = Date.now()) => {
+  const last = job.completedAt ?? job.startedAt ?? job.createdAt;
+  return Object.hasOwn(KEEP, job.status) && ISO.test(last) && last < before(job.status, now);
+};
+
 const rule = (states, now) => ({
-  sql: `(${states.map((s) => `(status = '${s}' AND ${LAST_SIGN} < @${s}Before)`).join(' OR ')})`,
+  sql: `(${IS_ISO} AND (${states.map((s) => `(status = '${s}' AND ${LAST_SIGN} < @${s}Before)`).join(' OR ')}))`,
   params: Object.fromEntries(states.map((s) => [`${s}Before`, before(s, now)])),
 });
 
