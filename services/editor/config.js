@@ -23,7 +23,7 @@ export const LIMITS = {
   uploadHours:       int('EDITOR_UPLOAD_HOURS', 24),              // unfinished uploads
 
   // Per day, for the workspace and for the address each
-  rendersPerDay:     int('EDITOR_RENDERS_PER_DAY', 10),
+  rendersPerDay:     int('EDITOR_RENDERS_PER_DAY', 30),
   uploadsPerDay:     int('EDITOR_UPLOADS_PER_DAY', 100),
   ipUploadBytes:     int('EDITOR_IP_UPLOAD_MB_PER_DAY', 6144) * MB,
   cleansPerDay:      int('EDITOR_CLEANS_PER_DAY', 30),
