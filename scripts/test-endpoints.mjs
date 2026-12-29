@@ -86,7 +86,6 @@ const FIXTURE_OVERRIDES = {
   // qr-saves — X-QR-Owner is global; the body wants payload
   'POST /api/qr-saves':                  { body: { payload: 'https://siddharthfulia.com', title: 'smoke-test' } },
   // Games
-  'POST /api/games/players':             { body: { name: `smoke-${Date.now()}` } },
   // Games — difficulty enum: easy|medium|hard|classic
   'POST /api/games/scores':              { body: { playerName: `smoke-${Date.now()}`, score: 1000, distance: 5000, difficulty: 'easy', revived: false } },
   // Agents — POST /agents/:id needs an { input } payload; we pick db-query
@@ -168,7 +167,7 @@ function pickPathValue(entry, p, key) {
     projectId: 'nonexistent', renderId: 'nonexistent',
     imageId: 'nonexistent', chatId: 'nonexistent',
     slug: REAL_VALUES.slug, name: 'sample.mp4', shotIndex: '0',
-    lane: 'video', idOrName: 'alice',
+    lane: 'video',
   };
   return fallbacks[key] ?? 'sample';
 }

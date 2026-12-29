@@ -22,12 +22,6 @@ const selectPlayerByIdStmt = db.prepare(
 const updatePlayerLastPlayedStmt = db.prepare(
   'UPDATE games_players SET lastPlayedAt = ? WHERE id = ?'
 );
-const listPlayersStmt = db.prepare(
-  `SELECT id, name, createdAt, lastPlayedAt
-   FROM games_players
-   ORDER BY (lastPlayedAt IS NULL) ASC, lastPlayedAt DESC, name ASC
-   LIMIT ?`
-);
 
 export function upsertPlayer(name) {
   const clean = String(name || '').trim();
@@ -38,23 +32,12 @@ export function upsertPlayer(name) {
   return selectPlayerByNameStmt.get(clean);
 }
 
-export function getPlayerByName(name) {
-  const clean = String(name || '').trim();
-  if (!clean) return null;
-  return selectPlayerByNameStmt.get(clean) || null;
-}
-
 export function getPlayerById(id) {
   return selectPlayerByIdStmt.get(id) || null;
 }
 
 function touchPlayer(id) {
   updatePlayerLastPlayedStmt.run(new Date().toISOString(), id);
-}
-
-export function listPlayers(limit = 200) {
-  const safe = Math.min(Math.max(parseInt(limit, 10) || 200, 1), 500);
-  return listPlayersStmt.all(safe);
 }
 
 // ─── Scores ────────────────────────────────────────────────────
@@ -98,16 +81,4 @@ export function leaderboard({ difficulty, limit = 50 } = {}) {
      ORDER BY score DESC, createdAt ASC
      LIMIT ?`
   ).all(safe);
-}
-
-// Personal-best per difficulty for a given player. Used by the start
-// screen so the user sees "you previously hit 1240 on Hard" before they
-// pick their difficulty.
-export function getPlayerBests(playerId) {
-  return db.prepare(
-    `SELECT difficulty, MAX(score) AS best, MAX(distance) AS farthest, COUNT(*) AS runs
-     FROM games_scores
-     WHERE playerId = ?
-     GROUP BY difficulty`
-  ).all(playerId);
 }
