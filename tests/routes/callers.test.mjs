@@ -19,7 +19,7 @@ const known = [];
 (function walk(router, start) {
   for (const layer of router.stack) {
     if (layer.route) known.push(...[layer.route.path].flat().map((p) => [...start, ...parts(p)]));
-    else if (layer.handle.stack) walk(layer.handle, [...start, ...['swarm', 'editor'].filter((name) => layer.match(`/${name}`) && !layer.match('/other'))]);
+    else if (layer.handle.stack) walk(layer.handle, [...start, ...['swarm', 'editor', 'toolbox'].filter((name) => layer.match(`/${name}`) && !layer.match('/other'))]);
   }
 })(routes, []);
 

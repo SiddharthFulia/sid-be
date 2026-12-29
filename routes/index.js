@@ -41,6 +41,7 @@ import codeRunRoutes       from './codeRun/index.js';
 import sentinelRoutes      from './sentinel/index.js';
 import swarmRoutes         from './swarm/index.js';
 import editorRoutes        from './editor/index.js';
+import toolboxRoutes       from './toolbox/index.js';
 
 const router = Router();
 
@@ -78,5 +79,6 @@ router.use('/', codeRunRoutes);
 router.use('/', sentinelRoutes);
 router.use('/', swarmRoutes);
 router.use('/', editorRoutes);
+router.use('/', toolboxRoutes);
 
 export default router;

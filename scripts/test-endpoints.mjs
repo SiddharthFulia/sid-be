@@ -39,6 +39,7 @@ const OSINT_GAP  = Math.ceil(1000 / OSINT_RPS);
 const GLOBAL_HEADERS = {
   'X-QR-Owner':      'smoke-test-owner-abc123',
   'X-Session-Id':    'smoke-session-abc123',   // some chess/matches routes read a session hdr
+  'X-Toolbox-Key':   'SM0KETESTSM0KETESTSM0KETESTSM0KE',
   'User-Agent':      'sid-be-smoke/1.0',
 };
 
@@ -124,6 +125,11 @@ const FIXTURE_OVERRIDES = {
   // OSINT dispatcher endpoint — the pattern is /api/osint/tool/:name but the
   // catalog's `route_key` gives us the real URL; we honour route_key.
 
+  // Tools — the browser makes the ids of saved work
+  'PUT /api/toolbox/work/:id':           { body: { tool: 'smoke-test', data: 1 }, pathValues: { id: 'smoke-work-0001' } },
+  'GET /api/toolbox/work/:id':           { pathValues: { id: 'smoke-work-0001' } },
+  'DELETE /api/toolbox/work/:id':        { pathValues: { id: 'smoke-work-0001' } },
+
   // yt-dl — quality is 128|192|320 for mp3
   'POST /api/yt-dl':                     { body: { url: 'https://youtube.com/watch?v=dQw4w9WgXcQ', format: 'mp3', quality: '192' } },
 };
@@ -135,6 +141,7 @@ const BINARY_ONLY_ENDPOINTS = new Set([
   'POST /api/detect-objects',
   'POST /api/stt',
   'POST /api/image-edit',
+  'POST /api/toolbox/jobs',
 ]);
 
 // Endpoints whose "success" isn't a JSON 200 (streams, SSE, binary).
