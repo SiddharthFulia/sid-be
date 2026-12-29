@@ -2,12 +2,18 @@
 // the files the page works with (preview copy, poster, thumbnails, peaks).
 
 import fs from 'fs';
+import path from 'path';
 import { LIMITS } from './config.js';
 import { FileError } from './errors.js';
 import { FORMATS, pictureInfo } from './sniff.js';
-import { probe, readUpload } from './ffmpeg.js';
+import { ffmpeg, probe, readUpload, readOwn } from './ffmpeg.js';
 import { sizeOf } from './storage.js';
+import { madePath } from './media.js';
+
+const SCALE = 'flags=bicubic+accurate_rnd+full_chroma_int+full_chroma_inp';
 const ratio = (text) => { const m = /^(\d+)[/:](\d+)$/.exec(text || ''); return m && Number(m[2]) ? Number(m[1]) / Number(m[2]) : 0; };
+const even = (v) => Math.max(2, Math.round(v / 2) * 2);
+const EXIF = { 1: '', 2: 'hflip', 3: 'hflip,vflip', 4: 'vflip', 5: 'transpose=cclock_flip', 6: 'transpose=clock', 7: 'transpose=clock_flip', 8: 'transpose=cclock' };
 
 // ── What is it? ────────────────────────────────────────────────
 
@@ -58,3 +64,23 @@ export async function inspect(file, format, options) {
   const v = readVideo(video, Math.max(seconds, 0.1));
   return { kind: 'video', ...v, durationSec: seconds, hasAudio: !!audio, alpha: false, info: { ...v.info, ...sound } };
 }
+
+// ── Preview files ──────────────────────────────────────────────
+
+/** Work on a new name, then take the place of the old one, so a half-made file is never served. */
+async function make(target, fn) {
+  const part = path.join(path.dirname(target), `part-${process.pid}-${path.basename(target)}`);
+  try { await fn(part); fs.renameSync(part, target); } finally { fs.rmSync(part, { force: true }); }
+}
+
+async function preparePicture(m, src, facts, options) {
+  const max = 3840; const k = Math.min(1, max / Math.max(facts.width, facts.height));
+  const w = even(facts.width * k); const h = even(facts.height * k);
+  const turn = EXIF[facts.info.orientation];
+  const pix = facts.alpha ? 'rgba' : 'yuvj444p';
+  await make(madePath({ ...m, ...facts }, 'proxy'), (out) => ffmpeg([...readUpload(src, m.format, ['-noautorotate', '-threads', '1']), '-map', '0:v:0', '-frames:v', '1',
+    '-vf', [turn, `scale=${w}:${h}:${SCALE}`, `format=${pix}`].filter(Boolean).join(','), '-map_metadata', '-1', ...(facts.alpha ? ['-c:v', 'png'] : ['-c:v', 'mjpeg', '-q:v', '2']), '-f', 'image2', '-update', '1', out], options));
+  return { width: w, height: h };
+}
+
+const poster = (m, before, demuxer, options) => make(madePath(m, 'poster'), (out) => ffmpeg([...readOwn(madePath(m, 'proxy'), demuxer, before), '-map', '0:v:0', '-frames:v', '1', '-vf', "scale='min(480,iw)':-2:flags=area", ...(m.alpha ? ['-c:v', 'png'] : ['-q:v', '4']), '-f', 'image2', '-update', '1', out], options));
