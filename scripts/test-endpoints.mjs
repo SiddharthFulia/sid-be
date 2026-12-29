@@ -100,7 +100,6 @@ const FIXTURE_OVERRIDES = {
   // AI — these want `message`, not `prompt`
   'POST /api/groq':                      { body: { message: 'hi', model: 'openai/gpt-oss-120b' } },
   // Gemini falls through to Groq which is currently returning deprecated-model errors — allow 500 upstream
-  'POST /api/gemini':                    { body: { message: 'hi', model: 'gemini-flash' }, expect: [200, 500] },
   'POST /api/gemini/vision':             { body: { image: 'https://siddharthfulia.com/favicon.ico', imageUrl: 'https://siddharthfulia.com/favicon.ico', prompt: 'describe this' }, expect: [200, 500] },
   'POST /api/ai/prompt-coach':           { body: { idea: 'astronaut on the moon' }, expect: [200, 500] },
 

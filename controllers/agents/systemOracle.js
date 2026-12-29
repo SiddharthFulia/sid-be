@@ -97,7 +97,7 @@ export async function getSystemOracleContext(_req, res) {
 // hardcoded to stream: false. Duplicating the fetch call is cheaper than
 // refactoring the whole helper for a single new caller.
 export async function postSystemOracleStream(req, res) {
-  // Accept `message` (matches the /api/groq, /api/gemini shape) OR
+  // Accept `message` (matches the /api/groq shape) OR
   // `question` (original Oracle contract) so the FE can use either.
   const question = String(req.body?.message || req.body?.question || '').trim();
   if (!question) {

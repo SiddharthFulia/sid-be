@@ -7,8 +7,8 @@ const BASE_URL = 'https://generativelanguage.googleapis.com/v1beta';
 // is set in the BE env. To re-enable: add `GEMINI_ENABLED=1` to .env
 // on Oracle and pm2 restart sid-be. Until then, every Gemini call
 // throws and the calling code falls back to Groq (Cinema review,
-// Cinema fix-action) or returns 503 (raw /gemini + /gemini/vision
-// endpoints) so the FE doesn't silently rack up API spend.
+// Cinema fix-action, /gemini/vision) or reports the error (image enhance,
+// which has no Groq equivalent) so the FE doesn't silently rack up API spend.
 const GEMINI_ENABLED = (process.env.GEMINI_ENABLED || '').trim() === '1';
 const DISABLED_ERR = 'Gemini is disabled on this BE to save cost. Set GEMINI_ENABLED=1 in .env to re-enable.';
 

@@ -1,9 +1,9 @@
 import { success, error } from '../../helpers/res_helper.js';
-import { chatGroq, chatGroqAsGemini, analyzeImageGroqAsGemini } from '../../services/groq.js';
-import { chatGemini, analyzeImageGemini } from '../../services/gemini.js';
+import { chatGroq, analyzeImageGroqAsGemini } from '../../services/groq.js';
+import { analyzeImageGemini } from '../../services/gemini.js';
 import logger from '../../helpers/logger.js';
 
-// §76 follow-up — Gemini text/vision lanes silently fall back to Groq
+// §76 follow-up — the Gemini vision lane silently falls back to Groq
 // when native Gemini is gated off. Flip GEMINI_ENABLED=1 in .env to use
 // real Gemini again — no code change required.
 const GEMINI_NATIVE_ENABLED = (process.env.GEMINI_ENABLED || '').trim() === '1';
@@ -25,27 +25,6 @@ export const postGroqChat = async (req, res) => {
     // Pass rate limit info if 429 (user-facing); hide internals for 500s.
     const status = err.message.includes('429') ? 429 : 500;
     error(res, status === 429 ? err.message : 'Something went wrong on our side — please try again.', status);
-  }
-};
-
-export const postGeminiChat = async (req, res) => {
-  try {
-    const { message, history = [], model = 'gemini-flash', system, maxTokens, temperature } = req.body;
-    if (!message) return error(res, 'Message is required', 400);
-
-    const start = Date.now();
-    const useNative = GEMINI_NATIVE_ENABLED;
-    logger.info(`GEMINI REQ | model=${model} | backend=${useNative ? 'gemini' : 'groq'} | msg="${message.slice(0, 60)}..."`);
-
-    const result = useNative
-      ? await chatGemini(message, history, model, { system, maxTokens, temperature })
-      : await chatGroqAsGemini(message, history, model, { system, maxTokens, temperature });
-
-    logger.info(`GEMINI RES | ${Date.now() - start}ms | model=${result.model} | provider=${result.provider} | tokens=${result.tokens}`);
-    success(res, result);
-  } catch (err) {
-    logger.error('Gemini chat failed', err.message);
-    error(res, 'Something went wrong on our side — please try again.', 500);
   }
 };
 

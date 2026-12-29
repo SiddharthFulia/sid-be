@@ -15,8 +15,8 @@ const MODELS = {
   'qwen':                  'qwen/qwen3.8-27b',
 };
 
-// Gemini-alias → Groq text model mapping. Lets `/api/gemini` accept the
-// same `model` strings the FE was sending to native Gemini (`gemini-flash`,
+// Gemini-alias → Groq text model mapping. Lets the Cinema review and
+// fix-action accept the `model` strings of native Gemini (`gemini-flash`,
 // `gemini-pro`, `gemini-flash-lite`) and quietly route them through Groq.
 // Tiered by latency/quality so 'flash' stays fast and 'pro' gets quality.
 const GEMINI_ALIAS_TO_GROQ = {
@@ -79,8 +79,8 @@ export async function chatGroq(message, history = [], model = 'openai/gpt-oss-20
 /**
  * Gemini-compatible text chat that runs on Groq under the hood.
  *
- * §76 follow-up — `/api/gemini` was returning 503 since we disabled native
- * Gemini to save cost. This helper accepts Gemini's `model` aliases
+ * §76 follow-up — native Gemini is off to save cost, so the Cinema review
+ * and fix-action come here. This helper accepts Gemini's `model` aliases
  * (`gemini-flash`, `gemini-pro`, etc.) and silently rewrites them to a
  * Groq-hosted equivalent. Response envelope mirrors `chatGemini`'s
  * shape — same `reply` / `model` / `tokens` / `totalTokens` fields — but
