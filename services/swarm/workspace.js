@@ -5,7 +5,7 @@ import crypto from 'crypto';
 import net from 'net';
 import { SwarmError } from './errors.js';
 
-const KEY_RE = /^[A-Za-z0-9_-]{32,64}$/;
+export const KEY_RE = /^[A-Za-z0-9_-]{32,64}$/;
 const IP_SALT = process.env.VAULT_JWT_SECRET || 'dev-only-salt';
 
 export const workspaceIdFor = (key) => crypto.createHash('sha256').update(`swarm:${key}`).digest('hex').slice(0, 40);
