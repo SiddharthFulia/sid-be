@@ -2,12 +2,12 @@
 // own folder. Each handler lives in its existing controller; we just
 // gather them here so the route file stays readable.
 //
-//   /generate-image · /image-edit · /tts · /summarize  → controllers/hf/index.js
+//   /generate-image · /image-edit · /image-tools · /tts · /summarize  → controllers/hf/index.js
 //   /music/generate · /stt                              → controllers/aiVideo/index.js
 //   /job-logs/:lane/:jobId                              → inline
 
 import { Router } from 'express';
-import { postImageGen, postImageEdit, postTTS, postSummarize } from '../../controllers/hf/index.js';
+import { postImageGen, postImageEdit, getImageTools, postTTS, postSummarize } from '../../controllers/hf/index.js';
 import { postMusicGenerate, postSpeechToText } from '../../controllers/aiVideo/index.js';
 import { maybeVault } from '../../services/auth/vault.js';
 import { limitAssist } from '../../middlewares/limitAssist.js';
@@ -16,9 +16,10 @@ import { success, error } from '../../helpers/res_helper.js';
 
 const router = Router();
 
-// HF / Cloudflare image + text helpers
+// Hosted pictures (services/imageGen): make one, change a photo, and what works right now
 router.post('/generate-image', postImageGen);
 router.post('/image-edit',     postImageEdit);
+router.get( '/image-tools',    getImageTools);
 router.post('/tts',            postTTS);
 router.post('/summarize',      limitAssist, postSummarize);
 
