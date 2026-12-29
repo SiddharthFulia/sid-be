@@ -94,6 +94,7 @@ test('one call an hour, the whole list every six hours, however often the clock 
   await refreshLaunches();
   const { results } = await fetchLaunches({ limit: '100' });
   assert.equal(results[0].id, 'new');
+  assert.equal(results[0].pictures, null);
   const ids = [];
   for (let o = 0; o < 300; o += 100) ids.push(...(await fetchLaunches({ limit: '100', offset: String(o) })).results.map((l) => l.id));
   assert.equal(ids.filter((id) => id === 'l200').length, 1);
