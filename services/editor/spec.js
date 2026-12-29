@@ -400,3 +400,47 @@ export function grainTile() {
 export const grainCell = (H) => Math.max(1, Math.round(H / 540));
 /** Where the tile starts in a frame of the timeline, in tile pixels. */
 export const grainOffset = (frame) => ({ x: (frame * 97) % GRAIN_TILE, y: (frame * 57) % GRAIN_TILE });
+
+// Shape masks, in the picture's own space. Distances are in units of the shorter
+// side; below 0 is inside. Star and heart are drawn into the middle square.
+function polygon(x, y, points) {
+  let d = Infinity; let inside = false;
+  for (let i = 0, j = points.length - 1; i < points.length; j = i, i += 1) {
+    const [ax, ay] = points[j]; const [bx, by] = points[i];
+    const ex = bx - ax; const ey = by - ay;
+    const t = clamp(((x - ax) * ex + (y - ay) * ey) / (ex * ex + ey * ey));
+    d = Math.min(d, Math.hypot(x - ax - ex * t, y - ay - ey * t));
+    if ((ay > y) !== (by > y) && x < ((bx - ax) * (y - ay)) / (by - ay) + ax) inside = !inside;
+  }
+  return inside ? -d : d;
+}
+const ring = (n, radius, turn = -Math.PI / 2) => Array.from({ length: n }, (_, i) => { const r = Array.isArray(radius) ? radius[i % 2] : radius; const a = turn + (i * 2 * Math.PI) / n; return [Math.cos(a) * r, Math.sin(a) * r]; });
+const HEXAGON = ring(6, 0.5);
+const STAR = ring(10, [0.5, 0.21]);
+const HEART = Array.from({ length: 48 }, (_, i) => { const a = (i * 2 * Math.PI) / 48; return [(16 * Math.sin(a) ** 3) / 34, -(13 * Math.cos(a) - 5 * Math.cos(2 * a) - 2 * Math.cos(3 * a) - Math.cos(4 * a) + 2.5) / 34]; });
+
+/** Alpha of the shape mask at u, v; aspect = picture width / height; pixel = one output pixel in units of the shorter side. */
+export function maskAt(mask, u, v, aspect, pixel = 0.002) {
+  if (mask.type === 'none') return 1;
+  const sx = aspect >= 1 ? aspect : 1; const sy = aspect >= 1 ? 1 : 1 / aspect;
+  const x = (u - 0.5) * sx; const y = (v - 0.5) * sy;
+  let d;
+  if (mask.type === 'circle') d = Math.hypot(x, y) - 0.5;
+  else if (mask.type === 'ellipse') { const k = Math.hypot(x / (sx / 2), y / (sy / 2)); const g = Math.hypot(x / (sx / 2) ** 2, y / (sy / 2) ** 2); d = g > 1e-9 ? (k * (k - 1)) / g : -0.5; }
+  else if (mask.type === 'diamond') d = (Math.abs(x) / (sx / 2) + Math.abs(y) / (sy / 2) - 1) / Math.hypot(2 / sx, 2 / sy);
+  else if (mask.type === 'hexagon') d = polygon(x, y, HEXAGON);
+  else if (mask.type === 'star') d = polygon(x, y, STAR);
+  else if (mask.type === 'heart') d = polygon(x, y, HEART);
+  else {                                                   // rounded: radius 1 = half the shorter side
+    const r = mask.radius * 0.5; const qx = Math.abs(x) - sx / 2 + r; const qy = Math.abs(y) - sy / 2 + r;
+    d = Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - r;
+  }
+  const soft = Math.max(pixel, mask.feather * 0.25);       // the soft edge lies inside the shape
+  return clamp(-d / soft + (mask.feather > 0 ? 0 : 0.5));
+}
+/** The shape mask as w x h bytes, sampled at pixel centres. */
+export function rasterMask(mask, w, h) {
+  const out = new Uint8Array(w * h); const aspect = w / h; const pixel = 1 / Math.min(w, h);
+  for (let y = 0, i = 0; y < h; y += 1) for (let x = 0; x < w; x += 1, i += 1) out[i] = Math.round(maskAt(mask, (x + 0.5) / w, (y + 0.5) / h, aspect, pixel) * 255);
+  return out;
+}
