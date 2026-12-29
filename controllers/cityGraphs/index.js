@@ -33,7 +33,7 @@ import { createHash } from 'node:crypto';
 import { success, error } from '../../helpers/res_helper.js';
 import logger from '../../helpers/logger.js';
 import { db } from '../../services/aiVideo/db.js';
-import { tokenize, trigrams, overlap, phraseTrigrams } from '../../services/search/trigram.js';
+import { tokenize, overlap, phraseTrigrams } from '../../services/search/trigram.js';
 
 const gzip   = promisify(gzipCb);
 const gunzip = promisify(gunzipCb);

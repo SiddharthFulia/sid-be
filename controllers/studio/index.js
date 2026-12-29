@@ -6,7 +6,7 @@
 import { success, error } from '../../helpers/res_helper.js';
 import logger from '../../helpers/logger.js';
 import {
-  createLipsyncJob, getLipsyncJob, listLipsyncJobs, updateLipsyncJob, deleteLipsyncJob,
+  createLipsyncJob, getLipsyncJob, listLipsyncJobs, deleteLipsyncJob,
   getLipsyncJobsByIds, deleteLipsyncJobs,
 } from '../../services/aiVideo/lipsyncStore.js';
 import {

@@ -14,7 +14,7 @@
 import { success, error } from '../../helpers/res_helper.js';
 import logger from '../../helpers/logger.js';
 import {
-  createDeepfakeJob, getDeepfakeJob, listDeepfakeJobs, updateDeepfakeJob,
+  createDeepfakeJob, getDeepfakeJob, listDeepfakeJobs,
 } from '../../services/aiVideo/deepfakeStore.js';
 import {
   isCloudinaryConfigured,

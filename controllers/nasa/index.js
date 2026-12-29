@@ -1,4 +1,4 @@
-import { success, error } from '../../helpers/res_helper.js';
+import { error } from '../../helpers/res_helper.js';
 import { proxyNasa } from '../../services/nasa.js';
 import logger from '../../helpers/logger.js';
 

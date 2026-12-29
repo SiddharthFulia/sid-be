@@ -14,7 +14,6 @@
 // production publish lane.
 
 import os from 'os';
-import fs from 'fs';
 import fsp from 'fs/promises';
 import path from 'path';
 import amqplib from 'amqplib';
@@ -23,7 +22,7 @@ import logger from '../../helpers/logger.js';
 import { db } from '../../services/aiVideo/db.js';
 import { getAllWorkerStatuses, isWorkerOnline } from '../../services/aiVideo/jobStore.js';
 import { listTables } from '../../services/admin/dbExplorer.js';
-import { listAllQueues, invalidateCache as invalidateQueueCache } from '../../services/rabbitmq/managementApi.js';
+import { listAllQueues } from '../../services/rabbitmq/managementApi.js';
 
 // Whitelist of purgeable queues. Discovery for /admin/queues is dynamic
 // via the management API — this list only bounds the /queues/purge action

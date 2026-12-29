@@ -27,7 +27,7 @@ import {
 import {
   setVideosVault, deleteLocalVideo, deleteLocalVideos, getLocalVideosByIds,
 } from '../../services/aiVideo/videoStore.js';
-import { listRecentLogs, listLogs } from '../../services/aiVideo/logStore.js';
+import { listRecentLogs } from '../../services/aiVideo/logStore.js';
 import {
   isCloudinaryConfigured as isCdnConfigured, uploadSourceImage as cdnUpload,
   deleteImageByUrl as cdnDeleteImage,

@@ -15,7 +15,6 @@
 
 import crypto from 'crypto';
 import fs from 'fs';
-import path from 'path';
 import { success, error } from '../../helpers/res_helper.js';
 import logger from '../../helpers/logger.js';
 import {
