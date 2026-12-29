@@ -1,46 +1,45 @@
+// Pictures from Cloudflare Workers AI. Free: 10,000 neurons a day, shared with
+// the agent chat. A picture from FLUX.1 costs about 60, one from FLUX.2 about 125.
+
 import { CF_ACCOUNT_ID, CF_API_TOKEN } from '../../helpers/constants.js';
+import { ImageError, failureOf } from './failure.js';
+
+export const FLUX1 = '@cf/black-forest-labs/flux-1-schnell';
+export const FLUX2 = '@cf/black-forest-labs/flux-2-klein-4b';   // also edits a photo
+
+const API = `https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/ai`;
+const headers = { Authorization: `Bearer ${CF_API_TOKEN}` };
+
+export const configured = () => !!(CF_ACCOUNT_ID && CF_API_TOKEN);
+
+async function run(model, init, signal) {
+  const res = await fetch(`${API}/run/${model}`, { method: 'POST', signal, ...init });
+  if (!res.ok) throw await failureOf(res);
+  const image = (await res.json())?.result?.image;
+  if (!image) throw new ImageError('unknown', 'an answer without a picture');
+  return `data:image/jpeg;base64,${image}`;
+}
+
+export const flux1 = ({ prompt }, signal) =>
+  run(FLUX1, { headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt, steps: 4 }) }, signal);
+
+/** Takes a form instead of JSON. The photo may be no larger than 512 px. */
+export function flux2({ prompt, photo, width = 1024, height = 1024 }, signal) {
+  const form = new FormData();
+  form.append('prompt', prompt);
+  form.append('width', String(width));
+  form.append('height', String(height));
+  if (photo) form.append('input_image_0', new Blob([photo.bytes], { type: photo.type }), `photo.${photo.type.split('/')[1]}`);
+  return run(FLUX2, { headers, body: form }, signal);
+}
 
 /**
- * Cloudflare Workers AI — FLUX.1-schnell. Free tier: ~10k neurons/day.
- * Returns base64 data URL.
+ * A free question before anybody asks for a picture: is the key accepted, and
+ * is the model still offered? Null when nothing speaks against it.
  */
-export async function generateImage(prompt, model = '@cf/black-forest-labs/flux-1-schnell', { signal } = {}) {
-  if (!CF_ACCOUNT_ID || !CF_API_TOKEN) {
-    throw new Error('Cloudflare Workers AI not configured (CF_ACCOUNT_ID + CF_API_TOKEN required)');
-  }
-
-  const url = `https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/ai/run/${model}`;
-
-  const limit = AbortSignal.timeout(60_000);
-  const res = await fetch(url, {
-    method: 'POST',
-    signal: signal ? AbortSignal.any([signal, limit]) : limit,
-    headers: {
-      'Authorization': `Bearer ${CF_API_TOKEN}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      prompt,
-      steps: 4,
-    }),
-  });
-
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    if (res.status === 429) throw new Error('Cloudflare daily limit reached');
-    if (res.status === 401 || res.status === 403) throw new Error('Cloudflare auth failed — check CF_API_TOKEN');
-    const msg = err.errors?.[0]?.message || err.message || `Cloudflare error: ${res.status}`;
-    throw new Error(msg);
-  }
-
-  const data = await res.json();
-  // CF returns { result: { image: "<base64>" }, success: true }
-  const b64 = data?.result?.image;
-  if (!b64) throw new Error('Cloudflare returned no image data');
-
-  return {
-    image: `data:image/jpeg;base64,${b64}`,
-    model,
-    provider: 'cloudflare',
-  };
+export async function trouble(model, signal) {
+  const res = await fetch(`${API}/models/schema?model=${encodeURIComponent(model)}`, { headers, signal });
+  if (res.ok || res.status === 403) return null;       // 403: a key that may not read the list can still draw
+  const failure = await failureOf(res);
+  return ['key', 'model'].includes(failure.kind) ? failure : null;
 }

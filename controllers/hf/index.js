@@ -2,52 +2,55 @@ import { success, error } from '../../helpers/res_helper.js';
 import { textToSpeech } from '../../services/huggingface.js';
 import { summarizeText } from '../../services/summarize.js';
 import { CapacityError } from '../../services/swarm/errors.js';
-import { generateImage, PROVIDERS } from '../../services/imageGen/index.js';
-import { editImage } from '../../services/imageGen/imageEdit.js';
+import { generateImage, editImage, status, ImageError, PROVIDERS } from '../../services/imageGen/index.js';
+import { sniff, pictureInfo } from '../../services/editor/sniff.js';
 import logger from '../../helpers/logger.js';
+
+// The visitor reads a plain sentence; the provider's own words are in the log.
+const noPicture = (res, err, job) => {
+  if (!(err instanceof ImageError)) logger.error(`Image ${job} failed`, err.stack);
+  const failure = err instanceof ImageError ? err : new ImageError('unknown', err.message, job);
+  error(res, failure.message, failure.status, { kind: failure.kind });
+};
 
 export const postImageGen = async (req, res) => {
   try {
-    const { prompt, model, provider = 'cloudflare' } = req.body;
-    if (!prompt) return error(res, 'Prompt is required', 400);
-    if (!PROVIDERS.includes(provider.toLowerCase())) {
-      return error(res, `Invalid provider. Use one of: ${PROVIDERS.join(', ')}`, 400);
-    }
+    const { prompt, provider = 'cloudflare' } = req.body || {};
+    if (typeof prompt !== 'string' || !prompt.trim()) return error(res, 'Prompt is required', 400);
+    if (!PROVIDERS.includes(provider)) return error(res, `Invalid provider. Use one of: ${PROVIDERS.join(', ')}`, 400);
 
     const start = Date.now();
-    logger.info(`IMAGE REQ | provider=${provider} | prompt="${prompt.slice(0, 60)}..."`);
+    const result = await generateImage(prompt.trim().slice(0, 2_000), { provider });
 
-    const result = await generateImage(prompt, { provider, model });
-
-    logger.info(`IMAGE RES | ${Date.now() - start}ms | provider=${result.provider}`);
+    logger.info(`IMAGE RES | ${Date.now() - start}ms | asked=${provider} | made by ${result.model}`);
     success(res, result);
-  } catch (err) {
-    logger.error('Image gen failed', err.message);
-    const status = err.message.includes('loading') ? 503
-      : err.message.includes('depleted') || err.message.includes('limit') ? 402
-      : 500;
-    error(res, err.message, status);
-  }
+  } catch (err) { noPicture(res, err, 'make'); }
 };
+
+const TYPES = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp' };
 
 export const postImageEdit = async (req, res) => {
   try {
-    const { image, prompt, strength, steps } = req.body;
-    if (!image) return error(res, 'Image is required', 400);
-    if (!prompt) return error(res, 'Prompt is required', 400);
+    const { image, prompt } = req.body || {};
+    if (typeof image !== 'string' || !image) return error(res, 'Image is required', 400);
+    if (typeof prompt !== 'string' || !prompt.trim()) return error(res, 'Prompt is required', 400);
+    const bytes = Buffer.from(image.replace(/^data:[^,]*,/, ''), 'base64');
+    const format = sniff(bytes);
+    const size = TYPES[format] && pictureInfo(format, bytes);
+    if (!size?.width || !size.height) return error(res, 'Send the photo as JPG, PNG or WebP.', 400);
 
     const start = Date.now();
-    logger.info(`IMAGE EDIT REQ | prompt="${prompt.slice(0, 60)}..." | strength=${strength}`);
+    const result = await editImage({ bytes, type: TYPES[format], width: size.width, height: size.height }, prompt.trim().slice(0, 2_000));
 
-    const result = await editImage(image, prompt, { strength, steps });
-
-    logger.info(`IMAGE EDIT RES | ${Date.now() - start}ms`);
+    logger.info(`IMAGE EDIT RES | ${Date.now() - start}ms | made by ${result.model}`);
     success(res, result);
-  } catch (err) {
-    logger.error('Image edit failed', err.message);
-    const status = err.message.includes('limit') ? 402 : 500;
-    error(res, err.message, status);
-  }
+  } catch (err) { noPicture(res, err, 'edit'); }
+};
+
+/** What works right now, so that the pages offer nothing else. */
+export const getImageTools = async (_req, res) => {
+  res.set('Cache-Control', 'no-store');
+  success(res, await status());
 };
 
 export const postTTS = async (req, res) => {

@@ -1,4 +1,4 @@
-// Text to image on Cloudflare, stored on Cloudinary.
+// Text to image on the hosted models, stored on Cloudinary.
 
 import { RUN } from '../config.js';
 import { takeImage } from '../rateLimit.js';
@@ -15,7 +15,7 @@ export default [
       if (ctx.count('images') > RUN.imagesPerRun) return { ok: false, text: 'Image limit for this message reached.' };
       if (!takeImage(ctx.workspaceId, RUN.imagesPerDay)) return { ok: false, text: 'This workspace has used its images for today. They reset at midnight UTC.' };
       const text = String(prompt).slice(0, 1_200);
-      const img = await generateImage(text, { provider: 'cloudflare', signal: ctx.signal });
+      const img = await generateImage(text, { signal: ctx.signal });
       const { url } = await uploadChatAttachment(img.image);
       ctx.checkStop();
       ctx.setImage(url);
