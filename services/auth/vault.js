@@ -15,13 +15,19 @@
 //                        all existing sessions. Generate with:
 //                          node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"
 
+import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
+import logger from '../../helpers/logger.js';
+import { linkSecret } from './linkSecret.js';
 
 const VAULT_PASSWORD = process.env.VAULT_PASSWORD || 'Siddharth';
 // Fallback to a derived string so dev works without explicit config. In prod
 // you MUST set VAULT_JWT_SECRET to something high-entropy.
 const VAULT_JWT_SECRET = process.env.VAULT_JWT_SECRET
   || `dev-fallback-${VAULT_PASSWORD}-please-set-VAULT_JWT_SECRET-in-prod`;
+if (process.env.NODE_ENV === 'production' && !(process.env.VAULT_PASSWORD && process.env.VAULT_JWT_SECRET)) {
+  logger.warn('[auth] VAULT_PASSWORD or VAULT_JWT_SECRET is not set: the vault runs on values anyone can read in the code');
+}
 const TOKEN_TTL = '30d';   // 30-day window — short enough that a stolen
                             // token can't sit useful forever, long enough
                             // that a regular user only re-logs once a month.
@@ -45,25 +51,28 @@ export function verifyVaultToken(token) {
 }
 
 // A video or image tag can't send the login header, so private files get a link
-// that opens that one file for half a day. It is not a login: its scope differs.
-export const signFileLink = (file) => jwt.sign({ scope: 'file', file }, VAULT_JWT_SECRET, { expiresIn: '12h' });
+// that opens that one file for half a day. It is not a login: it has another
+// scope and another secret (linkSecret.js).
+export const signFileLink = (file) => jwt.sign({ scope: 'file', file }, linkSecret(), { expiresIn: '12h' });
 // The same link for everybody who asks within half a day, good for 12 to 24 hours,
 // so a page that asks twice doesn't load a picture or video twice.
 export function signSteadyLink(file) {
   const half = 12 * 3600;
   const iat = Math.floor(Date.now() / 1000 / half) * half;
-  return jwt.sign({ scope: 'file', file, iat, exp: iat + 2 * half }, VAULT_JWT_SECRET);
+  return jwt.sign({ scope: 'file', file, iat, exp: iat + 2 * half }, linkSecret());
 }
 export function mayReadFile(req, file) {
   if (req.vault) return true;
   try {
-    const p = jwt.verify(String(req.query.t || ''), VAULT_JWT_SECRET);
+    const p = jwt.verify(String(req.query.t || ''), linkSecret());
     return p.scope === 'file' && p.file === file;
   } catch { return false; }
 }
 
 export function checkVaultPassword(input) {
-  return typeof input === 'string' && input === VAULT_PASSWORD;
+  // Hashed first: timingSafeEqual needs two values of the same length.
+  const hash = (s) => crypto.createHash('sha256').update(s).digest();
+  return typeof input === 'string' && crypto.timingSafeEqual(hash(input), hash(VAULT_PASSWORD));
 }
 
 // Express middleware. Mount on the routes that should require login.
