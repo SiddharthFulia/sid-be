@@ -1,0 +1,16 @@
+// Video editor. The older /api/edit routes are a different feature.
+
+import { Router } from 'express';
+import { requireWorkspace } from '../../services/editor/workspace.js';
+import * as c from '../../controllers/editor/index.js';
+
+const editor = Router();
+
+editor.use(requireWorkspace, c.countCall);
+editor.get('/limits', c.getLimits);
+
+editor.use(c.editorErrors);
+
+const router = Router();
+router.use('/editor', editor);
+export default router;

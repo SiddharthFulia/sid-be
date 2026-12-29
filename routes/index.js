@@ -40,6 +40,7 @@ import visionRoutes        from './vision/index.js';
 import codeRunRoutes       from './codeRun/index.js';
 import sentinelRoutes      from './sentinel/index.js';
 import swarmRoutes         from './swarm/index.js';
+import editorRoutes        from './editor/index.js';
 
 const router = Router();
 
@@ -76,5 +77,6 @@ router.use('/', visionRoutes);
 router.use('/', codeRunRoutes);
 router.use('/', sentinelRoutes);
 router.use('/', swarmRoutes);
+router.use('/', editorRoutes);
 
 export default router;

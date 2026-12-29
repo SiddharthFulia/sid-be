@@ -6,6 +6,7 @@ import routes from './routes/index.js';
 import { NODE_ENV, FRONTEND_URL } from './helpers/constants.js';
 import { apiMetricsMiddleware } from './services/metrics/apiMetrics.js';
 import { notFound, errorHandler } from './middlewares/errorHandler.js';
+import { readBody as editorBody } from './controllers/editor/index.js';
 
 const app = express();
 
@@ -64,7 +65,8 @@ app.use(compression({
   },
 }));
 
-// Body parsing
+// Body parsing. The video editor is open to everybody, so it has a lower limit.
+app.use('/api/editor', editorBody);
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
