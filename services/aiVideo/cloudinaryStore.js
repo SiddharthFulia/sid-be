@@ -3,6 +3,7 @@
 // which we read back on list. No DB needed — Cloudinary IS the DB.
 
 import { v2 as cloudinary } from 'cloudinary';
+import { publicOnly } from './hiddenVideos.js';
 import {
   CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET, CLOUDINARY_FOLDER,
 } from '../../helpers/constants.js';
@@ -298,7 +299,7 @@ export function thumbnailFromVideoUrl(videoUrl, opts = {}) {
 // ─── List with pagination ──────────────────────────────────
 // Cloudinary admin API uses `next_cursor` for pagination, not page numbers.
 // We fetch all pages up to a soft cap, then slice locally for page numbers.
-export async function listVideos({ provider, page = 1, limit = 12 } = {}) {
+export async function listVideos({ provider, page = 1, limit = 12, includeHidden = false } = {}) {
   configure();
   // `folder:${FOLDER}` is an exact match (doesn't recurse into subfolders), so
   // lipsync outputs uploaded to `${FOLDER}/lipsync/...` are already excluded.
@@ -320,7 +321,8 @@ export async function listVideos({ provider, page = 1, limit = 12 } = {}) {
     .with_field('tags')
     .execute();
 
-  const all = (r.resources || []).map(toRecord);
+  const found = (r.resources || []).map(toRecord);
+  const all = includeHidden ? found : publicOnly(found);
   const start = Math.max(0, (page - 1) * limit);
   const slice = all.slice(start, start + limit);
 
