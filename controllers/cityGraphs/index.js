@@ -916,17 +916,6 @@ const stmtSelectRow = db.prepare(`
     FROM city_graphs WHERE slug = ?
 `);
 
-// EXPLAIN: SEARCH city_graphs USING INTEGER PRIMARY KEY (rowid=?)
-// Meta-only variant of stmtSelectRow that skips the BLOB column entirely
-// — used by the /graph.json.gz path when we only need the row length +
-// updated_at for ETag calculation (though currently we still need graph
-// for the body, kept for future streaming). Not currently used but left
-// prepared for cheap ETag / HEAD support if we add it.
-const stmtSelectGraphBlobOnly = db.prepare(`
-  SELECT slug, graph, node_count, edge_count, fetched_at, updated_at
-    FROM city_graphs WHERE slug = ?
-`);
-
 // EXPLAIN: SCAN city_graphs — full scan is intentional (we want every row).
 // ORDER BY name uses no index; sort buffer is fine at 154 rows.
 const stmtListCitiesAll = db.prepare(`
@@ -944,16 +933,6 @@ const stmtListCitiesByState = db.prepare(`
     FROM city_graphs
    WHERE state = ?
    ORDER BY name COLLATE NOCASE ASC
-`);
-
-// EXPLAIN: SCAN city_graphs USING COVERING INDEX idx_city_graphs_updated_at
-// Aggregate on an indexed column — SQLite walks the index leaves for both
-// MAX and COUNT in one pass, no heap touch. Used for ETag support though
-// currently the listCities handler computes maxUpdatedAt from the already-
-// loaded rows to save a second round trip. Left prepared for stat-lite
-// callers that only want freshness.
-const stmtMaxUpdatedAt = db.prepare(`
-  SELECT MAX(updated_at) AS max_updated_at, COUNT(*) AS n FROM city_graphs
 `);
 
 // UPSERT keyed on slug. `created_at` is preserved on conflict — only
