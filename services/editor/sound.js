@@ -5,10 +5,14 @@
 
 import fs from 'fs';
 import path from 'path';
+import { clipGain, soundsOf, duckCurve, panGains, shelf, PEAK_RATE } from './spec.js';
 import { ffmpeg, readOwn } from './ffmpeg.js';
 import { madePath } from './media.js';
+import { readPeaks, cleanSound } from './prepare.js';
 
 export const RATE = 48000;
+const BLOCK = RATE / 200;              // 5 ms: gains are straight lines inside it
+const CEILING = 0.98;
 
 /** Tempo steps ffmpeg can do well: each between a half and double. */
 function tempo(speed) {
@@ -92,4 +96,96 @@ class Reader {
     this.resume?.(); this.queue = []; this.queued = -Infinity;
     await this.running;
   }
+}
+
+/** Bass, treble and pan of one clip, with the memory the filters need. */
+function shaper(clip) {
+  const filters = [];
+  if (clip.eq.bass) filters.push(shelf('bass', clip.eq.bass, RATE));
+  if (clip.eq.treble) filters.push(shelf('treble', clip.eq.treble, RATE));
+  const pan = clip.pan ? panGains(clip.pan) : null;
+  if (!filters.length && !pan) return null;
+  const state = filters.map(() => new Float64Array(8));
+  return (b) => {
+    filters.forEach(([b0, b1, b2, a1, a2], k) => {
+      const z = state[k];
+      for (let i = 0; i < b.length; i += 2) for (let c = 0; c < 2; c += 1) {
+        const o = c * 4; const x = b[i + c];
+        const y = b0 * x + b1 * z[o] + b2 * z[o + 1] - a1 * z[o + 2] - a2 * z[o + 3];
+        z[o + 1] = z[o]; z[o] = x; z[o + 3] = z[o + 2]; z[o + 2] = y;
+        b[i + c] = y;
+      }
+    });
+    if (pan) for (let i = 0; i < b.length; i += 2) { const l = b[i]; const r = b[i + 1]; b[i] = l * pan[0] + r * pan[2]; b[i + 1] = l * pan[1] + r * pan[3]; }
+  };
+}
+
+/**
+ * Mixes a stretch of the timeline into `file` as 16 bit stereo at 48 kHz.
+ * Returns the number of sample frames, or 0 when nothing is heard.
+ */
+export async function mixSound(tl, fromSec, toSec, file, options) {
+  const first = Math.round(fromSec * RATE); const total = Math.round(toSec * RATE) - first;
+  const sounds = soundsOf(tl).map((s) => ({ ...s, start: Math.round(s.from * RATE) - first, end: Math.round(s.to * RATE) - first })).filter((s) => s.start < total && s.end > 0).sort((a, b) => a.start - b.start);
+  if (!sounds.length) return 0;
+
+  for (const s of sounds) if (s.clip.denoise && !fs.existsSync(madePath(s.media, 'clean'))) await cleanSound(s.media, { ...options, progress: () => {} });
+  let duck = null;
+  if (sounds.some((s) => s.clip.duck)) {
+    const peaks = {};
+    for (const s of soundsOf(tl)) peaks[s.clip.mediaId] ??= readPeaks(s.media);
+    duck = duckCurve(tl, peaks);
+  }
+  const duckAt = (t) => { const x = Math.min(duck.length - 1, Math.max(0, t * PEAK_RATE)); const i = Math.floor(x); return duck[i] + ((duck[i + 1] ?? duck[i]) - duck[i]) * (x - i); };
+
+  const dir = path.dirname(file); const part = `${file}.part`;
+  const out = fs.openSync(part, 'w');
+  const open = new Set(); let next = 0;
+  // Loud spots are turned down just before they come, never clipped: a block is
+  // written once the one after it is known.
+  let held = null; let heldNeed = 1; let gain = 1;
+  const write = (block, need, after) => {
+    const goal = Math.min(need, after, gain + 0.02); const b = Buffer.allocUnsafe(block.length * 2); const n = block.length / 2;
+    const start = Math.min(gain, need);
+    for (let i = 0; i < n; i += 1) {
+      const k = start + ((goal - start) * i) / n;
+      for (let c = 0; c < 2; c += 1) b.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(block[i * 2 + c] * k * 32767))), (i * 2 + c) * 2);
+    }
+    gain = goal;
+    fs.writeSync(out, b);
+  };
+  try {
+    for (let at = 0; at < total; at += BLOCK) {
+      const n = Math.min(BLOCK, total - at);
+      while (next < sounds.length && sounds[next].start < at + n) {
+        const s = sounds[next]; next += 1;
+        const begin = Math.max(0, s.start); const reader = new Reader(s, begin - s.start, Math.min(s.end, total) - begin, dir, options);
+        await reader.start();
+        open.add({ s, reader, begin, end: Math.min(s.end, total), shape: shaper(s.clip) });
+      }
+      const block = new Float32Array(n * 2);
+      for (const o of [...open]) {
+        const a = Math.max(at, o.begin); const b = Math.min(at + n, o.end);
+        if (b > a) {
+          const data = await o.reader.read(b - a); o.shape?.(data);
+          const level = (pos) => { const t = (pos - o.s.start) / RATE; return clipGain(o.s.clip, t, o.s.length) * o.s.trackVolume * (o.s.clip.duck ? duckAt((pos + first) / RATE) : 1); };
+          const g0 = level(a); const g1 = level(b); const count = b - a; const offset = (a - at) * 2;
+          for (let i = 0; i < count; i += 1) { const g = g0 + ((g1 - g0) * i) / count; block[offset + i * 2] += data[i * 2] * g; block[offset + i * 2 + 1] += data[i * 2 + 1] * g; }
+        }
+        if (at + n >= o.end) { open.delete(o); await o.reader.close(); }
+      }
+      let top = 0;
+      for (const v of block) { const x = v < 0 ? -v : v; if (x > top) top = x; }
+      const need = top > CEILING ? CEILING / top : 1;
+      if (held) write(held, heldNeed, need);
+      held = block; heldNeed = need;
+      if (at % (BLOCK * 200) === 0) { options.check(); options.progress(at / total); await new Promise((r) => { setImmediate(r); }); }
+    }
+    write(held, heldNeed, 1);
+  } finally {
+    fs.closeSync(out);
+    for (const o of open) await o.reader.close().catch(() => {});
+  }
+  fs.renameSync(part, file);
+  return total;
 }
