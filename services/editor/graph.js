@@ -13,12 +13,13 @@
 
 import fs from 'fs';
 import path from 'path';
-import { needsLut, buildLut, buildKeyLut, LUT_SIZE, KEY_LUT_SIZE, blurSigma, sharpenAmount, pixelGrid, vignetteAt, grainTile, grainCell, GRAIN_TILE, rasterMask } from './spec.js';
+import { cornersOf, needsLut, buildLut, buildKeyLut, LUT_SIZE, KEY_LUT_SIZE, blurSigma, sharpenAmount, pixelGrid, vignetteAt, grainTile, grainCell, GRAIN_TILE, rasterMask, rasterGate, gateAlpha } from './spec.js';
 import { readUpload, readOwn } from './ffmpeg.js';
 import { sourcePath, madePath } from './media.js';
 import { colorsIn, toSdr, TURN } from './prepare.js';
 
 const GOOD = 'flags=bicubic+accurate_rnd+full_chroma_int+full_chroma_inp';
+const even = (v) => Math.max(2, Math.round(v / 2) * 2);
 const f = (v, digits = 5) => { const t = Number(v).toFixed(digits); if (!/^-?\d+(\.\d+)?$/.test(t)) throw new Error(`not a number: ${v}`); return t.includes('.') ? t.replace(/\.?0+$/, '') || '0' : t; };
 
 class Graph {
@@ -55,8 +56,16 @@ class Graph {
     return this.tables.get(key);      // ffmpeg runs in this.dir, so the plain name is enough
   }
 }
+
+// How a picture travels through the steps: its label (at), whether it has an alpha
+// plane (alpha), whether anything in there is see-through (veil), whether the
+// colours are multiplied by it (pre: needed to scale and turn), and whether it is
+// a single picture (still) or one per frame.
+const PRE = 'setparams=range=pc,premultiply=inplace=1';
 const UNPRE = 'setparams=range=pc,unpremultiply=inplace=1';
+const toPre = (g, p) => (p.veil && !p.pre ? { ...p, pre: true, at: g.add(p.at, PRE) } : p);
 const toStraight = (g, p) => (p.veil && p.pre ? { ...p, pre: false, at: g.add(p.at, UNPRE) } : { ...p, pre: false });
+const seeThrough = (g, p, opacity) => (opacity < 0.998 ? { ...p, veil: true, at: g.add(p.at, `colorchannelmixer=aa=${f(opacity)}`) } : p);
 const all = (p, mode) => (p.alpha ? `blend=c0_mode=${mode}:c1_mode=${mode}:c2_mode=${mode}:c3_mode=normal` : `blend=all_mode=${mode}`);
 const spread = (p) => (p.alpha ? 'mergeplanes=0x00000000:gbrap' : 'mergeplanes=0x000000:gbrp');
 
@@ -148,4 +157,101 @@ function finish(g, item, p, w, h, H) {
     p.veil = true;
   }
   return p;
+}
+
+// ── Step 14: placing ───────────────────────────────────────────
+
+const perFrame = (values, digits = 3) => {
+  const t = values.map((v) => f(v, digits));
+  return t.every((v) => v === t[0]) ? t[0] : `'${t.map((v, i) => `${v}*eq(on,${i + 1})`).join('+').replace(/\+-/g, '-')}'`;
+};
+
+/** Puts a w x h picture anywhere, at any size and angle, on a W x H canvas. Steps finer than a pixel stay smooth. */
+function place(g, item, p, w, h, W, H) {
+  const cw = Math.max(W, w + 4); const ch = Math.max(H, h + 4);
+  p = toPre(g, item.fixed ? p : run(g, p, item.n));
+  const frames = item.fixed ? item.frames.slice(0, 1) : item.frames;
+  // Where the canvas corners go when the picture's corners go to their places.
+  // The filter counts from pixel middles, hence the halves.
+  const xs = [[], [], [], []]; const ys = [[], [], [], []];
+  for (const l of frames) {
+    const [tl, tr, bl] = cornersOf(l);
+    [[0, 0], [cw, 0], [0, ch], [cw, ch]].forEach(([x, y], i) => {
+      const u = (x + 0.5 - 2) / w; const v = (y + 0.5 - 2) / h;
+      xs[i].push(tl[0] + (tr[0] - tl[0]) * u + (bl[0] - tl[0]) * v - 0.5);
+      ys[i].push(tl[1] + (tr[1] - tl[1]) * u + (bl[1] - tl[1]) * v - 0.5);
+    });
+  }
+  const spots = xs.map((x, i) => `x${i}=${perFrame(x)}:y${i}=${perFrame(ys[i])}`).join(':');
+  p.at = g.add(p.at, [`pad=${cw}:${ch}:2:2:color=black@0`, `perspective=${spots}:sense=destination:interpolation=linear:eval=${item.fixed ? 'init' : 'frame'}`, (cw !== W || ch !== H) && `crop=${W}:${H}:0:0`]);
+  return toStraight(g, { ...p, pre: true, veil: true });
+}
+
+/** A fixed picture on a W x H canvas, whatever sticks out cut off. */
+function toCanvas(g, p, w, h, x, y, W, H) {
+  if (x === 0 && y === 0 && w === W && h === H) return p;
+  const x0 = Math.max(0, -x); const y0 = Math.max(0, -y); const vw = Math.min(w - x0, W - Math.max(0, x)); const vh = Math.min(h - y0, H - Math.max(0, y));
+  return { ...p, veil: true, at: g.add(p.at, [`crop=${vw}:${vh}:${x0}:${y0}`, `pad=${W}:${H}:${Math.max(0, x)}:${Math.max(0, y)}:color=black@0`]) };
+}
+
+/** Step 13 and 15: opacity and gates. Changing ones are a grey picture per frame, multiplied into the alpha. */
+function fade(g, item, p, w, h, W, H) {
+  p = toStraight(g, p);
+  if (item.steady && !item.gated) return seeThrough(g, p, item.frames[0].opacity);
+  p = run(g, p, item.n);
+  let grey;
+  if (!item.gated) grey = g.add(g.grey(16, 16, item.n, (k) => Buffer.alloc(256, Math.round(item.frames[k].opacity * 255))), `scale=${w}:${h}:flags=neighbor`);
+  else {
+    // Fields that only change sideways or downwards need one row or column, so they
+    // get every pixel. The others are drawn at half size.
+    const used = new Set(item.frames.map((l) => l.gate?.field).filter(Boolean)); const only = (list) => [...used].every((x) => list.includes(x));
+    const down = only(['up', 'down', 'splitV', 'blinds']); const across = only(['left', 'right', 'splitH']);
+    const gw = down ? 2 : across ? W : even(W / 2); const gh = across ? 2 : down ? H : even(H / 2); const fields = new Map();
+    grey = g.add(g.grey(gw, gh, item.n, (k) => {
+      const { gate, opacity } = item.frames[k];
+      if (!gate) return Buffer.alloc(gw * gh, Math.round(opacity * 255));
+      if (!fields.has(gate.field)) fields.set(gate.field, rasterGate(gate.field, gw, gh, W / H));
+      const field = fields.get(gate.field); const b = Buffer.alloc(gw * gh);
+      for (let i = 0; i < b.length; i += 1) { const a = gateAlpha(field[i], gate.p); b[i] = Math.round((gate.inverse ? 1 - a : a) * opacity * 255); }
+      return b;
+    }), `scale=${w}:${h}:flags=${down || across || used.has('dissolve') ? 'neighbor' : 'bilinear'}`);
+  }
+  return { ...p, veil: true, at: g.add([p.at, g.add(grey, 'mergeplanes=0x00000000:gbrap')], 'blend=c0_mode=normal:c1_mode=normal:c2_mode=normal:c3_mode=multiply:shortest=1') };
+}
+
+// ── One item ───────────────────────────────────────────────────
+
+/** Sizes to scale a picture to before placing it. */
+function workSize(item, W, H) {
+  let big = item.frames[0];
+  for (const l of item.frames) if (l.w > big.w) big = l;
+  // A picture zoomed far beyond the frame is worked on smaller and enlarged while placing.
+  const k = Math.min(1, Math.sqrt((2.4 * W * H) / (big.w * big.h)), 8000 / big.w, 8000 / big.h);
+  let w = Math.max(2, Math.round(big.w * k)); let h = Math.max(2, Math.round(big.h * k));
+  // 854 x 480 is not quite 16:9. A picture that is meant to fill the frame does, without a line of background.
+  if (item.fixed && item.fills && k === 1 && Math.abs(big.rotation % 360) < 0.01) { w = Math.max(w, W); h = Math.max(h, H); }
+  return { w, h, exact: k === 1 };
+}
+
+/** A picture ready to lay over what is below: { at, x, y, full }. The planner has left out what is outside the frame. */
+function picture(g, item, frames, W, H, alpha) {
+  const { w, h, exact } = workSize(item, W, H);
+  let p;
+  if (item.clip.overlay) {
+    p = { still: true, veil: true, pre: true, alpha: true, at: g.add(g.input(readUpload(item.file, 'png', ['-threads', '1'])), [`settb=1/${g.fps}`, 'setpts=0', 'format=gbrap', PRE, `scale=${w}:${h}:${GOOD}`, 'format=gbrap']) };
+  } else {
+    const { filters, scale, rgb } = shapeFilters(item, w, h, alpha);
+    p = { ...frames, alpha };
+    if (item.media.alpha) { p.veil = true; p.pre = true; p.at = g.add(p.at, ['format=gbrap', PRE, ...filters, scale, 'format=gbrap']); }
+    else if (p.backwards) p.at = g.add(p.at, [...filters, `${scale}:out_color_matrix=bt709:out_range=tv`, 'format=yuv420p', 'reverse', 'setpts=N', `scale=${GOOD}:in_color_matrix=bt709:in_range=tv`, ...rgb]);
+    else p.at = g.add(p.at, [...filters, scale, ...rgb]);
+  }
+  p = finish(g, item, p, w, h, H);
+  const l = item.frames[0];
+  const upright = item.fixed && exact && Math.abs(l.rotation % 360) < 0.01;
+  let x = Math.round(l.cx - w / 2); let y = Math.round(l.cy - h / 2);
+  if (upright && item.fills) { x = Math.max(Math.min(0, x), W - w); y = Math.max(Math.min(0, y), H - h); }      // no line left open by rounding
+  if (!upright) return { ...fade(g, item, place(g, item, p, w, h, W, H), W, H, W, H), x: 0, y: 0, full: true };
+  if (item.gated || item.covers || item.clip.blend !== 'normal') { return { ...fade(g, item, toCanvas(g, p, w, h, x, y, W, H), W, H, W, H), x: 0, y: 0, full: true }; }
+  return { ...fade(g, item, p, w, h, W, H), x, y, full: x === 0 && y === 0 && w === W && h === H };
 }
