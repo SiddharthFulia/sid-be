@@ -6,15 +6,16 @@ import path from 'path';
 import { db } from './schema.js';
 import { LIMITS } from './config.js';
 import { EditorError, invalid, notFound } from './errors.js';
-import { sniff } from './sniff.js';
-import { mediaDir, makeDir, newId, isId, remove } from './storage.js';
+import { FORMATS, sniff } from './sniff.js';
+import { mediaDir, makeDir, newId, isId, remove, sizeOf } from './storage.js';
 import { takeUpload, assertRoom, assertDisk, size } from './limits.js';
-import { cancelJobs } from './jobs.js';
+import { enqueue, cancelJobs } from './jobs.js';
 import { fileLink } from './links.js';
 
 const parse = (text) => { try { return JSON.parse(text) || {}; } catch { return {}; } };
 const chunkCount = (m) => Math.ceil(m.bytes / m.chunkBytes);
 export const uploadPath = (id) => path.join(mediaDir(id), 'upload.part');
+export const sourcePath = (m) => path.join(mediaDir(m.mediaId), `source.${FORMATS[m.format].ext}`);
 
 const getStmt = db.prepare('SELECT * FROM editor_media WHERE mediaId = ? AND workspaceId = ?');
 /** The row, or the same 404 for a missing file and for somebody else's. */
@@ -148,6 +149,34 @@ const refusal = (b) => new EditorError(415, 'UNSUPPORTED', heic(b)
 async function refuseEarly(m) {
   const head = await headOf(uploadPath(m.mediaId));
   if (!sniff(head)) { await dropMedia(m); throw refusal(head); }
+}
+
+/** All chunks are here: check them and hand the file to the worker. Asking twice is fine. */
+export async function completeUpload(workspaceId, mediaId) {
+  const m = mediaFor(workspaceId, mediaId);
+  if (m.status !== 'uploading') return mediaShape(m);
+  const have = new Set(receivedOf(m));
+  const missing = Array.from({ length: chunkCount(m) }, (_, i) => i).filter((i) => !have.has(i));
+  if (missing.length) throw new EditorError(409, 'MISSING_CHUNKS', `${missing.length} ${missing.length === 1 ? 'chunk is' : 'chunks are'} missing.`, { data: { missing: missing.slice(0, 1000) } });
+  const file = uploadPath(m.mediaId);
+  if (sizeOf(file) !== m.bytes) {
+    // Another request may have finished it a moment ago.
+    const now = mediaFor(workspaceId, mediaId);
+    if (now.status !== 'uploading') return mediaShape(now);
+    db.prepare('DELETE FROM editor_chunks WHERE mediaId = ?').run(m.mediaId);
+    throw new EditorError(409, 'MISSING_CHUNKS', 'The upload is damaged. Please send it again.', { data: { missing: Array.from({ length: chunkCount(m) }, (_, i) => i).slice(0, 1000) } });
+  }
+  const head = await headOf(file);
+  const format = sniff(head);
+  if (!format) { await dropMedia(m); throw refusal(head); }
+  // Should the server stop between these steps, sweep.js puts them right.
+  const taken = db.prepare("UPDATE editor_media SET status = 'processing', format = ?, ipHash = NULL, updatedAt = ? WHERE mediaId = ? AND status = 'uploading'").run(format, Date.now(), m.mediaId).changes;
+  if (taken) {
+    fs.renameSync(file, sourcePath({ ...m, format }));
+    db.prepare('DELETE FROM editor_chunks WHERE mediaId = ?').run(m.mediaId);
+    enqueue('process', m.mediaId);
+  }
+  return mediaShape(mediaFor(workspaceId, mediaId));
 }
 
 // ── Deleting ───────────────────────────────────────────────────
