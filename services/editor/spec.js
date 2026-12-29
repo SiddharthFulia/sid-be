@@ -250,3 +250,76 @@ export function rasterGate(field, w, h, aspect = w / h) {
   for (let y = 0, i = 0; y < h; y += 1) for (let x = 0; x < w; x += 1, i += 1) out[i] = gateField(field, (x + 0.5) / w, (y + 0.5) / h, aspect);
   return out;
 }
+
+// ── Colour ─────────────────────────────────────────────────────
+
+const LUMA = [0.2126, 0.7152, 0.0722];
+const luma = (c) => c[0] * LUMA[0] + c[1] * LUMA[1] + c[2] * LUMA[2];
+
+// Every look is a set of numbers for lookColor(). mono: weights for black and
+// white. gain, gamma: per channel. low, high: tint added to shadows and lights.
+// fade: how far black is lifted.
+export const LOOKS = {
+  none:     { label: 'None' },
+  vivid:    { label: 'Vivid',     sat: 1.35, contrast: 1.12 },
+  warm:     { label: 'Warm',      sat: 1.08, gain: [1.08, 1.01, 0.9] },
+  cool:     { label: 'Cool',      sat: 1.02, gain: [0.92, 1, 1.1] },
+  golden:   { label: 'Golden',    sat: 1.1, contrast: 1.06, gain: [1.1, 1.02, 0.84], high: [0.05, 0.03, -0.04] },
+  sunset:   { label: 'Sunset',    sat: 1.15, gain: [1.1, 0.96, 0.92], low: [0.05, -0.01, 0.06], high: [0.05, 0.01, -0.06] },
+  teal:     { label: 'Teal and orange', sat: 1.12, contrast: 1.1, low: [-0.06, 0.02, 0.06], high: [0.07, 0.01, -0.07] },
+  cinema:   { label: 'Cinema',    sat: 0.88, contrast: 1.18, gamma: [0.96, 0.98, 1], low: [-0.02, 0.01, 0.03], high: [0.03, 0.01, -0.03], fade: 0.03 },
+  bleach:   { label: 'Bleached',  sat: 0.45, contrast: 1.35, gain: [1.04, 1.04, 1.02] },
+  faded:    { label: 'Faded',     sat: 0.8, contrast: 0.88, fade: 0.12 },
+  vintage:  { label: 'Vintage',   sat: 0.72, contrast: 0.95, gain: [1.08, 1, 0.82], low: [0.05, 0.02, 0.04], fade: 0.07 },
+  retro:    { label: 'Retro',     sat: 0.9, gamma: [1.08, 1, 0.92], low: [0.02, 0, 0.09], high: [0.06, 0.05, -0.08], fade: 0.05 },
+  dusk:     { label: 'Dusk',      sat: 0.85, contrast: 1.08, gamma: [0.88, 0.9, 1], low: [0, 0, 0.07] },
+  arctic:   { label: 'Arctic',    sat: 0.7, contrast: 1.05, gain: [0.94, 1.02, 1.12], high: [-0.02, 0.01, 0.04] },
+  forest:   { label: 'Forest',    sat: 0.95, contrast: 1.05, gain: [0.94, 1.05, 0.9], low: [-0.01, 0.03, 0] },
+  neon:     { label: 'Neon',      sat: 1.5, contrast: 1.15, low: [0.07, -0.03, 0.12], high: [-0.03, 0.02, 0.05] },
+  mono:     { label: 'Black and white', mono: [0.2126, 0.7152, 0.0722] },
+  noir:     { label: 'Noir',      mono: [0.35, 0.55, 0.1], contrast: 1.45, gamma: [0.9, 0.9, 0.9] },
+  silver:   { label: 'Silver',    mono: [0.25, 0.6, 0.15], contrast: 0.95, gain: [0.99, 1.01, 1.05], fade: 0.06 },
+  sepia:    { label: 'Sepia',     mono: [0.3, 0.59, 0.11], gain: [1.08, 0.9, 0.68], fade: 0.03 },
+};
+
+export function lookColor(name, c) {
+  const k = LOOKS[name];
+  if (!k || name === 'none') return c;
+  let out = c;
+  if (k.mono) { const y = c[0] * k.mono[0] + c[1] * k.mono[1] + c[2] * k.mono[2]; out = [y, y, y]; }
+  if (k.sat !== undefined) { const y = luma(out); out = out.map((v) => mix(y, v, k.sat)); }
+  if (k.gain) out = out.map((v, i) => v * k.gain[i]);
+  if (k.gamma) out = out.map((v, i) => Math.max(0, v) ** (1 / k.gamma[i]));
+  if (k.contrast) out = out.map((v) => (v - 0.5) * k.contrast + 0.5);
+  if (k.low || k.high) {
+    const y = clamp(luma(out)); const low = (1 - y) * (1 - y); const high = y * y;
+    out = out.map((v, i) => v + (k.low ? k.low[i] * low : 0) + (k.high ? k.high[i] * high : 0));
+  }
+  if (k.fade) out = out.map((v) => k.fade + clamp(v) * (1 - k.fade));
+  return out.map((v) => clamp(v));
+}
+
+/** Rotation of the hue by h * 180 degrees, as a 3 x 3 matrix (the CSS one). */
+function hueMatrix(h) {
+  const a = h * Math.PI; const c = Math.cos(a); const s = Math.sin(a);
+  return [
+    [0.213 + c * 0.787 - s * 0.213, 0.715 - c * 0.715 - s * 0.715, 0.072 - c * 0.072 + s * 0.928],
+    [0.213 - c * 0.213 + s * 0.143, 0.715 + c * 0.285 + s * 0.14, 0.072 - c * 0.072 - s * 0.283],
+    [0.213 - c * 0.213 - s * 0.787, 0.715 - c * 0.715 + s * 0.715, 0.072 + c * 0.928 + s * 0.072],
+  ];
+}
+
+/** The colour sliders and the look, for one colour [r, g, b] in 0..1. */
+export function adjustColor(rgb, color, look = 'none', amount = 1) {
+  let c = rgb;
+  if (color.brightness) { const k = 2 ** color.brightness; c = c.map((v) => v * k); }
+  if (color.contrast) { const k = color.contrast > 0 ? 1 + 1.5 * color.contrast : 1 + 0.75 * color.contrast; c = c.map((v) => (v - 0.5) * k + 0.5); }
+  if (color.gamma) { const k = 2 ** -color.gamma; c = c.map((v) => Math.max(0, v) ** k); }
+  if (color.temperature) c = [c[0] * (1 + 0.25 * color.temperature), c[1], c[2] * (1 - 0.25 * color.temperature)];
+  if (color.tint) c = [c[0], c[1] * (1 - 0.2 * color.tint), c[2]];
+  if (color.saturation) { const y = luma(c); c = c.map((v) => mix(y, v, 1 + color.saturation)); }
+  if (color.hue) { const m = hueMatrix(color.hue); c = m.map((r) => r[0] * c[0] + r[1] * c[1] + r[2] * c[2]); }
+  c = c.map((v) => clamp(v));
+  if (look !== 'none' && amount > 0) { const l = lookColor(look, c); c = c.map((v, i) => mix(v, l[i], amount)); }
+  return c;
+}
