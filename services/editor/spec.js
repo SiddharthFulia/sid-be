@@ -444,3 +444,70 @@ export function rasterMask(mask, w, h) {
   for (let y = 0, i = 0; y < h; y += 1) for (let x = 0; x < w; x += 1, i += 1) out[i] = Math.round(maskAt(mask, (x + 0.5) / w, (y + 0.5) / h, aspect, pixel) * 255);
   return out;
 }
+
+// ── Sound ──────────────────────────────────────────────────────
+// source -> bass and treble shelves -> pan -> gain -> sum. Speed keeps the pitch.
+
+export const PEAK_RATE = 50;                                // peaks per second, 0..255
+export const EQ = { bassHz: 100, trebleHz: 3000 };          // BiquadFilterNode lowshelf and highshelf
+
+/** Volume, keys and fades of a clip, t seconds after its start. */
+export const clipGain = (clip, t, length = clipLength(clip)) => valueAt(clip, 'volume', t) * fadeAt(clip, t, length);
+
+/** Everything that can be heard. A freeze is silent; a clip on an audio track may use a video's sound. */
+export function soundsOf(tl) {
+  const out = [];
+  for (const track of tl.tracks) {
+    if (track.muted || !(track.volume > 0)) continue;
+    for (const c of track.clips) {
+      if (!c.media?.hasAudio || c.clip.freeze > 0) continue;
+      if (!(c.clip.volume > 0) && !c.clip.keys.volume) continue;
+      out.push({ ...c, clip: c.clip, trackVolume: track.volume, from: c.s / tl.fps, to: c.e / tl.fps });
+    }
+  }
+  return out;
+}
+
+export const DUCK = { above: 0.04, to: 0.2, attack: 0.12, release: 0.5 };
+/**
+ * Ducking: clips with `duck` on go down to DUCK.to while any other clip is
+ * louder than DUCK.above. peaks maps a mediaId to its list of peaks (0..255).
+ * Gives the gain for all ducking clips, PEAK_RATE values per second of timeline.
+ */
+export function duckCurve(tl, peaks) {
+  const n = Math.ceil(tl.seconds * PEAK_RATE) + 1;
+  const loud = new Uint8Array(n);
+  for (const s of soundsOf(tl)) {
+    if (s.clip.duck) continue;
+    const list = peaks[s.clip.mediaId];
+    if (!list?.length) continue;
+    for (let i = Math.max(0, Math.ceil(s.from * PEAK_RATE)); i < n && i / PEAK_RATE < s.to; i += 1) {
+      const t = i / PEAK_RATE - s.from;
+      const src = s.clip.reverse ? s.clip.out - t * s.clip.speed : s.clip.in + t * s.clip.speed;
+      const level = (list[Math.floor(src * PEAK_RATE)] || 0) / 255;
+      if (level * clipGain(s.clip, t, s.length) * s.trackVolume > DUCK.above) loud[i] = 1;
+    }
+  }
+  const out = new Float32Array(n);
+  let g = n && loud[0] ? DUCK.to : 1;
+  const down = 1 - Math.exp(-1 / (DUCK.attack * PEAK_RATE)); const up = 1 - Math.exp(-1 / (DUCK.release * PEAK_RATE));
+  for (let i = 0; i < n; i += 1) { const goal = loud[i] ? DUCK.to : 1; g += (goal - g) * (goal < g ? down : up); out[i] = g; }
+  return out;
+}
+
+/** Pan for stereo sound, as StereoPannerNode does it: [LL, LR, RL, RR], LR = left input into the right output. */
+export function panGains(pan) {
+  const x = (pan <= 0 ? pan + 1 : pan) * (Math.PI / 2);
+  return pan <= 0 ? [1, 0, Math.cos(x), Math.sin(x)] : [Math.cos(x), Math.sin(x), 0, 1];
+}
+
+/** Coefficients [b0, b1, b2, a1, a2] of BiquadFilterNode's lowshelf ("bass") or highshelf ("treble"). */
+export function shelf(kind, gainDb, rate) {
+  const A = 10 ** (gainDb / 40); const w = (2 * Math.PI * (kind === 'bass' ? EQ.bassHz : EQ.trebleHz)) / rate;
+  const c = Math.cos(w); const al = (Math.sin(w) / 2) * Math.SQRT2; const k = 2 * Math.sqrt(A) * al; const s = kind === 'bass' ? 1 : -1;
+  const a0 = A + 1 + s * (A - 1) * c + k;
+  return [
+    (A * (A + 1 - s * (A - 1) * c + k)) / a0, (s * 2 * A * (A - 1 - s * (A + 1) * c)) / a0, (A * (A + 1 - s * (A - 1) * c - k)) / a0,
+    (-s * 2 * (A - 1 + s * (A + 1) * c)) / a0, (A + 1 + s * (A - 1) * c - k) / a0,
+  ];
+}
