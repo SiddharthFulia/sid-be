@@ -12,9 +12,9 @@
 // Endpoints (all GET):
 //   /earthquakes?window=hour|day|week|month  — USGS feed
 //   /eonet?days=&limit=&category=            — NASA EONET open events
-//   /weather-alerts                          — NOAA active alerts
-//   /iss                                     — open-notify ISS position
-//   /astros                                  — open-notify people in space
+//   /weather-alerts                          — NOAA active alert counts
+//   /iss                                     — wheretheiss.at ISS position
+//   /astros                                  — The Space Devs, people in space (6h cache)
 //   /satellites?group=active                 — CelesTrak GP JSON (2h cache)
 //   /flights?bbox=lamin,lamax,lomin,lomax    — OpenSky states
 //   /ip/:ip                                  — ip-api geo lookup
@@ -26,7 +26,7 @@
 //   /crypto/btc/:address                     — Blockchair BTC dashboard
 //   /crypto/eth/:address                     — Etherscan (needs ETHERSCAN_KEY)
 //   /quotes                                  — ZenQuotes random
-//   /countries                               — REST Countries all (24h cache)
+//   /countries                               — mledoze + World Bank, all countries (24h cache)
 //   /exchange/:base?target=                  — VATComply FX rates
 //   /dns/:domain                             — Cloudflare DoH A records
 //   /hackernews/:type                        — HN top/new/best IDs
@@ -34,6 +34,7 @@
 import logger from '../../helpers/logger.js';
 import { tools, manifest } from '../../services/osint/index.js';
 import { withRequest } from '../../services/osint/_common.js';
+import { fetchIss, fetchCrew, fetchCountries } from '../../services/spaceFeeds.js';
 
 // ─── Cache ─────────────────────────────────────────────────────
 // One Map keyed by cache key → { expiresAt, payload }. Every helper below
@@ -44,7 +45,6 @@ const CACHE = new Map();
 const DEFAULT_TTL_MS = 5 * 60 * 1000;   // 5 minutes for most endpoints
 const EARTHQUAKE_TTL_MS = 60 * 1000;    // 1 minute
 const SATELLITES_TTL_MS = 2 * 60 * 60 * 1000;   // 2 hours
-const COUNTRIES_TTL_MS  = 24 * 60 * 60 * 1000;  // 24 hours
 
 // Optional `res` param — when passed, cache hits set the `X-Cache-Hit: 1`
 // response header. The metrics middleware inspects that header to
@@ -67,15 +67,16 @@ async function cachedFetch(key, ttlMs, loader, res = null) {
 // Wraps global fetch with a friendlier error shape. Throws `{ status, body }`
 // on non-2xx so upstream HTTP codes propagate to the client.
 async function fetchJson(url, opts = {}) {
-  const res = await fetch(url, opts);
+  const res = await fetch(url, { signal: AbortSignal.timeout(15_000), ...opts });
   const contentType = res.headers.get('content-type') || '';
   let body;
   try {
-    body = contentType.includes('application/json') || contentType.includes('dns-json')
-      ? await res.json()
-      : await res.text();
+    // Some feeds mislabel JSON (EONET sends application/rss+xml), so try to
+    // parse whatever arrives and keep the text only when it isn't JSON.
+    body = await res.text();
+    if (contentType.includes('json') || /^\s*[[{]/.test(body)) body = JSON.parse(body);
   } catch (e) {
-    body = null;
+    if (typeof body !== 'string') body = null;
   }
   if (!res.ok) {
     const err = new Error(`upstream ${res.status}`);
@@ -144,12 +145,13 @@ export const getEonet = async (req, res) => {
 };
 
 // GET /osint/weather-alerts  (NOAA, requires descriptive UA)
+// Counts only — the full alert list is a 4 MB download that often times out.
 export const getWeatherAlerts = async (req, res) => {
   const start = Date.now();
   try {
-    const url = 'https://api.weather.gov/alerts/active?status=actual';
+    const url = 'https://api.weather.gov/alerts/active/count';
     const data = await cachedFetch('noaa:alerts', DEFAULT_TTL_MS, () =>
-      fetchJson(url, { headers: { 'User-Agent': UA, Accept: 'application/geo+json' } })
+      fetchJson(url, { headers: { 'User-Agent': UA, Accept: 'application/ld+json' } })
     );
     logDone('weather-alerts', start);
     return res.json(data);
@@ -158,13 +160,11 @@ export const getWeatherAlerts = async (req, res) => {
   }
 };
 
-// GET /osint/iss  (open-notify, HTTP)
+// GET /osint/iss  (wheretheiss.at)
 export const getIss = async (req, res) => {
   const start = Date.now();
   try {
-    const url = 'http://api.open-notify.org/iss-now.json';
-    // Don't cache — this is a live position. But throttle to 5s.
-    const data = await cachedFetch('iss', 5 * 1000, () => fetchJson(url));
+    const data = await fetchIss();
     logDone('iss', start);
     return res.json(data);
   } catch (err) {
@@ -172,12 +172,11 @@ export const getIss = async (req, res) => {
   }
 };
 
-// GET /osint/astros  (open-notify, HTTP)
+// GET /osint/astros  (The Space Devs)
 export const getAstros = async (req, res) => {
   const start = Date.now();
   try {
-    const url = 'http://api.open-notify.org/astros.json';
-    const data = await cachedFetch('astros', DEFAULT_TTL_MS, () => fetchJson(url));
+    const data = await fetchCrew();
     logDone('astros', start);
     return res.json(data);
   } catch (err) {
@@ -415,12 +414,11 @@ export const getQuotes = async (req, res) => {
   }
 };
 
-// GET /osint/countries  (REST Countries all, 24h cache)
+// GET /osint/countries  (all countries, 24h cache)
 export const getCountries = async (req, res) => {
   const start = Date.now();
   try {
-    const url = 'https://restcountries.com/v3.1/all?fields=name,cca2,cca3,capital,region,subregion,population,flags,latlng,currencies,languages,area,timezones';
-    const data = await cachedFetch('countries:all', COUNTRIES_TTL_MS, () => fetchJson(url));
+    const data = await fetchCountries();
     logDone('countries', start);
     return res.json(data);
   } catch (err) {

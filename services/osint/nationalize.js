@@ -10,7 +10,7 @@ export default {
   needsKey: null,
   async run({ name }) {
     const q = required(name, 'name').toLowerCase();
-    return cached(`nationalize:${q}`, 60 * 60 * 1000, () =>
+    return cached(`nationalize:${q}`, 7 * 24 * 60 * 60 * 1000, () => // 100 free calls a day, and names don't change
       fetchJson(`https://api.nationalize.io/?name=${encodeURIComponent(q)}`));
   },
 };

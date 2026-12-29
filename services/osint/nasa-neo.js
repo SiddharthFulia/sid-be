@@ -1,6 +1,7 @@
 // NASA NEO (Near-Earth Objects) feed for a single date. Uses NASA_API_KEY;
 // falls back to DEMO_KEY if unset so the tool still returns data (rate-limited).
 import { fetchJson, cached, required } from './_common.js';
+import { stripApiKey } from '../spaceFeeds.js';
 
 export default {
   name: 'nasa-neo',
@@ -17,7 +18,7 @@ export default {
       throw e;
     }
     const key = process.env.NASA_API_KEY || 'DEMO_KEY';
-    return cached(`neo:${d}`, 60 * 60 * 1000, () =>
-      fetchJson(`https://api.nasa.gov/neo/rest/v1/feed?start_date=${d}&end_date=${d}&api_key=${key}`));
+    return cached(`neo:${d}`, 60 * 60 * 1000, async () =>
+      stripApiKey(await fetchJson(`https://api.nasa.gov/neo/rest/v1/feed?start_date=${d}&end_date=${d}&api_key=${key}`)));
   },
 };

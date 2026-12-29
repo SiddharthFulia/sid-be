@@ -25,6 +25,12 @@ const REQ_STORE = new AsyncLocalStorage();
 export function withRequest(res, fn) { return REQ_STORE.run({ res }, fn); }
 function currentRes() { return REQ_STORE.getStore()?.res || null; }
 
+// What the visitor reads when an upstream says no.
+const STATUS_TEXT = {
+  404: 'Nothing found for that input',
+  429: 'The data source is rate-limiting us, try again in a minute',
+};
+
 export async function fetchJson(url, opts = {}) {
   const res = await fetch(url, {
     ...opts,
@@ -34,12 +40,12 @@ export async function fetchJson(url, opts = {}) {
   const contentType = res.headers.get('content-type') || '';
   let body;
   try {
-    body = contentType.includes('application/json') || contentType.includes('dns-json')
+    body = contentType.includes('json') // also rdap+json, dns-json, geo+json
       ? await res.json()
       : await res.text();
   } catch { body = null; }
   if (!res.ok) {
-    const err = new Error(`upstream ${res.status}`);
+    const err = new Error(STATUS_TEXT[res.status] || `upstream ${res.status}`);
     err.status = res.status;
     err.body = body;
     throw err;

@@ -76,6 +76,8 @@ async function callCobalt(body) {
   });
   if (!res.ok) {
     const text = await res.text().catch(() => '');
+    // The public instance dropped YouTube and wants a browser token.
+    if (/auth\.jwt|service\.(unsupported|disabled)/i.test(text)) throw new Error('Cobalt no longer accepts YouTube links');
     throw new Error(`Cobalt API ${res.status}: ${text.slice(0, 240) || res.statusText}`);
   }
   const data = await res.json();

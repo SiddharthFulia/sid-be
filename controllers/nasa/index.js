@@ -10,8 +10,8 @@ import logger from '../../helpers/logger.js';
  *
  * Also handles third-party APIs that have CORS issues:
  *   GET /api/nasa/proxy/fireball    → ssd-api.jpl.nasa.gov/fireball.api
- *   GET /api/nasa/proxy/iss         → api.open-notify.org/iss-now.json
- *   GET /api/nasa/proxy/astros      → api.open-notify.org/astros.json
+ *   GET /api/nasa/proxy/iss         → api.wheretheiss.at (services/spaceFeeds.js)
+ *   GET /api/nasa/proxy/astros      → ll.thespacedevs.com (services/spaceFeeds.js)
  *   GET /api/nasa/proxy/tle?search= → tle.ivanstanojevic.me/api/tle/
  *   GET /api/nasa/proxy/eonet       → eonet.gsfc.nasa.gov/api/v3/events
  *   GET /api/nasa/proxy/images      → images-api.nasa.gov/search
@@ -28,12 +28,23 @@ export const getNasa = async (req, res) => {
 
     logger.info(`NASA PROXY | ${Date.now() - start}ms | ${endpoint}`);
 
+    // Landsat crops are binary; the real capture date travels in a header.
+    if (Buffer.isBuffer(data?.image)) {
+      res.set({
+        'Cache-Control': 'public, max-age=86400',
+        'Access-Control-Expose-Headers': 'X-Capture-Date',
+        'X-Capture-Date': data.date,
+      });
+      return res.type(data.type).send(data.image);
+    }
+
     // Send raw JSON (not wrapped) so FE can use it directly
     res.json(data);
   } catch (err) {
     logger.error(`NASA PROXY FAIL | ${req.params.endpoint}`, err.message);
-    // Pass through 429 status so FE can show countdown
-    const status = err.message.includes('429') ? 429 : 500;
+    // Pass 429 through so FE can show countdown, and 400/404 so it can tell
+    // "nothing found" from "feed is down".
+    const status = [400, 404, 429].includes(err.status) ? err.status : 500;
     error(res, err.message, status);
   }
 };

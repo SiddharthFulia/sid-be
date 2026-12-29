@@ -13,6 +13,6 @@ export default {
     const q = required(query, 'query');
     const l = String(lang || 'en').toLowerCase().slice(0, 3);
     return cached(`wikidata:${l}:${q}`, 30 * 60 * 1000, () =>
-      fetchJson(`https://www.wikidata.org/w/api.php?action=wbsearchentities&search=${encodeURIComponent(q)}&language=${l}&format=json&origin=*`));
+      fetchJson(`https://www.wikidata.org/w/api.php?action=wbsearchentities&search=${encodeURIComponent(q)}&language=${l}&uselang=${l}&format=json&origin=*`));
   },
 };

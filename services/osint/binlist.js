@@ -16,7 +16,7 @@ export default {
       e.status = 400;
       throw e;
     }
-    return cached(`binlist:${q}`, 24 * 60 * 60 * 1000, () =>
-      fetchJson(`https://data.handyapi.com/bin/${q}`));
+    return cached(`binlist:${q}`, 24 * 60 * 60 * 1000, async () =>
+      ({ BIN: q, ...(await fetchJson(`https://data.handyapi.com/bin/${q}`)) }));
   },
 };

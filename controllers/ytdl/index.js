@@ -41,11 +41,11 @@ const findJob = (req) => {
   const owner = ownerOf(req);
   return owner && row.ownerHash === owner ? row : null;
 };
-const publicRow = ({ filePath, pid, ownerHash, ...safe }) => safe;
+const publicRow = ({ filePath, pid, ownerHash, ...safe }) => ({ ...safe, hasFile: !!filePath });
 
 export const postCreate = async (req, res) => {
   try {
-    const { url, format, quality, worker = 'cobalt' } = req.body || {};
+    const { url, format, quality, worker = 'home' } = req.body || {};
     if (!isValidYtUrl(url))   return error(res, 'A valid YouTube URL is required', 400);
     if (!ALLOWED_FORMATS.has(format)) return error(res, "format must be 'mp3' or 'mp4'", 400);
     const qSet = format === 'mp3' ? ALLOWED_AUDIO_Q : ALLOWED_VIDEO_Q;
@@ -54,7 +54,8 @@ export const postCreate = async (req, res) => {
 
     // Always insert as 'queued'. Routing then diverges by worker:
     //   • cobalt → in-process scheduler picks it up against MAX_CONCURRENT
-    //     and POSTs to api.cobalt.tools.
+    //     and POSTs to COBALT_API_URL. The public api.cobalt.tools dropped
+    //     YouTube, so this lane needs a self-hosted instance.
     //   • home   → publish to RabbitMQ (yt_queue); the 5090 worker pulls
     //     the row via /gpu-worker/yt-job/:jobId and runs yt-dlp on its
     //     residential IP, then POSTs progress/complete callbacks.
@@ -65,10 +66,10 @@ export const postCreate = async (req, res) => {
       if (!ok) {
         updateJob(job.id, {
           status:      'failed',
-          error:       'RabbitMQ unavailable — 5090 worker can\'t be reached. Try the Online (Cobalt) worker.',
+          error:       'RabbitMQ unavailable — 5090 worker can\'t be reached. Please try again later.',
           completedAt: new Date().toISOString(),
         });
-        return error(res, 'RabbitMQ unavailable for the 5090 lane', 503);
+        return error(res, 'The 5090 download worker is offline right now. Please try again later.', 503);
       }
     } else {
       scheduleNext();

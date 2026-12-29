@@ -10,7 +10,7 @@ export default {
   needsKey: null,
   async run({ name }) {
     const q = required(name, 'name').toLowerCase();
-    return cached(`agify:${q}`, 60 * 60 * 1000, () =>
+    return cached(`agify:${q}`, 7 * 24 * 60 * 60 * 1000, () => // 100 free calls a day, and names don't change
       fetchJson(`https://api.agify.io/?name=${encodeURIComponent(q)}`));
   },
 };
