@@ -20,6 +20,7 @@ editor.delete('/media/:id', c.deleteMedia);
 editor.get('/projects', c.listProjects);
 editor.post('/projects', c.postProject);
 editor.get('/projects/:id', c.getProject);
+editor.put('/projects/:id', c.putProject);
 
 editor.use(c.editorErrors);
 

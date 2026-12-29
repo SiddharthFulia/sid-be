@@ -58,6 +58,7 @@ export const deleteMedia = async (req, res) => { await media.deleteMedia(req.wor
 export const listProjects = (req, res) => ok(res, projects.listProjects(req.workspaceId));
 export const postProject = (req, res) => ok(res, projects.createProject(who(req), req.body), 201);
 export const getProject = (req, res) => ok(res, projects.openProject(req.workspaceId, req.params.id));
+export const putProject = (req, res) => ok(res, projects.saveProject(req.workspaceId, req.params.id, req.body));
 
 // ── Files ──────────────────────────────────────────────────────
 

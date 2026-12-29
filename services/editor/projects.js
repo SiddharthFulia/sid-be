@@ -89,3 +89,24 @@ export function createProject(who, body) {
   const id = insertTx.immediate(who, titleOf(body?.title) || 'Untitled project', doc, readDoc(doc));
   return projectShape(projectFor(who.workspaceId, id));
 }
+
+/** Saves when `rev` is the newest one. Leaving out doc only renames. */
+export function saveProject(workspaceId, projectId, body) {
+  const p = projectFor(workspaceId, projectId);
+  if (!Number.isSafeInteger(body?.rev)) throw invalid('The revision number is missing.');
+  const next = body.doc === undefined ? null : readDoc(body.doc);
+  const title = body.title === undefined ? p.title : titleOf(body.title) || p.title;
+  const now = Date.now();
+  return db.transaction(() => {
+    const { changes } = db.prepare(`UPDATE editor_projects SET rev = rev + 1, title = @title, updatedAt = @now, touchedAt = @now
+      ${next ? ', doc = @text, durationSec = @durationSec, width = @width, height = @height, posterMediaId = @posterMediaId' : ''}
+      WHERE projectId = @projectId AND rev = @rev`).run({ projectId: p.projectId, rev: body.rev, title, now, ...(next && { text: next.text, ...next.facts }) });
+    if (!changes) {
+      const now = db.prepare('SELECT rev, updatedAt FROM editor_projects WHERE projectId = ?').get(p.projectId);
+      if (!now) throw notFound('That project');
+      throw new EditorError(409, 'STALE', 'This project was changed in another tab. Load the newest version first.', { data: now });
+    }
+    if (next) linkMedia(p.projectId, workspaceId, body.doc);
+    return { rev: body.rev + 1, title, updatedAt: now };
+  }).immediate();
+}
