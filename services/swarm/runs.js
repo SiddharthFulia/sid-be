@@ -53,12 +53,39 @@ export function threadOf(chatId) {
   });
 }
 
+// Who worked on each answer and when, without what they wrote: enough to draw
+// the run beside a saved answer. The full steps come from /runs/:runId/trace.
+const teamStmt = db.prepare(`
+  SELECT e.runId, e.type, e.data, e.at FROM swarm_events e JOIN swarm_runs r ON r.runId = e.runId
+  WHERE r.chatId = ? AND r.status NOT IN ('queued','running')
+    AND e.type IN ('run.started','wave.started','agent.started','agent.done','run.done','run.stopped')
+  ORDER BY e.runId, e.seq`);
+const TEAM_PARTS = {
+  'run.started': (d) => ({ attempt: d.attempt }),
+  'wave.started': (d) => ({ wave: d.wave, tasks: (d.tasks || []).map(({ id, specialist, name, title }) => ({ id, specialist, name, title })) }),
+  'agent.started': (d) => ({ id: d.id }),
+  'agent.done': (d) => ({ id: d.id, ok: d.ok, ms: d.ms }),
+};
+function teamsOf(chatId) {
+  const teams = new Map();
+  for (const e of teamStmt.all(chatId)) {
+    if (!teams.has(e.runId)) teams.set(e.runId, []);
+    teams.get(e.runId).push({ type: e.type, at: e.at, ...TEAM_PARTS[e.type]?.(parse(e.data, {})) });
+  }
+  for (const [runId, events] of teams) if (!events.some((e) => e.type === 'wave.started')) teams.delete(runId);
+  return teams;
+}
+
 export function chatDetail(who, chatId) {
   const chat = chatFor(who, chatId);
+  const teams = teamsOf(chatId);
   const runs = db.prepare(`SELECT * FROM swarm_runs WHERE chatId = ? AND status IN ('queued','running') ORDER BY createdAt`).all(chatId);
   return {
     chat: chatShape(chat),
-    messages: threadOf(chatId).map(messageShape),
+    messages: threadOf(chatId).map((m) => {
+      const team = m.role === 'assistant' && teams.get(m.runId);
+      return team ? { ...messageShape(m), team } : messageShape(m);
+    }),
     runs: runs.map(runShape),
   };
 }

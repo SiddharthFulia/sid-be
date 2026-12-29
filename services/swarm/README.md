@@ -57,7 +57,9 @@ never returns 401 for a visitor (a 401 opens the vault modal in the frontend).
 | POST | `/documents/:docId/restore` | `{ version }` → Doc |
 
 ```
-Message    { messageId, role:'user'|'assistant', content, imageUrl, docName, runId, elapsedMs, createdAt }
+Message    { messageId, role:'user'|'assistant', content, imageUrl, docName, runId, elapsedMs, createdAt,
+             team?:[event] }   only from GET /chats/:chatId, on answers made by specialists: the run's
+                               wave and agent events without goals, tools and outputs
 Run        { runId, chatId, status:'queued'|'running'|'done'|'failed'|'stopped', position, partial, error,
              userMessageId, createdAt, startedAt, finishedAt, usage:{ calls, tokens, agents, ms } | null }
 Memory     { memoryId, text, source:'agent'|'person', pinned, createdAt, updatedAt }

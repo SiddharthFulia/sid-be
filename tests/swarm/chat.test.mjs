@@ -56,6 +56,15 @@ test('a swarm runs in parallel, in waves, and survives a failing specialist', as
   assert.equal(events.at(-1).usage.agents, 4);
   const trace = await p.call('GET', `/runs/${run.runId}/trace`);
   assert.deepEqual(trace.data.events.map((e) => e.seq), events.filter((e) => e.seq).map((e) => e.seq));
+
+  // A saved answer says who worked on it, but not what they wrote.
+  await p.watch((await p.say('hello again', { chatId: run.chatId })).run.runId);
+  const { messages } = (await p.call('GET', `/chats/${run.chatId}`)).data;
+  const [, answer, , alone] = messages;
+  assert.deepEqual(answer.team.map((e) => e.type), events.filter((e) => /^(run\.started|wave\.started|agent\.started|agent\.done|run\.done)$/.test(e.type)).map((e) => e.type));
+  assert.deepEqual(answer.team.filter((e) => e.type === 'agent.done').map((e) => [e.id, e.ok]).sort(), [['t1', true], ['t2', true], ['t3', false], ['t4', true]]);
+  assert.doesNotMatch(JSON.stringify(answer.team), /"goal"|"output"|"message"/);
+  assert.equal(alone.role, 'assistant'); assert.equal('team' in alone, false);
 });
 
 test('a request to remember is kept even when the lead agent skips it', async () => {
