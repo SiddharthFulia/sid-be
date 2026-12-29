@@ -63,6 +63,29 @@ export const TABLE_CONTEXT = {
     purpose: 'AI chat threads.',
     notes: ['archived ∈ {0,1}; pinned ∈ {0,1}; provider is "swarm" for the agent chat, older rows keep their old lane'],
   },
+  swarm_runs: {
+    purpose: 'One row per question sent to the agent chat.',
+    notes: [
+      'status ∈ {queued, running, done, failed, stopped}; times are epoch ms',
+      'usage is JSON { calls, tokens, agents, ms }; JOIN chat_conversations on chatId',
+    ],
+  },
+  swarm_events: {
+    purpose: 'Every step of an agent chat run, in order.',
+    notes: ['JOIN swarm_runs on runId; data is JSON'],
+  },
+  swarm_memories: {
+    purpose: 'What the agent chat remembers per workspace.',
+    notes: ['source ∈ {agent, person}; pinned ∈ {0,1}'],
+  },
+  swarm_documents: {
+    purpose: 'Documents written in the agent chat (latest version).',
+    notes: ['older versions are in swarm_document_versions, JOIN on docId'],
+  },
+  swarm_lane_usage: {
+    purpose: 'Free-tier use per day and AI model lane.',
+    notes: ['remaining = requests left today, null if unknown'],
+  },
   combine_jobs: {
     purpose: 'ffmpeg multi-video concat jobs.',
     notes: ['sources is JSON array'],

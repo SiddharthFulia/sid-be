@@ -22,30 +22,8 @@ import { success, error } from '../../helpers/res_helper.js';
 import logger from '../../helpers/logger.js';
 import { db } from '../../services/aiVideo/db.js';
 import { getAllWorkerStatuses, isWorkerOnline } from '../../services/aiVideo/jobStore.js';
+import { listTables } from '../../services/admin/dbExplorer.js';
 import { listAllQueues, invalidateCache as invalidateQueueCache } from '../../services/rabbitmq/managementApi.js';
-
-const KNOWN_TABLES = [
-  'jobs',
-  'videos',
-  'enhanced_images',
-  'lipsync_jobs',
-  'audio_jobs',
-  'cinema_projects',
-  'mesh_jobs',
-  'deepfake_jobs',
-  'chess_games',
-  'chess_matches',
-  'games_players',
-  'games_scores',
-  'chat_conversations',
-  'chat_messages',
-  'swarm_runs',
-  'swarm_events',
-  'swarm_memories',
-  'swarm_documents',
-  'swarm_document_versions',
-  'swarm_lane_usage',
-];
 
 // Whitelist of purgeable queues. Discovery for /admin/queues is dynamic
 // via the management API — this list only bounds the /queues/purge action
@@ -99,10 +77,8 @@ export const getServerStats = async (_req, res) => {
 };
 
 // ─── DB stats ───────────────────────────────────────────────────
-// PRAGMA page_count * page_size = total sqlite file size on disk. Per-table
-// row counts run COUNT(*) for each known table; we wrap each in try/catch
-// because some tables may not exist on older DB files (e.g. mesh_jobs was
-// added later than chess_games).
+// PRAGMA page_count * page_size = total sqlite file size on disk. Row counts
+// come from the live schema (cached 30s), so new tables show up by themselves.
 export const getDbStats = async (_req, res) => {
   try {
     let sizeBytes = 0;
@@ -114,15 +90,7 @@ export const getDbStats = async (_req, res) => {
       logger.warn('admin db page_count/page_size failed', e.message);
     }
 
-    const tables = [];
-    for (const name of KNOWN_TABLES) {
-      try {
-        const row = db.prepare(`SELECT COUNT(*) AS n FROM ${name}`).get();
-        tables.push({ name, rows: Number(row?.n || 0) });
-      } catch {
-        // Table doesn't exist on this DB — skip silently.
-      }
-    }
+    const tables = listTables().map(({ name, rowCount }) => ({ name, rows: rowCount }));
     return success(res, { sizeBytes, tables });
   } catch (err) {
     logger.error('admin getDbStats failed', err.message);

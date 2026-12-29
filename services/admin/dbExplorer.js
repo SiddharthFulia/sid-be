@@ -58,10 +58,11 @@ function buildSchema() {
   const ro = readonlyDb();
   // Skip the internal sqlite_* tables — they're not user data and including
   // them would let Groq write queries against schema metadata, which is
-  // technically legal but useless for the admin Q&A use case.
+  // technically legal but useless for the admin Q&A use case. The *_fts
+  // tables are search indexes over rows that are already listed.
   const rawTables = ro.prepare(
     `SELECT name FROM sqlite_master
-       WHERE type='table' AND name NOT LIKE 'sqlite_%'
+       WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '%\\_fts%' ESCAPE '\\'
        ORDER BY name ASC`,
   ).all();
 
