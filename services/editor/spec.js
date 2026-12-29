@@ -67,3 +67,59 @@ const num = (v, [lo, hi, rest]) => (isNum(v) ? clamp(v, lo, hi) : rest);
 export const ID = /^[A-Za-z0-9_-]{1,64}$/;
 export const HEX = /^#[0-9a-fA-F]{6}$/;
 export const rgbOf = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+
+// ── Time ───────────────────────────────────────────────────────
+
+/** How long a clip lasts on the timeline, in seconds. */
+export function clipLength(c) {
+  if (c.freeze > 0) return c.freeze;
+  return Math.max(0, (c.out - c.in) / (c.speed || 1));
+}
+
+export const frameCount = (seconds, fps) => Math.round(seconds * fps);
+/** The frame that is on screen at a time. */
+export const frameAt = (seconds, fps) => Math.floor(seconds * fps + 1e-4);
+
+/**
+ * The moment in the source shown by a clip, `n` frames after its start. The
+ * frame on screen is the newest source frame at or before this time (plus 1 ms,
+ * because containers round their times). n may run past the end: that is how the
+ * outgoing side of a transition goes on.
+ */
+export function sourceTime(clip, n, fps, mediaSeconds = Infinity) {
+  const last = Math.max(0, mediaSeconds - 0.001);
+  if (clip.freeze > 0) return clamp(clip.in, 0, last);
+  const t = clip.reverse ? clip.out - ((n + 1) * clip.speed) / fps : clip.in + (n * clip.speed) / fps;
+  return clamp(t, 0, last);
+}
+
+export function ease(name, p) {
+  if (name === 'in') return p * p;
+  if (name === 'out') return 1 - (1 - p) * (1 - p);
+  if (name === 'inout') return p < 0.5 ? 2 * p * p : 1 - 2 * (1 - p) * (1 - p);
+  return p;
+}
+
+/**
+ * The value of x, y, scale, rotation, opacity or volume, t seconds after the
+ * clip's start. Keys replace the fixed value. A key's ease shapes the way from
+ * that key to the next one. Before the first and after the last key the value holds.
+ */
+export function valueAt(clip, prop, t) {
+  const keys = clip.keys?.[prop];
+  if (!keys?.length) return clip[prop];
+  if (t <= keys[0].t) return keys[0].v;
+  for (let i = 1; i < keys.length; i += 1) {
+    const a = keys[i - 1]; const b = keys[i];
+    if (t < b.t) return b.t - a.t < 1e-9 ? b.v : mix(a.v, b.v, ease(a.ease, (t - a.t) / (b.t - a.t)));
+  }
+  return keys[keys.length - 1].v;
+}
+
+/** fadeIn and fadeOut, straight lines. They apply to the picture and to the sound. */
+export function fadeAt(clip, t, length) {
+  let f = 1;
+  if (clip.fadeIn > 0) f = Math.min(f, clamp(t / clip.fadeIn));
+  if (clip.fadeOut > 0) f = Math.min(f, clamp((length - t) / clip.fadeOut));
+  return f;
+}
