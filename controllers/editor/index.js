@@ -38,6 +38,7 @@ export function getLimits(req, res) {
 // ── Media ──────────────────────────────────────────────────────
 
 export const postMedia = (req, res) => { const r = media.startUpload(who(req), req.body); ok(res, r, r.resumed ? 200 : 201); };
+export const putChunk = async (req, res) => ok(res, await media.putChunk(req.workspaceId, req.params.id, req.params.index, req));
 export const listMedia = (req, res) => ok(res, media.listMedia(req.workspaceId));
 export const getMedia = (req, res) => { const m = media.mediaFor(req.workspaceId, req.params.id); ok(res, { ...media.mediaShape(m), ...(m.status === 'uploading' ? { received: media.receivedOf(m) } : {}) }); };
 

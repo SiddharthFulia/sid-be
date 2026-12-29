@@ -12,6 +12,7 @@ editor.get('/limits', c.getLimits);
 editor.get('/media', c.listMedia);
 editor.post('/media', c.postMedia);
 editor.get('/media/:id', c.getMedia);
+editor.put('/media/:id/chunks/:index', c.putChunk);
 
 editor.use(c.editorErrors);
 
