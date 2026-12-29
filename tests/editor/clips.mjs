@@ -49,6 +49,15 @@ export function photo(file, { w = 800, h = 600, draw = chart, alpha } = {}) {
 }
 export const sound = (file, filter, seconds, more = []) => { run(['-f', 'lavfi', '-i', `${filter}:d=${seconds}`, ...more, file]); return file; };
 
+/** A WebM like Chrome records it: frames come a little unevenly, and neither length nor frame rate is in the file. */
+export function recorded(file, { w = 160, h = 120, seconds = 3 } = {}) {
+  const b = run(['-f', 'lavfi', '-i', `testsrc=s=${w}x${h}:r=30:d=${seconds}`, '-f', 'lavfi', '-i', `sine=440:r=48000:d=${seconds}`, '-vf', 'settb=1/1000,setpts=PTS+floor(random(7)*12)', '-vsync', '0', '-enc_time_base:v', '1:1000', '-c:v', 'libvpx', '-b:v', '300k', '-c:a', 'libopus', '-f', 'webm', '-']);
+  // DefaultDuration (23E383, 4 bytes) becomes a Void element of the same size
+  for (let i = b.indexOf('23e38384', 'hex'); i > 0; i = b.indexOf('23e38384', i, 'hex')) b.set([0xec, 0x86], i);
+  fs.writeFileSync(file, b);
+  return file;
+}
+
 /** Frames of a finished export as rgb24: { [n]: Buffer }. */
 export function framesOf(file, list) {
   const out = path.join(path.dirname(file), `frames-${process.pid}-${Math.floor(Math.random() * 1e9)}.raw`);

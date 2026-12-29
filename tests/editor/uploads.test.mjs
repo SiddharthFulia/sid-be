@@ -5,7 +5,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { startStack, kill, sha, errorOf, CHUNK, sleep } from './stack.mjs';
-import { video, sound, photo, run } from './clips.mjs';
+import { video, sound, photo, run, recorded } from './clips.mjs';
 
 let S; let dir; let clip; let bytes;
 before(async () => {
@@ -93,6 +93,10 @@ test('every kind of file the page offers', async () => {
     assert.equal(m.hasAudio, m.kind !== 'image' && name !== 'c.gif', name); assert.equal(m.alpha, name === 'alpha.png', name);
     const r = await fetch(S.root + m.urls.source); assert.match(r.headers.get('content-type'), name[0] === 'b' ? /^audio/ : /^(video|image)/, name);
   }
+});
+
+test('a recording made in a browser, which says neither its length nor its frame rate', async () => {
+  const m = (await S.person().upload(recorded(path.join(dir, 'recorded.webm')))).data; assert.equal(m.status, 'ready', m.error); assert.equal(m.fps, 30); assert.ok(Math.abs(m.durationSec - 3) < 0.1, `${m.durationSec} s`);
 });
 
 test('names are only shown, never used', async () => {

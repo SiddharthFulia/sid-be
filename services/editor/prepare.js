@@ -13,12 +13,12 @@ import { sourcePath, madePath } from './media.js';
 import { PEAK_RATE } from './spec.js';
 import { BT709, AAC } from './encode.js';
 
-const SCALE = 'flags=bicubic+accurate_rnd+full_chroma_int+full_chroma_inp';
-const TAGS = 'setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709';
+export const SCALE = 'flags=bicubic+accurate_rnd+full_chroma_int+full_chroma_inp';
+export const TAGS = 'setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709';
 // JPEG files have their own idea of colour, whatever the video had.
 const JPEG = 'out_color_matrix=bt601:out_range=pc,format=yuvj420p';
 const ratio = (text) => { const m = /^(\d+)[/:](\d+)$/.exec(text || ''); return m && Number(m[2]) ? Number(m[1]) / Number(m[2]) : 0; };
-const even = (v) => Math.max(2, Math.round(v / 2) * 2);
+export const even = (v) => Math.max(2, Math.round(v / 2) * 2);
 
 /** Filters that turn a stored picture upright. ffmpeg's own turning is off, it differs between versions. */
 export const TURN = { 0: '', 90: 'transpose=clock', 180: 'hflip,vflip', 270: 'transpose=cclock' };
@@ -40,12 +40,15 @@ export function toSdr(info) {
 
 // ── What is it? ────────────────────────────────────────────────
 
-const LONG = `The limit is ${LIMITS.maxMediaSec / 60} minutes.`;
-
 function readVideo(v, seconds) {
   const turn = Number(v.side_data_list?.find((d) => d.rotation !== undefined)?.rotation ?? -(v.tags?.rotate ?? 0)) || 0;
   const rotation = (((Math.round(-turn / 90) * 90) % 360) + 360) % 360;
-  const fps = ratio(v.avg_frame_rate) || ratio(v.r_frame_rate);
+  // What a browser records doesn't say how fast it is. ffprobe then gives the clock
+  // of the file, 1000 a second, which is taken for 30.
+  const guess = ratio(v.r_frame_rate) > LIMITS.videoFps ? '30/1' : v.r_frame_rate;
+  const rate = ratio(v.avg_frame_rate) ? v.avg_frame_rate : guess;
+  const fps = ratio(rate);
+  const guessed = rate !== v.avg_frame_rate && rate !== v.r_frame_rate;
   const codedWidth = v.width; const codedHeight = v.height;
   if (!(codedWidth > 0 && codedHeight > 0)) throw new FileError('This video has no readable picture.');
   if (Math.max(codedWidth, codedHeight) > LIMITS.videoSide || codedWidth * codedHeight > LIMITS.videoPixels) throw new FileError(`This video is ${codedWidth} x ${codedHeight}. The largest size is 4K.`, 'TOO_LARGE');
@@ -57,11 +60,11 @@ function readVideo(v, seconds) {
   const wide = sar > 0.2 && sar < 5 ? Math.round(codedWidth * sar) : codedWidth;
   const [width, height] = rotation % 180 ? [codedHeight, wide] : [wide, codedHeight];
   const range = v.color_range === 'pc' || /^yuvj/.test(v.pix_fmt || '') ? 'pc' : 'tv';
-  return { width, height, fps, rotation, info: { index: v.index, codec: v.codec_name, codedWidth, codedHeight, sar: wide / codedWidth, space: v.color_space || '', transfer: v.color_transfer || '', range, veil: /^(yuva|gbrap|rgba|bgra|argb|abgr|pal8|ya)/.test(v.pix_fmt || ''), rate: /^\d+\/\d+$/.test(v.avg_frame_rate) && ratio(v.avg_frame_rate) ? v.avg_frame_rate : v.r_frame_rate } };
+  return { width, height, fps, rotation, info: { index: v.index, codec: v.codec_name, codedWidth, codedHeight, sar: wide / codedWidth, space: v.color_space || '', transfer: v.color_transfer || '', range, veil: /^(yuva|gbrap|rgba|bgra|argb|abgr|pal8|ya)/.test(v.pix_fmt || ''), rate, guessed, pixels: v.pix_fmt } };
 }
 
 /** Everything about a source, or a FileError with a plain reason. */
-export async function inspect(file, format, options) {
+export async function inspect(file, format, options, maxSec = LIMITS.maxMediaSec) {
   if (FORMATS[format].image) {
     const head = Buffer.alloc(Math.min(sizeOf(file), 1024 * 1024));
     const handle = await fs.promises.open(file, 'r');
@@ -80,9 +83,9 @@ export async function inspect(file, format, options) {
   const audio = streams.find((s) => s.codec_type === 'audio' && s.codec_name && Number(s.channels) > 0);
   if (!video && !audio) throw new FileError('There is no picture and no sound in this file.');
   const seconds = Number(box.duration) || Number(video?.duration) || Number(audio?.duration) || 0;
-  if (seconds > LIMITS.maxMediaSec + 1) throw new FileError(`This file is ${Math.round(seconds / 60)} minutes long. ${LONG}`, 'TOO_LONG');
+  if (seconds > maxSec + 1) throw new FileError(`This file is ${Math.round(seconds / 60)} minutes long. The limit is ${maxSec / 60} minutes.`, 'TOO_LONG');
   if (audio && (Number(audio.channels) > 16 || Number(audio.sample_rate) > 384_000)) throw new FileError('The sound of this file has an unusual format.');
-  const sound = audio ? { audioIndex: audio.index, mono: Number(audio.channels) === 1 } : {};
+  const sound = audio ? { audioIndex: audio.index, mono: Number(audio.channels) === 1, hz: Number(audio.sample_rate) } : {};
   if (!video) return { kind: 'audio', width: null, height: null, fps: null, durationSec: seconds, hasAudio: true, alpha: false, rotation: 0, info: sound };
   const v = readVideo(video, Math.max(seconds, 0.1));
   return { kind: 'video', ...v, durationSec: seconds, hasAudio: !!audio, alpha: false, info: { ...v.info, ...sound } };
