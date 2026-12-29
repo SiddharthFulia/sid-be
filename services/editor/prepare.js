@@ -3,17 +3,36 @@
 
 import fs from 'fs';
 import path from 'path';
-import { LIMITS } from './config.js';
+import { LIMITS, RUN } from './config.js';
 import { FileError } from './errors.js';
 import { FORMATS, pictureInfo } from './sniff.js';
-import { ffmpeg, probe, readUpload, readOwn } from './ffmpeg.js';
+import { ffmpeg, probe, readUpload, readOwn, hasFilter } from './ffmpeg.js';
 import { sizeOf } from './storage.js';
 import { madePath } from './media.js';
+import { BT709 } from './encode.js';
 
 const SCALE = 'flags=bicubic+accurate_rnd+full_chroma_int+full_chroma_inp';
+const TAGS = 'setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709';
 const ratio = (text) => { const m = /^(\d+)[/:](\d+)$/.exec(text || ''); return m && Number(m[2]) ? Number(m[1]) / Number(m[2]) : 0; };
 const even = (v) => Math.max(2, Math.round(v / 2) * 2);
+
+/** Filters that turn a stored picture upright. ffmpeg's own turning is off, it differs between versions. */
+export const TURN = { 0: '', 90: 'transpose=clock', 180: 'hflip,vflip', 270: 'transpose=cclock' };
 const EXIF = { 1: '', 2: 'hflip', 3: 'hflip,vflip', 4: 'vflip', 5: 'transpose=cclock_flip', 6: 'transpose=clock', 7: 'transpose=clock_flip', 8: 'transpose=cclock' };
+
+/**
+ * Scale filter options that read a source's colours the way players do and give
+ * bt709. Untagged files count as bt601 when small, bt709 from 720p up.
+ */
+export function colorsIn(info) {
+  const matrix = /^bt2020/.test(info.space) ? 'bt2020' : /^(smpte170m|bt470bg|smpte240m|fcc)$/.test(info.space) ? 'bt601' : info.space === 'bt709' ? 'bt709' : info.codedHeight > 576 || info.codedWidth >= 1280 ? 'bt709' : 'bt601';
+  return `in_color_matrix=${matrix}:in_range=${info.range === 'pc' ? 'pc' : 'tv'}`;
+}
+/** HDR (HLG or PQ) to ordinary colours, when this ffmpeg can do it. '' otherwise. */
+export function toSdr(info) {
+  if (!['smpte2084', 'arib-std-b67'].includes(info.transfer) || !hasFilter('zscale') || !hasFilter('tonemap')) return '';
+  return `zscale=tin=${info.transfer}:pin=bt2020:min=bt2020nc:rin=tv:t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=mobius:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p,${TAGS}`;
+}
 
 // ── What is it? ────────────────────────────────────────────────
 
@@ -73,6 +92,11 @@ async function make(target, fn) {
   try { await fn(part); fs.renameSync(part, target); } finally { fs.rmSync(part, { force: true }); }
 }
 
+async function readSeconds(file, demuxer, options) {
+  const { streams, format } = await probe(readOwn(file, demuxer), options);
+  return Number(streams.find((s) => s.codec_type === 'video')?.duration) || Number(format.duration) || 0;
+}
+
 async function preparePicture(m, src, facts, options) {
   const max = 3840; const k = Math.min(1, max / Math.max(facts.width, facts.height));
   const w = even(facts.width * k); const h = even(facts.height * k);
@@ -82,5 +106,40 @@ async function preparePicture(m, src, facts, options) {
     '-vf', [turn, `scale=${w}:${h}:${SCALE}`, `format=${pix}`].filter(Boolean).join(','), '-map_metadata', '-1', ...(facts.alpha ? ['-c:v', 'png'] : ['-c:v', 'mjpeg', '-q:v', '2']), '-f', 'image2', '-update', '1', out], options));
   return { width: w, height: h };
 }
+
+async function prepareVideo(m, src, facts, options) {
+  const { info } = facts;
+  const short = Math.min(facts.width, facts.height); const k = Math.min(1, 540 / short);
+  const w = even(facts.width * k); const h = even(facts.height * k);
+  const [sw, sh] = facts.rotation % 180 ? [h, w] : [w, h];
+  const slow = facts.fps <= 60.5;
+  const rate = slow ? info.rate : '60';
+  const fps = slow ? facts.fps : 60;
+  const hdr = toSdr(info);
+  // round=up with a millisecond of slack: a preview frame shows the newest source
+  // frame at its own time, which is the rule of the renderer (spec.js, sourceTime).
+  const chain = ['settb=1/1000000', 'setpts=PTS-1000', `fps=fps=${rate}:round=up:start_time=0`,
+    hdr ? `scale=${sw}:${sh}:flags=bicubic,format=yuv420p10le,${hdr}` : `scale=${sw}:${sh}:${SCALE}:${colorsIn(info)}:out_color_matrix=bt709:out_range=tv`,
+    TURN[facts.rotation], 'setsar=1', 'format=yuv420p', TAGS].filter(Boolean).join(',');
+  const gop = Math.max(6, Math.round(fps / 2));
+  const total = Math.max(1, facts.durationSec * fps);
+  await make(madePath(m, 'proxy'), (out) => ffmpeg([...readUpload(src, m.format, ['-noautorotate', '-threads', String(RUN.threads)]),
+    '-map', `0:${info.index}`, ...(facts.hasAudio ? ['-map', `0:${info.audioIndex}`] : []), '-t', String(LIMITS.maxMediaSec), '-vf', chain,
+    '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '25', '-maxrate', '4M', '-bufsize', '8M', '-g', String(gop), '-keyint_min', String(gop), '-sc_threshold', '0', '-bf', '0', '-pix_fmt', 'yuv420p', ...BT709, '-threads', String(RUN.threads),
+    ...(facts.hasAudio ? soundArgs(info) : []), '-map_metadata', '-1', '-map_chapters', '-1', '-sn', '-dn', '-movflags', '+faststart', '-f', 'mp4', out],
+  { ...options, onProgress: (p) => options.progress(0.05 + 0.8 * Math.min(1, p.frame / total)), maxBytes: 3 * 1024 ** 3 }));
+  const durationSec = await readSeconds(madePath(m, 'proxy'), 'mov', options);
+  if (!(durationSec > 0)) throw new FileError('This video has no readable picture.');
+
+  await poster(m, ['-ss', String(Math.min(1, durationSec / 10))], 'mov', options);
+  // One picture with up to 200 small ones, in rows of 10.
+  const count = Math.max(1, Math.min(200, Math.ceil(durationSec))); const everySec = durationSec / count;
+  const th = 72; const tw = even((th * w) / h); const rows = Math.ceil(count / 10);
+  await make(madePath(m, 'strip'), (out) => ffmpeg([...readOwn(madePath(m, 'proxy'), 'mov', ['-threads', '1']), '-an', '-vf', `fps=fps=${(1 / everySec).toFixed(6)}:round=up:start_time=0,scale=${tw}:${th}:flags=area,tile=10x${rows}`, '-frames:v', '1', '-q:v', '5', '-f', 'image2', '-update', '1', out], options));
+  return { durationSec, width: facts.width, height: facts.height, strip: { cols: 10, rows, count, everySec, w: tw, h: th } };
+}
+// Exports use this sound too, so no '-aac_coder fast': it bends loud pure tones.
+// One channel is copied to both sides. Left to itself ffmpeg makes it 3 dB quieter.
+const soundArgs = ({ mono }) => ['-af', `aresample=48000:async=1:first_pts=0${mono ? ',pan=stereo|c0=c0|c1=c0' : ''}`, '-c:a', 'aac', '-b:a', '192k', '-ac', '2', '-ar', '48000'];
 
 const poster = (m, before, demuxer, options) => make(madePath(m, 'poster'), (out) => ffmpeg([...readOwn(madePath(m, 'proxy'), demuxer, before), '-map', '0:v:0', '-frames:v', '1', '-vf', "scale='min(480,iw)':-2:flags=area", ...(m.alpha ? ['-c:v', 'png'] : ['-q:v', '4']), '-f', 'image2', '-update', '1', out], options));

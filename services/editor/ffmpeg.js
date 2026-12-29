@@ -129,3 +129,13 @@ export async function probe(input, options = {}) {
   });
   try { return JSON.parse(out); } catch { throw new FileError('That file can not be read. It may be damaged.'); }
 }
+
+let filters = null;
+/** Whether this ffmpeg was built with a filter. */
+export function hasFilter(name) {
+  if (!filters) {
+    const r = spawnSync(FFMPEG, ['-hide_banner', '-filters'], { encoding: 'utf8', windowsHide: true, maxBuffer: 4e6 });
+    filters = new Set([...String(r.stdout).matchAll(/^\s*[A-Z.|]{2,3}\s+(\S+)\s/gm)].map((m) => m[1]));
+  }
+  return filters.has(name);
+}
