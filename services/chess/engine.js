@@ -24,10 +24,12 @@ const MAX_MULTI_PV = 5;
 // binary, false once on permanent failure. Stops endpoints retrying when
 // stockfish isn't installed at all.
 let _binaryStatus = 'unknown';   // 'unknown' | 'ok' | 'missing'
+// For visitors. To install it: apt install stockfish, or set STOCKFISH_PATH.
+const NOT_INSTALLED = 'The chess engine is not installed on this server.';
 
 async function withEngine(fn) {
   if (_binaryStatus === 'missing') {
-    throw new Error(`Stockfish binary not found at "${STOCKFISH_PATH}". Run: apt install stockfish (Ubuntu) or set STOCKFISH_PATH.`);
+    throw new Error(NOT_INSTALLED);
   }
   const engine = new Engine(STOCKFISH_PATH);
   try {
@@ -40,7 +42,7 @@ async function withEngine(fn) {
     // without trying to spawn again.
     if (e && (e.code === 'ENOENT' || /spawn .* ENOENT/.test(String(e.message)))) {
       _binaryStatus = 'missing';
-      throw new Error(`Stockfish binary not found at "${STOCKFISH_PATH}". Run: apt install stockfish (Ubuntu) or set STOCKFISH_PATH.`);
+      throw new Error(NOT_INSTALLED);
     }
     throw e;
   } finally {
