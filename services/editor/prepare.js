@@ -199,3 +199,16 @@ export async function prepareMedia(m, options) {
     info: JSON.stringify(info), storedBytes: Math.max(0, dirBytes(mediaDir(m.mediaId)) - sizeOf(src)), now: Date.now(),
   });
 }
+
+/**
+ * A copy of the sound with hum and hiss taken down. The page plays it and exports
+ * use it. How loud the noise is comes from the quietest tenth of the file; the
+ * filter's own guess (tn=1) takes away next to nothing.
+ */
+export async function cleanSound(m, options) {
+  const quiet = readPeaks(m).filter((v) => v > 0).sort((a, b) => a - b);
+  const rms = 20 * Math.log10((quiet[Math.floor(quiet.length / 10)] || 1) / 255) - 10;      // noise peaks about 10 dB above its level
+  const floor = Math.round(Math.min(-26, Math.max(-60, rms + 7)));
+  await make(madePath(m, 'clean'), (out) => ffmpeg([...readOwn(madePath(m, 'proxy'), 'mov'), '-vn', '-map', '0:a:0', '-af', `highpass=f=70,afftdn=nr=20:nf=${floor}`, '-c:a', 'aac', '-b:a', '192k', '-ac', '2', '-ar', '48000', '-movflags', '+faststart', '-f', 'mp4', out], { ...options, onProgress: () => {}, maxBytes: 1024 ** 3 }));
+  db.prepare("UPDATE editor_media SET cleanStatus = 'ready', storedBytes = ? WHERE mediaId = ?").run(Math.max(0, dirBytes(mediaDir(m.mediaId)) - sizeOf(sourcePath(m))), m.mediaId);
+}

@@ -8,7 +8,7 @@ import { RUN } from './config.js';
 import { FileError, Interrupted } from './errors.js';
 import { claim, renew, release, retry, finish, workerBeat, workerGone } from './jobs.js';
 import { stopAll } from './ffmpeg.js';
-import { prepareMedia } from './prepare.js';
+import { prepareMedia, cleanSound } from './prepare.js';
 import { mediaDir, remove } from './storage.js';
 
 const owner = crypto.randomBytes(8).toString('hex');
@@ -25,6 +25,13 @@ const KINDS = {
     run: prepareMedia,
     progress: db.prepare('UPDATE editor_media SET progress = @p WHERE mediaId = @id'),
     fail: (id, message) => db.prepare("UPDATE editor_media SET status = 'failed', error = ?, updatedAt = ? WHERE mediaId = ?").run(message, Date.now(), id),
+    cleanUp: (id) => (mediaRow(id) ? null : remove(mediaDir(id))),
+  },
+  clean: {
+    load: (id) => { const m = mediaRow(id); return m?.status === 'ready' ? m : null; },
+    alive: (id) => !!mediaRow(id),
+    run: cleanSound,
+    fail: (id) => db.prepare("UPDATE editor_media SET cleanStatus = 'failed' WHERE mediaId = ?").run(id),
     cleanUp: (id) => (mediaRow(id) ? null : remove(mediaDir(id))),
   },
 };

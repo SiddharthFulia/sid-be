@@ -8,7 +8,7 @@ import { LIMITS } from './config.js';
 import { EditorError, invalid, notFound } from './errors.js';
 import { FORMATS, sniff } from './sniff.js';
 import { mediaDir, makeDir, newId, isId, remove, sizeOf } from './storage.js';
-import { takeUpload, assertRoom, assertDisk, size } from './limits.js';
+import { takeUpload, takeClean, assertRoom, assertDisk, size } from './limits.js';
 import { enqueue, cancelJobs } from './jobs.js';
 import { fileLink } from './links.js';
 
@@ -181,6 +181,20 @@ export async function completeUpload(workspaceId, mediaId) {
     enqueue('process', m.mediaId);
   }
   return mediaShape(mediaFor(workspaceId, mediaId));
+}
+
+// ── Cleaned sound ──────────────────────────────────────────────
+
+export function requestClean(who, mediaId) {
+  const m = mediaFor(who.workspaceId, mediaId);
+  if (m.status !== 'ready') throw new EditorError(409, 'NOT_READY', 'This file is still being prepared.');
+  if (!m.hasAudio) throw new EditorError(409, 'NO_SOUND', 'This file has no sound.');
+  if (!['queued', 'ready'].includes(m.cleanStatus)) {
+    takeClean(who);
+    db.prepare("UPDATE editor_media SET cleanStatus = 'queued', updatedAt = ? WHERE mediaId = ?").run(Date.now(), m.mediaId);
+    enqueue('clean', m.mediaId);
+  }
+  return mediaShape(mediaFor(who.workspaceId, mediaId));
 }
 
 // ── Deleting ───────────────────────────────────────────────────

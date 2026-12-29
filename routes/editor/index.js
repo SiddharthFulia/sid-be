@@ -15,6 +15,7 @@ editor.post('/media', c.postMedia);
 editor.get('/media/:id', c.getMedia);
 editor.put('/media/:id/chunks/:index', c.putChunk);
 editor.post('/media/:id/complete', c.postComplete);
+editor.post('/media/:id/clean', c.postClean);
 editor.delete('/media/:id', c.deleteMedia);
 
 editor.get('/projects', c.listProjects);
