@@ -185,17 +185,6 @@ export const getList = (req, res) => {
 // first save broke that. The file now persists until either:
 //   • the user explicitly hits DELETE /api/combine/:id (removeJob), or
 //   • a future sweeper cron evicts old rows (not wired yet).
-// safelyDeleteFile() is left intact (still called by removeJob) for
-// the explicit delete path.
-const safelyDeleteFile = (id, filePath) => {
-  try {
-    if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
-    updateCombine(id, { outputPath: null });
-    logger.info(`combine file deleted jobId=${id}`);
-  } catch (err) {
-    logger.warn(`combine file delete failed jobId=${id}: ${err.message}`);
-  }
-};
 
 // slugify — turn a free-text title into something safe for a
 // Content-Disposition filename. Strips diacritics, lowercases, replaces
@@ -258,7 +247,7 @@ export const streamFile = async (req, res) => {
     });
     // No auto-delete after the response finishes — combine outputs
     // are deliverables the user expects to be able to re-download.
-    // See safelyDeleteFile above for the long-form reason.
+    // See the note above slugify() for the long-form reason.
     fs.createReadStream(row.outputPath).pipe(res);
   }
 };
