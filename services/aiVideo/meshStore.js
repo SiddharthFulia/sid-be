@@ -6,6 +6,7 @@
 
 import { randomUUID } from 'crypto';
 import { db } from './db.js';
+import { noLeftovers } from './leftovers.js';
 import { emitJobUpdate } from '../events/jobEvents.js';
 
 export function newMeshJobId() {
@@ -131,7 +132,7 @@ export function deleteMeshJob(jobId) {
 // `{ items, total, page, pageSize }` so the FE library can render with
 // antd Pagination + total counter. pageSize clamped to [1, 1000] per
 // the same convention combine uses.
-export function listMeshJobs({ status, page = 1, pageSize = 24, limit } = {}) {
+export function listMeshJobs({ status, page = 1, pageSize = 24, limit, leftovers } = {}) {
   // Back-compat: callers that pass `limit` instead of `pageSize` still work.
   const requested = pageSize ?? limit ?? 24;
   const pg = Math.max(parseInt(page, 10) || 1, 1);
@@ -141,6 +142,7 @@ export function listMeshJobs({ status, page = 1, pageSize = 24, limit } = {}) {
   const where = [];
   const params = {};
   if (status) { where.push('status = @status'); params.status = status; }
+  if (leftovers === false && !status) { const rule = noLeftovers(); where.push(rule.sql); Object.assign(params, rule.params); }
   const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
 
   const items = db.prepare(
