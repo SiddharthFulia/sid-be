@@ -57,35 +57,3 @@ export async function sendTelegramWakeAlert(context = {}) {
     return { sent: false, error: err.message };
   }
 }
-
-export async function sendTelegramJobComplete(context = {}) {
-  if (!isTelegramConfigured()) return { sent: false };
-
-  const text = [
-    '✅ *Video ready*',
-    '',
-    `_${escapeMd((context.prompt || '').slice(0, 160))}_`,
-    '',
-    `Provider: \`${escapeMd(context.provider || 'unknown')}\``,
-  ].join('\n');
-
-  const reply_markup = context.videoUrl ? {
-    inline_keyboard: [[{ text: '▶️ Watch video', url: context.videoUrl }]],
-  } : undefined;
-
-  try {
-    await fetch(`${TG_API}/bot${TELEGRAM_BOT_TOKEN}/sendMessage`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        chat_id: TELEGRAM_CHAT_ID,
-        text, parse_mode: 'MarkdownV2',
-        disable_web_page_preview: true, reply_markup,
-      }),
-      signal: AbortSignal.timeout(8000),
-    });
-    return { sent: true };
-  } catch {
-    return { sent: false };
-  }
-}

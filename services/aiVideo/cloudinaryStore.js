@@ -284,18 +284,6 @@ export async function uploadAudioDataUrl(dataUrl) {
   });
 }
 
-// Build a Cloudinary thumbnail URL from a stored video URL — used by the FE
-// to render Library cards without preloading actual MP4s.
-export function thumbnailFromVideoUrl(videoUrl, opts = {}) {
-  if (!videoUrl || !/cloudinary\.com\/.+\/video\/upload\//.test(videoUrl)) return null;
-  const w = opts.width || 400;
-  const so = opts.startOffset != null ? opts.startOffset : 1;
-  const transform = `so_${so},w_${w},c_fill,q_auto,f_jpg`;
-  return videoUrl
-    .replace('/video/upload/', `/video/upload/${transform}/`)
-    .replace(/\.(mp4|webm|mov)$/i, '.jpg');
-}
-
 // ─── List with pagination ──────────────────────────────────
 // Cloudinary admin API uses `next_cursor` for pagination, not page numbers.
 // We fetch all pages up to a soft cap, then slice locally for page numbers.

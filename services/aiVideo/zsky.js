@@ -13,13 +13,6 @@ const BASE = (() => {
 const GENERATE_URL = `${BASE}/api/generate`;
 const JOB_URL = (id) => `${BASE}/api/job/${id}`;
 
-export const ZSKY_MODELS = {
-  cinematic: 'cinematic',
-  realistic: 'realistic',
-  anime: 'anime',
-  cartoon: 'cartoon',
-};
-
 const AR_DIMS = {
   '16:9': { w: 1280, h: 720 },
   '9:16': { w: 720, h: 1280 },
@@ -223,5 +216,3 @@ async function runZsky(prompt, opts = {}) {
     contentType: result.content_type || 'video/mp4',
   };
 }
-
-export const generateVideoZSky = generateZskyVideo;
