@@ -123,3 +123,52 @@ export function fadeAt(clip, t, length) {
   if (clip.fadeOut > 0) f = Math.min(f, clamp((length - t) / clip.fadeOut));
   return f;
 }
+
+// ── Place ──────────────────────────────────────────────────────
+
+/** Output size for a chosen height (the shorter side), always even. */
+export function outputSize(doc, height) {
+  const k = height / Math.min(doc.width, doc.height);
+  const even = (v) => Math.max(2, Math.round((v * k) / 2) * 2);
+  return { width: even(doc.width), height: even(doc.height) };
+}
+
+/** The size of a picture on screen at scale 1. Crop is taken off before fitting. */
+export function baseSize(clip, mediaW, mediaH, W, H) {
+  if (clip.overlay) return { w: clip.overlay.box.w * W, h: clip.overlay.box.h * H };
+  const w = Math.max(1, mediaW * (1 - clip.crop.l - clip.crop.r));
+  const h = Math.max(1, mediaH * (1 - clip.crop.t - clip.crop.b));
+  const k = clip.fit === 'cover' ? Math.max(W / w, H / h) : Math.min(W / w, H / h);
+  return { w: w * k, h: h * k };
+}
+
+/**
+ * Where a clip is, in output pixels, t seconds after its start. x and y are the
+ * way from the middle of the frame to the middle of the clip, as fractions of
+ * the frame's width and height. rotation is clockwise degrees.
+ */
+export function placeClip(clip, mediaW, mediaH, W, H, t) {
+  const base = baseSize(clip, mediaW, mediaH, W, H);
+  const s = valueAt(clip, 'scale', t);
+  return {
+    w: base.w * s, h: base.h * s,
+    cx: W * (0.5 + valueAt(clip, 'x', t)), cy: H * (0.5 + valueAt(clip, 'y', t)),
+    rotation: valueAt(clip, 'rotation', t), opacity: valueAt(clip, 'opacity', t),
+  };
+}
+
+/** The four corners of a layer: top left, top right, bottom left, bottom right. */
+export function cornersOf({ w, h, cx, cy, rotation }) {
+  const a = (rotation * Math.PI) / 180; const c = Math.cos(a); const s = Math.sin(a);
+  return [[-w / 2, -h / 2], [w / 2, -h / 2], [-w / 2, h / 2], [w / 2, h / 2]].map(([x, y]) => [cx + x * c - y * s, cy + x * s + y * c]);
+}
+
+const holds = (layer, points) => {
+  const a = (-layer.rotation * Math.PI) / 180; const c = Math.cos(a); const s = Math.sin(a);
+  return points.every(([x, y]) => {
+    const dx = x - layer.cx; const dy = y - layer.cy;
+    return Math.abs(dx * c - dy * s) <= layer.w / 2 + 0.51 && Math.abs(dx * s + dy * c) <= layer.h / 2 + 0.51;
+  });
+};
+/** True when nothing of the frame shows around the layer (its alpha is not looked at). */
+export const fillsFrame = (layer, W, H) => holds(layer, [[0, 0], [W, 0], [0, H], [W, H]]);
