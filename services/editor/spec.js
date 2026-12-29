@@ -381,6 +381,110 @@ export function rasterGate(field, w, h, aspect = w / h) {
   return out;
 }
 
+// ── The timeline, ready to ask ─────────────────────────────────
+
+/**
+ * Turns a project into something quick to ask about. media maps an id to
+ * { kind, width, height, durationSec, hasAudio, alpha }; a clip whose media is
+ * missing or not ready keeps its place but shows and plays nothing.
+ * Clips on one track may not overlap: a later clip cuts the earlier one short.
+ */
+export function compile(doc, media = {}) {
+  const { fps } = doc;
+  const tracks = (doc.tracks || []).map((track, index) => {
+    const clips = (track.clips || []).map(cleanClip).map((clip) => {
+      const length = clipLength(clip);
+      const s = frameCount(clip.start, fps);
+      return { clip, media: clip.type === 'media' ? media[clip.mediaId] || null : null, track: index, s, e: Math.max(s + 1, frameCount(clip.start + length, fps)), length, prev: null, trans: null };
+    }).sort((a, b) => a.s - b.s);
+    const kept = [];
+    clips.forEach((c, i) => {
+      const next = clips[i + 1];
+      if (next && next.s < c.e) c.e = next.s;
+      if (c.e <= c.s) return;
+      const before = kept[kept.length - 1];
+      if (c.clip.transition) c.trans = { type: c.clip.transition.type, n: clamp(frameCount(c.clip.transition.duration, fps), 1, c.e - c.s) };
+      if (before && before.e >= c.s) c.prev = before;
+      kept.push(c);
+    });
+    return { id: track.id, kind: track.kind, hidden: !!track.hidden, muted: !!track.muted, volume: num(track.volume, RANGE.volume), clips: kept };
+  });
+  let frames = 0;
+  for (const t of tracks) for (const c of t.clips) frames = Math.max(frames, c.e);
+  const bg = doc.background || {};
+  return { width: doc.width, height: doc.height, fps, frames, seconds: frames / fps, background: { type: bg.type === 'blur' ? 'blur' : 'color', color: HEX.test(bg.color || '') ? bg.color : '#000000' }, tracks };
+}
+
+export const hasPicture = (c) => !!c.clip.overlay || (!!c.media && c.media.kind !== 'audio' && c.media.width > 0);
+/** Whether a clip lets anything below it show through inside its own box. */
+export const isSolid = (c) => !!c.media && !c.media.alpha && !c.clip.chroma.on && c.clip.mask.type === 'none' && c.clip.blend === 'normal';
+
+function layerOf(c, frame, W, H, fps, role, mod) {
+  const { clip } = c; const n = frame - c.s; const t = n / fps;
+  const at = placeClip(clip, c.media?.width || 0, c.media?.height || 0, W, H, t);
+  const m = { ...FULL, ...mod };
+  let overlayKey = null;
+  if (clip.overlay) { overlayKey = clip.overlay.key; for (const f of clip.overlay.frames) if (f.t <= t + 1e-6) overlayKey = f.key; }
+  return {
+    kind: 'picture', role, clip, media: c.media, track: c.track, n, overlayKey,
+    srcT: clip.overlay ? 0 : sourceTime(clip, c.media.kind === 'image' ? 0 : n, fps, c.media.kind === 'image' ? Infinity : c.media.durationSec),
+    w: at.w * m.scale, h: at.h * m.scale, cx: at.cx + m.dx * W, cy: at.cy + m.dy * H, rotation: at.rotation,
+    opacity: at.opacity * fadeAt(clip, t, c.length) * m.opacity, gate: m.gate, solid: isSolid(c),
+  };
+}
+
+// Backdrop for background.type "blur": the lowest picture from a file, filling
+// the frame, blurred and darkened. Crop and flips apply, everything else doesn't.
+export const BACKDROP = { blur: 0.04, light: 0.55 };      // sigma as a fraction of H, factor on the colour
+
+/**
+ * What is on screen in one frame, bottom to top. Layer kinds:
+ *   color     fill the frame with .color
+ *   backdrop  see BACKDROP; .clip .media .srcT .opacity
+ *   picture   .clip .media | .overlayKey, .srcT, .w .h .cx .cy .rotation .opacity .gate
+ *             gate = null | { field, p, inverse }: alpha *= gateAlpha(field, p), or 1 - that
+ *             .n = frames since the clip's start
+ *   cover     fill the frame with .color at .opacity (dip to black or white)
+ */
+export function sceneAt(tl, frame, W = tl.width, H = tl.height) {
+  const layers = [{ kind: 'color', color: tl.background.color }];
+  const { fps } = tl;
+  let backdrop = tl.background.type === 'blur';
+  for (const track of tl.tracks) {
+    if (track.kind !== 'visual' || track.hidden) continue;
+    const c = track.clips.find((k) => frame >= k.s && frame < k.e);
+    if (!c) continue;
+    const n = frame - c.s;
+    const now = hasPicture(c);
+    const p = c.trans && n < c.trans.n ? (n + 1) / (c.trans.n + 1) : null;
+    const before = p !== null && c.prev && hasPicture(c.prev) ? c.prev : null;
+    const state = p === null ? {} : TRANSITIONS[c.trans.type].at(p);
+
+    if (backdrop && ((now && c.media) || before?.media)) {
+      backdrop = false;
+      const add = (k, opacity) => layers.push({ kind: 'backdrop', clip: k.clip, media: k.media, track: k.track, n: frame - k.s, srcT: sourceTime(k.clip, k.media.kind === 'image' ? 0 : frame - k.s, fps, k.media.kind === 'image' ? Infinity : k.media.durationSec), opacity });
+      if (before?.media) add(before, 1);
+      if (now && c.media) add(c, before?.media ? p : 1);
+    }
+    const incoming = now ? layerOf(c, frame, W, H, fps, 'in', state.in) : null;
+    if (before) {
+      const out = { ...state.out };
+      const outgoing = layerOf(before, frame, W, H, fps, 'out', out);
+      // Under a solid picture that hides it, the outgoing side stays whole and the
+      // two mix cleanly. Otherwise it has to leave by itself as the other arrives.
+      const visible = cornersOf(outgoing).map(([x, y]) => [clamp(x, 0, W), clamp(y, 0, H)]);
+      const hidden = incoming?.solid && c.clip.opacity === 1 && !c.clip.keys.opacity && !c.clip.fadeIn && holds(incoming, visible);
+      if (!hidden && FADES.has(c.trans.type)) outgoing.opacity *= 1 - p;
+      const g = state.in?.gate;
+      if (!hidden && g) outgoing.gate = { ...g, inverse: true };
+      if (outgoing.opacity > 0) layers.push(outgoing);
+    }
+    if (incoming && incoming.opacity > 0) layers.push(incoming);
+    if (state.cover) layers.push({ kind: 'cover', track: c.track, color: state.cover.color, opacity: state.cover.opacity });
+  }
+  return { frame, layers };
+}
+
 // ── Colour ─────────────────────────────────────────────────────
 
 const LUMA = [0.2126, 0.7152, 0.0722];
