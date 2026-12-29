@@ -8,9 +8,10 @@ import { LIMITS } from './config.js';
 import { EditorError, invalid, notFound } from './errors.js';
 import { DOC, ID, checkDoc, emptyDoc, compile } from './spec.js';
 import { checkPng } from './sniff.js';
-import { projectDir, makeDir, newId, isId, remove } from './storage.js';
+import { projectDir, renderDir, makeDir, newId, isId, remove } from './storage.js';
 import { assertRoom, takeProject, takeOverlay } from './limits.js';
-import { mediaShape, shorten, text } from './media.js';
+import { cancelJobs } from './jobs.js';
+import { mediaShape, dropMedia, shorten, text } from './media.js';
 import { fileLink } from './links.js';
 
 const getStmt = db.prepare('SELECT * FROM editor_projects WHERE projectId = ? AND workspaceId = ?');
@@ -134,6 +135,22 @@ export async function duplicateProject(who, projectId) {
   }
   return projectShape(projectFor(who.workspaceId, id));
 }
+
+/** Removes the project, its exports and drawings, and the files no other project uses. */
+export async function dropProject(p) {
+  const media = mediaOf(p.projectId);
+  const renders = db.prepare('SELECT renderId FROM editor_renders WHERE projectId = ?').pluck().all(p.projectId);
+  db.transaction(() => {
+    for (const id of renders) cancelJobs(id);
+    db.prepare('DELETE FROM editor_projects WHERE projectId = ?').run(p.projectId);
+  }).immediate();
+  for (const id of renders) await remove(renderDir(id));
+  await remove(projectDir(p.projectId));
+  let files = 0;
+  for (const m of media) if (!db.prepare('SELECT 1 FROM editor_project_media WHERE mediaId = ?').get(m.mediaId)) { await dropMedia(m); files += 1; }
+  return { files, renders: renders.length };
+}
+export const deleteProject = (workspaceId, projectId) => dropProject(projectFor(workspaceId, projectId));
 
 // ── Drawings ───────────────────────────────────────────────────
 

@@ -21,6 +21,7 @@ editor.get('/projects', c.listProjects);
 editor.post('/projects', c.postProject);
 editor.get('/projects/:id', c.getProject);
 editor.put('/projects/:id', c.putProject);
+editor.delete('/projects/:id', c.deleteProject);
 editor.post('/projects/:id/duplicate', c.postDuplicate);
 editor.put('/projects/:id/overlays/:key', c.ownProject, c.readPicture, c.putOverlay);
 

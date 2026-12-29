@@ -61,6 +61,7 @@ export const postProject = (req, res) => ok(res, projects.createProject(who(req)
 export const getProject = (req, res) => ok(res, projects.openProject(req.workspaceId, req.params.id));
 export const putProject = (req, res) => ok(res, projects.saveProject(req.workspaceId, req.params.id, req.body));
 export const postDuplicate = async (req, res) => ok(res, await projects.duplicateProject(who(req), req.params.id), 201);
+export const deleteProject = async (req, res) => ok(res, { deleted: true, ...await projects.deleteProject(req.workspaceId, req.params.id) });
 // Checked before the picture is read, so a stranger's 4 MB are not even accepted.
 export const ownProject = (req, _res, next) => { projects.projectFor(req.workspaceId, req.params.id); next(); };
 export const putOverlay = async (req, res) => ok(res, await projects.putOverlay(who(req), req.params.id, req.params.key, req.body));
