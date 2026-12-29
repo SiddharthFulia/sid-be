@@ -58,6 +58,12 @@ export const LIMITS = {
 };
 
 export const RUN = {
+  threads:       Math.max(1, int('EDITOR_THREADS', 2)),
+  nice:          Math.min(19, int('EDITOR_NICE', 15)),
+  memoryBytes:   int('EDITOR_FFMPEG_MB', 2500) * MB,              // one ffmpeg process
+  processMs:     int('EDITOR_PROCESS_MAX_MIN', 90) * 60_000,      // getting one upload ready
+  renderMs:      int('EDITOR_RENDER_MAX_MIN', 150) * 60_000,      // one export, all attempts together
+  stallMs:       120_000,                                         // ffmpeg says nothing for this long
   leaseMs:       30_000,
   beatMs:        3_000,
   pollMs:        int('EDITOR_POLL_MS', 1000),
@@ -65,3 +71,5 @@ export const RUN = {
 };
 
 export const DATA_DIR = path.resolve(process.env.EDITOR_DATA_DIR || path.join(process.cwd(), 'data', 'editor'));
+export const FFMPEG = process.env.FFMPEG_PATH || 'ffmpeg';
+export const FFPROBE = process.env.FFPROBE_PATH || 'ffprobe';
