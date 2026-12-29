@@ -13,7 +13,7 @@ import { success, error } from '../../helpers/res_helper.js';
 import logger from '../../helpers/logger.js';
 import { Chess } from 'chess.js';
 import { bestMove, analyze, play, engineStatus } from '../../services/chess/engine.js';
-import { createGame, getGame, updateGame, deleteGame, listGames, bulkCreateGames, listCollections } from '../../services/chess/gameStore.js';
+import { createGame, getGame, updateGame, deleteGame, listGames, bulkCreateGames } from '../../services/chess/gameStore.js';
 import {
   createMatch, getMatch, publicView, joinMatch, updateMatch, sessionSide, liveClocks,
 } from '../../services/chess/matchStore.js';
@@ -219,18 +219,6 @@ export const postBulkSaveGames = (req, res) => {
     return success(res, { saved: games.length, collection: coll });
   } catch (err) {
     logger.error('chess bulkSaveGames failed', err.message);
-    return error(res, err.message);
-  }
-};
-
-// GET /api/chess/collections — folder index for the saved-games sidebar.
-// Returns [{ collection, count, lastUpdated }, ...]
-export const getCollections = (_req, res) => {
-  try {
-    const items = listCollections();
-    return success(res, items);
-  } catch (err) {
-    logger.error('chess getCollections failed', err.message);
     return error(res, err.message);
   }
 };

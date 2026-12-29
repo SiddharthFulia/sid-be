@@ -98,16 +98,6 @@ export function listGames({ limit = 50, offset = 0, result, variant } = {}) {
 // into a `collection` text label — when a PGN file with 100+ games is
 // bulk-uploaded, all rows land under the same collection so the FE can
 // fold them under a single ►/▼ header.
-export function listCollections() {
-  return db.prepare(
-    `SELECT collection, COUNT(*) AS count, MAX(updatedAt) AS lastUpdated
-       FROM chess_games
-      WHERE collection IS NOT NULL
-   GROUP BY collection
-   ORDER BY lastUpdated DESC`
-  ).all();
-}
-
 // Bulk insert N games under one collection in a single SQLite transaction
 // so a 100-game PGN file saves atomically (no half-saved batches if the
 // connection drops mid-flight). Returns the array of new row ids.
