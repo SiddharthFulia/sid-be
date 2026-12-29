@@ -172,3 +172,81 @@ const holds = (layer, points) => {
 };
 /** True when nothing of the frame shows around the layer (its alpha is not looked at). */
 export const fillsFrame = (layer, W, H) => holds(layer, [[0, 0], [W, 0], [0, H], [W, H]]);
+
+// ── Transitions ────────────────────────────────────────────────
+// A transition runs over the first `duration` seconds of the new clip. Clips stay
+// where they are on the timeline: the outgoing clip goes on with source material
+// past its out point and holds its last frame when there is none. If no clip on
+// the same track ends exactly where this one starts, only the incoming side plays.
+// Transitions never change the sound.
+
+const FULL = { dx: 0, dy: 0, scale: 1, opacity: 1, gate: null };
+const slide = (dx, dy) => (p) => { const e = 1 - ease('inout', p); return { in: { dx: dx * e, dy: dy * e } }; };
+const push = (dx, dy) => (p) => { const e = ease('inout', p); return { in: { dx: dx * (1 - e), dy: dy * (1 - e) }, out: { dx: -dx * e, dy: -dy * e } }; };
+const gate = (field) => (p) => ({ in: { gate: { field, p } } });
+const dip = (color) => (p) => ({ in: { opacity: p >= 0.5 ? 1 : 0 }, out: { opacity: p < 0.5 ? 1 : 0 }, cover: { color, opacity: p < 0.5 ? p * 2 : 2 - p * 2 } });
+
+export const TRANSITIONS = {
+  fade:       { label: 'Crossfade',      at: (p) => ({ in: { opacity: p } }) },
+  fadeBlack:  { label: 'Dip to black',   at: dip('#000000') },
+  fadeWhite:  { label: 'Dip to white',   at: dip('#ffffff') },
+  dissolve:   { label: 'Dissolve',       at: gate('dissolve') },
+  slideLeft:  { label: 'Slide left',     at: slide(1, 0) },
+  slideRight: { label: 'Slide right',    at: slide(-1, 0) },
+  slideUp:    { label: 'Slide up',       at: slide(0, 1) },
+  slideDown:  { label: 'Slide down',     at: slide(0, -1) },
+  pushLeft:   { label: 'Push left',      at: push(1, 0) },
+  pushRight:  { label: 'Push right',     at: push(-1, 0) },
+  pushUp:     { label: 'Push up',        at: push(0, 1) },
+  pushDown:   { label: 'Push down',      at: push(0, -1) },
+  wipeLeft:   { label: 'Wipe left',      at: gate('left') },
+  wipeRight:  { label: 'Wipe right',     at: gate('right') },
+  wipeUp:     { label: 'Wipe up',        at: gate('up') },
+  wipeDown:   { label: 'Wipe down',      at: gate('down') },
+  diagonal:   { label: 'Diagonal',       at: gate('diagonal') },
+  clock:      { label: 'Clock',          at: gate('clock') },
+  circleOpen: { label: 'Circle open',    at: gate('circleOpen') },
+  circleClose:{ label: 'Circle close',   at: gate('circleClose') },
+  splitH:     { label: 'Doors sideways', at: gate('splitH') },
+  splitV:     { label: 'Doors up and down', at: gate('splitV') },
+  blinds:     { label: 'Blinds',         at: gate('blinds') },
+  zoomIn:     { label: 'Zoom in',        at: (p) => ({ in: { opacity: p }, out: { scale: 1 + 0.5 * ease('in', p) } }) },
+  zoomOut:    { label: 'Zoom out',       at: (p) => ({ in: { opacity: p, scale: 1.5 - 0.5 * ease('out', p) } }) },
+};
+const FADES = new Set(['fade', 'zoomIn', 'zoomOut']);
+
+// A gate reveals the incoming picture: each point of the frame has a number
+// 0..1 (the field) and shows once progress has passed it, with a soft edge.
+export const GATE_SOFT = 0.04;
+export const DISSOLVE_ROWS = 90;
+
+const cellNoise = (x, y) => { let h = Math.imul(x, 374761393) ^ Math.imul(y, 668265263); h = Math.imul(h ^ (h >>> 13), 1274126177); h ^= h >>> 16; return (h >>> 0) / 4294967295; };
+
+/** The field of a gate at u, v (0..1 from the frame's top left); aspect = W / H. */
+export function gateField(field, u, v, aspect) {
+  switch (field) {
+    case 'left': return 1 - u;
+    case 'right': return u;
+    case 'up': return 1 - v;
+    case 'down': return v;
+    case 'diagonal': return (u + v) / 2;
+    case 'splitH': return Math.abs(u - 0.5) * 2;
+    case 'splitV': return Math.abs(v - 0.5) * 2;
+    case 'blinds': { const b = v * 8; return b - Math.floor(b); }
+    case 'clock': { const a = Math.atan2((u - 0.5) * aspect, 0.5 - v) / (2 * Math.PI); return a < 0 ? a + 1 : a; }
+    case 'dissolve': return cellNoise(Math.floor(u * aspect * DISSOLVE_ROWS), Math.floor(v * DISSOLVE_ROWS));
+    default: {
+      const d = Math.hypot((u - 0.5) * aspect, v - 0.5) / Math.hypot(0.5 * aspect, 0.5);
+      return field === 'circleClose' ? 1 - d : d;
+    }
+  }
+}
+/** How much of the incoming picture shows where the field has this value. */
+export const gateAlpha = (value, p) => clamp((p * (1 + GATE_SOFT) - value) / GATE_SOFT);
+
+/** A gate field as a w x h Float32Array, sampled at pixel centres. */
+export function rasterGate(field, w, h, aspect = w / h) {
+  const out = new Float32Array(w * h);
+  for (let y = 0, i = 0; y < h; y += 1) for (let x = 0; x < w; x += 1, i += 1) out[i] = gateField(field, (x + 0.5) / w, (y + 0.5) / h, aspect);
+  return out;
+}
