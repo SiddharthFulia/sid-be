@@ -43,5 +43,27 @@ module.exports = {
         NODE_ENV: 'production',
       },
     },
+
+    // Video editor worker: prepares uploads and renders exports with ffmpeg, at
+    // low priority. Not part of the consumer above, so a long export can't slow
+    // the agent chat. The limit is for Node only; services/editor/ffmpeg.js
+    // watches the memory of ffmpeg itself.
+    {
+      name:              'sid-be-editor',
+      script:            'workers/videoEditor.js',
+      cwd:               '/home/ubuntu/sid-be',
+      exec_mode:         'fork',
+      instances:         1,
+      autorestart:       true,
+      watch:             false,
+      max_memory_restart: '600M',
+      // Time to stop ffmpeg and hand the job back to the queue on a deploy.
+      kill_timeout:      8000,
+      min_uptime:        '10s',
+      max_restarts:      10,
+      env: {
+        NODE_ENV: 'production',
+      },
+    },
   ],
 };

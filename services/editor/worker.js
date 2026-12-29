@@ -1,0 +1,91 @@
+// The loop that does the slow work: one lane prepares uploads, the other renders,
+// one job at a time each. It runs in a process of its own (workers/videoEditor.js).
+
+import crypto from 'crypto';
+import logger from '../../helpers/logger.js';
+import { db } from './schema.js';
+import { RUN } from './config.js';
+import { FileError, Interrupted } from './errors.js';
+import { claim, renew, release, retry, finish, workerBeat, workerGone } from './jobs.js';
+import { stopAll } from './ffmpeg.js';
+import { prepareMedia } from './prepare.js';
+import { mediaDir, remove } from './storage.js';
+
+const owner = crypto.randomBytes(8).toString('hex');
+const SORRY = 'The server could not finish this. Please try again.';
+let closing = false;
+const active = new Set();
+
+const mediaRow = (id) => db.prepare('SELECT * FROM editor_media WHERE mediaId = ?').get(id);
+
+const KINDS = {
+  process: {
+    load: (id) => { const m = mediaRow(id); return m?.status === 'processing' ? m : null; },
+    alive: (id) => !!mediaRow(id),
+    run: prepareMedia,
+    progress: db.prepare('UPDATE editor_media SET progress = @p WHERE mediaId = @id'),
+    fail: (id, message) => db.prepare("UPDATE editor_media SET status = 'failed', error = ?, updatedAt = ? WHERE mediaId = ?").run(message, Date.now(), id),
+    cleanUp: (id) => (mediaRow(id) ? null : remove(mediaDir(id))),
+  },
+};
+
+async function work(job) {
+  const kind = KINDS[job.kind]; const id = job.refId;
+  if (job.attempt > RUN.attempts) { kind.fail(id, SORRY); finish(job); await kind.cleanUp(id); return; }
+  const row = kind.load(id);
+  if (!row) { finish(job); await kind.cleanUp(id); return; }
+
+  let lost = null; let shown = 0;
+  const beat = setInterval(() => { try { if (!renew(job)) lost ||= 'gone'; else if (kind.stopped?.(id)) lost ||= 'stopped'; } catch (err) { logger.warn(`[editor] lease: ${err.message}`); } }, RUN.beatMs);
+  const watch = setInterval(() => { try { if (!kind.alive(id)) lost ||= 'gone'; else if (kind.stopped?.(id)) lost ||= 'stopped'; } catch { /* next time */ } }, 500);
+  const options = {
+    // Called often by everything that takes time.
+    check() { if (closing) throw new Interrupted('shutdown'); if (lost) throw new Interrupted(lost); },
+    progress(p) { const now = Date.now(); if (now - shown > 700) { shown = now; kind.progress?.run({ p: Math.min(0.99, p), id }); } },
+    timeoutMs: job.kind === 'render' ? RUN.renderMs : RUN.processMs,
+  };
+  const started = Date.now();
+  try {
+    await kind.run(row, options);
+    finish(job);
+    logger.info(`[editor] ${job.kind} ${id} done in ${((Date.now() - started) / 1000).toFixed(1)} s`);
+  } catch (err) {
+    const why = err instanceof Interrupted ? err.reason : null;
+    if (why === 'shutdown' || closing) { kind.release?.(id); release(job); logger.info(`[editor] ${job.kind} ${id} handed back`); }
+    else if (why === 'stopped') { kind.stop(id); finish(job); await kind.cleanUp(id); }
+    else if (why === 'gone') { finish(job); await kind.cleanUp(id); }
+    else if (err instanceof FileError) { logger.warn(`[editor] ${job.kind} ${id} refused: ${err.message}`); kind.fail(id, err.message); finish(job); await kind.cleanUp(id); }
+    else {
+      logger.error(`[editor] ${job.kind} ${id} attempt ${job.attempt}: ${err.stack || err.message}`);
+      if (job.attempt >= RUN.attempts) { kind.fail(id, SORRY); finish(job); await kind.cleanUp(id); } else { kind.release?.(id); retry(job); }
+    }
+  } finally { clearInterval(beat); clearInterval(watch); }
+}
+
+async function lane(name) {
+  while (!closing) {
+    let job = null;
+    try { job = claim(name, owner); } catch (err) { logger.warn(`[editor] queue: ${err.message}`); }
+    if (job) {
+      const doing = work(job).catch((err) => logger.error(`[editor] ${job.kind} ${job.refId}: ${err.stack || err.message}`)).finally(() => active.delete(doing));
+      active.add(doing);
+      await doing;
+    } else await new Promise((r) => { setTimeout(r, RUN.pollMs); });
+  }
+}
+
+export function startWorker() {
+  workerBeat();
+  const timer = setInterval(() => { try { if (!closing) workerBeat(); } catch { /* next time */ } }, 10_000);
+  timer.unref();
+  lane('media'); lane('render');
+  logger.info(`[editor] worker ready (${RUN.threads} threads)`);
+}
+
+/** Stops ffmpeg, hands the jobs back and waits until that is saved. */
+export async function stopWorker() {
+  closing = true;
+  stopAll();
+  await Promise.race([Promise.allSettled([...active]), new Promise((r) => { setTimeout(r, 6_000); })]);
+  try { workerGone(); } catch { /* it shows as gone after 45 s anyway */ }
+}
