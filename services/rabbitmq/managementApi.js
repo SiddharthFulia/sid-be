@@ -96,8 +96,3 @@ export async function listAllQueues({ force = false } = {}) {
     return { configured: true, queues: [], error: err.message };
   }
 }
-
-/** Clear the 5s cache — call after purge so the next fetch shows 0. */
-export function invalidateCache() {
-  _cache = { ts: 0, data: null };
-}
