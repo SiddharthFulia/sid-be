@@ -14,7 +14,7 @@ export const LIMITS = {
   maxFileBytes:      int('EDITOR_MAX_FILE_MB', 1024) * MB,
   maxWorkspaceBytes: int('EDITOR_MAX_WORKSPACE_MB', 3072) * MB,
   maxTotalBytes:     int('EDITOR_MAX_TOTAL_MB', 20_480) * MB,     // all editor files together
-  minFreeBytes:      int('EDITOR_MIN_FREE_MB', 8192) * MB,        // uploads stop below this
+  minFreeBytes:      int('EDITOR_MIN_FREE_MB', 3072) * MB,        // uploads stop below this
   maxProjects:       int('EDITOR_MAX_PROJECTS', 30),
   maxOutputSec:      int('EDITOR_MAX_OUTPUT_SEC', 600),
   maxMediaSec:       int('EDITOR_MAX_MEDIA_MIN', 30) * 60,

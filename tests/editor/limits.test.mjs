@@ -19,12 +19,14 @@ const start = (who, mb) => who.begin({ length: Math.round(mb * MB) });
 test('what /limits says is what counts', async () => {
   const me = S.person(); const { data } = await me.call('GET', '/limits');
   assert.deepEqual([data.chunkBytes, data.maxFileBytes, data.maxWorkspaceBytes, data.usedBytes, data.maxProjects, data.maxOutputSec, data.rendersPerDay, data.rendersLeft, data.workerOnline], [CHUNK, 3 * MB, 5 * MB, 0, 3, 20, 3, 3, true]);
+  assert.equal(data.roomBytes, 5 * MB); assert.equal(data.serverFreeGB, 500);
   assert.deepEqual(errorOf(await start(me, 3.1)), [413, 'TOO_LARGE']);
 });
 
 test('room per workspace, counted from the moment an upload begins', async () => {
   const me = S.person(); const a = await start(me, 3); assert.equal(a.http, 201); assert.equal((await me.call('GET', '/limits')).data.usedBytes, 3 * MB);
   const no = await start(me, 2.5); assert.deepEqual(errorOf(no), [413, 'WORKSPACE_FULL']); assert.match(no.message, /3 MB of 5 MB/);
+  assert.equal((await me.call('GET', '/limits')).data.roomBytes, 2 * MB);
   await me.call('DELETE', `/media/${a.data.media.id}`); assert.equal((await start(me, 2.5)).http, 201);
 });
 
@@ -79,12 +81,13 @@ test('all files together, and a disk that fills up', async () => {
   for (const [me, id] of people.slice(1)) await me.call('DELETE', `/media/${id}`);
 
   const [me, id] = people[0]; const chunk = Buffer.alloc(CHUNK, 1);
-  S.api.send({ freeBytes: 7 * GB }); await S.until('full', async () => (await start(S.person(), 0.1)).http === 507);
+  S.api.send({ freeBytes: 2 * GB }); await S.until('full', async () => (await start(S.person(), 0.1)).http === 507);
+  assert.equal((await S.person().call('GET', '/limits')).data.roomBytes, 0);
   const r = await me.call('PUT', `/media/${id}/chunks/1`, chunk, { 'content-type': 'application/octet-stream' }); assert.deepEqual(errorOf(r), [507, 'DISK_FULL']);
   const q = S.person(); const p = await q.save(project([[]])); assert.deepEqual(errorOf(await q.call('PUT', `/projects/${p.id}/overlays/t`, png, { 'content-type': 'image/png' })), [507, 'DISK_FULL']);
   // Just above the line: an upload may not be started when others were promised the rest
   const promised = S.db.prepare("SELECT SUM(bytes - chunkBytes * (SELECT COUNT(*) FROM editor_chunks c WHERE c.mediaId = m.mediaId)) FROM editor_media m WHERE status = 'uploading'").pluck().get();
-  S.api.send({ freeBytes: 8 * GB + promised + MB }); await S.until('some room', async () => (await start(S.person(), 0.5)).http === 201);
+  S.api.send({ freeBytes: 3 * GB + promised + MB }); await S.until('some room', async () => (await start(S.person(), 0.5)).http === 201);
   assert.deepEqual(errorOf(await start(S.person(), 2.9)), [507, 'DISK_FULL']);
   S.api.send({ freeBytes: 500 * GB }); await S.until('room', async () => (await me.call('PUT', `/media/${id}/chunks/1`, chunk, { 'content-type': 'application/octet-stream' })).http === 200);
 });
