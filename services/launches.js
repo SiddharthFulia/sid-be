@@ -8,6 +8,7 @@
 
 import { PROXY_UA, upstreamError } from './spaceFeeds.js';
 import { keep, read } from './keptAnswers.js';
+import { copiesOf, reachable, refreshPictures } from './launchPictures.js';
 import logger from '../helpers/logger.js';
 
 const SOURCE = 'https://ll.thespacedevs.com/2.2.0/launch/upcoming/';
@@ -78,9 +79,18 @@ export function refreshLaunches() {
   return running || Promise.resolve();
 }
 
+/** For the schedule: the list when it is due, then the pictures that are missing. */
+export async function keepLaunches() {
+  await refreshLaunches();
+  await refreshPictures(have().list.map((l) => l.image));
+}
+
 const whole = (v, least, most, otherwise) => (/^\d{1,5}$/.test(String(v ?? '')) && +v >= least ? Math.min(+v, most) : otherwise);
 
-/** A part of the list in the shape of the source, with `as_of`: when it was asked. */
+/**
+ * A part of the list in the shape of the source, with `as_of` (when it was asked)
+ * and in each launch `pictures`: { small, large } on this server, or null.
+ */
 export async function fetchLaunches(query = {}) {
   // Nothing yet, or the very first round still brings the rest.
   if (!have().list.length || (running && !have().wholeTs)) await refreshLaunches();
@@ -95,6 +105,6 @@ export async function fetchLaunches(query = {}) {
     next: offset + limit < rows.length ? at(offset + limit) : null,
     previous: offset > 0 ? at(Math.max(0, offset - limit)) : null,
     as_of: new Date(ts).toISOString(),
-    results: rows.slice(offset, offset + limit),
+    results: rows.slice(offset, offset + limit).map((l) => ({ ...l, image: reachable(l.image), pictures: copiesOf(l.image) })),
   };
 }
