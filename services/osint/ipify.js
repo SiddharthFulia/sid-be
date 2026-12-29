@@ -1,10 +1,10 @@
-// ipify — public IP echo. Returns the caller's IP (which is the BE's server IP
-// unless you go direct from FE). Kept for symmetry with the tool registry.
+// ipify — public IP echo. Called from here it answers with this server's own
+// address, so the OSINT page asks ipify from the browser instead.
 import { fetchJson, cached } from './_common.js';
 
 export default {
   name: 'ipify',
-  description: 'Echoes your public IP (as seen by the server). Keyless.',
+  description: 'Your public IP address, as other sites see it. Keyless.',
   paramSchema: [],
   needsKey: null,
   async run() {

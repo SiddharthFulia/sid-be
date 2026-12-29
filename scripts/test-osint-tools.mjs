@@ -32,7 +32,6 @@ const FIXTURES = {
   openlibrary  : { path: { isbn: '9780134685991' } },
   urban        : { path: { term: 'api' } },
   'nasa-neo'   : { path: { date: '2024-10-01' } },
-  openaq       : { path: { city: 'delhi' } },
   waqi         : { path: { city: 'delhi' } },
   randomuser   : { query: { results: 1 } },
   picsum       : { query: { page: 1, limit: 5 } },

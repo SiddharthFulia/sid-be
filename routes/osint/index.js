@@ -1,8 +1,7 @@
 // /osint/* — Free-tier OSINT proxy routes.
 //
 // All handlers live in controllers/osint/index.js. Every route is GET, public,
-// and cached in-memory. Individual routes gracefully 501 with
-// `{ error: 'auth-not-configured' }` when their upstream API key is missing.
+// and cached in-memory.
 
 import { Router } from 'express';
 import {
@@ -14,13 +13,9 @@ import {
   getSatellites,
   getFlights,
   getIp,
-  getDomain,
-  getWhois,
   getName,
-  getBreach,
   getCve,
   getCryptoBtc,
-  getCryptoEth,
   getQuotes,
   getCountries,
   getExchange,
@@ -45,16 +40,12 @@ router.get('/osint/flights',    getFlights);
 
 // Network / identity
 router.get('/osint/ip/:ip',         getIp);
-router.get('/osint/domain/:domain', getDomain);
-router.get('/osint/whois/:domain',  getWhois);
 router.get('/osint/dns/:domain',    getDns);
 router.get('/osint/name/:name',     getName);
-router.get('/osint/breach/:email',  getBreach);
 
 // Security / crypto
 router.get('/osint/cve/:cveId',           getCve);
 router.get('/osint/crypto/btc/:address',  getCryptoBtc);
-router.get('/osint/crypto/eth/:address',  getCryptoEth);
 
 // Reference / market
 router.get('/osint/quotes',         getQuotes);

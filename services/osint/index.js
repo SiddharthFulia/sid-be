@@ -31,7 +31,6 @@ import wikidata    from './wikidata.js';
 import openlibrary from './openlibrary.js';
 import urban       from './urban.js';
 import nasaNeo     from './nasa-neo.js';
-import openaq      from './openaq.js';
 import waqi        from './waqi.js';
 import randomuser  from './randomuser.js';
 import picsum      from './picsum.js';
@@ -48,7 +47,7 @@ export const tools = {
   ipwho, 'ipapi-lite': ipapiLite, ipify, bgpview, peeringdb, rdap, mxrecords,
   dnslytics, phone, genderize, agify, nationalize, binlist, coingecko,
   exchangerate, fdic, wikipedia, wikidata, openlibrary, urban,
-  'nasa-neo': nasaNeo, openaq, waqi, randomuser, picsum, joke,
+  'nasa-neo': nasaNeo, waqi, randomuser, picsum, joke,
   'github-user': githubUser, 'github-repo': githubRepo, nominatim,
   'open-meteo': openMeteo, urlscan, otx,
 };

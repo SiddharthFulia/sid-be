@@ -12,6 +12,9 @@
 import { NASA_API_KEY } from '../helpers/constants.js';
 
 const UA = 'Mozilla/5.0 (compatible; api-proxy/1.0)';
+// For the proxied and OSINT sources: says what we are, not whose site this is.
+// Keep it plain, ipapi.co blocks anything that claims to be Mozilla.
+export const PROXY_UA = 'api-proxy/1.0';
 const MIN = 60 * 1000;
 
 async function get(url, { timeout = 15_000 } = {}) {
@@ -186,8 +189,9 @@ export async function fetchCountry({ name = '' } = {}) {
 }
 
 // ─── Landsat crop of a point ───────────────────────────────────
-// Landsat passes a point about once a week, so look up the clearest passes in
-// the 60 days before the requested date and take the newest that has pixels.
+// Landsat passes a point about once a week, but cloudy places (the Amazon, a
+// Paris winter) go months without a clear one: look back a year from the
+// requested date and take the newest clear pass that has pixels.
 // Returns { image: Buffer, type, date } — `date` is the real capture date.
 export async function fetchLandsat({ lat, lon, date, dim } = {}) {
   const la = Number(lat), lo = Number(lon);
@@ -197,7 +201,7 @@ export async function fetchLandsat({ lat, lon, date, dim } = {}) {
   const size = Math.min(0.5, Math.max(0.02, Number(dim) || 0.15));
   const end = /^\d{4}-\d{2}-\d{2}$/.test(date || '') ? date : new Date().toISOString().slice(0, 10);
   return cached(`landsat:${la}:${lo}:${end}:${size}`, 60 * MIN, async () => {
-    const start = new Date(Date.parse(end) - 60 * 24 * 60 * MIN).toISOString().slice(0, 10);
+    const start = new Date(Date.parse(end) - 365 * 24 * 60 * MIN).toISOString().slice(0, 10);
     const q = new URLSearchParams({
       short_name: 'HLSL30', version: '2.0', point: `${lo},${la}`,
       temporal: `${start}T00:00:00Z,${end}T23:59:59Z`,
@@ -217,6 +221,6 @@ export async function fetchLandsat({ lat, lon, date, dim } = {}) {
       // An all-black (no data) 1024² JPEG is ~6 KB.
       if (image.length > 12_000) return { image, type: 'image/jpeg', date: day };
     }
-    throw withStatus(404, 'No clear Landsat pass in the 60 days before this date');
+    throw withStatus(404, 'No clear Landsat pass in the year before this date');
   });
 }

@@ -8,7 +8,7 @@
 // The whole point of splitting each tool into its own file is so we can
 // register them into a Map + auto-render them on the FE by their paramSchema.
 
-const UA = 'siddharthfulia.com (eng@getpassionfruit.com)';
+import { PROXY_UA } from '../spaceFeeds.js';
 
 // Small module-local cache. 5-minute TTL by default. Keyed by
 // `${toolName}:${JSON.stringify(params)}`. Cleared on PM2 restart.
@@ -34,7 +34,7 @@ const STATUS_TEXT = {
 export async function fetchJson(url, opts = {}) {
   const res = await fetch(url, {
     ...opts,
-    headers: { Accept: 'application/json', 'User-Agent': UA, ...(opts.headers || {}) },
+    headers: { Accept: 'application/json', 'User-Agent': PROXY_UA, ...(opts.headers || {}) },
     signal: opts.signal ?? AbortSignal.timeout(15000),
   });
   const contentType = res.headers.get('content-type') || '';

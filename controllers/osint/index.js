@@ -18,13 +18,9 @@
 //   /satellites?group=active                 — CelesTrak GP JSON (2h cache)
 //   /flights?bbox=lamin,lamax,lomin,lomax    — OpenSky states
 //   /ip/:ip                                  — ip-api geo lookup
-//   /domain/:domain                          — Host.io (needs HOSTIO_KEY)
-//   /whois/:domain                           — WhoisXML (needs WHOISXML_KEY)
 //   /name/:name                              — Genderize + Agify + Nationalize
-//   /breach/:email                           — HIBP (needs HIBP_API_KEY)
 //   /cve/:cveId                              — NVD CVE lookup
 //   /crypto/btc/:address                     — Blockchair BTC dashboard
-//   /crypto/eth/:address                     — Etherscan (needs ETHERSCAN_KEY)
 //   /quotes                                  — ZenQuotes random
 //   /countries                               — mledoze + World Bank, all countries (24h cache)
 //   /exchange/:base?target=                  — VATComply FX rates
@@ -34,7 +30,7 @@
 import logger from '../../helpers/logger.js';
 import { tools, manifest } from '../../services/osint/index.js';
 import { withRequest } from '../../services/osint/_common.js';
-import { fetchIss, fetchCrew, fetchCountries } from '../../services/spaceFeeds.js';
+import { fetchIss, fetchCrew, fetchCountries, PROXY_UA } from '../../services/spaceFeeds.js';
 
 // ─── Cache ─────────────────────────────────────────────────────
 // One Map keyed by cache key → { expiresAt, payload }. Every helper below
@@ -105,8 +101,6 @@ function logDone(tag, start, extra = '') {
   logger.info(`OSINT ${tag} | ${Date.now() - start}ms ${extra}`.trim());
 }
 
-const UA = 'siddharthfulia.com (eng@getpassionfruit.com)';
-
 // ─── Handlers ──────────────────────────────────────────────────
 
 // GET /osint/earthquakes?window=hour|day|week|month  (USGS, 60s cache)
@@ -151,7 +145,7 @@ export const getWeatherAlerts = async (req, res) => {
   try {
     const url = 'https://api.weather.gov/alerts/active/count';
     const data = await cachedFetch('noaa:alerts', DEFAULT_TTL_MS, () =>
-      fetchJson(url, { headers: { 'User-Agent': UA, Accept: 'application/ld+json' } })
+      fetchJson(url, { headers: { 'User-Agent': PROXY_UA, Accept: 'application/ld+json' } })
     );
     logDone('weather-alerts', start);
     return res.json(data);
@@ -242,45 +236,6 @@ export const getIp = async (req, res) => {
   }
 };
 
-// GET /osint/domain/:domain  (Host.io, needs HOSTIO_KEY)
-export const getDomain = async (req, res) => {
-  const start = Date.now();
-  const key = process.env.HOSTIO_KEY;
-  if (!key) return res.status(501).json({ error: 'auth-not-configured', status: 501 });
-  try {
-    const domain = String(req.params.domain || '').trim().toLowerCase();
-    if (!domain) return res.status(400).json({ error: 'domain is required', status: 400 });
-    const url = `https://host.io/api/domains/${encodeURIComponent(domain)}?token=${encodeURIComponent(key)}`;
-    const data = await cachedFetch(`hostio:${domain}`, DEFAULT_TTL_MS, () => fetchJson(url));
-    logDone('domain', start, domain);
-    return res.json(data);
-  } catch (err) {
-    return sendUpstreamError(res, err, 'domain');
-  }
-};
-
-// GET /osint/whois/:domain  (WhoisXML, needs WHOISXML_KEY)
-export const getWhois = async (req, res) => {
-  const start = Date.now();
-  const key = process.env.WHOISXML_KEY;
-  if (!key) return res.status(501).json({ error: 'auth-not-configured', status: 501 });
-  try {
-    const domain = String(req.params.domain || '').trim().toLowerCase();
-    if (!domain) return res.status(400).json({ error: 'domain is required', status: 400 });
-    const p = new URLSearchParams({
-      domainName: domain,
-      outputFormat: 'JSON',
-      apiKey: key,
-    });
-    const url = `https://www.whoisxmlapi.com/whoisserver/WhoisService?${p.toString()}`;
-    const data = await cachedFetch(`whois:${domain}`, DEFAULT_TTL_MS, () => fetchJson(url));
-    logDone('whois', start, domain);
-    return res.json(data);
-  } catch (err) {
-    return sendUpstreamError(res, err, 'whois');
-  }
-};
-
 // GET /osint/name/:name  (Genderize + Agify + Nationalize, all free/no key)
 // Fires all three in parallel and returns { name, gender, age, nationality }.
 // Individual failures fall back to null so a single upstream hiccup doesn't
@@ -304,43 +259,6 @@ export const getName = async (req, res) => {
     return res.json(data);
   } catch (err) {
     return sendUpstreamError(res, err, 'name');
-  }
-};
-
-// GET /osint/breach/:email  (HaveIBeenPwned, needs HIBP_API_KEY)
-export const getBreach = async (req, res) => {
-  const start = Date.now();
-  const key = process.env.HIBP_API_KEY;
-  if (!key) return res.status(501).json({ error: 'auth-not-configured', status: 501 });
-  try {
-    const email = String(req.params.email || '').trim().toLowerCase();
-    if (!email) return res.status(400).json({ error: 'email is required', status: 400 });
-    const url = `https://haveibeenpwned.com/api/v3/breachedaccount/${encodeURIComponent(email)}?truncateResponse=true`;
-    const cacheKey = `breach:${email}`;
-    const data = await cachedFetch(cacheKey, DEFAULT_TTL_MS, async () => {
-      const r = await fetch(url, {
-        headers: {
-          'hibp-api-key': key,
-          'user-agent': UA,
-        },
-      });
-      // HIBP returns 404 for "no breaches" — surface that as an empty array
-      // so consumers can treat this as a simple `.length` check.
-      if (r.status === 404) return [];
-      const contentType = r.headers.get('content-type') || '';
-      const body = contentType.includes('application/json') ? await r.json() : await r.text();
-      if (!r.ok) {
-        const e = new Error(`upstream ${r.status}`);
-        e.status = r.status;
-        e.body = body;
-        throw e;
-      }
-      return body;
-    });
-    logDone('breach', start, email);
-    return res.json(data);
-  } catch (err) {
-    return sendUpstreamError(res, err, 'breach');
   }
 };
 
@@ -373,30 +291,6 @@ export const getCryptoBtc = async (req, res) => {
     return res.json(data);
   } catch (err) {
     return sendUpstreamError(res, err, 'crypto-btc');
-  }
-};
-
-// GET /osint/crypto/eth/:address  (Etherscan, needs ETHERSCAN_KEY)
-export const getCryptoEth = async (req, res) => {
-  const start = Date.now();
-  const key = process.env.ETHERSCAN_KEY;
-  if (!key) return res.status(501).json({ error: 'auth-not-configured', status: 501 });
-  try {
-    const address = String(req.params.address || '').trim();
-    if (!address) return res.status(400).json({ error: 'address is required', status: 400 });
-    const p = new URLSearchParams({
-      module: 'account',
-      action: 'balance',
-      address,
-      tag: 'latest',
-      apikey: key,
-    });
-    const url = `https://api.etherscan.io/api?${p.toString()}`;
-    const data = await cachedFetch(`eth:${address}`, DEFAULT_TTL_MS, () => fetchJson(url));
-    logDone('crypto-eth', start, address);
-    return res.json(data);
-  } catch (err) {
-    return sendUpstreamError(res, err, 'crypto-eth');
   }
 };
 

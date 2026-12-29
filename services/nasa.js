@@ -1,7 +1,7 @@
-import { NASA_API_KEY, WEATHER_API_KEY } from '../helpers/constants.js';
+import { NASA_API_KEY } from '../helpers/constants.js';
 import {
   fetchIss, fetchCrew, fetchCountries, fetchCountry,
-  fetchApod, fetchFlares, fetchLandsat, stripApiKey, upstreamError,
+  fetchApod, fetchFlares, fetchLandsat, stripApiKey, upstreamError, PROXY_UA,
 } from './spaceFeeds.js';
 
 // Endpoints whose original upstream was retired. services/spaceFeeds.js serves
@@ -79,25 +79,13 @@ const PROXY_ROUTES = {
   'proxy/pokemon-detail': (query) => {
     return `https://pokeapi.co/api/v2/pokemon/${query.id}`;
   },
-  'proxy/artworks': (query) => {
-    const params = new URLSearchParams();
-    params.set('page', query.page || '1');
-    params.set('limit', query.limit || '20');
-    params.set('fields', 'id,title,artist_display,date_display,image_id,thumbnail,dimensions,medium_display');
-    if (query.q) params.set('q', query.q);
-    return `https://api.artic.edu/api/v1/artworks?${params}`;
-  },
-  'proxy/weather': (query) => {
-    return `https://api.openweathermap.org/data/2.5/weather?q=${query.city}&units=metric&appid=${WEATHER_API_KEY}`;
-  },
-  'proxy/forecast': (query) => {
-    return `https://api.openweathermap.org/data/2.5/forecast?q=${query.city}&units=metric&appid=${WEATHER_API_KEY}`;
-  },
   'proxy/sunrise': (query) => {
     return `https://api.sunrise-sunset.org/json?lat=${query.lat}&lng=${query.lng}&formatted=0`;
   },
   'proxy/rickmorty': (query) => {
-    return `https://rickandmortyapi.com/api/character?page=${query.page || 1}${query.name ? '&name=' + encodeURIComponent(query.name) : ''}`;
+    const params = new URLSearchParams({ page: query.page || '1' });
+    for (const key of ['name', 'status', 'species']) if (query[key]) params.set(key, query[key]);
+    return `https://rickandmortyapi.com/api/character?${params}`;
   },
   'proxy/rickmorty-detail': (query) => {
     return `https://rickandmortyapi.com/api/character/${query.id}`;
@@ -124,10 +112,6 @@ const PROXY_ROUTES = {
     params.set('limit', query.limit || '10');
     params.set('ordering', 'net'); // soonest first
     return `https://ll.thespacedevs.com/2.2.0/launch/upcoming/?${params}`;
-  },
-  'proxy/foodish': (query) => {
-    if (query.category) return `https://foodish-api.com/api/images/${query.category}`;
-    return 'https://foodish-api.com/api/';
   },
   'proxy/mtg': (query) => {
     const params = new URLSearchParams();
@@ -179,7 +163,7 @@ export async function proxyNasa(endpoint, query = {}) {
     const cacheKey = `proxy:${url}`;
 
     // Skip cache for random/fresh endpoints
-    const noCacheEndpoints = ['proxy/randomdog', 'proxy/dogbreed', 'proxy/foodish'];
+    const noCacheEndpoints = ['proxy/randomdog', 'proxy/dogbreed'];
     const shouldCache = !query.random && !noCacheEndpoints.includes(endpoint) && !noCacheEndpoints.includes(`proxy/${endpoint}`);
 
     if (shouldCache) {
@@ -191,7 +175,7 @@ export async function proxyNasa(endpoint, query = {}) {
     // harmless and most public APIs prefer a real UA over Node's default.
     const res = await fetch(url, {
       headers: {
-        'User-Agent': 'sid-be-proxy/1.0 (+https://api.siddharthfulia.com)',
+        'User-Agent': PROXY_UA,
         'Accept': 'application/json',
       },
       signal: AbortSignal.timeout(10_000),
