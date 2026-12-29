@@ -5,9 +5,12 @@ import { db } from './schema.js';
 import { LIMITS } from './config.js';
 import { EditorError } from './errors.js';
 import { take } from '../swarm/rateLimit.js';
+import { freeBytes } from './storage.js';
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
+const GB = 1024 ** 3;
+const size = (n) => (n >= GB ? `${+(n / GB).toFixed(1)} GB` : `${Math.round(n / 1024 / 1024)} MB`);
 
 const daily = (name, { workspaceId, ipHash }, limit) => [
   { name: `editor:${name}:ws:${workspaceId}`, ms: DAY, limit },
@@ -36,3 +39,31 @@ export function rendersLeft({ workspaceId, ipHash }, now = Date.now()) {
   const used = (name) => usedStmt.get(`editor:render:${name}:${DAY}:${Math.floor(now / DAY)}`)?.count || 0;
   return Math.max(0, LIMITS.rendersPerDay - Math.max(used(`ws:${workspaceId}`), used(`ip:${ipHash}`)));
 }
+
+// ── Room ───────────────────────────────────────────────────────
+
+// An upload holds the room it was announced with while it is moving, and only
+// what has arrived once nothing came for an hour.
+const SUM = (where) => db.prepare(`
+  SELECT (SELECT COALESCE(SUM(CASE WHEN status = 'uploading' AND updatedAt < @idle
+                 THEN MIN(bytes, chunkBytes * (SELECT COUNT(*) FROM editor_chunks c WHERE c.mediaId = m.mediaId)) ELSE bytes END + storedBytes), 0) FROM editor_media m ${where})
+       + (SELECT COALESCE(SUM(bytes), 0) FROM editor_renders ${where})
+       + (SELECT COALESCE(SUM(o.bytes), 0) FROM editor_overlays o ${where && 'JOIN editor_projects p ON p.projectId = o.projectId WHERE p.workspaceId = @workspaceId'}) AS n`);
+const wsStmt = SUM('WHERE workspaceId = @workspaceId');
+const allStmt = SUM('');
+export const usedBytes = (workspaceId, now = Date.now()) => wsStmt.get({ workspaceId, idle: now - 3600_000 }).n;
+export const totalBytes = (now = Date.now()) => allStmt.get({ idle: now - 3600_000 }).n;
+// Announced but not here yet: free space that is already promised.
+const promised = () => db.prepare("SELECT COALESCE(SUM(MAX(0, bytes - chunkBytes * (SELECT COUNT(*) FROM editor_chunks c WHERE c.mediaId = m.mediaId))), 0) AS n FROM editor_media m WHERE status = 'uploading' AND updatedAt > ?").get(Date.now() - 3600_000).n;
+
+export function assertDisk(bytes = 0) {
+  if (freeBytes() - promised() - bytes < LIMITS.minFreeBytes) throw new EditorError(507, 'DISK_FULL', 'The server is short of space right now, so it takes no new files. Please try again later.');
+}
+/** Refuses `bytes` more when the workspace, the editor or the disk has no room for them. */
+export function assertRoom(workspaceId, bytes) {
+  const used = usedBytes(workspaceId);
+  if (used + bytes > LIMITS.maxWorkspaceBytes) throw new EditorError(413, 'WORKSPACE_FULL', `Your files take ${size(used)} of ${size(LIMITS.maxWorkspaceBytes)}. Delete some files or exports first.`, { data: { usedBytes: used, maxWorkspaceBytes: LIMITS.maxWorkspaceBytes } });
+  if (totalBytes() + bytes > LIMITS.maxTotalBytes) throw new EditorError(507, 'DISK_FULL', 'The editor is full right now, so it takes no new files. Please try again later.');
+  assertDisk(bytes);
+}
+export { size };
