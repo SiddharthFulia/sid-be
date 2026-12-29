@@ -1,12 +1,8 @@
 // SQLite-backed cache of completed video metadata. The Cloudinary file is
 // still the canonical asset (mp4 lives there), but every successful upload
-// writes its URL + metadata here too so the Library can:
-//   • paginate / filter without paying the Cloudinary Search API
-//   • survive Cloudinary outages (URLs cached locally)
-//   • be queried by SQL (provider, date range, model, etc.)
-//
-// Cloudinary remains the fallback in cloudinaryStore.js — if a video predates
-// SQLite or the local row is missing, listVideos() merges the two sources.
+// writes its URL + metadata here too, for single lookups, bulk delete, the
+// vault flag and the SQL counts. The Library list itself still comes from
+// Cloudinary (listVideos in cloudinaryStore.js).
 
 import { db } from './db.js';
 
@@ -18,22 +14,6 @@ const insertStmt = db.prepare(`INSERT OR REPLACE INTO videos (
   @resolution, @style, @audio, @caption, @bytes, @createdAt, @cloudinaryContext, @vault
 )`);
 
-const listStmt = db.prepare(
-  'SELECT * FROM videos ORDER BY createdAt DESC LIMIT @limit OFFSET @offset'
-);
-const listPublicStmt = db.prepare(
-  'SELECT * FROM videos WHERE vault = 0 ORDER BY createdAt DESC LIMIT @limit OFFSET @offset'
-);
-const listByProviderStmt = db.prepare(
-  'SELECT * FROM videos WHERE provider = @provider ORDER BY createdAt DESC LIMIT @limit OFFSET @offset'
-);
-const listByProviderPublicStmt = db.prepare(
-  'SELECT * FROM videos WHERE provider = @provider AND vault = 0 ORDER BY createdAt DESC LIMIT @limit OFFSET @offset'
-);
-const countStmt = db.prepare('SELECT COUNT(*) AS n FROM videos');
-const countPublicStmt = db.prepare('SELECT COUNT(*) AS n FROM videos WHERE vault = 0');
-const countByProviderStmt = db.prepare('SELECT COUNT(*) AS n FROM videos WHERE provider = ?');
-const countByProviderPublicStmt = db.prepare('SELECT COUNT(*) AS n FROM videos WHERE provider = ? AND vault = 0');
 const getStmt = db.prepare('SELECT * FROM videos WHERE videoId = ?');
 const deleteStmt = db.prepare('DELETE FROM videos WHERE videoId = ?');
 
@@ -76,25 +56,6 @@ function rowToVideo(r) {
     bytes: r.bytes,
     createdAt: r.createdAt,
     status: 'completed',
-  };
-}
-
-export function listLocalVideos({ provider, page = 1, limit = 12, vault = false } = {}) {
-  const offset = (Math.max(page, 1) - 1) * limit;
-  // vault=true → caller is authenticated, can see vault rows
-  if (provider) {
-    const stmt = vault ? listByProviderStmt : listByProviderPublicStmt;
-    const cnt  = vault ? countByProviderStmt : countByProviderPublicStmt;
-    return {
-      items: stmt.all({ provider, limit, offset }).map(rowToVideo),
-      total: cnt.get(provider).n,
-    };
-  }
-  const stmt = vault ? listStmt : listPublicStmt;
-  const cnt  = vault ? countStmt : countPublicStmt;
-  return {
-    items: stmt.all({ limit, offset }).map(rowToVideo),
-    total: cnt.get().n,
   };
 }
 
