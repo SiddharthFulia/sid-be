@@ -156,8 +156,8 @@ export const getGames = (req, res) => {
     const limit = parseInt(req.query.limit, 10) || 50;
     const result = typeof req.query.result === 'string' ? req.query.result : undefined;
     const variant = typeof req.query.variant === 'string' ? req.query.variant : undefined;
-    const items = listGames({ limit, result, variant });
-    return success(res, { items, total: items.length });
+    const { items, total } = listGames({ limit, offset: req.query.offset, result, variant });
+    return success(res, { items, total });
   } catch (err) {
     logger.error('chess getGames failed', err.message);
     return error(res, err.message);

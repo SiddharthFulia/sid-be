@@ -72,8 +72,10 @@ export function deleteGame(id) {
   return deleteStmt.run(id).changes > 0;
 }
 
-export function listGames({ limit = 50, result, variant } = {}) {
+// One page of saved games, newest first, and how many there are in all.
+export function listGames({ limit = 50, offset = 0, result, variant } = {}) {
   const safe = Math.min(Math.max(parseInt(limit, 10) || 50, 1), 200);
+  const skip = Math.min(Math.max(parseInt(offset, 10) || 0, 0), 1_000_000);
   const where = [];
   const params = [];
   if (result && ['1-0', '0-1', '1/2-1/2', '*'].includes(result)) {
@@ -83,9 +85,12 @@ export function listGames({ limit = 50, result, variant } = {}) {
     where.push('variant = ?'); params.push(variant);
   }
   const clause = where.length ? `WHERE ${where.join(' AND ')}` : '';
-  return db.prepare(
-    `SELECT * FROM chess_games ${clause} ORDER BY updatedAt DESC LIMIT ?`
-  ).all(...params, safe);
+  // The id settles the order of games saved in the same second, so no page repeats one.
+  const items = db.prepare(
+    `SELECT * FROM chess_games ${clause} ORDER BY updatedAt DESC, id DESC LIMIT ? OFFSET ?`
+  ).all(...params, safe, skip);
+  const { total } = db.prepare(`SELECT COUNT(*) AS total FROM chess_games ${clause}`).get(...params);
+  return { items, total };
 }
 
 // ─── Collections ─────────────────────────────────────────────────────
