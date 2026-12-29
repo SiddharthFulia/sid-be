@@ -78,10 +78,6 @@ function load() {
   }
 }
 
-function getAll() {
-  return load();
-}
-
 // Paginated list with optional name / ECO substring search.
 //   page  — 1-based (default 1)
 //   limit — rows per page (default 50, clamped to 1..200)
