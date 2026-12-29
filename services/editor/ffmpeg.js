@@ -10,8 +10,27 @@ import fs from 'fs';
 import os from 'os';
 import { StringDecoder } from 'string_decoder';
 import logger from '../../helpers/logger.js';
-import { FFMPEG, RUN } from './config.js';
+import { FFMPEG, FFPROBE, LIMITS, RUN } from './config.js';
+import { FORMATS } from './sniff.js';
 import { FileError, Interrupted } from './errors.js';
+
+const DECODERS = [
+  'h264', 'hevc', 'vp8', 'vp9', 'libvpx', 'libvpx-vp9', 'av1', 'libdav1d', 'libaom-av1', 'mpeg4', 'msmpeg4', 'msmpeg4v1', 'msmpeg4v2', 'mpeg1video', 'mpeg2video', 'mpegvideo', 'h263', 'mjpeg', 'prores', 'dnxhd', 'theora', 'ffv1', 'huffyuv', 'qtrle', 'rawvideo',
+  'png', 'gif', 'webp',
+  'aac', 'aac_fixed', 'aac_latm', 'mp3', 'mp3float', 'mp2', 'mp2float', 'opus', 'libopus', 'vorbis', 'libvorbis', 'flac', 'alac', 'ac3', 'eac3', 'dca', 'truehd', 'amrnb', 'amrwb', 'libopencore_amrnb', 'libopencore_amrwb', 'adpcm_ms', 'adpcm_ima_wav', 'adpcm_ima_qt',
+  'pcm_s16le', 'pcm_s16be', 'pcm_s24le', 'pcm_s24be', 'pcm_s32le', 'pcm_s32be', 'pcm_u8', 'pcm_s8', 'pcm_f32le', 'pcm_f32be', 'pcm_f64le', 'pcm_alaw', 'pcm_mulaw',
+  // Never used, but ffprobe gives up on a file with subtitles when it may not open them.
+  'srt', 'subrip', 'ass', 'ssa', 'mov_text', 'webvtt', 'text', 'dvdsub', 'dvbsub', 'pgssub',
+].join(',');
+const DEMUXERS = [...new Set(Object.values(FORMATS).map((f) => f.demuxer))].join(',');
+
+/** Input options for a file somebody uploaded. `format` is a FORMATS key. */
+export function readUpload(file, format, before = []) {
+  const { demuxer } = FORMATS[format];
+  return ['-protocol_whitelist', 'file', '-format_whitelist', DEMUXERS, '-codec_whitelist', DECODERS, '-max_pixels', String(LIMITS.imagePixels), ...before, '-f', demuxer, '-i', `file:${file}`];
+}
+/** The same for files this server made itself. */
+export const readOwn = (file, demuxer, before = []) => ['-protocol_whitelist', 'file', ...before, '-f', demuxer, '-i', `file:${file}`];
 
 // ── Running ────────────────────────────────────────────────────
 
@@ -102,3 +121,11 @@ export function run(bin, args, { onProgress, onData, check, timeoutMs = RUN.rend
 }
 
 export const ffmpeg = (args, options = {}) => run(FFMPEG, ['-hide_banner', '-nostdin', '-y', '-v', 'error', ...(options.onProgress ? ['-progress', 'pipe:1', '-stats_period', '0.5'] : []), ...args], options);
+
+export async function probe(input, options = {}) {
+  const { out } = await run(FFPROBE, ['-v', 'error', '-show_format', '-show_streams', '-of', 'json', ...input], { timeoutMs: 60_000, stallMs: 60_000, ...options }).catch((err) => {
+    const codec = /Codec \(([a-z0-9_]{1,30})\) not on whitelist/.exec(err.detail || '')?.[1];
+    throw codec ? new FileError(`This file uses "${codec}", which the editor does not support. Save it as an ordinary MP4 first.`, 'UNSUPPORTED') : err;
+  });
+  try { return JSON.parse(out); } catch { throw new FileError('That file can not be read. It may be damaged.'); }
+}
