@@ -323,3 +323,41 @@ export function adjustColor(rgb, color, look = 'none', amount = 1) {
   if (look !== 'none' && amount > 0) { const l = lookColor(look, c); c = c.map((v, i) => mix(v, l[i], amount)); }
   return c;
 }
+
+// Green screen: distance in the colour plane only, so shadows on the screen count
+// as the same green. Below `similarity` a pixel is gone, then it fades in over `blend`.
+const cbcr = ([r, g, b]) => { const y = luma([r, g, b]); return [(b - y) / 1.8556, (r - y) / 1.5748]; };
+const keyDistance = (rgb, key) => { const a = cbcr(rgb); const b = cbcr(key); return Math.hypot(a[0] - b[0], a[1] - b[1]); };
+export function keyAlpha(rgb, chroma) {
+  if (!chroma.on) return 1;
+  return clamp((keyDistance(rgb, rgbOf(chroma.color)) - chroma.similarity * 0.5) / (chroma.blend * 0.5 + 0.01));
+}
+/** Takes the screen's colour off edges and reflections. Runs before adjustColor. */
+export function removeSpill(rgb, chroma) {
+  if (!chroma.on) return rgb;
+  const key = rgbOf(chroma.color);
+  const top = key.indexOf(Math.max(...key));
+  if (key[top] - Math.max(...key.filter((_, i) => i !== top)) < 0.1) return rgb;      // a grey or mixed key spills nothing
+  const near = 1 - clamp((keyDistance(rgb, key) - (chroma.similarity + chroma.blend) * 0.5) / 0.25);
+  const limit = Math.max(...rgb.filter((_, i) => i !== top));
+  return rgb.map((v, i) => (i === top ? mix(v, Math.min(v, limit), near) : v));
+}
+
+export const LUT_SIZE = 33;
+export const KEY_LUT_SIZE = 65;
+/** Does the clip need the colour table at all? */
+export const needsLut = (clip) => clip.chroma.on || (clip.look !== 'none' && clip.lookAmount > 0) || ['brightness', 'contrast', 'saturation', 'temperature', 'tint', 'hue', 'gamma'].some((k) => clip.color[k] !== 0);
+
+function table(size, fn, channels) {
+  const out = new Float32Array(size * size * size * channels);
+  let i = 0;
+  for (let b = 0; b < size; b += 1) for (let g = 0; g < size; g += 1) for (let r = 0; r < size; r += 1) {
+    const v = fn([r / (size - 1), g / (size - 1), b / (size - 1)]);
+    if (channels === 1) out[i++] = v; else { out[i++] = v[0]; out[i++] = v[1]; out[i++] = v[2]; }
+  }
+  return out;
+}
+/** Colour, look and spill of a clean clip as one RGB table, red fastest, read with trilinear interpolation. */
+export const buildLut = (clip, size = LUT_SIZE) => table(size, (c) => adjustColor(removeSpill(c, clip.chroma), clip.color, clip.look, clip.lookAmount), 3);
+/** The same for keyAlpha: one number per entry. The page may call keyAlpha per pixel instead. */
+export const buildKeyLut = (clip, size = KEY_LUT_SIZE) => table(size, (c) => keyAlpha(c, clip.chroma), 1);
