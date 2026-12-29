@@ -21,9 +21,12 @@ const cache = new Map();
 const CACHE_TTL = 10 * 60 * 1000;
 const STALE_TTL = 24 * 60 * 60 * 1000;
 
-function getCached(key) {
+// Launch Library allows 15 calls an hour without a key, and the whole list is ten pages.
+const LONGER_TTL = { 'proxy/launches': 60 * 60 * 1000 };
+
+function getCached(key, ttl = CACHE_TTL) {
   const entry = cache.get(key);
-  return entry && Date.now() - entry.ts <= CACHE_TTL ? entry.data : null;
+  return entry && Date.now() - entry.ts <= ttl ? entry.data : null;
 }
 
 function getStale(key) {
@@ -41,6 +44,9 @@ function setCache(key, data) {
   }
 }
 
+// A page number or offset from the address: 1 to 99999, anything else counts as none.
+const wholeNumber = (v) => (/^[1-9]\d{0,4}$/.test(String(v ?? '')) ? String(v) : '');
+
 // Third-party API mappings (CORS-blocked from frontend)
 const PROXY_ROUTES = {
   'proxy/fireball': (query) => {
@@ -53,6 +59,8 @@ const PROXY_ROUTES = {
     const params = new URLSearchParams();
     if (query.search) params.set('search', query.search);
     params.set('page_size', query.page_size || '20');
+    const page = wholeNumber(query.page);
+    if (page) params.set('page', page);
     return `https://tle.ivanstanojevic.me/api/tle/?${params}`;
   },
   'proxy/eonet': (query) => {
@@ -116,6 +124,8 @@ const PROXY_ROUTES = {
     const params = new URLSearchParams();
     params.set('limit', query.limit || '10');
     params.set('ordering', 'net'); // soonest first
+    const offset = wholeNumber(query.offset);
+    if (offset) params.set('offset', offset);
     return `https://ll.thespacedevs.com/2.2.0/launch/upcoming/?${params}`;
   },
   'proxy/mtg': (query) => {
@@ -188,7 +198,7 @@ export async function proxyNasa(endpoint, query = {}) {
     const shouldCache = !query.random && !noCacheEndpoints.includes(endpoint) && !noCacheEndpoints.includes(`proxy/${endpoint}`);
 
     if (shouldCache) {
-      const cached = getCached(cacheKey);
+      const cached = getCached(cacheKey, LONGER_TTL[endpoint] || LONGER_TTL[`proxy/${endpoint}`]);
       if (cached) return cached;
     }
 
