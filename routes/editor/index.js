@@ -17,6 +17,10 @@ editor.put('/media/:id/chunks/:index', c.putChunk);
 editor.post('/media/:id/complete', c.postComplete);
 editor.delete('/media/:id', c.deleteMedia);
 
+editor.get('/projects', c.listProjects);
+editor.post('/projects', c.postProject);
+editor.get('/projects/:id', c.getProject);
+
 editor.use(c.editorErrors);
 
 const router = Router();

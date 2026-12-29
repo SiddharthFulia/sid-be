@@ -17,6 +17,7 @@ import { takeCall, takeChunk, takeFile, rendersLeft, usedBytes } from '../../ser
 import { workerOnline } from '../../services/editor/jobs.js';
 import { fileKey } from '../../services/editor/links.js';
 import * as media from '../../services/editor/media.js';
+import * as projects from '../../services/editor/projects.js';
 
 const ok = (res, data, status = 200) => success(res, data, 'ok', status);
 const who = (req) => ({ workspaceId: req.workspaceId, ipHash: req.ipHash });
@@ -51,6 +52,12 @@ export const postComplete = async (req, res) => ok(res, await media.completeUplo
 export const listMedia = (req, res) => ok(res, media.listMedia(req.workspaceId));
 export const getMedia = (req, res) => { const m = media.mediaFor(req.workspaceId, req.params.id); ok(res, { ...media.mediaShape(m), ...(m.status === 'uploading' ? { received: media.receivedOf(m) } : {}) }); };
 export const deleteMedia = async (req, res) => { await media.deleteMedia(req.workspaceId, req.params.id, req.query.force === '1'); ok(res, { deleted: true }); };
+
+// ── Projects ───────────────────────────────────────────────────
+
+export const listProjects = (req, res) => ok(res, projects.listProjects(req.workspaceId));
+export const postProject = (req, res) => ok(res, projects.createProject(who(req), req.body), 201);
+export const getProject = (req, res) => ok(res, projects.openProject(req.workspaceId, req.params.id));
 
 // ── Files ──────────────────────────────────────────────────────
 
