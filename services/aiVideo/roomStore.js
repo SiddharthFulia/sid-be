@@ -32,15 +32,6 @@ export function getRoomJob(jobId) {
   return db.prepare('SELECT * FROM room_jobs WHERE jobId = ?').get(jobId) || null;
 }
 
-export function listRoomJobs({ limit = 24 } = {}) {
-  return db.prepare(`
-    SELECT jobId, status, sourceVideoUrl, mp4Url, analysisJson, createdAt, renderCompletedAt
-    FROM room_jobs
-    ORDER BY createdAt DESC
-    LIMIT ?
-  `).all(limit);
-}
-
 // Mark the analysis phase complete. analysisJson is the full JSON
 // blob the Groq critique returned (or our enrichment of it).
 export function markAnalyzed(jobId, { analysisJson, keyframeUrls }) {

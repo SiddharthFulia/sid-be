@@ -3,7 +3,6 @@
 //   POST   /api/room/analyze            multipart 'video' → synchronous JSON
 //   POST   /api/room/render             { jobId, pickedItems } → queues GPU render
 //   GET    /api/room/status/:jobId      poll for analyze + render state
-//   GET    /api/room/list?limit=        recent jobs (Vault if you want a gallery)
 //   DELETE /api/room/:jobId             vault-only
 //
 // Analyze runs inline on the BE because it only needs ffmpeg, the
@@ -19,7 +18,7 @@ import { success, error } from '../../helpers/res_helper.js';
 import logger from '../../helpers/logger.js';
 import { analyzeRoom } from '../../services/aiVideo/roomPipeline.js';
 import {
-  createRoomJob, getRoomJob, getRoomJobParsed, listRoomJobs,
+  createRoomJob, getRoomJob, getRoomJobParsed,
   markAnalyzed, markRenderStart, markFailed, updateProgress, deleteRoomJob,
 } from '../../services/aiVideo/roomStore.js';
 import { listRecentLogs, appendLog as appendJobLog } from '../../services/aiVideo/logStore.js';
@@ -180,16 +179,6 @@ export const getRoomStatus = (req, res) => {
   });
 };
 
-// ── GET /api/room/list ─────────────────────────────────────────
-export const getRoomList = (req, res) => {
-  const limit = Math.min(50, Math.max(1, parseInt(req.query.limit, 10) || 24));
-  const rows = listRoomJobs({ limit }).map((r) => ({
-    ...r,
-    analysis: safeJSON(r.analysisJson),
-  }));
-  return success(res, { items: rows });
-};
-
 // ── DELETE /api/room/:jobId ────────────────────────────────────
 export const deleteRoom = (req, res) => {
   const row = getRoomJob(req.params.jobId);
@@ -197,5 +186,3 @@ export const deleteRoom = (req, res) => {
   deleteRoomJob(req.params.jobId);
   return success(res, { deleted: true, jobId: req.params.jobId });
 };
-
-function safeJSON(s) { if (!s) return null; try { return JSON.parse(s); } catch (_) { return null; } }

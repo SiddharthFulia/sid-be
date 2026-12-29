@@ -35,20 +35,17 @@ const HF_TOKEN = (process.env.HF_TOKEN || process.env.HF_API_KEY || '').trim();
 //
 // To add a new sample:
 //   1. Drop the file at data/splat-cache/<slug>.<ext>
-//   2. Add an entry below with the matching slug + ext + label
+//   2. Add an entry below with the matching slug + ext
 //   3. Add a chip to SAMPLE_SCENES in portfolio/src/pages/SplatViewer.jsx
 const SAMPLES = {
   bonsai: {
     ext: '.ksplat',
-    label: 'Bonsai (small)',
   },
   truck: {
     ext: '.ksplat',
-    label: 'Truck (medium)',
   },
   garden: {
     ext: '.ksplat',
-    label: 'Garden (large)',
   },
 };
 
@@ -152,14 +149,4 @@ export const getSplatSample = async (req, res) => {
   }
 
   fs.createReadStream(cached).pipe(res);
-};
-
-export const listSplatSamples = (_req, res) => {
-  const items = Object.entries(SAMPLES).map(([slug, spec]) => ({
-    slug,
-    label: spec.label,
-    ext:   spec.ext,
-    cached: fs.existsSync(cachePathFor(slug)),
-  }));
-  res.json({ status: true, data: { items } });
 };
