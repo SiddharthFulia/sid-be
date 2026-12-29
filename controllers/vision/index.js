@@ -1,21 +1,14 @@
 // /api/vision/* — deep + light vision analysis, all on the BE.
 //
 // Endpoints:
-//   POST /api/vision/analyze        Light OR deep, auto-upgrades to deep when
-//                                   the Python face-service has the models loaded.
-//                                   Returns `backend: 'light' | 'deep'`.
 //   POST /api/vision/deep-analyze   Force the deep pipeline: BLIP caption +
 //                                   CLIP zero-shot tags + InsightFace embeddings
 //                                   + YOLOv8 objects + PaddleOCR + depth-map +
 //                                   palette + aesthetic. Rich JSON, no client compute.
-//   POST /api/vision/face-verify    Two images → cosine similarity on 512-dim
-//                                   InsightFace embeddings → { same_person, similarity }.
 //   GET  /api/vision/health         Diagnostics + which deep models are hot.
 //
 // Rate limits (naive Map, per-IP):
-//   • /analyze         5 req/min
 //   • /deep-analyze    3 req/min  (CPU-heavy)
-//   • /face-verify     3 req/min  (two-image compute)
 //
 // Cache: none — every request runs the full pipeline fresh.
 // The FE just uploads a file; the BE handles ALL model compute. Frontend
@@ -29,7 +22,6 @@ import logger from '../../helpers/logger.js';
 import {
   offlineVisionAnalyze,
   deepVisionAnalyze,
-  faceVerify as faceVerifyService,
   analyzeFace,
   detectObjects,
   ocrImage,
@@ -48,15 +40,11 @@ const ALLOWED_MIME = new Set(['image/jpeg', 'image/png', 'image/webp']);
 // ─── Per-IP rate limits (independent buckets per endpoint) ────────
 const RATE_WINDOW_MS = 60 * 1000;
 const RATE_LIMITS = {
-  analyze: 5,
   deep: 3,
-  verify: 3,
   extract: 5,
 };
 const rateBuckets = {
-  analyze: new Map(),
   deep: new Map(),
-  verify: new Map(),
   extract: new Map(),
 };
 
@@ -88,11 +76,6 @@ const upload = multer({
   },
 });
 export const visionUploadMiddleware = upload.single('image');
-// Two-image middleware for /face-verify — expects fields `imageA` + `imageB`.
-export const visionVerifyUploadMiddleware = upload.fields([
-  { name: 'imageA', maxCount: 1 },
-  { name: 'imageB', maxCount: 1 },
-]);
 
 // ─── Normalisers (light + deep responses share most keys) ────────
 function normaliseObjects(raw) {
@@ -338,42 +321,6 @@ function clientIp(req) {
     || 'unknown';
 }
 
-// ─── POST /api/vision/analyze ────────────────────────────────────
-// Auto-upgrades to the deep pipeline when the Python service has the models.
-// Returns `backend: 'deep' | 'light'` so the FE can badge the response.
-export const postVisionAnalyze = async (req, res) => {
-  const ip = clientIp(req);
-  const rate = checkRate('analyze', ip);
-  if (!rate.ok) {
-    res.setHeader('Retry-After', Math.ceil(rate.retryAfterMs / 1000));
-    return error(res, `Rate limit exceeded — ${rate.max} requests per minute. Retry in ${Math.ceil(rate.retryAfterMs / 1000)}s.`, 429);
-  }
-
-  const upload = readUploadedImage(req, res);
-  if (!upload) return;
-  const { buffer, mimetype, size, originalname } = upload;
-
-  const hash = crypto.createHash('sha256').update(buffer).digest('hex');
-
-  const imageDataUri = `data:${mimetype};base64,${buffer.toString('base64')}`;
-  const started = Date.now();
-
-  try {
-    const payload = await analyzeUnified(imageDataUri, { preferDeep: true });
-    payload.elapsedMs = Date.now() - started;
-    payload.imageHash = hash;
-    payload.cached = false;
-
-    logger.info(
-      `vision/analyze OK · ${originalname || 'unnamed'} · ${(size / 1024).toFixed(0)}KB · ${payload.elapsedMs}ms · backend=${payload.backend} obj=${payload.objects.length} face=${payload.faces.length} txt=${payload.text.length} col=${payload.dominant_colors.length}`,
-    );
-    return success(res, payload, 'Analyzed');
-  } catch (e) {
-    logger.error('vision/analyze failed', e.message);
-    return error(res, e.message || 'Vision analysis failed', 502);
-  }
-};
-
 // ─── POST /api/vision/deep-analyze ───────────────────────────────
 // Forces the deep pipeline. If any deep lane fails, the response body still
 // carries the results of the lanes that succeeded — we never hard-fail on a
@@ -414,62 +361,6 @@ export const postVisionDeepAnalyze = async (req, res) => {
   } catch (e) {
     logger.error('vision/deep-analyze failed', e.message);
     return error(res, e.message || 'Deep vision analysis failed', 502);
-  }
-};
-
-// ─── POST /api/vision/face-verify ────────────────────────────────
-// Two-image face similarity via InsightFace 512-dim embeddings.
-// multipart: imageA + imageB (fields), both JPEG/PNG/WebP, ≤ 8 MB each.
-export const postFaceVerify = async (req, res) => {
-  const ip = clientIp(req);
-  const rate = checkRate('verify', ip);
-  if (!rate.ok) {
-    res.setHeader('Retry-After', Math.ceil(rate.retryAfterMs / 1000));
-    return error(res, `Rate limit exceeded — ${rate.max} verify requests per minute. Retry in ${Math.ceil(rate.retryAfterMs / 1000)}s.`, 429);
-  }
-
-  const filesA = req.files?.imageA;
-  const filesB = req.files?.imageB;
-  if (!filesA?.[0] || !filesB?.[0]) {
-    return error(res, 'Upload two image fields named "imageA" and "imageB" (JPEG / PNG / WebP, ≤ 8 MB each)', 400);
-  }
-  const a = filesA[0];
-  const b = filesB[0];
-  for (const f of [a, b]) {
-    if (!ALLOWED_MIME.has(f.mimetype)) {
-      return error(res, 'Only JPEG, PNG or WebP images are supported', 400);
-    }
-    if (!f.buffer?.length || f.size > MAX_BYTES) {
-      return error(res, `Image too large or empty (max 8 MB)`, 400);
-    }
-  }
-
-  const uriA = `data:${a.mimetype};base64,${a.buffer.toString('base64')}`;
-  const uriB = `data:${b.mimetype};base64,${b.buffer.toString('base64')}`;
-  const started = Date.now();
-
-  try {
-    const raw = await faceVerifyService(uriA, uriB);
-    const payload = {
-      ok: true,
-      same_person: !!raw.same_person,
-      similarity: Number(raw.similarity ?? 0),
-      threshold: Number(raw.threshold ?? 0.5),
-      facesA: Number(raw.facesA ?? 0),
-      facesB: Number(raw.facesB ?? 0),
-      available: raw.available !== false,
-      warning: raw.warning || null,
-      backend: 'InsightFace buffalo_s',
-      elapsedMs: Date.now() - started,
-      cached: false,
-    };
-    logger.info(
-      `vision/face-verify OK · ${payload.same_person ? 'MATCH' : 'DIFF'} · sim=${payload.similarity} · thr=${payload.threshold} · ${payload.elapsedMs}ms`,
-    );
-    return success(res, payload, 'Verified');
-  } catch (e) {
-    logger.error('vision/face-verify failed', e.message);
-    return error(res, e.message || 'Face verify failed', 502);
   }
 };
 
@@ -548,9 +439,7 @@ export const getVisionHealth = async (req, res) => {
       allowedMime: [...ALLOWED_MIME],
       rateLimit: {
         window_ms: RATE_WINDOW_MS,
-        analyze_per_min: RATE_LIMITS.analyze,
         deep_analyze_per_min: RATE_LIMITS.deep,
-        face_verify_per_min: RATE_LIMITS.verify,
         extract_subject_per_min: RATE_LIMITS.extract,
       },
       pythonService: detail,

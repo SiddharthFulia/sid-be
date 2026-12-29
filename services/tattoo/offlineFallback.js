@@ -1,4 +1,4 @@
-// Transform the /api/vision/analyze offline payload into the shape the
+// Transform the payload of analyzeBufferDeep (controllers/vision) into the shape the
 // Tattoo Studio FE already expects from /api/tattoo/analyze.
 //
 // Two shape variants land in here now:

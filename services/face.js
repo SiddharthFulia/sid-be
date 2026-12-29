@@ -12,7 +12,6 @@
 // Deep lanes (added 2026-09-13 — lazy-loaded on the Python side, first hit
 // downloads multi-GB weights → 5-10 min cold start, warm thereafter):
 //   • clipTags            — CLIP ViT-B/32 zero-shot
-//   • faceVerify          — cosine similarity between two face embeddings
 //   • deepVisionAnalyze   — omnibus of ALL lanes: caption, tags, faces, PaddleOCR, depth
 //
 // Timeouts are generous — the deep lanes are CPU-only on an ARM box, so a
@@ -60,10 +59,6 @@ export async function offlineVisionAnalyze(imageData, { threshold = 0.5, k = 6 }
 
 export async function clipTags(imageData, labels, { top_k = 5, timeoutMs = DEEP_TIMEOUT_MS } = {}) {
   return _post('/clip-tags', { image: imageData, labels, top_k }, { timeoutMs });
-}
-
-export async function faceVerify(imageA, imageB, { threshold = 0.5, timeoutMs = DEEP_TIMEOUT_MS } = {}) {
-  return _post('/face-verify', { imageA, imageB, threshold }, { timeoutMs });
 }
 
 // Subject extraction — pure OpenCV, fast (no model weights needed for

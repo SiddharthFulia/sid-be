@@ -116,16 +116,13 @@ The Node BE (`controllers/vision/index.js`) is designed to never hard-fail:
 
 1. `/api/vision/deep-analyze` calls the Python `/vision-deep` omnibus. If that endpoint 404s (older Python service), it falls back to `/vision-analyze` (the light omnibus) and returns `backend: 'light'` in the payload.
 2. Each deep lane inside `/vision-deep` is wrapped so a missing model returns `{ available: false, warning }` in that lane's subsection. Other lanes still return real data. No 5xx from a single missing model.
-3. `/api/vision/analyze` (the original endpoint) automatically upgrades to `/vision-deep` when available and reports `backend: 'deep'`. If any deep lane fails, it still returns 200 with the light lane results.
-4. `/api/tattoo/analyze` prefers the deep pipeline for style/subject/motif inference (BLIP caption + CLIP zero-shot against a tattoo-style label list). Gemini becomes the last-resort fallback for anyone who explicitly wants to burn a Gemini key.
+3. `/api/tattoo/analyze` prefers the deep pipeline for style/subject/motif inference (BLIP caption + CLIP zero-shot against a tattoo-style label list). Gemini becomes the last-resort fallback for anyone who explicitly wants to burn a Gemini key.
 
 ---
 
 ## Rate limit + cache
 
 - `/api/vision/deep-analyze` — **3 requests / minute / IP** (CPU-heavy).
-- `/api/vision/analyze` — **5 req/min/IP** (light or deep).
-- `/api/vision/face-verify` — **3 req/min/IP** (two-image compute).
 - SHA-256 image cache — same image bytes never re-process for 24 hours.
 
 ---
