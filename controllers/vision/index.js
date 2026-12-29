@@ -570,9 +570,3 @@ export async function analyzeBufferDeep(buffer, mimetype, options = {}) {
   const imageDataUri = `data:${mimetype || 'image/jpeg'};base64,${buffer.toString('base64')}`;
   return analyzeUnified(imageDataUri, { preferDeep: true, options });
 }
-
-// Kept for backwards-compat with the previous tattoo fallback path — same
-// signature as before but now silently prefers the deep pipeline if available.
-export async function analyzeBufferOffline(buffer, mimetype) {
-  return analyzeBufferDeep(buffer, mimetype, {});
-}

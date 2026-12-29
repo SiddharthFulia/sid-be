@@ -11,13 +11,9 @@
 //
 // Deep lanes (added 2026-09-13 — lazy-loaded on the Python side, first hit
 // downloads multi-GB weights → 5-10 min cold start, warm thereafter):
-//   • captionImage        — BLIP-1 base
 //   • clipTags            — CLIP ViT-B/32 zero-shot
-//   • faceEmbed           — InsightFace buffalo_s 512-dim embedding + age/gender
 //   • faceVerify          — cosine similarity between two face embeddings
-//   • paddleOcr           — PaddleOCR PP-OCRv4 (better than Tesseract)
-//   • depthMap            — Depth-Anything-V2-Small
-//   • deepVisionAnalyze   — omnibus of ALL lanes (caption + tags + everything)
+//   • deepVisionAnalyze   — omnibus of ALL lanes: caption, tags, faces, PaddleOCR, depth
 //
 // Timeouts are generous — the deep lanes are CPU-only on an ARM box, so a
 // 4K image caption can take 6-8 seconds warm and > 5 minutes cold.
@@ -62,28 +58,12 @@ export async function offlineVisionAnalyze(imageData, { threshold = 0.5, k = 6 }
 
 // ─── DEEP LANES ──────────────────────────────────────────────────
 
-export async function captionImage(imageData, { timeoutMs = DEEP_TIMEOUT_MS } = {}) {
-  return _post('/caption', { image: imageData }, { timeoutMs });
-}
-
 export async function clipTags(imageData, labels, { top_k = 5, timeoutMs = DEEP_TIMEOUT_MS } = {}) {
   return _post('/clip-tags', { image: imageData, labels, top_k }, { timeoutMs });
 }
 
-export async function faceEmbed(imageData, { includeEmbedding = true, timeoutMs = DEEP_TIMEOUT_MS } = {}) {
-  return _post('/face-embed', { image: imageData, include_embedding: includeEmbedding }, { timeoutMs });
-}
-
 export async function faceVerify(imageA, imageB, { threshold = 0.5, timeoutMs = DEEP_TIMEOUT_MS } = {}) {
   return _post('/face-verify', { imageA, imageB, threshold }, { timeoutMs });
-}
-
-export async function paddleOcr(imageData, { timeoutMs = DEEP_TIMEOUT_MS } = {}) {
-  return _post('/paddle-ocr', { image: imageData }, { timeoutMs });
-}
-
-export async function depthMap(imageData, { timeoutMs = DEEP_TIMEOUT_MS } = {}) {
-  return _post('/depth-map', { image: imageData }, { timeoutMs });
 }
 
 // Subject extraction — pure OpenCV, fast (no model weights needed for
