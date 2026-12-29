@@ -16,18 +16,23 @@ const FEEDS = {
   'DONKI/FLR': fetchFlares,
 };
 
-// In-memory cache (10 min TTL)
+// In-memory cache (10 min TTL). Older answers stay for a day, for when a source fails.
 const cache = new Map();
 const CACHE_TTL = 10 * 60 * 1000;
+const STALE_TTL = 24 * 60 * 60 * 1000;
 
 function getCached(key) {
   const entry = cache.get(key);
-  if (!entry) return null;
-  if (Date.now() - entry.ts > CACHE_TTL) { cache.delete(key); return null; }
-  return entry.data;
+  return entry && Date.now() - entry.ts <= CACHE_TTL ? entry.data : null;
+}
+
+function getStale(key) {
+  const entry = cache.get(key);
+  return entry && Date.now() - entry.ts <= STALE_TTL ? entry.data : null;
 }
 
 function setCache(key, data) {
+  cache.delete(key); // so the newest answers are evicted last
   cache.set(key, { data, ts: Date.now() });
   // Evict old entries if cache gets too large
   if (cache.size > 200) {
@@ -151,6 +156,22 @@ const PROXY_ROUTES = {
   },
 };
 
+async function fetchThirdParty(url) {
+  // GitHub's REST API requires a User-Agent; setting it for everyone is
+  // harmless and most public APIs prefer a real UA over Node's default.
+  const res = await fetch(url, {
+    headers: {
+      'User-Agent': PROXY_UA,
+      'Accept': 'application/json',
+    },
+    signal: AbortSignal.timeout(25_000), // 50 launches can take the source 10 s
+  });
+  if (!res.ok) throw upstreamError(res.status, res.statusText);
+  const contentType = res.headers.get('content-type') || '';
+  if (contentType.includes('text/html')) throw new Error('Upstream returned HTML — API may be down');
+  return res.json();
+}
+
 export async function proxyNasa(endpoint, query = {}) {
   const feed = FEEDS[endpoint] || FEEDS[`proxy/${endpoint}`];
   if (feed) return feed(query);
@@ -171,21 +192,15 @@ export async function proxyNasa(endpoint, query = {}) {
       if (cached) return cached;
     }
 
-    // GitHub's REST API requires a User-Agent; setting it for everyone is
-    // harmless and most public APIs prefer a real UA over Node's default.
-    const res = await fetch(url, {
-      headers: {
-        'User-Agent': PROXY_UA,
-        'Accept': 'application/json',
-      },
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (!res.ok) throw upstreamError(res.status, res.statusText);
-    const contentType = res.headers.get('content-type') || '';
-    if (contentType.includes('text/html')) throw new Error('Upstream returned HTML — API may be down');
-    const data = await res.json();
-    if (shouldCache) setCache(cacheKey, data);
-    return data;
+    try {
+      const data = await fetchThirdParty(url);
+      if (shouldCache) setCache(cacheKey, data);
+      return data;
+    } catch (err) {
+      const old = shouldCache && getStale(cacheKey);
+      if (old) return old;
+      throw err;
+    }
   }
 
   // NASA API proxy — append API key
