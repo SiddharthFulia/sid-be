@@ -1,9 +1,9 @@
+import '../ownFolder.mjs';
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { bulkCreateGames, deleteGame, listGames } from '../../services/chess/gameStore.js';
 import { getGames } from '../../controllers/chess/index.js';
 
-// A variant name of its own keeps these rows apart from whatever is in the local database.
 const variant = `test-${Date.now().toString(36)}`;
 const ids = bulkCreateGames(Array.from({ length: 230 }, (_, i) => ({ name: `Game ${i}`, variant, result: i % 2 ? '1-0' : '0-1' })), null);
 after(() => ids.forEach((id) => deleteGame(id)));

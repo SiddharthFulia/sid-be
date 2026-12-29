@@ -1,4 +1,5 @@
 // The hints for database questions only help when they name what really exists.
+import '../ownFolder.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { TABLE_CONTEXT, getTableContext } from '../../services/admin/dbContextConstants.js';
