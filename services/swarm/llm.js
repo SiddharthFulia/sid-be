@@ -34,6 +34,7 @@ const ORDER = {
   worker: ['groq-qwen', 'groq-20b', 'cf-120b', 'groq-120b', 'cf-20b', 'cf-mistral'],
   vision: ['groq-qwen', 'cf-mistral'],
   search: ['groq-20b', 'groq-120b'],
+  helper: ['groq-20b', 'groq-qwen', 'cf-20b', 'cf-mistral'],      // small ones, the big ones are for the chat
 };
 
 const configured = (l) => (l.provider === 'groq' ? !!GROQ_API_KEY : !!(CF_ACCOUNT_ID && CF_API_TOKEN));
@@ -223,8 +224,9 @@ const sleep = (ms, signal) => new Promise((resolve, reject) => {
  * Run one model call on the best lane that has room.
  * onText(fullText) streams the answer; it gets '' again if a lane fails midway.
  * Throws CapacityError when nothing will be free within `patienceMs`.
+ * discreet: a provider's error may repeat the question, so only its number is logged.
  */
-export async function complete({ role = 'worker', offset = 0, messages, tools, toolChoice, maxTokens = 1200, temperature = 0.4, signal, onText, patienceMs = 15_000, costHint }) {
+export async function complete({ role = 'worker', offset = 0, messages, tools, toolChoice, maxTokens = 1200, temperature = 0.4, signal, onText, patienceMs = 15_000, costHint, discreet = false }) {
   const order = ORDER[role].map((id) => byId[id]);
   // Rotate only the top choices so a wave spreads out without starting on a fallback.
   const front = order.slice(0, 3);
@@ -254,7 +256,7 @@ export async function complete({ role = 'worker', offset = 0, messages, tools, t
     } catch (err) {
       if (!(err instanceof LaneError)) throw err;
       lastError = err;
-      logger.warn(`[swarm] ${ready.id}: ${err.message}`);
+      logger.warn(`[swarm] ${ready.id}: ${discreet ? /^\d{3}\b|^timed out$|^stalled$|^empty answer$/.exec(err.message)?.[0] || 'failed' : err.message}`);
       ready.cooldownUntil = Date.now() + err.cooldownMs;
       if (!/^429/.test(err.message)) refused.set(ready.id, (refused.get(ready.id) || 0) + 1);
       onText?.('');
