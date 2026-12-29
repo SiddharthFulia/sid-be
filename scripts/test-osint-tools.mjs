@@ -6,7 +6,7 @@
 // 501 — that's counted as `skipped`, not `failed`.
 
 import 'dotenv/config';
-import { tools, manifest } from '../services/osint/index.js';
+import { tools } from '../services/osint/index.js';
 
 // Sample fixtures per tool. Each entry defines pathParams (positional) and
 // query params. Missing = tool takes no params.

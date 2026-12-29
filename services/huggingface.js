@@ -38,7 +38,6 @@ function checkTTSRateLimit() {
 }
 
 function checkTTSDailyLimit(charCount) {
-  const now = Date.now();
   const today = new Date().setHours(0, 0, 0, 0);
   if (today > ttsDayReset) {
     ttsDailyChars = 0;

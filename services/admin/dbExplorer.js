@@ -22,7 +22,6 @@
 
 import Database from 'better-sqlite3';
 import path from 'path';
-import { db } from '../aiVideo/db.js';
 import { chatGroq } from '../groq.js';
 import logger from '../../helpers/logger.js';
 import { getTableContext } from './dbContextConstants.js';

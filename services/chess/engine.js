@@ -10,7 +10,6 @@
 // can pool, but for portfolio traffic this is fine.
 
 import { Engine } from 'node-uci';
-import logger from '../../helpers/logger.js';
 
 const STOCKFISH_PATH = process.env.STOCKFISH_PATH || 'stockfish';
 

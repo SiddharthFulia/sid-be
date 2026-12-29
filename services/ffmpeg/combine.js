@@ -14,12 +14,8 @@ import { spawn } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
-import { fileURLToPath } from 'url';
-import logger from '../../helpers/logger.js';
 import { downloadPublic } from '../swarm/safeFetch.js';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname  = path.dirname(__filename);
 const ROOT = process.cwd();
 export const COMBINED_DIR = path.join(ROOT, 'data', 'combined-videos');
 fs.mkdirSync(COMBINED_DIR, { recursive: true });
