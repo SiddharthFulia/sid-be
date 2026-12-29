@@ -4,9 +4,9 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startLocal, clip, drawing, project, videoSource, photoSource } from './local.mjs';
-import { video, photo, framesOf } from './clips.mjs';
-import { compare, chart } from './reference.mjs';
-import { LOOKS, BLENDS, MASKS, FITS } from '../../services/editor/spec.js';
+import { video, photo, framesOf, probe, run } from './clips.mjs';
+import { compare, pixelAt, chart } from './reference.mjs';
+import { TRANSITIONS, LOOKS, BLENDS, MASKS, FITS } from '../../services/editor/spec.js';
 
 const [W, H] = [854, 480];
 let L; let v; let v25; let p; let cut; let tall; let green; const sources = {};
@@ -116,4 +116,103 @@ test('green screen', async () => {
   await same('green screen', project([[clip(p, { fit: 'cover' })], [clip(green, { chroma: { on: true, color: '#1abf33', similarity: 0.3, blend: 0.2 } })]]), {});
   await same('green screen with colours, turned', project([[clip(v)], [clip(green, { rotation: 12, chroma: { on: true, color: '#1abf33', similarity: 0.25, blend: 0.1 }, color: { contrast: 0.2, vignette: 0.3 } })]]), { mean: 4 });
   await same('soft edge of the key', project([[clip(p, { fit: 'cover' })], [clip(v, { chroma: { on: true, color: '#30d060', similarity: 0.2, blend: 0.5 } })]]), { mean: 4 });
+});
+
+test('every transition, from its first to its last frame', async () => {
+  for (const type of Object.keys(TRANSITIONS)) {
+    await same(type, project([[clip(v, { out: 0.5 }), clip(p, { start: 0.5, out: 0.7, transition: { type, duration: 0.4 } })]]), { frames: [14, 15, 18, 21, 26, 27, 35], ...(type === 'dissolve' || type === 'blinds' ? { used: 0.02, mean: 7 } : { used: 0.6, mean: 4 }) });
+  }
+  await same('into a smaller picture', project([[clip(p, { fit: 'cover' })], [clip(v, { out: 0.5, scale: 0.6 }), clip(v25, { start: 0.5, out: 0.5, scale: 0.4, transition: { type: 'fade', duration: 0.4 } })]]), { frames: [14, 15, 20, 26, 29] });
+  await same('nothing before it', project([[clip(v, { transition: { type: 'wipeLeft', duration: 0.5 } })]]), { frames: [0, 5, 14, 29] });
+  await same('from a clip that plays backwards', project([[clip(v, { in: 1, out: 1.5, reverse: true }), clip(p, { start: 0.5, out: 0.5, transition: { type: 'pushLeft', duration: 0.4 } })]]), { frames: [14, 15, 20, 26, 29] });
+});
+
+test('several transitions, layers and drawings at once', async () => {
+  await same('everything', project([
+    [clip(v, { out: 1 }), clip(v25, { start: 1, out: 1, fit: 'cover', transition: { type: 'circleOpen', duration: 0.5 } }), clip(p, { start: 2, out: 1, fit: 'cover', transition: { type: 'fadeBlack', duration: 0.5 } })],
+    [clip(cut, { start: 0.4, out: 2, scale: 0.5, x: 0.2, rotation: 10, blend: 'screen' })],
+    [clip(v, { start: 0.8, in: 1, out: 2.5, speed: 1.5, scale: 0.3, x: -0.3, y: 0.25, mask: { type: 'circle' }, fadeIn: 0.3 })],
+    [drawing('card', { start: 0.2, out: 2.2, y: -0.3, fadeOut: 0.4 })],
+  ]), { frames: [0, 6, 12, 24, 30, 35, 44, 59, 60, 66, 72, 89], mean: 4, used: 0.6 });
+});
+
+test('blurred background', async () => {
+  const file = await L.render(project([[clip(tall)]], { background: { type: 'blur', color: '#000000' } }));
+  const f = framesOf(file, [0])[0]; const at = (x, y) => [...f.subarray((y * W + x) * 3, (y * W + x) * 3 + 3)];
+  // tall fills the frame's width, so the middle third of its height shows, darkened
+  for (const [x, y] of [[60, 240], [200, 100], [790, 400]]) {
+    const u = x / W; const t = 0.5 + ((y - H / 2) / W) * (300 / 900);
+    chart(u, t).forEach((want, i) => assert.ok(Math.abs(want * 0.55 * 255 - at(x, y)[i]) < 9, `backdrop ${x},${y}: ${at(x, y)} instead of ${chart(u, t).map((q) => Math.round(q * 0.55 * 255))}`));
+  }
+  const mid = pixelAt(L.timeline(project([[clip(tall)]])), 0, 427, 240, W, H, sources).map((q) => q * 255);
+  mid.forEach((want, i) => assert.ok(Math.abs(want - at(427, 240)[i]) < 7));
+});
+
+test('blur, sharpen, pixelate and grain do what their formulas say', async () => {
+  // A white bar on black: blur makes its edge an error function, sharpen overshoots by k.
+  const bar = await L.add(photo(L.file('bar.png'), { w: 854, h: 480, draw: (u) => { const q = u > 0.5 ? 0.7 : 0.3; return [q, q, q]; } }));
+  const row = async (color, more = {}) => { const file = await L.render(project([[clip(bar, { out: 0.1, color, ...more })]])); const f = framesOf(file, [1])[1]; return (x, y = 240) => f[(y * W + x) * 3]; };
+  const erf = (x) => { const t = 1 / (1 + 0.3275911 * Math.abs(x)); const y = 1 - ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x); return x < 0 ? -y : y; };
+  const blur = await row({ blur: 0.5 }); const sigma = 0.5 * 0.05 * 480;
+  for (const d of [-30, -12, -5, 0, 5, 12, 30]) { const want = 255 * (0.5 + 0.2 * erf((d + 0.5) / (sigma * Math.SQRT2))); assert.ok(Math.abs(blur(427 + d) - want) < 7, `blur at ${d}: ${blur(427 + d)} instead of ${want.toFixed(0)}`); }
+  const sharp = await row({ sharpen: 0.4 }); const k = 0.4 * 0.75;
+  assert.ok(Math.abs(sharp(426) - 255 * (0.3 - 0.4 * k)) < 14 && Math.abs(sharp(427) - 255 * (0.7 + 0.4 * k)) < 14, `sharpen: ${[425, 426, 427, 428].map((x) => sharp(x))}`);
+  assert.ok(Math.abs(sharp(300) - 76.5) < 4 && Math.abs(sharp(600) - 178.5) < 4);
+
+  const blocks = await L.render(project([[clip(v, { out: 0.1, pixelate: 0.8 })]])); const f = framesOf(blocks, [1])[1];
+  const short = Math.round(120 * (8 / 120) ** 0.8); const cell = 480 / short;
+  const at = (x, y) => f[(Math.floor(y) * W + Math.floor(x)) * 3 + 1];
+  for (let r = 2; r < 9; r += 1) {
+    assert.ok(Math.abs(at(400, r * cell + 3) - at(400, (r + 1) * cell - 4)) < 5, `one colour inside block ${r}`);
+    assert.ok(at(400, (r + 1) * cell + 4) - at(400, r * cell + 4) > 6, `a step after block ${r}`);
+  }
+
+  const flat = await L.add(photo(L.file('flat.png'), { w: 854, h: 480, draw: () => [0.5, 0.5, 0.5] })); sources[flat] = () => [0.5, 0.5, 0.5];
+  const doc = project([[clip(flat, { out: 0.2, color: { grain: 0.8 } })]]); const file = await L.render(doc); const tl = L.timeline(doc); const got = framesOf(file, [0, 1, 4]);
+  for (const n of [0, 1, 4]) {
+    // The codec eats part of it, so look at how well it follows the tile.
+    let xy = 0; let xx = 0; let yy = 0;
+    for (let y = 3; y < H; y += 7) for (let x = 3; x < W; x += 7) { const a = pixelAt(tl, n, x, y, W, H, sources)[0] * 255 - 127.5; const b = got[n][(y * W + x) * 3] - 127.5; xy += a * b; xx += a * a; yy += b * b; }
+    assert.ok(xy / Math.sqrt(xx * yy) > 0.9, `grain of frame ${n} follows the tile: ${(xy / Math.sqrt(xx * yy)).toFixed(2)}`);
+    assert.ok(Math.abs(Math.sqrt(yy / xx) - 1) < 0.2, `grain of frame ${n} is as strong: ${Math.sqrt(yy / xx).toFixed(2)}`);
+  }
+});
+
+test('a phone video with a rotation flag stands upright', async () => {
+  // Stored lying down, marked "turn by 90"
+  run(['-i', L.file('v.mp4'), '-c', 'copy', '-an', L.file('plain.mp4')]);
+  run(['-display_rotation', '90', '-i', L.file('plain.mp4'), '-c', 'copy', L.file('turned.mp4')]);
+  const id = await L.add(L.file('turned.mp4')); const row = L.row(id);
+  assert.deepEqual([row.width, row.height], [360, 640]);
+  // 90 counter-clockwise: the right edge of the stored picture is on top
+  sources[id] = (u, x, t) => videoSource(30, 3)(1 - x, u, t);
+  await same('upright', project([[clip(id)]]));
+  await same('upright, cropped, turned', project([[clip(id, { crop: { l: 0.1, t: 0.3, r: 0, b: 0 }, rotation: 25, flipH: true })]]));
+  const proxy = probe(L.media.madePath(row, 'proxy')).streams.find((s) => s.codec_type === 'video');
+  assert.deepEqual([proxy.width, proxy.height], [540 > 360 ? 360 : 540, 640]);
+});
+
+test('pixels that are not square, and files that say nothing about them', async () => {
+  const wide = await L.add(video(L.file('wide.mp4'), { w: 320, h: 360, sar: '2/1', seconds: 1 })); sources[wide] = videoSource(30, 1); assert.deepEqual([L.row(wide).width, L.row(wide).height], [640, 360]);
+  const none = await L.add(video(L.file('none.mp4'), { w: 640, h: 360, sar: '0', seconds: 1 })); sources[none] = videoSource(30, 1);
+  for (const [name, id] of [['stretched', wide], ['silent', none]]) {
+    await same(name, project([[clip(id)]])); await same(`${name}, cropped`, project([[clip(id, { crop: { l: 0.25, t: 0.1, r: 0.1, b: 0 } })]]));
+    await same(`${name}, everything`, project([[clip(p, { fit: 'cover' })], [clip(id, { scale: 0.7, rotation: 10, mask: { type: 'rounded', radius: 0.4 }, color: { vignette: 0.4 }, chroma: { on: true, color: '#0000ff', similarity: 0.1, blend: 0.1 } }), clip(cut, { start: 1, out: 0.5, blend: 'multiply', transition: { type: 'clock', duration: 0.3 } })]]), { mean: 4 });
+  }
+});
+
+test('sizes, formats and what is in the files', async () => {
+  const doc = project([[clip(v, { out: 1 })], { kind: 'visual', clips: [drawing('card')] }], { width: 1080, height: 1920 });
+  const overlays = { card: L.file('card.png') };
+  for (const [height, size] of [[480, [480, 854]], [1080, [1080, 1920]]]) {
+    const { streams, format } = probe(await L.render(doc, { height, overlays, quality: 'good' })); const s = streams.find((x) => x.codec_type === 'video');
+    assert.deepEqual([s.width, s.height, s.codec_name, s.pix_fmt, s.avg_frame_rate, s.nb_read_frames, s.color_space, s.color_range], [...size, 'h264', 'yuv420p', '30/1', '30', 'bt709', 'tv']);
+    assert.ok(Math.abs(format.duration - 1) < 0.06 && streams.some((x) => x.codec_name === 'aac'));
+  }
+  const webm = probe(await L.render(project([[clip(v, { out: 3 })]]), { format: 'webm', quality: 'small' }));
+  assert.deepEqual(webm.streams.map((s) => s.codec_name), ['vp9', 'opus']); assert.equal(webm.streams[0].nb_read_frames, '90');
+  const gif = probe(await L.render(project([[clip(v, { out: 2 })]]), { format: 'gif', height: 480 })).streams[0];
+  assert.deepEqual([gif.codec_name, gif.width, gif.height, Number(gif.nb_read_frames)], ['gif', 854, 480, 30]);
+  const part = probe(await L.render(project([[clip(v, { out: 3 })]]), { from: 1, to: 2.5 })).streams;
+  assert.equal(part[0].nb_read_frames, '45');
 });
