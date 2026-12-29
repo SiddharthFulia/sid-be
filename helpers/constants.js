@@ -9,7 +9,6 @@ export const HF_TOKEN = process.env.HF_TOKEN || '';
 export const GOOGLE_TTS_KEY = process.env.GOOGLE_TTS_KEY || '';
 export const CF_ACCOUNT_ID = process.env.CF_ACCOUNT_ID || '';
 export const CF_API_TOKEN = process.env.CF_API_TOKEN || '';
-export const GPU_WORKER_URL = process.env.GPU_WORKER_URL || '';
 export const GPU_WORKER_TOKEN = process.env.GPU_WORKER_TOKEN || '';
 export const WORKER_WAKE_URL = process.env.WORKER_WAKE_URL || '';
 export const WORKER_WAKE_TOKEN = process.env.WORKER_WAKE_TOKEN || '';
