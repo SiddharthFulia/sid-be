@@ -36,7 +36,6 @@ import io
 import base64
 import math
 import time
-import hashlib
 import threading
 import traceback
 import numpy as np

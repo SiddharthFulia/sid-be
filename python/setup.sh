@@ -14,11 +14,5 @@ echo "=== Installing Python packages ==="
 pip install --upgrade pip
 pip install -r requirements.txt
 
-echo "=== Downloading dlib model ==="
-if [ ! -f shape_predictor_68_face_landmarks.dat ]; then
-  wget http://dlib.net/files/shape_predictor_68_face_landmarks.dat.bz2
-  bunzip2 shape_predictor_68_face_landmarks.dat.bz2
-fi
-
 echo "=== Done! Start with: ==="
 echo "pm2 start 'venv/bin/python face_service.py' --name face-service"

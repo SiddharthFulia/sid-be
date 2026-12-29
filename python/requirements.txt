@@ -36,6 +36,3 @@ onnxruntime==1.17.0
 
 # Depth-Anything-V2-Small is pulled from Hugging Face by `transformers`
 # on first hit — no extra dep needed here.
-
-# Convenience — SHA hashes for module-level cache keys, present already but
-# named explicitly so `pip check` doesn't complain if anything else drops it.
