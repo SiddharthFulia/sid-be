@@ -533,5 +533,3 @@ export function trimForPrompt(bundle, opts = {}) {
   }
   return clone;
 }
-
-export { GROQ_MODEL_CATALOG };

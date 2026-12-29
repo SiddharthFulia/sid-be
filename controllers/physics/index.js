@@ -14,7 +14,6 @@ import { success, error } from '../../helpers/res_helper.js';
 import logger from '../../helpers/logger.js';
 import {
   stepRK4,
-  energies,
   simulate as simulatePendulum,
   phasePortrait,
 } from '../../services/physics/doublePendulum.js';
@@ -204,7 +203,3 @@ export const postLyapunov = async (req, res) => {
     return error(res, err.message, 500);
   }
 };
-
-// Re-export the pure functions for parity with other controller modules
-// (chess, agents) that surface their service math.
-export { stepRK4, energies };

@@ -391,5 +391,3 @@ export const postRecommend = async (req, res) => {
     return error(res, err.message);
   }
 };
-
-export default postRecommend;

@@ -133,5 +133,3 @@ export async function run(input, _ctx = {}) {
     assembledAt: bundle.assembledAt,
   };
 }
-
-export { DEFAULT_MODEL, ALLOWED_MODELS };
