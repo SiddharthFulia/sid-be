@@ -19,6 +19,7 @@ db/
 │   ├── room.md               ← room_jobs
 │   ├── cinema.md             ← cinema_projects, cinema_renders, job_logs
 │   ├── games.md              ← games_players, games_scores
+│   ├── editor.md             ← editor_* (video editor: files, projects, exports, queue)
 │   └── chess.md              ← chess_games, chess_matches, chess_puzzles, users, attempts
 ├── indexes/
 │   ├── apply-indexes.js      ← idempotent CREATE INDEX IF NOT EXISTS
