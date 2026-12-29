@@ -94,9 +94,6 @@ const FIXTURE_OVERRIDES = {
   // Auth vault login — will 401 with a bogus password → treat as pass
   'POST /api/auth/vault-login':          { body: { password: 'wrong-password-smoke-test' }, expect: [200, 401] },
 
-  // Export needs {format, data}
-  'POST /api/export':                    { body: { format: 'json', data: [{ a: 1 }, { a: 2 }], filename: 'smoke.json', title: 'smoke' } },
-
   // AI — these want `message`, not `prompt`
   'POST /api/groq':                      { body: { message: 'hi', model: 'openai/gpt-oss-120b' } },
   // Gemini falls through to Groq which is currently returning deprecated-model errors — allow 500 upstream
