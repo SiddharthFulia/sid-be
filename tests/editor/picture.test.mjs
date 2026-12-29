@@ -196,6 +196,25 @@ test('a phone video with a rotation flag stands upright, whichever way it was he
   }
 });
 
+test('HDR from a phone becomes an ordinary picture, in the preview and in the export', async () => {
+  // A grey ramp over the lower three quarters of the signal: PQ up to about 1000 nits, and HLG
+  const nits = (e) => { const p = e ** (4096 / (2523 * 128)); return 10000 * (Math.max(p - 3424 / 4096, 0) / (2413 / 128 - (2392 / 128) * p)) ** (16384 / 2610); };
+  for (const trc of ['smpte2084', 'arib-std-b67']) {
+    const id = await L.add(video(L.file(`${trc}.mp4`), { tone: 0, seconds: 1, codec: ['-vf', "format=yuv420p10le,geq=lum='64+876*0.75*X/W':cb=512:cr=512", '-c:v', 'libx264', '-crf', '6', '-pix_fmt', 'yuv420p10le'], more: ['-color_primaries', 'bt2020', '-color_trc', trc, '-colorspace', 'bt2020nc', '-color_range', 'tv'] }));
+    const file = await L.render(project([[clip(id)]])); let last = -1;
+    for (const [where, b, w, h] of [['export', framesOf(file, [10])[10], W, H], ['preview', framesOf(L.media.madePath(L.row(id), 'proxy'), [10])[10], 640, 360]]) {
+      last = -1;
+      for (let x = 0.02; x < 1; x += 0.04) {
+        const at = (Math.floor(h / 2) * w + Math.floor(x * w)) * 3; const [r, g, q] = b.subarray(at, at + 3); const light = nits(0.75 * x) / 203;
+        assert.ok(Math.max(r, g, q) - Math.min(r, g, q) <= 3, `${trc}, ${where}: grey stays grey`); assert.ok(g >= last - 1, `${trc}, ${where}: no steps back`); last = g;
+        // Below 60 nits nothing is squeezed, so the value is known; lights roll off and never burn out
+        if (trc === 'smpte2084' && light < 0.3) assert.ok(Math.abs(g - 255 * light ** (1 / 2.4)) <= 5, `${where} at ${x.toFixed(2)}: ${g}`);
+      }
+      assert.ok(last > 200 && last < 254, `${trc}, ${where}: the brightest is ${last}`);
+    }
+  }
+});
+
 test('pixels that are not square, and files that say nothing about them', async () => {
   const wide = await L.add(video(L.file('wide.mp4'), { w: 320, h: 360, sar: '2/1', seconds: 1 })); sources[wide] = videoSource(30, 1); assert.deepEqual([L.row(wide).width, L.row(wide).height], [640, 360]);
   const none = await L.add(video(L.file('none.mp4'), { w: 640, h: 360, sar: '0', seconds: 1 })); sources[none] = videoSource(30, 1);
