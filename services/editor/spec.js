@@ -68,6 +68,136 @@ export const ID = /^[A-Za-z0-9_-]{1,64}$/;
 export const HEX = /^#[0-9a-fA-F]{6}$/;
 export const rgbOf = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
 
+// ── Checking a project ─────────────────────────────────────────
+
+/** Everything wrong with a project, as [{ path, message }]. Unknown fields are fine. */
+export function checkDoc(doc) {
+  const wrong = [];
+  const bad = (path, message) => { if (wrong.length < 20) wrong.push({ path, message }); };
+  const range = (o, key, [lo, hi], path) => { if (o[key] !== undefined && o[key] !== null && !(isNum(o[key]) && o[key] >= lo && o[key] <= hi)) bad(`${path}.${key}`, `must be a number from ${lo} to ${hi}`); };
+  const oneOf = (o, key, list, path) => { if (o[key] !== undefined && o[key] !== null && !list.includes(o[key])) bad(`${path}.${key}`, `must be one of ${list.join(', ')}`); };
+  const flag = (o, key, path) => { if (o[key] !== undefined && o[key] !== null && typeof o[key] !== 'boolean') bad(`${path}.${key}`, 'must be true or false'); };
+  const id = (o, key, path) => { if (typeof o[key] !== 'string' || !ID.test(o[key])) bad(`${path}.${key}`, 'must be a short id (letters, digits, - and _)'); };
+  const hex = (o, key, path) => { if (o[key] !== undefined && o[key] !== null && !(typeof o[key] === 'string' && HEX.test(o[key]))) bad(`${path}.${key}`, 'must be a colour like #1a2b3c'); };
+  const list = (v, max, path) => { if (v === undefined || v === null) return []; if (!Array.isArray(v)) { bad(path, 'must be a list'); return []; } if (v.length > max) { bad(path, `can hold ${max} at most`); return []; } return v; };
+  const part = (o, key, path) => { if (o[key] === undefined || o[key] === null) return null; if (!isObj(o[key])) { bad(`${path}.${key}`, 'must be an object'); return null; } return o[key]; };
+
+  if (!isObj(doc)) return [{ path: 'doc', message: 'must be an object' }];
+  if (doc.v !== VERSION) bad('v', `must be ${VERSION}`);
+  for (const key of ['width', 'height']) if (!Number.isInteger(doc[key]) || doc[key] % 2 || doc[key] < DOC.minSide || doc[key] > DOC.maxSide) bad(key, `must be an even number from ${DOC.minSide} to ${DOC.maxSide}`);
+  if (doc.width > 0 && doc.height > 0 && Math.max(doc.width / doc.height, doc.height / doc.width) > DOC.maxAspect + 1e-6) bad('width', `the frame can be ${DOC.maxAspect} times as long as it is wide at most`);
+  if (!FPS.includes(doc.fps)) bad('fps', `must be one of ${FPS.join(', ')}`);
+  const bg = part(doc, 'background', 'doc');
+  if (bg) { oneOf(bg, 'type', ['color', 'blur'], 'background'); hex(bg, 'color', 'background'); }
+  list(doc.markers, DOC.markers, 'markers').forEach((m, i) => {
+    if (!isObj(m)) return bad(`markers[${i}]`, 'must be an object');
+    if (!isNum(m.t)) bad(`markers[${i}].t`, 'must be a number');
+    if (m.label !== undefined && (typeof m.label !== 'string' || m.label.length > DOC.name)) bad(`markers[${i}].label`, `can hold ${DOC.name} characters at most`);
+  });
+  list(doc.bin, DOC.bin, 'bin').forEach((m, i) => { if (typeof m !== 'string' || !ID.test(m)) bad(`bin[${i}]`, 'must be a media id'); });
+
+  let clips = 0;
+  list(doc.tracks, DOC.tracks, 'tracks').forEach((track, ti) => {
+    const tp = `tracks[${ti}]`;
+    if (!isObj(track)) return bad(tp, 'must be an object');
+    id(track, 'id', tp);
+    if (!['visual', 'audio'].includes(track.kind)) bad(`${tp}.kind`, 'must be visual or audio');
+    if (track.name !== undefined && (typeof track.name !== 'string' || track.name.length > DOC.name)) bad(`${tp}.name`, `can hold ${DOC.name} characters at most`);
+    for (const key of ['muted', 'hidden', 'locked']) flag(track, key, tp);
+    range(track, 'volume', RANGE.volume, tp);
+    list(track.clips, DOC.clips, `${tp}.clips`).forEach((c, ci) => {
+      const p = `${tp}.clips[${ci}]`;
+      clips += 1;
+      if (!isObj(c)) return bad(p, 'must be an object');
+      id(c, 'id', p);
+      if (!['media', 'overlay'].includes(c.type)) return bad(`${p}.type`, 'must be media or overlay');
+      if (c.type === 'media') id(c, 'mediaId', p);
+      for (const key of ['start', 'in', 'out']) if (!isNum(c[key]) || c[key] < 0 || c[key] > RANGE.time[1]) bad(`${p}.${key}`, 'must be a time in seconds');
+      if (isNum(c.in) && isNum(c.out) && c.out <= c.in && !(c.freeze > 0)) bad(`${p}.out`, 'must be later than in');
+      for (const key of ['speed', 'freeze', 'volume', 'x', 'y', 'scale', 'rotation', 'opacity', 'lookAmount', 'pan', 'pixelate']) range(c, key, RANGE[key], p);
+      range(c, 'fadeIn', RANGE.fade, p); range(c, 'fadeOut', RANGE.fade, p);
+      for (const key of ['reverse', 'denoise', 'duck', 'flipH', 'flipV']) flag(c, key, p);
+      oneOf(c, 'fit', FITS, p); oneOf(c, 'blend', BLENDS, p); oneOf(c, 'look', Object.keys(LOOKS), p);
+      const crop = part(c, 'crop', p);
+      if (crop) {
+        for (const key of ['l', 't', 'r', 'b']) range(crop, key, RANGE.crop, `${p}.crop`);
+        if ((crop.l || 0) + (crop.r || 0) > 0.98 || (crop.t || 0) + (crop.b || 0) > 0.98) bad(`${p}.crop`, 'cuts everything away');
+      }
+      const color = part(c, 'color', p);
+      if (color) for (const key of COLOR_FIELDS) range(color, key, [-1, 1], `${p}.color`);
+      const chroma = part(c, 'chroma', p);
+      if (chroma) { flag(chroma, 'on', `${p}.chroma`); hex(chroma, 'color', `${p}.chroma`); range(chroma, 'similarity', RANGE.similarity, `${p}.chroma`); range(chroma, 'blend', RANGE.keyBlend, `${p}.chroma`); }
+      const mask = part(c, 'mask', p);
+      if (mask) { oneOf(mask, 'type', MASKS, `${p}.mask`); range(mask, 'radius', RANGE.radius, `${p}.mask`); range(mask, 'feather', RANGE.feather, `${p}.mask`); }
+      const eq = part(c, 'eq', p);
+      if (eq) { range(eq, 'bass', RANGE.bass, `${p}.eq`); range(eq, 'treble', RANGE.treble, `${p}.eq`); }
+      const tr = part(c, 'transition', p);
+      if (tr) { oneOf(tr, 'type', ['none', ...Object.keys(TRANSITIONS)], `${p}.transition`); range(tr, 'duration', [0, RANGE.transition[1]], `${p}.transition`); }
+      const keys = part(c, 'keys', p);
+      if (keys) for (const prop of KEY_PROPS) list(keys[prop], DOC.keysPerProp, `${p}.keys.${prop}`).forEach((k, ki) => {
+        const kp = `${p}.keys.${prop}[${ki}]`;
+        if (!isObj(k) || !isNum(k.t) || Math.abs(k.t) > RANGE.time[1]) return bad(kp, 'needs a time');
+        if (!isNum(k.v) || k.v < RANGE[prop][0] || k.v > RANGE[prop][1]) bad(`${kp}.v`, `must be a number from ${RANGE[prop][0]} to ${RANGE[prop][1]}`);
+        oneOf(k, 'ease', EASES, kp);
+      });
+      if (c.type === 'overlay') {
+        const o = part(c, 'overlay', p);
+        if (!o) return bad(`${p}.overlay`, 'is missing');
+        const op = `${p}.overlay`;
+        oneOf(o, 'kind', OVERLAY_KINDS, op);
+        id(o, 'key', op);
+        const box = part(o, 'box', op);
+        if (box) for (const key of ['w', 'h']) if (!isNum(box[key]) || box[key] <= 0 || box[key] > 4) bad(`${op}.box.${key}`, 'must be a number above 0, up to 4');
+        list(o.frames, DOC.overlayFrames, `${op}.frames`).forEach((f, fi) => {
+          if (!isObj(f) || !isNum(f.t)) return bad(`${op}.frames[${fi}]`, 'needs a time');
+          id(f, 'key', `${op}.frames[${fi}]`);
+        });
+      }
+    });
+  });
+  if (clips > DOC.clips) bad('tracks', `a project can hold ${DOC.clips} clips at most`);
+  return wrong;
+}
+
+export const emptyDoc = (width = 1920, height = 1080, fps = 30) => ({
+  v: VERSION, width, height, fps, background: { type: 'color', color: '#000000' }, markers: [], bin: [],
+  tracks: [{ id: 'v1', kind: 'visual', name: 'Video', muted: false, hidden: false, locked: false, volume: 1, clips: [] }, { id: 'a1', kind: 'audio', name: 'Sound', muted: false, hidden: false, locked: false, volume: 1, clips: [] }],
+});
+
+/** A clip with every field the renderer reads present and inside its range. */
+export function cleanClip(c) {
+  const color = {};
+  for (const key of COLOR_FIELDS) color[key] = num(c.color?.[key], [ONE_SIDED.includes(key) ? 0 : -1, 1, 0]);
+  const keys = {};
+  for (const prop of KEY_PROPS) {
+    const list = Array.isArray(c.keys?.[prop]) ? c.keys[prop].filter((k) => isNum(k?.t) && isNum(k?.v)) : [];
+    if (list.length) keys[prop] = list.map((k) => ({ t: k.t, v: num(k.v, RANGE[prop]), ease: EASES.includes(k.ease) ? k.ease : 'linear' })).sort((a, b) => a.t - b.t);
+  }
+  const freeze = num(c.freeze, RANGE.freeze);
+  const start = num(c.start, RANGE.time);
+  const from = num(c.in, RANGE.time);
+  const o = c.type === 'overlay' && isObj(c.overlay) ? c.overlay : null;
+  return {
+    id: c.id, type: c.type, mediaId: c.type === 'media' ? c.mediaId : null,
+    start, in: from, out: Math.max(from, num(c.out, RANGE.time)), speed: num(c.speed, RANGE.speed), reverse: !!c.reverse, freeze,
+    volume: num(c.volume, RANGE.volume), fadeIn: num(c.fadeIn, RANGE.fade), fadeOut: num(c.fadeOut, RANGE.fade),
+    denoise: !!c.denoise, duck: !!c.duck, pan: num(c.pan, RANGE.pan),
+    eq: { bass: num(c.eq?.bass, RANGE.bass), treble: num(c.eq?.treble, RANGE.treble) },
+    fit: FITS.includes(c.fit) ? c.fit : 'contain',
+    x: num(c.x, RANGE.x), y: num(c.y, RANGE.y), scale: num(c.scale, RANGE.scale), rotation: num(c.rotation, RANGE.rotation), opacity: num(c.opacity, RANGE.opacity),
+    flipH: !!c.flipH, flipV: !!c.flipV,
+    crop: { l: num(c.crop?.l, RANGE.crop), t: num(c.crop?.t, RANGE.crop), r: num(c.crop?.r, RANGE.crop), b: num(c.crop?.b, RANGE.crop) },
+    blend: BLENDS.includes(c.blend) ? c.blend : 'normal',
+    color, look: LOOKS[c.look] ? c.look : 'none', lookAmount: num(c.lookAmount, RANGE.lookAmount),
+    pixelate: num(c.pixelate, RANGE.pixelate),
+    chroma: { on: !!c.chroma?.on, color: HEX.test(c.chroma?.color || '') ? c.chroma.color : '#00ff00', similarity: num(c.chroma?.similarity, RANGE.similarity), blend: num(c.chroma?.blend, RANGE.keyBlend) },
+    mask: { type: MASKS.includes(c.mask?.type) ? c.mask.type : 'none', radius: num(c.mask?.radius, RANGE.radius), feather: num(c.mask?.feather, RANGE.feather) },
+    transition: TRANSITIONS[c.transition?.type] && c.transition.duration > 0 ? { type: c.transition.type, duration: num(c.transition.duration, RANGE.transition) } : null,
+    keys,
+    overlay: o && { key: o.key, box: { w: isNum(o.box?.w) ? clamp(o.box.w, 0.001, 4) : 1, h: isNum(o.box?.h) ? clamp(o.box.h, 0.001, 4) : 1 }, frames: (Array.isArray(o.frames) ? o.frames : []).filter((f) => isNum(f?.t) && ID.test(f?.key || '')).map((f) => ({ t: f.t, key: f.key })).sort((a, b) => a.t - b.t) },
+  };
+}
+
 // ── Time ───────────────────────────────────────────────────────
 
 /** How long a clip lasts on the timeline, in seconds. */
