@@ -6,21 +6,9 @@
 import { Router } from 'express';
 import {
   getEarthquakes,
-  getEonet,
   getWeatherAlerts,
   getIss,
   getAstros,
-  getSatellites,
-  getFlights,
-  getIp,
-  getName,
-  getCve,
-  getCryptoBtc,
-  getQuotes,
-  getCountries,
-  getExchange,
-  getDns,
-  getHackernews,
   getToolsManifest,
   runTool,
 } from '../../controllers/osint/index.js';
@@ -29,31 +17,11 @@ const router = Router();
 
 // Geo / environment
 router.get('/osint/earthquakes',    getEarthquakes);
-router.get('/osint/eonet',          getEonet);
 router.get('/osint/weather-alerts', getWeatherAlerts);
 
 // Space
 router.get('/osint/iss',        getIss);
 router.get('/osint/astros',     getAstros);
-router.get('/osint/satellites', getSatellites);
-router.get('/osint/flights',    getFlights);
-
-// Network / identity
-router.get('/osint/ip/:ip',         getIp);
-router.get('/osint/dns/:domain',    getDns);
-router.get('/osint/name/:name',     getName);
-
-// Security / crypto
-router.get('/osint/cve/:cveId',           getCve);
-router.get('/osint/crypto/btc/:address',  getCryptoBtc);
-
-// Reference / market
-router.get('/osint/quotes',         getQuotes);
-router.get('/osint/countries',      getCountries);
-router.get('/osint/exchange/:base', getExchange);
-
-// News
-router.get('/osint/hackernews/:type', getHackernews);
 
 // ─── Generic tool dispatcher ───────────────────────────────────
 // Serves the auto-generated tool registry under services/osint/*.js. The FE

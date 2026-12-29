@@ -11,26 +11,16 @@
 //
 // Endpoints (all GET):
 //   /earthquakes?window=hour|day|week|month  — USGS feed
-//   /eonet?days=&limit=&category=            — NASA EONET open events
 //   /weather-alerts                          — NOAA active alert counts
 //   /iss                                     — wheretheiss.at ISS position
 //   /astros                                  — The Space Devs, people in space (6h cache)
-//   /satellites?group=active                 — CelesTrak GP JSON (2h cache)
-//   /flights?bbox=lamin,lamax,lomin,lomax    — OpenSky states
-//   /ip/:ip                                  — ip-api geo lookup
-//   /name/:name                              — Genderize + Agify + Nationalize
-//   /cve/:cveId                              — NVD CVE lookup
-//   /crypto/btc/:address                     — Blockchair BTC dashboard
-//   /quotes                                  — ZenQuotes random
-//   /countries                               — mledoze + World Bank, all countries (24h cache)
-//   /exchange/:base?target=                  — VATComply FX rates
-//   /dns/:domain                             — Cloudflare DoH A records
-//   /hackernews/:type                        — HN top/new/best IDs
+//   /tools                                   — every lookup tool with its fields
+//   /tool/:name/...                          — one lookup (services/osint)
 
 import logger from '../../helpers/logger.js';
 import { tools, manifest } from '../../services/osint/index.js';
 import { withRequest } from '../../services/osint/_common.js';
-import { fetchIss, fetchCrew, fetchCountries, PROXY_UA } from '../../services/spaceFeeds.js';
+import { fetchIss, fetchCrew, PROXY_UA } from '../../services/spaceFeeds.js';
 
 // ─── Cache ─────────────────────────────────────────────────────
 // One Map keyed by cache key → { expiresAt, payload }. Every helper below
@@ -40,7 +30,6 @@ import { fetchIss, fetchCrew, fetchCountries, PROXY_UA } from '../../services/sp
 const CACHE = new Map();
 const DEFAULT_TTL_MS = 5 * 60 * 1000;   // 5 minutes for most endpoints
 const EARTHQUAKE_TTL_MS = 60 * 1000;    // 1 minute
-const SATELLITES_TTL_MS = 2 * 60 * 60 * 1000;   // 2 hours
 
 // Optional `res` param — when passed, cache hits set the `X-Cache-Hit: 1`
 // response header. The metrics middleware inspects that header to
@@ -119,25 +108,6 @@ export const getEarthquakes = async (req, res) => {
   }
 };
 
-// GET /osint/eonet?days=20&limit=50&category=
-export const getEonet = async (req, res) => {
-  const start = Date.now();
-  try {
-    const days     = Math.max(1, Math.min(365, parseInt(req.query.days, 10) || 20));
-    const limit    = Math.max(1, Math.min(500, parseInt(req.query.limit, 10) || 50));
-    const category = (req.query.category || '').trim();
-    const params = new URLSearchParams({ status: 'open', days: String(days), limit: String(limit) });
-    if (category) params.set('category', category);
-    const url = `https://eonet.gsfc.nasa.gov/api/v3/events?${params.toString()}`;
-    const key = `eonet:${days}:${limit}:${category}`;
-    const data = await cachedFetch(key, DEFAULT_TTL_MS, () => fetchJson(url));
-    logDone('eonet', start, `days=${days} limit=${limit} cat=${category || '-'}`);
-    return res.json(data);
-  } catch (err) {
-    return sendUpstreamError(res, err, 'eonet');
-  }
-};
-
 // GET /osint/weather-alerts  (NOAA, requires descriptive UA)
 // Counts only — the full alert list is a 4 MB download that often times out.
 export const getWeatherAlerts = async (req, res) => {
@@ -175,206 +145,6 @@ export const getAstros = async (req, res) => {
     return res.json(data);
   } catch (err) {
     return sendUpstreamError(res, err, 'astros');
-  }
-};
-
-// GET /osint/satellites?group=active  (CelesTrak, 2h cache)
-export const getSatellites = async (req, res) => {
-  const start = Date.now();
-  try {
-    const group = (req.query.group || 'active').replace(/[^a-z0-9\-_]/gi, '');
-    const url = `https://celestrak.org/NORAD/elements/gp.php?GROUP=${encodeURIComponent(group)}&FORMAT=json`;
-    const data = await cachedFetch(`sats:${group}`, SATELLITES_TTL_MS, () => fetchJson(url));
-    logDone('satellites', start, group);
-    return res.json(data);
-  } catch (err) {
-    return sendUpstreamError(res, err, 'satellites');
-  }
-};
-
-// GET /osint/flights?bbox=lamin,lamax,lomin,lomax  (OpenSky, anon rate-limited)
-export const getFlights = async (req, res) => {
-  const start = Date.now();
-  try {
-    const bboxRaw = String(req.query.bbox || '').trim();
-    let url = 'https://opensky-network.org/api/states/all';
-    let cacheKey = 'flights:all';
-    if (bboxRaw) {
-      const parts = bboxRaw.split(',').map(s => parseFloat(s.trim()));
-      if (parts.length !== 4 || parts.some(n => !Number.isFinite(n))) {
-        return res.status(400).json({ error: 'bbox must be "lamin,lamax,lomin,lomax"', status: 400 });
-      }
-      const [lamin, lamax, lomin, lomax] = parts;
-      const p = new URLSearchParams({
-        lamin: String(lamin), lamax: String(lamax),
-        lomin: String(lomin), lomax: String(lomax),
-      });
-      url = `https://opensky-network.org/api/states/all?${p.toString()}`;
-      cacheKey = `flights:${lamin}:${lamax}:${lomin}:${lomax}`;
-    }
-    // OpenSky anonymous tier is quite tight — cache 60s.
-    const data = await cachedFetch(cacheKey, 60 * 1000, () => fetchJson(url));
-    logDone('flights', start, bboxRaw || 'all');
-    return res.json(data);
-  } catch (err) {
-    return sendUpstreamError(res, err, 'flights');
-  }
-};
-
-// GET /osint/ip/:ip  (ip-api, free/no key)
-export const getIp = async (req, res) => {
-  const start = Date.now();
-  try {
-    const ip = String(req.params.ip || '').trim();
-    if (!ip) return res.status(400).json({ error: 'ip is required', status: 400 });
-    const url = `http://ip-api.com/json/${encodeURIComponent(ip)}`;
-    const data = await cachedFetch(`ip:${ip}`, DEFAULT_TTL_MS, () => fetchJson(url));
-    logDone('ip', start, ip);
-    return res.json(data);
-  } catch (err) {
-    return sendUpstreamError(res, err, 'ip');
-  }
-};
-
-// GET /osint/name/:name  (Genderize + Agify + Nationalize, all free/no key)
-// Fires all three in parallel and returns { name, gender, age, nationality }.
-// Individual failures fall back to null so a single upstream hiccup doesn't
-// nuke the whole response.
-export const getName = async (req, res) => {
-  const start = Date.now();
-  try {
-    const name = String(req.params.name || '').trim();
-    if (!name) return res.status(400).json({ error: 'name is required', status: 400 });
-    const cacheKey = `name:${name.toLowerCase()}`;
-    const data = await cachedFetch(cacheKey, DEFAULT_TTL_MS, async () => {
-      const q = `?name=${encodeURIComponent(name)}`;
-      const [gender, age, nationality] = await Promise.all([
-        fetchJson(`https://api.genderize.io${q}`).catch(() => null),
-        fetchJson(`https://api.agify.io${q}`).catch(() => null),
-        fetchJson(`https://api.nationalize.io${q}`).catch(() => null),
-      ]);
-      return { name, gender, age, nationality };
-    });
-    logDone('name', start, name);
-    return res.json(data);
-  } catch (err) {
-    return sendUpstreamError(res, err, 'name');
-  }
-};
-
-// GET /osint/cve/:cveId  (NVD)
-export const getCve = async (req, res) => {
-  const start = Date.now();
-  try {
-    const cveId = String(req.params.cveId || '').trim().toUpperCase();
-    if (!/^CVE-\d{4}-\d{4,}$/.test(cveId)) {
-      return res.status(400).json({ error: 'cveId must match CVE-YYYY-NNNN', status: 400 });
-    }
-    const url = `https://services.nvd.nist.gov/rest/json/cves/2.0?cveId=${encodeURIComponent(cveId)}`;
-    const data = await cachedFetch(`cve:${cveId}`, DEFAULT_TTL_MS, () => fetchJson(url));
-    logDone('cve', start, cveId);
-    return res.json(data);
-  } catch (err) {
-    return sendUpstreamError(res, err, 'cve');
-  }
-};
-
-// GET /osint/crypto/btc/:address  (Blockchair)
-export const getCryptoBtc = async (req, res) => {
-  const start = Date.now();
-  try {
-    const address = String(req.params.address || '').trim();
-    if (!address) return res.status(400).json({ error: 'address is required', status: 400 });
-    const url = `https://api.blockchair.com/bitcoin/dashboards/address/${encodeURIComponent(address)}`;
-    const data = await cachedFetch(`btc:${address}`, DEFAULT_TTL_MS, () => fetchJson(url));
-    logDone('crypto-btc', start, address);
-    return res.json(data);
-  } catch (err) {
-    return sendUpstreamError(res, err, 'crypto-btc');
-  }
-};
-
-// GET /osint/quotes  (ZenQuotes random)
-export const getQuotes = async (req, res) => {
-  const start = Date.now();
-  try {
-    const url = 'https://zenquotes.io/api/random';
-    // Don't cache random quotes — that defeats the point. Fire fresh each call.
-    const data = await fetchJson(url);
-    logDone('quotes', start);
-    return res.json(data);
-  } catch (err) {
-    return sendUpstreamError(res, err, 'quotes');
-  }
-};
-
-// GET /osint/countries  (all countries, 24h cache)
-export const getCountries = async (req, res) => {
-  const start = Date.now();
-  try {
-    const data = await fetchCountries();
-    logDone('countries', start);
-    return res.json(data);
-  } catch (err) {
-    return sendUpstreamError(res, err, 'countries');
-  }
-};
-
-// GET /osint/exchange/:base?target=  (VATComply FX)
-export const getExchange = async (req, res) => {
-  const start = Date.now();
-  try {
-    const base = String(req.params.base || '').trim().toUpperCase();
-    if (!/^[A-Z]{3}$/.test(base)) {
-      return res.status(400).json({ error: 'base must be a 3-letter ISO currency code', status: 400 });
-    }
-    const target = String(req.query.target || '').trim().toUpperCase();
-    const url = `https://api.vatcomply.com/rates?base=${encodeURIComponent(base)}`;
-    const cacheKey = `fx:${base}`;
-    const raw = await cachedFetch(cacheKey, DEFAULT_TTL_MS, () => fetchJson(url));
-    // If target is supplied, respond with the shape { base, target, rate, date }
-    // that most callers actually want. Otherwise pass upstream through unchanged.
-    if (target && raw && raw.rates && Object.prototype.hasOwnProperty.call(raw.rates, target)) {
-      logDone('exchange', start, `${base}->${target}`);
-      return res.json({ base: raw.base, target, rate: raw.rates[target], date: raw.date });
-    }
-    logDone('exchange', start, base);
-    return res.json(raw);
-  } catch (err) {
-    return sendUpstreamError(res, err, 'exchange');
-  }
-};
-
-// GET /osint/dns/:domain  (Cloudflare DoH A records)
-export const getDns = async (req, res) => {
-  const start = Date.now();
-  try {
-    const domain = String(req.params.domain || '').trim().toLowerCase();
-    if (!domain) return res.status(400).json({ error: 'domain is required', status: 400 });
-    const url = `https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(domain)}&type=A`;
-    const data = await cachedFetch(`dns:A:${domain}`, DEFAULT_TTL_MS, () =>
-      fetchJson(url, { headers: { Accept: 'application/dns-json' } })
-    );
-    logDone('dns', start, domain);
-    return res.json(data);
-  } catch (err) {
-    return sendUpstreamError(res, err, 'dns');
-  }
-};
-
-// GET /osint/hackernews/:type  (topstories | newstories | beststories)
-export const getHackernews = async (req, res) => {
-  const start = Date.now();
-  try {
-    const raw = String(req.params.type || '').toLowerCase();
-    const allowed = ['topstories', 'newstories', 'beststories', 'askstories', 'showstories', 'jobstories'];
-    const type = allowed.includes(raw) ? raw : 'topstories';
-    const url = `https://hacker-news.firebaseio.com/v0/${type}.json`;
-    const data = await cachedFetch(`hn:${type}`, DEFAULT_TTL_MS, () => fetchJson(url));
-    logDone('hackernews', start, type);
-    return res.json(data);
-  } catch (err) {
-    return sendUpstreamError(res, err, 'hackernews');
   }
 };
 
