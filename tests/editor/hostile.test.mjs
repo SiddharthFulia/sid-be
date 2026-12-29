@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { deflateSync, crc32 } from 'node:zlib';
 import { startStack, errorOf } from './stack.mjs';
+import { clip, project } from './local.mjs';
 import { video, photo, sound, run } from './clips.mjs';
 
 let S; let dir; let secret; let trap; const hits = []; let good;
@@ -85,5 +86,13 @@ test('files that hide something: other streams, pictures as cover, playlists ins
   // A codec that is not on our list gets a message that helps
   run(['-f', 'lavfi', '-i', 'testsrc=s=64x64:d=0.5', '-c:v', 'flv1', f('odd.mkv')]);
   const odd = (await me.upload(f('odd.mkv'))).data; assert.equal(odd.status, 'failed'); assert.match(odd.error, /"flv".*not support/);
+  await calm(me);
+});
+
+test('text of a person never reaches ffmpeg', async () => {
+  const me = S.person(); const m = (await me.upload(good, { name: "x';movie=secret.mp4[a].mp4" })).data;
+  const doc = project([[clip(m.id, { out: 0.5, id: 'c1', label: "drawtext=textfile=/etc/passwd,'%{eif:1}'", color: { hue: 0.2 }, anim: { in: 'a;b' } })]], { note: '[0:v]null[out];movie=x' });
+  const p = await me.save(doc, "$(id) `id` ;[a]movie='x'"); const r = await me.finished((await me.call('POST', `/projects/${p.id}/renders`, { height: 480 })).data.id); assert.equal(r.status, 'done', r.error);
+  for (const body of [{ format: 'mp4 -i /etc/passwd' }, { format: 'constructor' }, { height: '720;x' }, { height: 4320 }, { quality: '../x' }, { range: { from: 'a', to: 2 } }, { range: { from: 2, to: 1 } }, { range: { from: -1, to: 1 } }, { range: 'x' }]) assert.deepEqual(errorOf(await me.call('POST', `/projects/${p.id}/renders`, body)), [400, 'VALIDATION'], JSON.stringify(body));
   await calm(me);
 });
