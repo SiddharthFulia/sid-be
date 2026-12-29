@@ -13,6 +13,7 @@
 
 import fs from 'fs';
 import path from 'path';
+import { needsLut, buildLut, buildKeyLut, LUT_SIZE, KEY_LUT_SIZE, blurSigma, sharpenAmount, pixelGrid, vignetteAt, grainTile, grainCell, GRAIN_TILE, rasterMask } from './spec.js';
 import { readUpload, readOwn } from './ffmpeg.js';
 import { sourcePath, madePath } from './media.js';
 import { colorsIn, toSdr, TURN } from './prepare.js';
@@ -54,7 +55,10 @@ class Graph {
     return this.tables.get(key);      // ffmpeg runs in this.dir, so the plain name is enough
   }
 }
+const UNPRE = 'setparams=range=pc,unpremultiply=inplace=1';
+const toStraight = (g, p) => (p.veil && p.pre ? { ...p, pre: false, at: g.add(p.at, UNPRE) } : { ...p, pre: false });
 const all = (p, mode) => (p.alpha ? `blend=c0_mode=${mode}:c1_mode=${mode}:c2_mode=${mode}:c3_mode=normal` : `blend=all_mode=${mode}`);
+const spread = (p) => (p.alpha ? 'mergeplanes=0x00000000:gbrap' : 'mergeplanes=0x000000:gbrp');
 
 function run(g, p, n) {                // one picture -> n equal ones
   if (!p.still) return p;
@@ -99,4 +103,49 @@ function shapeFilters(item, w, h, alpha) {
   if (hdr) out.push(`scale=${w}:${h}:flags=bicubic,format=yuv420p10le,${hdr}`);
   const from = image ? 'in_color_matrix=bt601:in_range=pc' : hdr ? 'in_color_matrix=bt709:in_range=tv' : colorsIn(info);
   return { filters: out.filter(Boolean), scale: `scale=${w}:${h}:${GOOD}:${from}`, rgb: [info.veil && 'format=gbrp', `format=${alpha ? 'gbrap' : 'gbrp'}`] };
+}
+
+// ── Steps 5 to 13: one finished picture ────────────────────────
+
+function finish(g, item, p, w, h, H) {
+  const { clip } = item; const { color } = clip;
+  const pre = [];
+  const grid = pixelGrid(clip, w, h);
+  if (grid) pre.push(`scale=${grid.cols}:${grid.rows}:flags=area`, `scale=${w}:${h}:flags=neighbor`);
+  if (color.blur > 0) pre.push(`gblur=sigma=${f(Math.min(1000, blurSigma(clip) * h), 3)}:steps=2`);
+  if (color.sharpen > 0) { const k = Math.round(sharpenAmount(clip) * 100); const m = `'0 -${k} 0 -${k} ${100 + 4 * k} -${k} 0 -${k} 0'`; pre.push(`convolution=0m=${m}:1m=${m}:2m=${m}:0rdiv=0.01:1rdiv=0.01:2rdiv=0.01`); }
+  if (pre.length) p.at = g.add(p.at, pre);
+  p = toStraight(g, p);
+
+  const masks = [];
+  if (clip.chroma.on) {
+    const [keep, look] = g.add(p.at, 'split', 2); p.at = keep;
+    masks.push(g.add(look, [`lut3d=file=${g.table(`key:${JSON.stringify(clip.chroma)}`, KEY_LUT_SIZE, buildKeyLut(clip), 1)}:interp=trilinear`, 'extractplanes=g']));
+  }
+  if (needsLut(clip)) p.at = g.add(p.at, `lut3d=file=${g.table(`lut:${JSON.stringify([clip.chroma, color, clip.look, clip.lookAmount])}`, LUT_SIZE, buildLut(clip), 3)}:interp=trilinear`);
+  if (color.vignette) {
+    const dark = color.vignette > 0;
+    const v = g.grey(w, h, 1, () => { const b = Buffer.alloc(w * h); for (let y = 0, i = 0; y < h; y += 1) for (let x = 0; x < w; x += 1, i += 1) { const a = vignetteAt(clip, (x + 0.5) / w, (y + 0.5) / h); b[i] = Math.round((dark ? 1 - a : a) * 255); } return b; });
+    p.at = g.add([p.at, g.add(v, spread(p))], all(p, dark ? 'multiply' : 'screen'));
+  }
+  if (color.grain > 0) {
+    p = run(g, p, item.n);
+    const cell = grainCell(H); const tw = Math.ceil(w / cell); const th = Math.ceil(h / cell); const base = grainTile();
+    const fw = tw + GRAIN_TILE; const fh = th + GRAIN_TILE;
+    const v = g.grey(fw, fh, 1, () => { const b = Buffer.alloc(fw * fh); for (let y = 0, i = 0; y < fh; y += 1) for (let x = 0; x < fw; x += 1, i += 1) b[i] = Math.round(128 + (base[(y % GRAIN_TILE) * GRAIN_TILE + (x % GRAIN_TILE)] - 128) * color.grain); return b; });
+    const jump = g.add(v, ['loop=loop=-1:size=1:start=0', 'setpts=N', `trim=end_frame=${item.n}`, `crop=${tw}:${th}:'mod((n+${item.frame})*97,${GRAIN_TILE})':'mod((n+${item.frame})*57,${GRAIN_TILE})'`, `scale=${tw * cell}:${th * cell}:flags=neighbor`, `crop=${w}:${h}:0:0`, spread(p)]);
+    p.at = g.add([p.at, jump], `${all(p, 'grainmerge')}:shortest=1`);
+  }
+  if (clip.mask.type !== 'none') masks.push(g.grey(w, h, 1, () => Buffer.from(rasterMask(clip.mask, w, h))));
+
+  if (masks.length) {
+    if (p.veil) { const [keep, a] = g.add(p.at, 'split', 2); p.at = keep; masks.unshift(g.add(a, 'extractplanes=a')); }
+    // A shape is a single picture. It comes last, so blend repeats it for every frame of the others.
+    let a = masks[0];
+    for (const next of masks.slice(1)) a = g.add([a, next], 'blend=all_mode=multiply');
+    if (!p.still && masks.length === 1 && !clip.chroma.on) a = run(g, { at: a, still: true }, item.n).at;
+    p.at = g.add([p.at, a], 'mergeplanes=0x00010210:gbrap');
+    p.veil = true;
+  }
+  return p;
 }
