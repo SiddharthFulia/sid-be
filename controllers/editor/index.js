@@ -31,6 +31,7 @@ export const readBody = [
   express.json({ limit: DOC.bytes * 2 }),
   (err, _req, res, next) => (err.type === 'entity.too.large' ? res.status(413).json({ status: false, message: 'This project is too large to save. The limit is 1 MB of project data.', code: 'TOO_LARGE' }) : err.type === 'entity.parse.failed' ? res.status(400).json({ status: false, message: 'That request could not be read.', code: 'VALIDATION' }) : next(err)),
 ];
+export const readPicture = express.raw({ type: 'image/png', limit: LIMITS.overlayBytes });
 
 // ── Limits ─────────────────────────────────────────────────────
 
@@ -59,6 +60,9 @@ export const listProjects = (req, res) => ok(res, projects.listProjects(req.work
 export const postProject = (req, res) => ok(res, projects.createProject(who(req), req.body), 201);
 export const getProject = (req, res) => ok(res, projects.openProject(req.workspaceId, req.params.id));
 export const putProject = (req, res) => ok(res, projects.saveProject(req.workspaceId, req.params.id, req.body));
+// Checked before the picture is read, so a stranger's 4 MB are not even accepted.
+export const ownProject = (req, _res, next) => { projects.projectFor(req.workspaceId, req.params.id); next(); };
+export const putOverlay = async (req, res) => ok(res, await projects.putOverlay(who(req), req.params.id, req.params.key, req.body));
 
 // ── Files ──────────────────────────────────────────────────────
 
@@ -66,6 +70,10 @@ const MADE = { proxy: 1, poster: 1, strip: 1, peaks: 1, clean: 1 };
 const TYPES = { '.mp4': 'video/mp4', '.m4a': 'audio/mp4', '.jpg': 'image/jpeg', '.png': 'image/png', '.dat': 'application/json; charset=utf-8', '.webm': 'video/webm', '.gif': 'image/gif', '.mp3': 'audio/mpeg' };
 
 function locate(kind, id, which) {
+  if (kind === 'o') {
+    const o = projects.overlayFor(id, which);
+    return o && { file: projects.overlayFile(id, o), type: 'image/png' };
+  }
   if (!isId(id)) return null;
   if (kind === 'm') {
     const m = db.prepare("SELECT * FROM editor_media WHERE mediaId = ? AND status = 'ready'").get(id);

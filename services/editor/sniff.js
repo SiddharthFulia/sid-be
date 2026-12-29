@@ -44,3 +44,19 @@ export function sniff(b) {
   if (b[0] === 0xff && (b[1] & 0xe0) === 0xe0 && (b[1] & 0x18) !== 0x08 && (b[1] & 0x06) !== 0 && (b[2] & 0xf0) !== 0xf0 && (b[2] & 0x0c) !== 0x0c) return 'mp3';
   return null;
 }
+
+/** Checks a PNG drawn by the page from front to back. Gives its size, or null. */
+export function checkPng(b, maxSide) {
+  if (b.length < 57 || !b.subarray(0, 8).equals(PNG) || b.readUInt32BE(8) !== 13 || !at(b, 12, 'IHDR')) return null;
+  const width = b.readUInt32BE(16); const height = b.readUInt32BE(20);
+  if (!width || !height || width > maxSide || height > maxSide || b[24] !== 8 || ![2, 3, 6].includes(b[25]) || b[26] || b[27] || b[28] > 1) return null;
+  let data = false;
+  for (let i = 33; i + 12 <= b.length;) {
+    const size = b.readUInt32BE(i); const type = b.toString('latin1', i + 4, i + 8);
+    if (!/^[A-Za-z]{4}$/.test(type) || type === 'acTL' || i + 12 + size > b.length) return null;
+    if (type === 'IDAT') data = true;
+    if (type === 'IEND') return data && i + 12 === b.length ? { width, height } : null;
+    i += 12 + size;
+  }
+  return null;
+}

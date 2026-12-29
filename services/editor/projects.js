@@ -1,11 +1,15 @@
 // Projects: saving with a revision number, the drawings of text and shapes, copies.
 
+import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
 import { db } from './schema.js';
 import { LIMITS } from './config.js';
 import { EditorError, invalid, notFound } from './errors.js';
-import { DOC, checkDoc, emptyDoc, compile } from './spec.js';
-import { newId, isId } from './storage.js';
-import { takeProject } from './limits.js';
+import { DOC, ID, checkDoc, emptyDoc, compile } from './spec.js';
+import { checkPng } from './sniff.js';
+import { projectDir, makeDir, newId, isId, remove } from './storage.js';
+import { assertRoom, takeProject, takeOverlay } from './limits.js';
 import { mediaShape, text } from './media.js';
 import { fileLink } from './links.js';
 
@@ -24,6 +28,11 @@ export function mediaIdsOf(doc) {
   const ids = new Set(doc.bin || []);
   for (const t of doc.tracks || []) for (const c of t.clips || []) if (c.type === 'media') ids.add(c.mediaId);
   return [...ids].filter(isId);
+}
+export function overlayKeysOf(doc) {
+  const keys = new Set();
+  for (const t of doc.tracks || []) for (const c of t.clips || []) if (c.type === 'overlay' && c.overlay) { keys.add(c.overlay.key); for (const f of c.overlay.frames || []) keys.add(f.key); }
+  return keys;
 }
 
 function readDoc(doc) {
@@ -59,11 +68,13 @@ export function listProjects(workspaceId) {
 }
 
 const mediaOf = (projectId) => db.prepare('SELECT m.* FROM editor_project_media u JOIN editor_media m ON m.mediaId = u.mediaId WHERE u.projectId = ? ORDER BY m.createdAt').all(projectId);
+const overlayShape = (projectId, o) => ({ key: o.key, width: o.width, height: o.height, bytes: o.bytes, url: fileLink('o', projectId, o.key) });
 
 export function projectShape(p) {
   return {
     id: p.projectId, title: p.title, rev: p.rev, doc: JSON.parse(p.doc), createdAt: p.createdAt, updatedAt: p.updatedAt,
     media: mediaOf(p.projectId).map(mediaShape),
+    overlays: db.prepare('SELECT * FROM editor_overlays WHERE projectId = ?').all(p.projectId).map((o) => overlayShape(p.projectId, o)),
   };
 }
 export function openProject(workspaceId, projectId) {
@@ -109,4 +120,48 @@ export function saveProject(workspaceId, projectId, body) {
     if (next) linkMedia(p.projectId, workspaceId, body.doc);
     return { rev: body.rev + 1, title, updatedAt: now };
   }).immediate();
+}
+
+// ── Drawings ───────────────────────────────────────────────────
+
+export const overlayFile = (projectId, o) => path.join(projectDir(projectId), o.file);
+export const overlayFor = (projectId, key) => (isId(projectId) && ID.test(key) ? db.prepare('SELECT * FROM editor_overlays WHERE projectId = ? AND key = ?').get(projectId, key) : null);
+
+/** Saves a PNG the page drew. The same picture under the same key changes nothing. */
+export async function putOverlay(who, projectId, key, body) {
+  const p = projectFor(who.workspaceId, projectId);
+  if (typeof key !== 'string' || !ID.test(key)) throw invalid('The name of the drawing may hold letters, digits, - and _ only.');
+  if (!Buffer.isBuffer(body) || !body.length) throw new EditorError(415, 'NOT_PNG', 'Drawings must be sent as image/png.');
+  const picture = checkPng(body, LIMITS.overlaySide);
+  if (!picture) throw new EditorError(415, 'NOT_PNG', `That is not a PNG of up to ${LIMITS.overlaySide} x ${LIMITS.overlaySide} pixels.`);
+  const sha256 = crypto.createHash('sha256').update(body).digest('hex');
+  const old = overlayFor(p.projectId, key);
+  if (old?.sha256 === sha256) return overlayShape(p.projectId, old);
+
+  if (!old && db.prepare('SELECT COUNT(*) AS n FROM editor_overlays WHERE projectId = ?').get(p.projectId).n >= LIMITS.overlaysPerProject) {
+    await dropUnusedOverlays(p, 0);
+    if (db.prepare('SELECT COUNT(*) AS n FROM editor_overlays WHERE projectId = ?').get(p.projectId).n >= LIMITS.overlaysPerProject) throw new EditorError(409, 'TOO_MANY_DRAWINGS', `A project can hold ${LIMITS.overlaysPerProject} texts and shapes.`);
+  }
+  assertRoom(who.workspaceId, body.length);
+  takeOverlay(who, body.length);
+  const row = { projectId: p.projectId, key, file: `${newId()}.png`, sha256, bytes: body.length, ...picture, createdAt: Date.now() };
+  await fs.promises.writeFile(path.join(makeDir(projectDir(p.projectId)), row.file), body, { mode: 0o600 });
+  db.transaction(() => {
+    if (!db.prepare('SELECT 1 FROM editor_projects WHERE projectId = ?').get(p.projectId)) throw notFound('That project');
+    db.prepare('INSERT OR REPLACE INTO editor_overlays (projectId, key, file, sha256, bytes, width, height, createdAt) VALUES (@projectId, @key, @file, @sha256, @bytes, @width, @height, @createdAt)').run(row);
+  }).immediate();
+  // An export that is running has its own link to the old file.
+  if (old) await remove(overlayFile(p.projectId, old));
+  return overlayShape(p.projectId, row);
+}
+
+/** Drawings the saved project no longer mentions, older than `ms`. */
+export async function dropUnusedOverlays(p, ms) {
+  const used = overlayKeysOf(JSON.parse(p.doc));
+  const old = db.prepare('SELECT * FROM editor_overlays WHERE projectId = ? AND createdAt < ?').all(p.projectId, Date.now() - ms).filter((o) => !used.has(o.key));
+  for (const o of old) {
+    db.prepare('DELETE FROM editor_overlays WHERE projectId = ? AND key = ? AND file = ?').run(p.projectId, o.key, o.file);
+    await remove(overlayFile(p.projectId, o));
+  }
+  return old.length;
 }
