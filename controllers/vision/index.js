@@ -185,6 +185,10 @@ async function fanoutParallel(imageDataUri) {
     ocrImage(imageDataUri),
     dominantColors(imageDataUri, 6),
   ]);
+  // Nothing answered: say so, an empty "ok" result would pass for a real reading.
+  if ([facesR, objectsR, ocrR, colorsR].every((r) => r.status === 'rejected')) {
+    throw new Error('Photo analysis is offline right now. Please try again later.');
+  }
   const warnings = [];
   const faces = facesR.status === 'fulfilled'
     ? normaliseFacesLight(facesR.value?.faces)

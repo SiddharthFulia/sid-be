@@ -33,7 +33,7 @@ import {
   LINE_WEIGHT_CLIP_PROMPTS,
   LINE_WEIGHT_VALUES,
 } from '../../services/tattoo/offlineFallback.js';
-import { clipTags as clipTagsService } from '../../services/face.js';
+import { clipTags as clipTagsService, checkHealth } from '../../services/face.js';
 
 const MAX_BYTES = 8 * 1024 * 1024;
 const ALLOWED_MIME = new Set(['image/jpeg', 'image/png', 'image/webp']);
@@ -249,7 +249,7 @@ export const postAnalyzeTattoo = async (req, res) => {
       const raw = await analyzeBufferDeep(buffer, mimetype); // may still be light
       const analysis = offlineToTattooShape(raw);
       const elapsedMs = Date.now() - offlineStart;
-      cacheSet(hash, analysis);
+      // Not cached: the same photo deserves a full reading once the service is back.
       logger.info(
         `tattoo/analyze OFFLINE OK · ${originalname || 'unnamed'} · ${(size / 1024).toFixed(0)}KB · ${elapsedMs}ms · ${analysis.motifs.length} motifs · ${analysis.dominant_colors.length} colors`,
       );
@@ -270,7 +270,7 @@ export const postAnalyzeTattoo = async (req, res) => {
     } catch (offlineErr) {
       logger.error('tattoo/analyze all backends failed', offlineErr.message);
       if (gErr.code === 'GEMINI_DISABLED' || gErr.code === 'GEMINI_MISSING_KEY') {
-        return error(res, `${gErr.message} — offline fallback also failed: ${offlineErr.message}`, 503);
+        return error(res, offlineErr.message, 503);
       }
       return error(res, `${gErr.message || 'Analysis failed'} — offline fallback: ${offlineErr.message}`, 502);
     }
@@ -278,13 +278,17 @@ export const postAnalyzeTattoo = async (req, res) => {
 };
 
 // GET /api/tattoo/health — cheap ping without spending a Gemini or model call.
-export const getTattooHealth = (req, res) => {
+export const getTattooHealth = async (req, res) => {
   const configured = !!process.env.GEMINI_API_KEY;
   const enabled = (process.env.GEMINI_ENABLED || '').trim() === '1';
+  // The deep pipeline AND the light offline fallback both run in the Python
+  // face-service. With it down, only Gemini can still read a photo.
+  const deepAvailable = await checkHealth().catch(() => false);
+  const geminiUsable = configured && enabled;
   return success(res, {
-    ok: true,
-    primary: 'deep',
-    deep_available: true,             // deep pipeline is on-BE, always "available" in principle
+    ok: deepAvailable || geminiUsable,
+    primary: deepAvailable ? 'deep' : geminiUsable ? 'gemini' : 'none',
+    deep_available: deepAvailable,
     gemini_configured: configured,
     gemini_enabled: enabled,
     cacheSize: cache.size,
