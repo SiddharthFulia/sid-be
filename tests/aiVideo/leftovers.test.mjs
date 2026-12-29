@@ -1,5 +1,6 @@
 // Public libraries leave out jobs nobody will finish any more; the vault and a
 // filter by status still show them.
+import '../ownFolder.mjs';
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';

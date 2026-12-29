@@ -1,5 +1,6 @@
 // A clip on the hide list must not reach the public list or the "latest" slot,
 // but must stay listed for the vault, where it can be deleted.
+import '../ownFolder.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { v2 as cloudinary } from 'cloudinary';
@@ -38,4 +39,20 @@ test('the latest video is the newest one that is not hidden', async () => {
 
 test('the vault still sees the hidden clip', async () => {
   assert.deepEqual(ids(await listVideos({ limit: 10, includeHidden: true })), [HIDDEN, 'vid_b', 'vid_c']);
+});
+
+test('unfinished jobs stand in front of page 1 and push no finished video out', async () => {
+  const { getVideoList } = await import('../../controllers/aiVideo/index.js');
+  const { db } = await import('../../services/aiVideo/db.js');
+  const add = db.prepare("INSERT INTO jobs (videoId, provider, status, createdAt) VALUES (?, 'local', ?, ?)");
+  const now = new Date().toISOString(); add.run('page-queued', 'queued', now); add.run('page-running', 'processing', now);
+  const page = (query, vault = false) => new Promise((done) => {
+    const res = { status() { return res; }, json: (body) => done(body.data), setHeader() {} };
+    getVideoList({ query, vault }, res);
+  });
+  try {
+    const seen = []; let pages = 1;
+    for (let n = 1; n <= pages; n++) { const r = await page({ page: n, limit: 1 }); pages = r.pages; seen.push(...ids(r)); assert.equal(r.total, 4); }
+    assert.deepEqual(seen.sort(), ['page-queued', 'page-running', 'vid_b', 'vid_c']);
+  } finally { db.prepare("DELETE FROM jobs WHERE videoId LIKE 'page-%'").run(); }
 });
