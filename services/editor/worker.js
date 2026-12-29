@@ -10,6 +10,7 @@ import { claim, renew, release, retry, finish, workerBeat, workerGone } from './
 import { stopAll } from './ffmpeg.js';
 import { prepareMedia, cleanSound } from './prepare.js';
 import { mediaDir, remove } from './storage.js';
+import { repair } from './sweep.js';
 
 const owner = crypto.randomBytes(8).toString('hex');
 const SORRY = 'The server could not finish this. Please try again.';
@@ -85,6 +86,7 @@ export function startWorker() {
   workerBeat();
   const timer = setInterval(() => { try { if (!closing) workerBeat(); } catch { /* next time */ } }, 10_000);
   timer.unref();
+  try { repair(); } catch (err) { logger.warn(`[editor] repair: ${err.message}`); }
   lane('media'); lane('render');
   logger.info(`[editor] worker ready (${RUN.threads} threads)`);
 }

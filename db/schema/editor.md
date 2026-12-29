@@ -21,6 +21,10 @@ two can't be matched. Ids are 24 random hex digits.
 Daily and per-minute counters are in `swarm_rate`, with names that start with
 `editor:`.
 
+`crons/editorSweeper.js` removes unfinished uploads after a day, failed files
+after a day, exports after 7 days, projects and unused files after 30 days, and
+folders without a row.
+
 ## Hot queries
 
 | Query | Index |
