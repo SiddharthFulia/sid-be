@@ -21,9 +21,6 @@ const insertStmt = db.prepare(`INSERT INTO audio_jobs (
 
 const selectStmt = db.prepare('SELECT * FROM audio_jobs WHERE jobId = ?');
 const deleteStmt = db.prepare('DELETE FROM audio_jobs WHERE jobId = ?');
-const nextQueuedStmt = db.prepare(
-  "SELECT * FROM audio_jobs WHERE status = 'queued' ORDER BY createdAt ASC LIMIT 1"
-);
 
 const COLUMNS = new Set([
   'status', 'kind', 'model', 'prompt', 'duration', 'voice',
@@ -110,10 +107,6 @@ export function deleteAudioJobs(ids) {
     return n;
   });
   return tx(ids);
-}
-
-export function getNextQueuedAudioJob() {
-  return nextQueuedStmt.get() || null;
 }
 
 export function listAudioJobs({ status, kind, vault, page = 1, limit = 24 } = {}) {

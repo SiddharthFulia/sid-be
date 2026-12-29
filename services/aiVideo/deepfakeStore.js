@@ -126,9 +126,3 @@ export function listDeepfakeJobs({ status, kind, page = 1, pageSize, limit } = {
     pages: Math.max(1, Math.ceil(total / ps)),
   };
 }
-
-export function getNextQueuedDeepfakeJob() {
-  return db.prepare(
-    "SELECT * FROM deepfake_jobs WHERE status = 'queued' ORDER BY createdAt ASC LIMIT 1"
-  ).get() || null;
-}

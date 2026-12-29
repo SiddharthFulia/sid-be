@@ -85,10 +85,6 @@ export async function removeInflightJob(videoId) {
   return deleteStmt.run(videoId).changes > 0;
 }
 
-export async function getNextQueuedWorkerJob() {
-  return getNextQueuedForRole('worker');
-}
-
 export async function getNextQueuedForRole(role) {
   return rowToJob(nextRoleStmt.get(role));
 }

@@ -22,9 +22,6 @@ const insertStmt = db.prepare(`INSERT INTO enhanced_images (
 
 const selectStmt = db.prepare('SELECT * FROM enhanced_images WHERE imageId = ?');
 const deleteStmt = db.prepare('DELETE FROM enhanced_images WHERE imageId = ?');
-const nextQueuedStmt = db.prepare(
-  "SELECT * FROM enhanced_images WHERE engine = 'local' AND status = 'queued' ORDER BY createdAt ASC LIMIT 1"
-);
 // Two count statements — one for public rows, one for vault rows. Library
 // FE picks the right set based on which tab the user is viewing.
 const countsAllStmt = db.prepare(`
@@ -145,10 +142,6 @@ export function deleteImages(ids) {
     return n;
   });
   return tx(ids);
-}
-
-export function getNextQueuedImageJob() {
-  return nextQueuedStmt.get() || null;
 }
 
 // Paginated list. Filter by status / type / engine / vault.

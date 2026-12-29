@@ -21,9 +21,6 @@ const insertStmt = db.prepare(`INSERT INTO lipsync_jobs (
 
 const selectStmt = db.prepare('SELECT * FROM lipsync_jobs WHERE jobId = ?');
 const deleteStmt = db.prepare('DELETE FROM lipsync_jobs WHERE jobId = ?');
-const nextQueuedStmt = db.prepare(
-  "SELECT * FROM lipsync_jobs WHERE status = 'queued' ORDER BY createdAt ASC LIMIT 1"
-);
 
 const COLUMNS = new Set([
   'status', 'audioUrl', 'portraitUrl', 'outputUrl', 'prompt', 'model',
@@ -102,10 +99,6 @@ export function deleteLipsyncJobs(ids) {
     return n;
   });
   return tx(ids);
-}
-
-export function getNextQueuedLipsyncJob() {
-  return nextQueuedStmt.get() || null;
 }
 
 // Paginated list with status + vault filter.
