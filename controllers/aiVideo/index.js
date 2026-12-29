@@ -379,7 +379,7 @@ export const getVideoList = async (req, res) => {
     const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
     const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 12, 1), 50);
     const provider = req.query.provider;
-    const includeInflight = req.query.inflight !== 'false' && page === 1;
+    const includeInflight = req.query.inflight !== 'false';
 
     const result = await listVideos({ provider, page, limit, includeHidden: !!req.vault });
 
@@ -395,11 +395,10 @@ export const getVideoList = async (req, res) => {
         inflight = inflight.filter(j => !j.vault && !isLeftover(j));
       }
       if (inflight.length) {
-        // Prepend in-flight jobs to first page (limit total to `limit`)
-        const merged = [...inflight, ...result.items].slice(0, limit);
-        result.items = merged;
+        // They come on top of a full first page. Cutting it to `limit` would drop
+        // finished videos that page 2 doesn't bring either. Every page counts them.
+        if (page === 1) result.items = [...inflight, ...result.items];
         result.total += inflight.length;
-        result.pages = Math.max(1, Math.ceil(result.total / limit));
       }
     }
 
