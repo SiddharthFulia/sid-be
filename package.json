@@ -8,7 +8,8 @@
     "dev": "nodemon --watch . --ext js,json,env server.js",
     "test:endpoints": "node scripts/test-endpoints.mjs",
     "test:swarm": "node --test \"tests/swarm/*.test.mjs\"",
-    "test:editor": "node --test \"tests/editor/*.test.mjs\""
+    "test:editor": "node --test \"tests/editor/*.test.mjs\"",
+    "test:toolbox": "node --test \"tests/toolbox/*.test.mjs\""
   },
   "dependencies": {
     "amqplib": "^1.0.7",

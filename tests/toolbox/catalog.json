@@ -1,0 +1,14 @@
+[
+  { "slug": "image-resize", "name": "Resize image", "about": "Change the width and height of a picture.", "cat": "image", "words": ["photo", "smaller", "scale"] },
+  { "slug": "image-compress", "name": "Compress image", "about": "Make a picture file smaller with little loss.", "cat": "image", "words": ["photo", "size", "kb"] },
+  { "slug": "image-convert", "name": "Convert image", "about": "Turn pictures into JPG, PNG or WebP.", "cat": "image", "words": ["heic", "format"] },
+  { "slug": "pdf-merge", "name": "Merge PDF", "about": "Put several PDF files together in one.", "cat": "pdf", "words": ["join", "combine"] },
+  { "slug": "pdf-split", "name": "Split PDF", "about": "Take single pages out of a PDF.", "cat": "pdf", "words": ["extract", "pages"] },
+  { "slug": "text-diff", "name": "Compare texts", "about": "Shows what changed between two texts.", "cat": "text", "words": ["difference"] },
+  { "slug": "word-count", "name": "Word counter", "about": "Counts words, letters and reading time.", "cat": "text" },
+  { "slug": "json-format", "name": "JSON formatter", "about": "Checks JSON and makes it readable.", "cat": "code", "words": ["pretty", "validate"] },
+  { "slug": "video-compress", "name": "Compress video", "about": "Make a video small enough to send.", "cat": "video", "words": ["size", "mail", "whatsapp"] },
+  { "slug": "video-trim", "name": "Trim video", "about": "Keep only a part of a video.", "cat": "video", "words": ["cut", "shorten"] },
+  { "slug": "video-gif", "name": "Video to GIF", "about": "Make a moving picture from a video.", "cat": "video", "words": ["animation"] },
+  { "slug": "audio-normalize", "name": "Even out loudness", "about": "Bring a recording to an even loudness.", "cat": "audio", "words": ["volume", "quiet", "podcast"] }
+]

@@ -23,7 +23,8 @@ export const quit = (child) => new Promise((r) => { if (ended(child)) return r()
 export const kill = (child) => new Promise((r) => { if (ended(child)) return r(); child.once('exit', r); child.kill('SIGKILL'); });
 const freePort = () => new Promise((r) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => r(port)); }); });
 
-export async function startStack(settings = {}) {
+/** `preload`: more modules to load before the server and the worker. The rest of the settings are environment variables. */
+export async function startStack({ preload: more = [], ...settings } = {}) {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'editor-test-'));
   const port = await freePort();
   const stack = { cwd, port, root: `http://127.0.0.1:${port}`, base: `http://127.0.0.1:${port}/api/editor`, api: null, worker: null, db: null };
@@ -35,7 +36,7 @@ export async function startStack(settings = {}) {
   };
   for (const key of Object.keys(env)) if (env[key] === undefined) delete env[key];
   const start = (file, extra) => {
-    const child = spawn(process.execPath, ['--import', preload, path.join(root, file)], { cwd, env: { ...env, ...extra }, stdio: ['ignore', 'pipe', 'pipe', 'ipc'] });
+    const child = spawn(process.execPath, [...[preload, ...more].flatMap((url) => ['--import', url]), path.join(root, file)], { cwd, env: { ...env, ...extra }, stdio: ['ignore', 'pipe', 'pipe', 'ipc'] });
     child.log = '';
     for (const s of [child.stdout, child.stderr]) s.on('data', (d) => { child.log += d; });
     return child;
