@@ -1,0 +1,14 @@
+// Loaded before the server and the worker in tests (`node --import`).
+
+import fs from 'node:fs';
+
+// Tests can say how much disk is free: { freeBytes } over IPC, or TEST_FREE_BYTES.
+let free = process.env.TEST_FREE_BYTES ? Number(process.env.TEST_FREE_BYTES) : null;
+const real = fs.statfsSync;
+fs.statfsSync = (...args) => (free === null ? real(...args) : { bavail: free, bsize: 1 });
+
+// Nothing in the editor has a reason to call another server.
+globalThis.fetch = (url) => { console.log(`OUTSIDE CALL ${url}`); return Promise.reject(new Error('no network in tests')); };
+
+// Windows can't deliver SIGTERM to a child, so tests ask for a clean shutdown over IPC.
+process.on('message', (m) => { if (m === 'shutdown') process.emit('SIGTERM', 'SIGTERM'); else if (m && 'freeBytes' in m) free = m.freeBytes; });
