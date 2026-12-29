@@ -8,7 +8,7 @@ import { take } from '../swarm/rateLimit.js';
 import { freeBytes } from './storage.js';
 
 const MINUTE = 60_000;
-const DAY = 24 * 60 * MINUTE;
+export const DAY = 24 * 60 * MINUTE;
 const GB = 1024 ** 3;
 const size = (n) => (n >= GB ? `${+(n / GB).toFixed(1)} GB` : `${Math.round(n / 1024 / 1024)} MB`);
 
@@ -16,7 +16,7 @@ const daily = (name, { workspaceId, ipHash }, limit) => [
   { name: `editor:${name}:ws:${workspaceId}`, ms: DAY, limit },
   { name: `editor:${name}:ip:${ipHash}`, ms: DAY, limit },
 ];
-function must(rules, code, message) {
+export function must(rules, code, message) {
   const r = take(rules);
   if (!r.ok) throw new EditorError(429, code, message, { retryAfterMs: r.retryAfterMs });
 }
@@ -35,10 +35,9 @@ export const takeUpload = (who, bytes) => must([
 export const takeOverlay = (who, bytes) => must([{ name: `editor:bytes:ip:${who.ipHash}`, ms: DAY, limit: LIMITS.ipUploadBytes, cost: bytes }], 'RATE_DAY', "You've uploaded a lot today. The limit resets at midnight UTC.");
 
 const usedStmt = db.prepare('SELECT count FROM swarm_rate WHERE bucket = ?');
-export function rendersLeft({ workspaceId, ipHash }, now = Date.now()) {
-  const used = (name) => usedStmt.get(`editor:render:${name}:${DAY}:${Math.floor(now / DAY)}`)?.count || 0;
-  return Math.max(0, LIMITS.rendersPerDay - Math.max(used(`ws:${workspaceId}`), used(`ip:${ipHash}`)));
-}
+/** How much of a daily counter is used up. */
+export const usedToday = (name, now = Date.now()) => usedStmt.get(`${name}:${DAY}:${Math.floor(now / DAY)}`)?.count || 0;
+export const rendersLeft = ({ workspaceId, ipHash }) => Math.max(0, LIMITS.rendersPerDay - Math.max(usedToday(`editor:render:ws:${workspaceId}`), usedToday(`editor:render:ip:${ipHash}`)));
 
 // ── Room ───────────────────────────────────────────────────────
 

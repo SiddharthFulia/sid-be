@@ -10,7 +10,6 @@ import { FORMATS, HEIGHTS, QUALITIES, GIF, compile, soundsOf, hasPicture, output
 import { renderDir, projectDir, makeDir, newId, isId, remove } from './storage.js';
 import { assertRoom, takeRender } from './limits.js';
 import { enqueue, cancelJobs, positionOf } from './jobs.js';
-import { shorten } from './media.js';
 import { projectFor, mediaIdsOf, overlayKeysOf } from './projects.js';
 import { fileLink } from './links.js';
 import { bitrateOf } from './encode.js';
@@ -123,14 +122,3 @@ export async function dropRender(r) {
   await remove(renderDir(r.renderId));
 }
 export const deleteRender = (workspaceId, renderId) => dropRender(renderFor(workspaceId, renderId));
-
-/** A name for the download that every browser and file system accepts. */
-export function downloadName(r) {
-  const base = shorten(r.title.normalize('NFKC').replace(/[^\p{L}\p{N} ._()-]+/gu, ' ').replace(/\s+/g, ' ').replace(/^[. ]+|[. ]+$/g, ''), 80) || 'video';
-  return `${base}.${r.format}`;
-}
-export function dispositionOf(name) {
-  const plain = name.normalize('NFKD').replace(/[^\x20-\x7e]/g, '').replace(/["\\%;]/g, '').trim();
-  const ascii = /^[^.].*\.[a-z0-9]+$/i.test(plain) ? plain : `video${/\.[a-z0-9]{1,5}$/i.exec(name)?.[0] || ''}`;
-  return `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)}`;
-}

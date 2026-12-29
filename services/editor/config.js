@@ -3,11 +3,11 @@
 
 import path from 'path';
 
-const int = (key, fallback) => {
+export const int = (key, fallback) => {
   const n = parseInt(process.env[key] ?? '', 10);
   return Number.isFinite(n) && n >= 0 ? n : fallback;
 };
-const MB = 1024 * 1024;
+export const MB = 1024 * 1024;
 
 export const LIMITS = {
   chunkBytes:        Math.max(64 * 1024, int('EDITOR_CHUNK_KB', 4096) * 1024),
