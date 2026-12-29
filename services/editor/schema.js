@@ -103,6 +103,27 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_editor_renders_project   ON editor_renders(projectId, createdAt DESC);
   CREATE INDEX IF NOT EXISTS idx_editor_renders_status    ON editor_renders(status, createdAt);
   CREATE INDEX IF NOT EXISTS idx_editor_renders_workspace ON editor_renders(workspaceId, status);
+
+  -- The queue. A row exists while there is work to do. The worker holds a job by
+  -- renewing its lease; when the lease runs out, somebody else may take it.
+  CREATE TABLE IF NOT EXISTS editor_jobs (
+    jobId      INTEGER PRIMARY KEY,
+    lane       TEXT NOT NULL,                  -- media | render
+    kind       TEXT NOT NULL,                  -- process | clean | render
+    refId      TEXT NOT NULL,
+    status     TEXT NOT NULL DEFAULT 'queued', -- queued | running
+    attempt    INTEGER NOT NULL DEFAULT 0,
+    owner      TEXT,
+    leaseUntil INTEGER NOT NULL DEFAULT 0,
+    createdAt  INTEGER NOT NULL,
+    UNIQUE (kind, refId)
+  );
+  CREATE INDEX IF NOT EXISTS idx_editor_jobs_lane ON editor_jobs(lane, status, jobId);
+
+  CREATE TABLE IF NOT EXISTS editor_state (
+    name TEXT PRIMARY KEY,
+    at   INTEGER NOT NULL
+  );
 `);
 
 export { db };

@@ -15,3 +15,14 @@ two can't be matched. Ids are 24 random hex digits.
 | `editor_project_media` | file used in a project | rebuilt on every save, only for files of the same workspace |
 | `editor_overlays` | text or shape drawn by the page | `file` is our own name in the project's folder |
 | `editor_renders` | export | `status` queued, running, done, failed, stopped. `doc` and `drawings` are the project as it was when the export was asked for. They and `ipHash` are cleared when it ends |
+| `editor_jobs` | piece of work to do | the queue: `lane` media or render, one job of each at a time. The worker renews `leaseUntil` every 3 s; after 30 s without that another may take it. Three attempts; a deploy doesn't count as one. Uploads over 100 MB wait for smaller ones |
+| `editor_state` | name | `worker` = when the worker was last alive |
+
+## Hot queries
+
+| Query | Index |
+|---|---|
+| Lists of a workspace | `idx_editor_media_workspace`, `idx_editor_projects_workspace`, `idx_editor_renders_workspace` |
+| Next job of a lane | `idx_editor_jobs_lane` |
+| Is this file used? | `idx_editor_project_media` |
+| Clean-up | `idx_editor_media_status`, `idx_editor_projects_touched`, `idx_editor_renders_status` |

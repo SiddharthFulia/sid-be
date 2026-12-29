@@ -57,4 +57,11 @@ export const LIMITS = {
   imagePixels:       64e6,
 };
 
+export const RUN = {
+  leaseMs:       30_000,
+  beatMs:        3_000,
+  pollMs:        int('EDITOR_POLL_MS', 1000),
+  attempts:      3,
+};
+
 export const DATA_DIR = path.resolve(process.env.EDITOR_DATA_DIR || path.join(process.cwd(), 'data', 'editor'));
