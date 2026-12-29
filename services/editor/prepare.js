@@ -15,6 +15,8 @@ import { BT709, AAC } from './encode.js';
 
 const SCALE = 'flags=bicubic+accurate_rnd+full_chroma_int+full_chroma_inp';
 const TAGS = 'setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709';
+// JPEG files have their own idea of colour, whatever the video had.
+const JPEG = 'out_color_matrix=bt601:out_range=pc,format=yuvj420p';
 const ratio = (text) => { const m = /^(\d+)[/:](\d+)$/.exec(text || ''); return m && Number(m[2]) ? Number(m[1]) / Number(m[2]) : 0; };
 const even = (v) => Math.max(2, Math.round(v / 2) * 2);
 
@@ -156,14 +158,14 @@ async function prepareVideo(m, src, facts, options) {
   // One picture with up to 200 small ones, in rows of 10.
   const count = Math.max(1, Math.min(200, Math.ceil(durationSec))); const everySec = durationSec / count;
   const th = 72; const tw = even((th * w) / h); const rows = Math.ceil(count / 10);
-  await make(madePath(m, 'strip'), (out) => ffmpeg([...readOwn(madePath(m, 'proxy'), 'mov', ['-threads', '1']), '-an', '-vf', `fps=fps=${(1 / everySec).toFixed(6)}:round=up:start_time=0,scale=${tw}:${th}:flags=area,tile=10x${rows}`, '-frames:v', '1', '-q:v', '5', '-f', 'image2', '-update', '1', out], options));
+  await make(madePath(m, 'strip'), (out) => ffmpeg([...readOwn(madePath(m, 'proxy'), 'mov', ['-threads', '1']), '-an', '-vf', `fps=fps=${(1 / everySec).toFixed(6)}:round=up:start_time=0,scale=${tw}:${th}:flags=area:${JPEG},tile=10x${rows}`, '-frames:v', '1', '-q:v', '5', '-f', 'image2', '-update', '1', out], options));
   return { durationSec, width: facts.width, height: facts.height, strip: { cols: 10, rows, count, everySec, w: tw, h: th } };
 }
 // Exports use this sound too.
 // One channel is copied to both sides. Left to itself ffmpeg makes it 3 dB quieter.
 const soundArgs = ({ mono }) => ['-af', `aresample=48000:async=1:first_pts=0${mono ? ',pan=stereo|c0=c0|c1=c0' : ''}`, ...AAC, '-b:a', '192k', '-ac', '2', '-ar', '48000'];
 
-const poster = (m, before, demuxer, options) => make(madePath(m, 'poster'), (out) => ffmpeg([...readOwn(madePath(m, 'proxy'), demuxer, before), '-map', '0:v:0', '-frames:v', '1', '-vf', "scale='min(480,iw)':-2:flags=area", ...(m.alpha ? ['-c:v', 'png'] : ['-q:v', '4']), '-f', 'image2', '-update', '1', out], options));
+const poster = (m, before, demuxer, options) => make(madePath(m, 'poster'), (out) => ffmpeg([...readOwn(madePath(m, 'proxy'), demuxer, before), '-map', '0:v:0', '-frames:v', '1', '-vf', `scale='min(480,iw)':-2:flags=area${m.alpha ? '' : `:${JPEG}`}`, ...(m.alpha ? ['-c:v', 'png'] : ['-q:v', '4']), '-f', 'image2', '-update', '1', out], options));
 
 /** Loudest sample of every 20 ms, 0..255, from both channels. */
 async function peaks(m, options) {

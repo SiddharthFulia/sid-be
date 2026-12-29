@@ -189,7 +189,7 @@ test('a phone video with a rotation flag stands upright, whichever way it was he
     await same(`turned ${way}, cropped, at an angle`, project([[clip(id, { crop: { l: 0.1, t: 0.3, r: 0, b: 0 }, rotation: 25, flipH: true })]]));
     // The preview is upright too, and no longer says "turn me": a browser would turn it once more
     const proxy = L.media.madePath(row, 'proxy'); const v0 = probe(proxy).streams.find((s) => s.codec_type === 'video'); assert.deepEqual([v0.width, v0.height, v0.tags?.rotate, v0.side_data_list], [...size, undefined, undefined]);
-    for (const [what, b, w] of [['preview', framesOf(proxy, [30])[30], size[0]]]) {
+    for (const [what, b, w] of [['preview', framesOf(proxy, [30])[30], size[0]], ['poster', framesOf(L.media.madePath(row, 'poster'), [0])[0], Math.min(480, size[0])]]) {
       const h = b.length / 3 / w; assert.equal(h / w, size[1] / size[0]);
       for (const [u, x] of [[0.2, 0.2], [0.8, 0.2], [0.2, 0.8], [0.8, 0.8]]) { const at = (Math.floor(x * h) * w + Math.floor(u * w)) * 3; source(u, x, 1).slice(0, 2).forEach((c, i) => assert.ok(Math.abs(b[at + i] - c * 255) < 14, `${what} of ${way} at ${u}, ${x}: ${b[at + i]} instead of ${Math.round(c * 255)}`)); }
     }
