@@ -11,7 +11,7 @@ import { ffmpeg, probe, readUpload, readOwn, hasFilter } from './ffmpeg.js';
 import { mediaDir, dirBytes, sizeOf } from './storage.js';
 import { sourcePath, madePath } from './media.js';
 import { PEAK_RATE } from './spec.js';
-import { BT709 } from './encode.js';
+import { BT709, AAC } from './encode.js';
 
 const SCALE = 'flags=bicubic+accurate_rnd+full_chroma_int+full_chroma_inp';
 const TAGS = 'setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709';
@@ -140,9 +140,9 @@ async function prepareVideo(m, src, facts, options) {
   await make(madePath(m, 'strip'), (out) => ffmpeg([...readOwn(madePath(m, 'proxy'), 'mov', ['-threads', '1']), '-an', '-vf', `fps=fps=${(1 / everySec).toFixed(6)}:round=up:start_time=0,scale=${tw}:${th}:flags=area,tile=10x${rows}`, '-frames:v', '1', '-q:v', '5', '-f', 'image2', '-update', '1', out], options));
   return { durationSec, width: facts.width, height: facts.height, strip: { cols: 10, rows, count, everySec, w: tw, h: th } };
 }
-// Exports use this sound too, so no '-aac_coder fast': it bends loud pure tones.
+// Exports use this sound too.
 // One channel is copied to both sides. Left to itself ffmpeg makes it 3 dB quieter.
-const soundArgs = ({ mono }) => ['-af', `aresample=48000:async=1:first_pts=0${mono ? ',pan=stereo|c0=c0|c1=c0' : ''}`, '-c:a', 'aac', '-b:a', '192k', '-ac', '2', '-ar', '48000'];
+const soundArgs = ({ mono }) => ['-af', `aresample=48000:async=1:first_pts=0${mono ? ',pan=stereo|c0=c0|c1=c0' : ''}`, ...AAC, '-b:a', '192k', '-ac', '2', '-ar', '48000'];
 
 const poster = (m, before, demuxer, options) => make(madePath(m, 'poster'), (out) => ffmpeg([...readOwn(madePath(m, 'proxy'), demuxer, before), '-map', '0:v:0', '-frames:v', '1', '-vf', "scale='min(480,iw)':-2:flags=area", ...(m.alpha ? ['-c:v', 'png'] : ['-q:v', '4']), '-f', 'image2', '-update', '1', out], options));
 
@@ -209,6 +209,6 @@ export async function cleanSound(m, options) {
   const quiet = readPeaks(m).filter((v) => v > 0).sort((a, b) => a - b);
   const rms = 20 * Math.log10((quiet[Math.floor(quiet.length / 10)] || 1) / 255) - 10;      // noise peaks about 10 dB above its level
   const floor = Math.round(Math.min(-26, Math.max(-60, rms + 7)));
-  await make(madePath(m, 'clean'), (out) => ffmpeg([...readOwn(madePath(m, 'proxy'), 'mov'), '-vn', '-map', '0:a:0', '-af', `highpass=f=70,afftdn=nr=20:nf=${floor}`, '-c:a', 'aac', '-b:a', '192k', '-ac', '2', '-ar', '48000', '-movflags', '+faststart', '-f', 'mp4', out], { ...options, onProgress: () => {}, maxBytes: 1024 ** 3 }));
+  await make(madePath(m, 'clean'), (out) => ffmpeg([...readOwn(madePath(m, 'proxy'), 'mov'), '-vn', '-map', '0:a:0', '-af', `highpass=f=70,afftdn=nr=20:nf=${floor}`, ...AAC, '-b:a', '192k', '-ac', '2', '-ar', '48000', '-movflags', '+faststart', '-f', 'mp4', out], { ...options, onProgress: () => {}, maxBytes: 1024 ** 3 }));
   db.prepare("UPDATE editor_media SET cleanStatus = 'ready', storedBytes = ? WHERE mediaId = ?").run(Math.max(0, dirBytes(mediaDir(m.mediaId)) - sizeOf(sourcePath(m))), m.mediaId);
 }

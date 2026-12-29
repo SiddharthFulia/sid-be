@@ -1,6 +1,9 @@
 // How exports are encoded: one place for quality, bitrate caps and codecs.
 
 const BT709 = ['-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv'];
+// The coder has to be named: ffmpeg 4.4 takes the fast one by itself, and that
+// one makes loud pure tones up to 2.5 dB quieter and rougher.
+const AAC = ['-c:a', 'aac', '-aac_coder', 'twoloop'];
 const CRF = { mp4: { small: 28, good: 23, best: 19 }, webm: { small: 40, good: 34, best: 28 } };
 const SPEED = { small: 'veryfast', good: 'veryfast', best: 'faster' };
 
@@ -26,6 +29,6 @@ export const pieceExt = (format) => (format === 'webm' ? 'webm' : 'mp4');
 export function audioArgs(format, quality) {
   if (format === 'webm') return ['-c:a', 'libopus', '-b:a', quality === 'small' ? '96k' : '160k'];
   if (format === 'mp3') return ['-c:a', 'libmp3lame', '-b:a', `${bitrateOf('mp3', quality) / 1000}k`];
-  return ['-c:a', 'aac', '-b:a', quality === 'small' ? '128k' : '192k'];
+  return [...AAC, '-b:a', quality === 'small' ? '128k' : '192k'];
 }
-export { BT709 };
+export { BT709, AAC };

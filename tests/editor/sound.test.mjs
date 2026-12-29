@@ -109,11 +109,13 @@ test('noise removal', async () => {
 
 test('too loud is turned down, not clipped', async () => {
   const loud = await L.add(sound(L.file('loud.wav'), "aevalsrc='0.9*sin(2*PI*200*t)':s=48000", 2));
-  const file = await L.render(project([audio([clip(loud, { volume: 2 })]), audio([clip(loud, { volume: 2 })])]), { format: 'mp3', quality: 'best' });
-  const s = samplesOf(file); let top = 0; let flat = 0;
-  for (let i = 9600; i < 38400; i += 1) { top = Math.max(top, Math.abs(s[i])); if (Math.abs(s[i]) > 0.97 && Math.abs(s[i] - s[i - 1]) < 1e-5) flat += 1; }
-  assert.ok(top > 0.85 && top <= 1.02, `peak ${top}`); assert.ok(flat < 50, `${flat} flat samples`);
-  near(loudness(s, 0.3, 0.7) / top, 1 / Math.SQRT2, 0.03, 'still a sine');
+  // Every format, because each has another sound encoder
+  for (const format of ['mp3', 'mp4', 'webm']) {
+    const s = samplesOf(await L.render(project([audio([clip(loud, { volume: 2 })]), audio([clip(loud, { volume: 2 })])]), { format, quality: 'best' })); let top = 0; let flat = 0;
+    for (let i = 9600; i < 38400; i += 1) { top = Math.max(top, Math.abs(s[i])); if (Math.abs(s[i]) > 0.97 && Math.abs(s[i] - s[i - 1]) < 1e-5) flat += 1; }
+    assert.ok(top > 0.85 && top <= 1.02, `${format}: peak ${top}`); assert.ok(flat < 50, `${format}: ${flat} flat samples`);
+    near(loudness(s, 0.3, 0.7) / top, 1 / Math.SQRT2, 0.03, `${format}: still a sine`);
+  }
 });
 
 test('part of a project', async () => {
