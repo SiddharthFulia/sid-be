@@ -17,6 +17,8 @@ module.exports = {
       autorestart:       true,
       watch:             false,
       max_memory_restart: '1G',
+      // server.js gives open requests 8 s to finish; PM2 would stop it after 1.6 s.
+      kill_timeout:      10000,
       env: {
         NODE_ENV: 'production',
       },
