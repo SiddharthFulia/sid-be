@@ -9,6 +9,10 @@ const editor = Router();
 editor.use(requireWorkspace, c.countCall);
 editor.get('/limits', c.getLimits);
 
+editor.get('/media', c.listMedia);
+editor.post('/media', c.postMedia);
+editor.get('/media/:id', c.getMedia);
+
 editor.use(c.editorErrors);
 
 const router = Router();

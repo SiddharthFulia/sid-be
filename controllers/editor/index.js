@@ -8,6 +8,7 @@ import { DOC } from '../../services/editor/spec.js';
 import { EditorError, notFound } from '../../services/editor/errors.js';
 import { takeCall, takeChunk, rendersLeft, usedBytes } from '../../services/editor/limits.js';
 import { workerOnline } from '../../services/editor/jobs.js';
+import * as media from '../../services/editor/media.js';
 
 const ok = (res, data, status = 200) => success(res, data, 'ok', status);
 const who = (req) => ({ workspaceId: req.workspaceId, ipHash: req.ipHash });
@@ -33,6 +34,12 @@ export function getLimits(req, res) {
     maxFiles: L.filesPerWorkspace, rendersAtOnce: L.rendersAtOnce, maxDocBytes: DOC.bytes, workerOnline: workerOnline(),
   });
 }
+
+// ── Media ──────────────────────────────────────────────────────
+
+export const postMedia = (req, res) => { const r = media.startUpload(who(req), req.body); ok(res, r, r.resumed ? 200 : 201); };
+export const listMedia = (req, res) => ok(res, media.listMedia(req.workspaceId));
+export const getMedia = (req, res) => { const m = media.mediaFor(req.workspaceId, req.params.id); ok(res, { ...media.mediaShape(m), ...(m.status === 'uploading' ? { received: media.receivedOf(m) } : {}) }); };
 
 // ── Errors ─────────────────────────────────────────────────────
 
