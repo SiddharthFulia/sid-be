@@ -3,6 +3,7 @@
 
 import { randomUUID } from 'crypto';
 import { db } from './db.js';
+import { noLeftovers } from './leftovers.js';
 import { emitJobUpdate } from '../events/jobEvents.js';
 
 export function newLipsyncJobId() {
@@ -109,12 +110,13 @@ export function getNextQueuedLipsyncJob() {
 }
 
 // Paginated list with status + vault filter.
-export function listLipsyncJobs({ status, vault, page = 1, limit = 24 } = {}) {
+export function listLipsyncJobs({ status, vault, page = 1, limit = 24, leftovers } = {}) {
   const offset = (Math.max(page, 1) - 1) * limit;
   const where = [];
   const params = { limit, offset };
   if (status) { where.push('status = @status'); params.status = status; }
   if (vault === 0 || vault === 1) { where.push('vault = @vault'); params.vault = vault; }
+  if (leftovers === false && !status) { const rule = noLeftovers(); where.push(rule.sql); Object.assign(params, rule.params); }
   const whereClause = where.length ? `WHERE ${where.join(' AND ')}` : '';
   const items = db.prepare(
     `SELECT * FROM lipsync_jobs ${whereClause} ORDER BY createdAt DESC LIMIT @limit OFFSET @offset`

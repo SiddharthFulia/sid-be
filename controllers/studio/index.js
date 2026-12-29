@@ -92,7 +92,7 @@ export const getLipsyncList = (req, res) => {
   const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 24, 1), 100);
   const result = listLipsyncJobs({
     status: status === 'all' ? undefined : status,
-    page, limit,
+    page, limit, leftovers: !!req.vault,
   });
   return success(res, result);
 };
@@ -321,7 +321,7 @@ export const getAudioList = (req, res) => {
   const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 24, 1), 100);
   const result = listAudioJobs({
     status: status === 'all' ? undefined : status,
-    kind, page, limit,
+    kind, page, limit, leftovers: !!req.vault,
   });
   return success(res, result);
 };

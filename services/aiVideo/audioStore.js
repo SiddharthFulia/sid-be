@@ -3,6 +3,7 @@
 
 import { randomUUID } from 'crypto';
 import { db } from './db.js';
+import { noLeftovers } from './leftovers.js';
 import { emitJobUpdate } from '../events/jobEvents.js';
 
 export function newAudioJobId() {
@@ -116,13 +117,14 @@ export function getNextQueuedAudioJob() {
   return nextQueuedStmt.get() || null;
 }
 
-export function listAudioJobs({ status, kind, vault, page = 1, limit = 24 } = {}) {
+export function listAudioJobs({ status, kind, vault, page = 1, limit = 24, leftovers } = {}) {
   const offset = (Math.max(page, 1) - 1) * limit;
   const where = [];
   const params = { limit, offset };
   if (status) { where.push('status = @status'); params.status = status; }
   if (kind)   { where.push('kind = @kind');     params.kind = kind; }
   if (vault === 0 || vault === 1) { where.push('vault = @vault'); params.vault = vault; }
+  if (leftovers === false && !status) { const rule = noLeftovers(); where.push(rule.sql); Object.assign(params, rule.params); }
   const whereClause = where.length ? `WHERE ${where.join(' AND ')}` : '';
   const items = db.prepare(
     `SELECT * FROM audio_jobs ${whereClause} ORDER BY createdAt DESC LIMIT @limit OFFSET @offset`
