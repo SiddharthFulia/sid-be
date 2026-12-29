@@ -40,13 +40,13 @@ let closing = false;
 export function stopAll() { closing = true; for (const child of running) child.kill('SIGKILL'); }
 
 // On Linux: low priority, and die together with the worker even if it is killed.
-let wrapper = null;
-function wrap() {
-  if (wrapper) return wrapper;
-  wrapper = [];
+const wrappers = {};
+function wrap(nice) {
+  if (wrappers[nice]) return wrappers[nice];
+  const wrapper = wrappers[nice] = [];
   if (process.platform === 'linux') {
     const works = (cmd) => spawnSync(cmd[0], [...cmd.slice(1), 'true'], { stdio: 'ignore' }).status === 0;
-    for (const cmd of [['setpriv', '--pdeathsig', 'KILL'], ['nice', '-n', String(RUN.nice)], ['ionice', '-c', '3'], ['prlimit', '--core=0', `--as=${RUN.memoryBytes * 4}`]]) if (works(cmd)) wrapper.push(...cmd);
+    for (const cmd of [['setpriv', '--pdeathsig', 'KILL'], ['nice', '-n', String(nice)], ['ionice', '-c', '3'], ['prlimit', '--core=0', `--as=${RUN.memoryBytes * 4}`]]) if (works(cmd)) wrapper.push(...cmd);
   }
   return wrapper;
 }
@@ -58,12 +58,13 @@ const memoryOf = (pid) => { try { return Number(fs.readFileSync(`/proc/${pid}/st
  *   onProgress({ frame, seconds, bytes })  from ffmpeg's -progress
  *   onData(buffer)                          stdout as it comes; may return a promise
  *   check()                                 called every second; throwing stops the process
+ *   nice                                    0..19, how readily it gives way to others (Linux)
  * Rejects with Interrupted, with FileError when ffmpeg gives up, or with check()'s error.
  */
-export function run(bin, args, { onProgress, onData, check, timeoutMs = RUN.renderMs, stallMs = RUN.stallMs, maxBytes = Infinity, quiet = false, cwd } = {}) {
+export function run(bin, args, { onProgress, onData, check, timeoutMs = RUN.renderMs, stallMs = RUN.stallMs, maxBytes = Infinity, quiet = false, nice = RUN.nice, cwd } = {}) {
   if (closing) return Promise.reject(new Interrupted('shutdown'));
   return new Promise((resolve, reject) => {
-    const cmd = [...wrap(), bin, ...args];
+    const cmd = [...wrap(nice), bin, ...args];
     const child = spawn(cmd[0], cmd.slice(1), { cwd, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     running.add(child);
     if (process.platform !== 'linux' && child.pid) { try { os.setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch { /* already over */ } }
@@ -125,7 +126,7 @@ export const ffmpeg = (args, options = {}) => run(FFMPEG, ['-hide_banner', '-nos
 export async function probe(input, options = {}) {
   const { out } = await run(FFPROBE, ['-v', 'error', '-show_format', '-show_streams', '-of', 'json', ...input], { timeoutMs: 60_000, stallMs: 60_000, ...options }).catch((err) => {
     const codec = /Codec \(([a-z0-9_]{1,30})\) not on whitelist/.exec(err.detail || '')?.[1];
-    throw codec ? new FileError(`This file uses "${codec}", which the editor does not support. Save it as an ordinary MP4 first.`, 'UNSUPPORTED') : err;
+    throw codec ? new FileError(`This file uses "${codec}", which is not supported. Save it as an ordinary MP4 first.`, 'UNSUPPORTED') : err;
   });
   try { return JSON.parse(out); } catch { throw new FileError('That file can not be read. It may be damaged.'); }
 }

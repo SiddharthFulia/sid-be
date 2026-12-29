@@ -1,5 +1,6 @@
 // The loop that does the slow work: one lane prepares uploads, the other renders,
-// one job at a time each. It runs in a process of its own (workers/videoEditor.js).
+// one job at a time each. It runs in a process of its own (workers/videoEditor.js),
+// which can add lanes of other parts of the site.
 
 import crypto from 'crypto';
 import logger from '../../helpers/logger.js';
@@ -47,6 +48,7 @@ const KINDS = {
     alive: (id) => !!renderRow(id),
     stopped: (id) => !!renderRow(id)?.stopRequested,
     run: renderProject,
+    timeoutMs: RUN.renderMs,
     progress: db.prepare('UPDATE editor_renders SET progress = @p WHERE renderId = @id'),
     release: (id) => db.prepare("UPDATE editor_renders SET status = 'queued' WHERE renderId = ? AND status = 'running'").run(id),
     fail: (id, message) => db.prepare("UPDATE editor_renders SET status = 'failed', error = ?, doc = NULL, drawings = NULL, ipHash = NULL, finishedAt = ? WHERE renderId = ?").run(message, Date.now(), id),
@@ -68,7 +70,7 @@ async function work(job) {
     // Called often by everything that takes time.
     check() { if (closing) throw new Interrupted('shutdown'); if (lost) throw new Interrupted(lost); },
     progress(p) { const now = Date.now(); if (now - shown > 700) { shown = now; kind.progress?.run({ p: Math.min(0.99, p), id }); } },
-    timeoutMs: job.kind === 'render' ? RUN.renderMs : RUN.processMs,
+    timeoutMs: kind.timeoutMs ?? RUN.processMs,
   };
   const started = Date.now();
   try {
@@ -101,12 +103,14 @@ async function lane(name) {
   }
 }
 
-export function startWorker() {
+/** `more`: { [name]: kind like the ones in KINDS }, each with a lane of the same name. */
+export function startWorker(more = {}) {
+  Object.assign(KINDS, more);
   workerBeat();
   const timer = setInterval(() => { try { if (!closing) workerBeat(); } catch { /* next time */ } }, 10_000);
   timer.unref();
   try { repair(); } catch (err) { logger.warn(`[editor] repair: ${err.message}`); }
-  lane('media'); lane('render');
+  for (const name of ['media', 'render', ...Object.keys(more)]) lane(name);
   logger.info(`[editor] worker ready (${RUN.threads} threads)`);
 }
 
