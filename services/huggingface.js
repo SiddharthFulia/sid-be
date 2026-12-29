@@ -1,9 +1,5 @@
 import { GOOGLE_TTS_KEY } from '../helpers/constants.js';
 
-// Image generation moved to ./imageGen/* (multi-provider). Re-export for any
-// legacy imports — prefer importing from services/imageGen/index.js.
-export { generateImage } from './imageGen/huggingface.js';
-
 // ═══ Google Cloud TTS — with cost protection ═══
 
 // Rate limiter: max 10 requests per minute

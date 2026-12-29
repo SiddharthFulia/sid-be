@@ -538,15 +538,6 @@ export function getCatalog() {
 // consumers even without calling getCatalog().
 export const API_CATALOG = getCatalog();
 
-// Handy lookup helpers used by the Oracle context bundler.
-export function findByEndpoint(endpoint) {
-  return API_CATALOG.filter(e => e.endpoint === endpoint);
-}
-
-export function findByCategory(category) {
-  return API_CATALOG.filter(e => e.category === category);
-}
-
 export function countByCategory() {
   const out = {};
   for (const e of API_CATALOG) out[e.category] = (out[e.category] || 0) + 1;

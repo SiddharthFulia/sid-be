@@ -129,13 +129,6 @@ export function findByEco(eco) {
   return list.slice().sort((a, b) => a.name.length - b.name.length)[0];
 }
 
-// Diagnostic — number of distinct prefix keys held in the in-memory
-// index. Useful for the boot log + any future /chess/status surface.
-export function prefixIndexSize() {
-  load();
-  return _prefixIndex ? _prefixIndex.size : 0;
-}
-
 // Live opening identifier — given the moves played so far, return the
 // most-specific opening whose `moves` array is a literal prefix of the
 // input. Walks the input ply-by-ply and remembers the deepest hit.

@@ -124,8 +124,6 @@ export async function executeRun(runId, { send, redelivered = false }) {
   }
 }
 
-export const activeRuns = () => active.size;
-
 /** Called on shutdown: put every run in progress back in line. */
 export function releaseActiveRuns() {
   for (const controller of active.values()) controller.abort(new StoppedError('shutdown'));
