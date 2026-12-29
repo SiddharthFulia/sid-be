@@ -200,7 +200,6 @@ export async function engineStatus() {
     try { await withEngine(async () => {}); } catch { /* status is set above */ }
   }
   return {
-    path: STOCKFISH_PATH,
     status: _binaryStatus,
     defaults: { depth: DEFAULT_DEPTH, thinkMs: DEFAULT_THINK_MS, multiPv: 3 },
   };
