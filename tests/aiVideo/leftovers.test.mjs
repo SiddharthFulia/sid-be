@@ -3,7 +3,7 @@
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
-import { isLeftover, noLeftovers } from '../../services/aiVideo/leftovers.js';
+import { isLeftover, noLeftovers, removeOldQueued } from '../../services/aiVideo/leftovers.js';
 import { db } from '../../services/aiVideo/db.js';
 import { listAudioJobs } from '../../services/aiVideo/audioStore.js';
 import { getAudioList } from '../../controllers/studio/index.js';
@@ -23,8 +23,8 @@ test('only old unfinished jobs count as left over', () => {
 
 test('the database rule says the same', () => {
   const mem = new Database(':memory:');
-  mem.exec('CREATE TABLE jobs (id INTEGER, status TEXT, createdAt TEXT)');
-  JOBS.forEach(([status, hours], id) => mem.prepare('INSERT INTO jobs VALUES (?, ?, ?)').run(id, status, ago(hours)));
+  mem.exec('CREATE TABLE jobs (id INTEGER, status TEXT, createdAt TEXT, startedAt TEXT, completedAt TEXT)');
+  JOBS.forEach(([status, hours], id) => mem.prepare('INSERT INTO jobs (id, status, createdAt) VALUES (?, ?, ?)').run(id, status, ago(hours)));
   const rule = noLeftovers(now);
   const kept = mem.prepare(`SELECT id FROM jobs WHERE ${rule.sql} ORDER BY id`).all(rule.params).map((r) => r.id);
   assert.deepEqual(kept, JOBS.flatMap(([, , gone], id) => (gone ? [] : [id])));
@@ -50,4 +50,40 @@ test('the public audio list hides an old failure, the vault and the filter show 
   assert.equal(ask({ status: 'failed' }).total, 1);
   assert.equal(ask({}, true).total, 1);
   assert.equal(listAudioJobs({ kind }).total, 1);
+});
+
+test('a job that waited for days and only started or failed now is no leftover', () => {
+  assert.equal(isLeftover({ status: 'processing', createdAt: ago(72), startedAt: ago(1) }, now), false);
+  assert.equal(isLeftover({ status: 'failed', createdAt: ago(72), startedAt: ago(30), completedAt: ago(2) }, now), false);
+  assert.equal(isLeftover({ status: 'processing', createdAt: ago(72), startedAt: ago(25) }, now), true);
+});
+
+test('the hourly sweep removes old waiting and stuck jobs from every queue, and nothing else', () => {
+  const KEYS = { jobs: 'videoId', enhanced_images: 'imageId', mesh_jobs: 'jobId', lipsync_jobs: 'jobId', audio_jobs: 'jobId', deepfake_jobs: 'jobId' };
+  const RESULT = { jobs: 'videoUrl', mesh_jobs: 'glbUrl' };
+  const rows = [
+    ['sweep-waits-8-days', 'queued', 24 * 8, null, null, true],
+    ['sweep-waits-2-days', 'queued', 48, null, null, false],
+    ['sweep-stuck', 'processing', 80, 30, null, true],
+    ['sweep-started-now', 'processing', 80, 1, null, false],
+    ['sweep-has-a-result', 'processing', 80, 30, 'https://example.com/x', false],
+    ['sweep-failed', 'failed', 24 * 30, 24 * 30, null, false],
+    ['sweep-done', 'completed', 24 * 30, 24 * 30, 'https://example.com/y', false],
+  ];
+  for (const [table, key] of Object.entries(KEYS)) {
+    // Every column without a default that must be filled gets a word.
+    const must = db.prepare(`PRAGMA table_info(${table})`).all().filter((c) => c.notnull && c.dflt_value === null && !['status', 'createdAt', key].includes(c.name)).map((c) => c.name);
+    const result = RESULT[table] || 'outputUrl';
+    const cols = [key, 'status', 'createdAt', 'startedAt', result, ...must.filter((c) => c !== result)];
+    const add = db.prepare(`INSERT INTO ${table} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`);
+    for (const [id, status, created, started, url] of rows) add.run(id, status, ago(created), started && ago(started), url, ...cols.slice(5).map(() => 'x'));
+  }
+  const gone = removeOldQueued(db, now);
+  for (const [table, key] of Object.entries(KEYS)) {
+    assert.deepEqual(gone[table].filter((id) => id.startsWith('sweep-')).sort(), rows.filter((r) => r[5]).map((r) => r[0]).sort(), table);
+    const left = db.prepare(`SELECT ${key} AS id FROM ${table} WHERE ${key} LIKE 'sweep-%' ORDER BY id`).all().map((r) => r.id);
+    assert.deepEqual(left, rows.filter((r) => !r[5]).map((r) => r[0]).sort(), table);
+    db.prepare(`DELETE FROM ${table} WHERE ${key} LIKE 'sweep-%'`).run();
+  }
+  assert.deepEqual(removeOldQueued(db, now), {});
 });
