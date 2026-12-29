@@ -45,6 +45,53 @@ export function sniff(b) {
   return null;
 }
 
+/**
+ * Size of a picture from its header, without decoding anything.
+ * { width, height, orientation 1..8, animated, alpha } or null when the header makes no sense.
+ */
+export function pictureInfo(format, b) {
+  try {
+    if (format === 'png') {
+      if (!at(b, 12, 'IHDR')) return null;
+      const type = b[25];
+      const head = b.toString('latin1', 33, Math.min(b.length, 65536));
+      return { width: b.readUInt32BE(16), height: b.readUInt32BE(20), orientation: 1, animated: /acTL/.test(head.split('IDAT')[0]), alpha: type === 4 || type === 6 || /tRNS/.test(head.split('IDAT')[0]) };
+    }
+    if (format === 'gif') return { width: b.readUInt16LE(6), height: b.readUInt16LE(8), orientation: 1, animated: true, alpha: false };
+    if (format === 'webp') {
+      const kind = b.toString('latin1', 12, 16);
+      if (kind === 'VP8X') return { width: 1 + b.readUIntLE(24, 3), height: 1 + b.readUIntLE(27, 3), orientation: 1, animated: !!(b[20] & 2), alpha: !!(b[20] & 16) };
+      if (kind === 'VP8L') { const n = b.readUInt32LE(21); return { width: 1 + (n & 0x3fff), height: 1 + ((n >> 14) & 0x3fff), orientation: 1, animated: false, alpha: !!((n >> 28) & 1) }; }
+      if (kind === 'VP8 ') return { width: b.readUInt16LE(26) & 0x3fff, height: b.readUInt16LE(28) & 0x3fff, orientation: 1, animated: false, alpha: false };
+      return null;
+    }
+    // JPEG: walk the segments up to the frame header, picking up the EXIF turn on the way.
+    let orientation = 1;
+    for (let i = 2; i + 9 < b.length;) {
+      if (b[i] !== 0xff) { i += 1; continue; }
+      const marker = b[i + 1];
+      if (marker === 0xff) { i += 1; continue; }
+      if (marker === 0xd8 || (marker >= 0xd0 && marker <= 0xd7) || marker === 0x01) { i += 2; continue; }
+      const size = b.readUInt16BE(i + 2);
+      if (marker === 0xe1 && at(b, i + 4, 'Exif\0\0')) orientation = exifTurn(b.subarray(i + 10, i + 2 + size)) || orientation;
+      if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) return { width: b.readUInt16BE(i + 7), height: b.readUInt16BE(i + 5), orientation, animated: false, alpha: false };
+      if (size < 2 || marker === 0xda) return null;
+      i += 2 + size;
+    }
+  } catch { /* cut short */ }
+  return null;
+}
+
+function exifTurn(t) {
+  try {
+    const little = at(t, 0, 'II');
+    const u16 = (o) => (little ? t.readUInt16LE(o) : t.readUInt16BE(o)); const u32 = (o) => (little ? t.readUInt32LE(o) : t.readUInt32BE(o));
+    const dir = u32(4);
+    for (let k = 0, n = Math.min(u16(dir), 200); k < n; k += 1) if (u16(dir + 2 + k * 12) === 0x0112) { const v = u16(dir + 10 + k * 12); return v >= 1 && v <= 8 ? v : 1; }
+  } catch { /* no usable EXIF */ }
+  return 1;
+}
+
 /** Checks a PNG drawn by the page from front to back. Gives its size, or null. */
 export function checkPng(b, maxSide) {
   if (b.length < 57 || !b.subarray(0, 8).equals(PNG) || b.readUInt32BE(8) !== 13 || !at(b, 12, 'IHDR')) return null;
