@@ -10,13 +10,9 @@ Light lanes (loaded eagerly at boot, always available):
 Deep lanes (lazy-loaded on first hit, each guarded by an install probe so a
 missing wheel yields `{ available: false, warning }` instead of hard-failing
 the whole service):
-  • /caption          — BLIP-1 base           "describe what's in the image"
   • /clip-tags        — CLIP ViT-B/32         zero-shot classification
-  • /face-embed       — InsightFace buffalo_s 512-dim embedding + age/gender
-  • /face-verify      — two images → cosine sim → { same_person, similarity }
-  • /paddle-ocr       — PaddleOCR PP-OCRv4    better than Tesseract on real photos
-  • /depth-map        — Depth-Anything-V2-S   monocular depth preview + stats
-  • /vision-deep      — omnibus of ALL the above (light + deep in one call)
+  • /vision-deep      — omnibus: all light lanes plus BLIP-1 caption, CLIP tags,
+                        InsightFace faces, PaddleOCR and Depth-Anything-V2-S
 
 Design notes:
   • Each deep model is wrapped in a `_LazyModel` singleton with a threading.Lock
@@ -202,7 +198,7 @@ def detect_mood(landmarks, w, h):
 
 def estimate_age(landmarks, w, h):
     """Heuristic age band from MediaPipe landmarks — replaced by InsightFace
-    when the deep face lane is used (see /face-embed)."""
+    when the deep face lane is used (see /vision-deep)."""
     try:
         def pt(i):
             return (landmarks[i].x * w, landmarks[i].y * h)
@@ -705,64 +701,6 @@ def _pil_from_bgr(bgr):
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# DEEP ENDPOINT: /caption  — BLIP-1 base
-# ═══════════════════════════════════════════════════════════════════════════════
-
-@app.route('/caption', methods=['POST'])
-def caption():
-    try:
-        data = request.get_json(silent=True) or {}
-        image_data = data.get('image')
-        if not image_data:
-            return jsonify({'error': 'No image provided', 'available': False}), 400
-        img = decode_image(image_data)
-        if img is None:
-            return jsonify({'error': 'Invalid image', 'available': False}), 400
-
-        try:
-            b = BLIP.get()
-        except Exception as e:
-            return jsonify({'available': False, 'warning': f'BLIP unavailable: {e}',
-                            'caption': '', 'confidence': 0.0})
-
-        import torch  # local import — module-level `_HAS_TORCH` already verified
-        pil = _pil_from_bgr(img)
-        inputs = b['processor'](images=pil, return_tensors='pt')
-        # `generate` returns token IDs; we don't get per-token probs by default,
-        # but `output_scores=True` gives us the logits so we can approximate
-        # a per-caption confidence (mean softmax of top token at each step).
-        with torch.no_grad():
-            out = b['model'].generate(
-                **inputs, max_new_tokens=32, num_beams=3,
-                return_dict_in_generate=True, output_scores=True,
-            )
-        text = b['processor'].decode(out.sequences[0], skip_special_tokens=True).strip()
-
-        # Confidence proxy — mean of the max softmax value at each generation
-        # step. Beam search returns scores per beam; we take the winning beam
-        # (index 0). Clamp to [0, 1] just in case of numerical wobble.
-        confidence = 0.0
-        try:
-            if out.scores:
-                probs = [torch.softmax(step[0], dim=-1).max().item() for step in out.scores]
-                if probs:
-                    confidence = float(sum(probs) / len(probs))
-                    confidence = max(0.0, min(1.0, confidence))
-        except Exception:
-            confidence = 0.0
-
-        return jsonify({
-            'caption': text,
-            'confidence': round(confidence, 3),
-            'available': True,
-            'model': 'BLIP-1 base',
-        })
-    except Exception as e:
-        traceback.print_exc()
-        return jsonify({'error': str(e), 'caption': '', 'available': True}), 500
-
-
-# ═══════════════════════════════════════════════════════════════════════════════
 # DEEP ENDPOINT: /clip-tags  — CLIP zero-shot classification
 # ═══════════════════════════════════════════════════════════════════════════════
 
@@ -816,7 +754,7 @@ def clip_tags():
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# DEEP ENDPOINT: /face-embed  — InsightFace buffalo_s
+# InsightFace buffalo_s — shared by the omnibus
 # ═══════════════════════════════════════════════════════════════════════════════
 
 def _insight_face_records(img_bgr):
@@ -853,227 +791,6 @@ def _serialise_face(f, include_embedding=True):
         # ~2 KB of JSON per face which bloats the omnibus response.
         'embedding': [round(_f(v), 6) for v in emb] if (include_embedding and emb is not None) else None,
     }
-
-
-@app.route('/face-embed', methods=['POST'])
-def face_embed():
-    try:
-        data = request.get_json(silent=True) or {}
-        image_data = data.get('image')
-        include_embedding = bool(data.get('include_embedding', True))
-        if not image_data:
-            return jsonify({'error': 'No image provided', 'available': False}), 400
-        img = decode_image(image_data)
-        if img is None:
-            return jsonify({'error': 'Invalid image', 'available': False}), 400
-
-        try:
-            faces_raw = _insight_face_records(img)
-        except Exception as e:
-            return jsonify({'available': False, 'warning': f'InsightFace unavailable: {e}',
-                            'faces': [], 'faceCount': 0})
-
-        faces = [_serialise_face(f, include_embedding=include_embedding) for f in faces_raw]
-        return jsonify({
-            'faces': faces,
-            'faceCount': len(faces),
-            'available': True,
-            'model': 'InsightFace buffalo_s',
-        })
-    except Exception as e:
-        traceback.print_exc()
-        return jsonify({'error': str(e), 'faces': [], 'available': True}), 500
-
-
-# ═══════════════════════════════════════════════════════════════════════════════
-# DEEP ENDPOINT: /face-verify  — cosine similarity on two face embeddings
-# ═══════════════════════════════════════════════════════════════════════════════
-
-def _cosine(a, b):
-    a = np.asarray(a, dtype=np.float32)
-    b = np.asarray(b, dtype=np.float32)
-    na = float(np.linalg.norm(a))
-    nb = float(np.linalg.norm(b))
-    if na == 0 or nb == 0:
-        return 0.0
-    return float(np.dot(a, b) / (na * nb))
-
-
-# 0.5 is the InsightFace-recommended threshold for buffalo family models
-# (arcface cosine sim). Above → same person; below → different.
-FACE_VERIFY_THRESHOLD = 0.5
-
-
-@app.route('/face-verify', methods=['POST'])
-def face_verify():
-    try:
-        data = request.get_json(silent=True) or {}
-        image_a = data.get('imageA') or data.get('image_a') or data.get('image1')
-        image_b = data.get('imageB') or data.get('image_b') or data.get('image2')
-        threshold = float(data.get('threshold', FACE_VERIFY_THRESHOLD))
-
-        if not image_a or not image_b:
-            return jsonify({'error': 'Provide imageA and imageB', 'available': True}), 400
-        a = decode_image(image_a)
-        b = decode_image(image_b)
-        if a is None or b is None:
-            return jsonify({'error': 'Invalid image(s)', 'available': True}), 400
-
-        try:
-            fa = _insight_face_records(a)
-            fb = _insight_face_records(b)
-        except Exception as e:
-            return jsonify({'available': False, 'warning': f'InsightFace unavailable: {e}',
-                            'same_person': False, 'similarity': 0.0, 'threshold': threshold})
-
-        if not fa or not fb:
-            return jsonify({
-                'available': True,
-                'same_person': False,
-                'similarity': 0.0,
-                'threshold': threshold,
-                'warning': f'No face detected in image{"A" if not fa else "B"}',
-                'facesA': len(fa), 'facesB': len(fb),
-            })
-
-        # Highest-confidence face per image. If a caller wants a specific pair
-        # they should crop the source image before uploading.
-        top_a = max(fa, key=lambda f: getattr(f, 'det_score', 0))
-        top_b = max(fb, key=lambda f: getattr(f, 'det_score', 0))
-        emb_a = getattr(top_a, 'normed_embedding', None) or getattr(top_a, 'embedding', None)
-        emb_b = getattr(top_b, 'normed_embedding', None) or getattr(top_b, 'embedding', None)
-        if emb_a is None or emb_b is None:
-            return jsonify({
-                'available': True, 'same_person': False, 'similarity': 0.0,
-                'threshold': threshold, 'warning': 'Face has no embedding',
-            })
-
-        sim = _cosine(emb_a, emb_b)
-        return jsonify({
-            'available': True,
-            'same_person': bool(sim >= threshold),
-            'similarity': round(sim, 4),
-            'threshold': threshold,
-            'facesA': len(fa),
-            'facesB': len(fb),
-            'model': 'InsightFace buffalo_s',
-        })
-    except Exception as e:
-        traceback.print_exc()
-        return jsonify({'error': str(e), 'available': True}), 500
-
-
-# ═══════════════════════════════════════════════════════════════════════════════
-# DEEP ENDPOINT: /paddle-ocr  — PaddleOCR PP-OCRv4
-# ═══════════════════════════════════════════════════════════════════════════════
-
-@app.route('/paddle-ocr', methods=['POST'])
-def paddle_ocr():
-    try:
-        data = request.get_json(silent=True) or {}
-        image_data = data.get('image')
-        if not image_data:
-            return jsonify({'error': 'No image provided', 'available': False}), 400
-        img = decode_image(image_data)
-        if img is None:
-            return jsonify({'error': 'Invalid image', 'available': False}), 400
-
-        try:
-            ocr_engine = PADDLE.get()
-        except Exception as e:
-            return jsonify({'available': False, 'warning': f'PaddleOCR unavailable: {e}',
-                            'words': []})
-
-        # PaddleOCR accepts a numpy array (BGR or RGB — it handles both).
-        raw = ocr_engine.ocr(img, cls=True)
-        # Raw shape (PaddleOCR 2.7): [[ [ [ [x,y]*4 ], (text, conf) ], ... ]]
-        words = []
-        # `raw` is a list per image; we always pass a single image so index [0].
-        page = raw[0] if raw and raw[0] is not None else []
-        for line in page:
-            try:
-                pts = line[0]
-                text, conf = line[1]
-                text = str(text).strip()
-                if not text:
-                    continue
-                bbox_4pt = [[float(x), float(y)] for x, y in pts]
-                words.append({
-                    'text': text,
-                    'confidence': round(float(conf), 4),
-                    'bbox_4pt': bbox_4pt,
-                })
-            except Exception:
-                continue
-
-        return jsonify({
-            'words': words,
-            'count': len(words),
-            'available': True,
-            'model': 'PaddleOCR PP-OCRv4',
-        })
-    except Exception as e:
-        traceback.print_exc()
-        return jsonify({'error': str(e), 'words': [], 'available': True}), 500
-
-
-# ═══════════════════════════════════════════════════════════════════════════════
-# DEEP ENDPOINT: /depth-map  — Depth-Anything-V2-Small
-# ═══════════════════════════════════════════════════════════════════════════════
-
-@app.route('/depth-map', methods=['POST'])
-def depth_map():
-    try:
-        data = request.get_json(silent=True) or {}
-        image_data = data.get('image')
-        if not image_data:
-            return jsonify({'error': 'No image provided', 'available': False}), 400
-        img = decode_image(image_data)
-        if img is None:
-            return jsonify({'error': 'Invalid image', 'available': False}), 400
-
-        try:
-            depth_pipeline = DEPTH.get()
-        except Exception as e:
-            return jsonify({'available': False, 'warning': f'Depth-Anything unavailable: {e}',
-                            'depth_url': None, 'stats': None})
-
-        pil = _pil_from_bgr(img)
-        result = depth_pipeline(pil)
-        # `pipeline('depth-estimation')` returns { 'predicted_depth': tensor,
-        # 'depth': PIL grayscale image }. We serve the PIL image as a PNG
-        # data URL and hand back the raw tensor stats.
-        import torch
-        depth_tensor = result.get('predicted_depth')
-        if depth_tensor is not None:
-            arr = depth_tensor.detach().cpu().numpy()
-            stats = {
-                'min': round(float(arr.min()), 4),
-                'max': round(float(arr.max()), 4),
-                'mean': round(float(arr.mean()), 4),
-                'std': round(float(arr.std()), 4),
-            }
-        else:
-            stats = None
-
-        # PNG-encode the greyscale depth preview.
-        depth_img = result.get('depth')
-        preview_url = None
-        if depth_img is not None:
-            buf = io.BytesIO()
-            depth_img.save(buf, format='PNG')
-            b64 = base64.b64encode(buf.getvalue()).decode('ascii')
-            preview_url = f'data:image/png;base64,{b64}'
-
-        return jsonify({
-            'depth_url': preview_url,
-            'stats': stats,
-            'available': True,
-            'model': 'Depth-Anything-V2-Small',
-        })
-    except Exception as e:
-        traceback.print_exc()
-        return jsonify({'error': str(e), 'depth_url': None, 'available': True}), 500
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -1926,7 +1643,7 @@ def health():
 print('[boot] Deep model probes:')
 print(f'  torch          = {_HAS_TORCH}')
 print(f'  transformers   = {_HAS_TRANSFORMERS}   (BLIP + CLIP + Depth-Anything need this)')
-print(f'  insightface    = {_HAS_INSIGHTFACE}   (face embeddings + verify)')
+print(f'  insightface    = {_HAS_INSIGHTFACE}   (age, gender, face embeddings)')
 print(f'  paddleocr      = {_HAS_PADDLE}   (better OCR than Tesseract)')
 if _DEEP_IMPORT_ERRORS:
     print('[boot] Import errors — those lanes will report available=false:')

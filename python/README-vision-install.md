@@ -45,7 +45,7 @@ You should see this boot summary:
 [boot] Deep model probes:
   torch          = True
   transformers   = True   (BLIP + CLIP + Depth-Anything need this)
-  insightface    = True   (face embeddings + verify)
+  insightface    = True   (age, gender, face embeddings)
   paddleocr      = True   (better OCR than Tesseract)
 ```
 
