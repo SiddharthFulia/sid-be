@@ -154,7 +154,6 @@ const STREAM_ENDPOINTS = new Set([
   'GET /api/edit/poster/:name',
   'GET /api/realism/file/:name',
   'GET /api/realism/poster/:name',
-  'GET /api/splat-upload/:name',
   'GET /api/splat-sample/:slug',
 ]);
 
