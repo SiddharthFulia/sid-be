@@ -3,12 +3,16 @@ import {
   fetchIss, fetchCrew, fetchCountries, fetchCountry,
   fetchApod, fetchFlares, fetchLandsat, stripApiKey, upstreamError, PROXY_UA,
 } from './spaceFeeds.js';
+import { fetchLaunches } from './launches.js';
+import { keep, read } from './keptAnswers.js';
 
-// Endpoints whose original upstream was retired. services/spaceFeeds.js serves
-// them from a working source in the same shape (and does its own caching).
+// Endpoints with their own caching: those whose original upstream was retired,
+// served from a working source in the same shape (services/spaceFeeds.js), and
+// the launches, whose source allows few calls (services/launches.js).
 const FEEDS = {
   'proxy/iss': fetchIss,
   'proxy/astros': fetchCrew,
+  'proxy/launches': fetchLaunches,
   'proxy/countries': fetchCountries,
   'proxy/country': fetchCountry,
   'planetary/apod': fetchApod,
@@ -21,12 +25,13 @@ const cache = new Map();
 const CACHE_TTL = 10 * 60 * 1000;
 const STALE_TTL = 24 * 60 * 60 * 1000;
 
-// Launch Library allows 15 calls an hour without a key, and the whole list is ten pages.
-const LONGER_TTL = { 'proxy/launches': 60 * 60 * 1000 };
+// Sources with one answer for everybody, kept on disk as well: after a restart
+// the last good one is there, however old, if the source fails.
+const ON_DISK = { 'https://zenquotes.io/api/quotes': 'quotes', 'https://api.imgflip.com/get_memes': 'memes', 'https://dog.ceo/api/breeds/list/all': 'dog-breeds' };
 
-function getCached(key, ttl = CACHE_TTL) {
+function getCached(key) {
   const entry = cache.get(key);
-  return entry && Date.now() - entry.ts <= ttl ? entry.data : null;
+  return entry && Date.now() - entry.ts <= CACHE_TTL ? entry.data : null;
 }
 
 function getStale(key) {
@@ -44,7 +49,7 @@ function setCache(key, data) {
   }
 }
 
-// A page number or offset from the address: 1 to 99999, anything else counts as none.
+// A page number from the address: 1 to 99999, anything else counts as none.
 const wholeNumber = (v) => (/^[1-9]\d{0,4}$/.test(String(v ?? '')) ? String(v) : '');
 
 // Third-party API mappings (CORS-blocked from frontend)
@@ -120,14 +125,6 @@ const PROXY_ROUTES = {
     return 'https://zenquotes.io/api/quotes';
   },
   'proxy/memes': () => 'https://api.imgflip.com/get_memes',
-  'proxy/launches': (query) => {
-    const params = new URLSearchParams();
-    params.set('limit', query.limit || '10');
-    params.set('ordering', 'net'); // soonest first
-    const offset = wholeNumber(query.offset);
-    if (offset) params.set('offset', offset);
-    return `https://ll.thespacedevs.com/2.2.0/launch/upcoming/?${params}`;
-  },
   'proxy/mtg': (query) => {
     const params = new URLSearchParams();
     if (query.random === 'true') {
@@ -174,7 +171,7 @@ async function fetchThirdParty(url) {
       'User-Agent': PROXY_UA,
       'Accept': 'application/json',
     },
-    signal: AbortSignal.timeout(25_000), // 50 launches can take the source 10 s
+    signal: AbortSignal.timeout(25_000),
   });
   if (!res.ok) throw upstreamError(res.status, res.statusText);
   const contentType = res.headers.get('content-type') || '';
@@ -198,16 +195,17 @@ export async function proxyNasa(endpoint, query = {}) {
     const shouldCache = !query.random && !noCacheEndpoints.includes(endpoint) && !noCacheEndpoints.includes(`proxy/${endpoint}`);
 
     if (shouldCache) {
-      const cached = getCached(cacheKey, LONGER_TTL[endpoint] || LONGER_TTL[`proxy/${endpoint}`]);
+      const cached = getCached(cacheKey);
       if (cached) return cached;
     }
 
     try {
       const data = await fetchThirdParty(url);
       if (shouldCache) setCache(cacheKey, data);
+      if (ON_DISK[url]) keep(ON_DISK[url], data);
       return data;
     } catch (err) {
-      const old = shouldCache && getStale(cacheKey);
+      const old = (shouldCache && getStale(cacheKey)) || (ON_DISK[url] && read(ON_DISK[url])?.value);
       if (old) return old;
       throw err;
     }

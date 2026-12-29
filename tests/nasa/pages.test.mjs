@@ -1,6 +1,8 @@
+import '../ownFolder.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { proxyNasa } from '../../services/nasa.js';
+
+const { proxyNasa } = await import('../../services/nasa.js');
 
 // Every upstream call lands here, so the test never touches the real services.
 const calls = [];
@@ -16,28 +18,26 @@ const asked = async (endpoint, query) => {
   return { data, calls: calls.slice(before) };
 };
 
-test('launches: the offset is passed on and every page is kept on its own', async () => {
-  const first = await asked('proxy/launches', { limit: '50' });
-  assert.equal(first.calls[0].searchParams.has('offset'), false);
-  const second = await asked('launches', { limit: '50', offset: '50' });
-  assert.equal(second.calls[0].searchParams.get('offset'), '50');
-  assert.notEqual(first.data.url, second.data.url);
-  assert.equal((await asked('proxy/launches', { limit: '50', offset: '50' })).calls.length, 0);
-});
-
-test('launches are kept for an hour, satellites for ten minutes', async (t) => {
-  await asked('proxy/launches', { limit: '7' });
+test('satellites are kept for ten minutes, and an old answer is better than none', async (t) => {
   await asked('proxy/tle', { page: '3' });
+  assert.equal((await asked('proxy/tle', { page: '3' })).calls.length, 0);
   const now = Date.now();
   t.mock.method(Date, 'now', () => now + 30 * 60_000);
-  assert.equal((await asked('proxy/launches', { limit: '7' })).calls.length, 0);
   assert.equal((await asked('proxy/tle', { page: '3' })).calls.length, 1);
-  Date.now.mock.mockImplementation(() => now + 61 * 60_000);
-  assert.equal((await asked('proxy/launches', { limit: '7' })).calls.length, 1);
-  // the source refuses: the last answer still shows
   Date.now.mock.mockImplementation(() => now + 5 * 60 * 60_000);
   fail = true;
-  assert.ok((await proxyNasa('proxy/launches', { limit: '7' })).url);
+  assert.ok((await proxyNasa('proxy/tle', { page: '3' })).url);
+  fail = false;
+});
+
+test('memes, first quotes and dog breeds survive a restart while their source is down', async () => {
+  const names = ['proxy/memes', 'proxy/quotes', 'proxy/dogbreeds'];
+  const before = [];
+  for (const name of names) before.push(await proxyNasa(name, {}));
+  const { proxyNasa: afterRestart } = await import('../../services/nasa.js?start=2');
+  fail = true;
+  for (const [i, name] of names.entries()) assert.deepEqual(await afterRestart(name, {}), before[i]);
+  await assert.rejects(afterRestart('proxy/pokemon', {}), { status: 429 });
   fail = false;
 });
 
@@ -49,7 +49,7 @@ test('satellites: the page is passed on', async () => {
 
 test('anything that is not a plain number is left out', async () => {
   for (const bad of ['-1', '0', '1e3', '5&limit=100', 'abc', ['1', '2'], '9999999']) {
-    const { calls: [a] } = await asked('proxy/launches', { limit: String(200 + calls.length), offset: bad });
-    assert.equal(a.searchParams.has('offset'), false);
+    const { calls: [a] } = await asked('proxy/tle', { search: `s${calls.length}`, page: bad });
+    assert.equal(a.searchParams.has('page'), false);
   }
 });
