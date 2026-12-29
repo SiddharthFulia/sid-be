@@ -3,12 +3,14 @@
 
 import fs from 'fs';
 import path from 'path';
+import { db } from './schema.js';
 import { LIMITS, RUN } from './config.js';
 import { FileError } from './errors.js';
 import { FORMATS, pictureInfo } from './sniff.js';
 import { ffmpeg, probe, readUpload, readOwn, hasFilter } from './ffmpeg.js';
-import { sizeOf } from './storage.js';
-import { madePath } from './media.js';
+import { mediaDir, dirBytes, sizeOf } from './storage.js';
+import { sourcePath, madePath } from './media.js';
+import { PEAK_RATE } from './spec.js';
 import { BT709 } from './encode.js';
 
 const SCALE = 'flags=bicubic+accurate_rnd+full_chroma_int+full_chroma_inp';
@@ -143,3 +145,57 @@ async function prepareVideo(m, src, facts, options) {
 const soundArgs = ({ mono }) => ['-af', `aresample=48000:async=1:first_pts=0${mono ? ',pan=stereo|c0=c0|c1=c0' : ''}`, '-c:a', 'aac', '-b:a', '192k', '-ac', '2', '-ar', '48000'];
 
 const poster = (m, before, demuxer, options) => make(madePath(m, 'poster'), (out) => ffmpeg([...readOwn(madePath(m, 'proxy'), demuxer, before), '-map', '0:v:0', '-frames:v', '1', '-vf', "scale='min(480,iw)':-2:flags=area", ...(m.alpha ? ['-c:v', 'png'] : ['-q:v', '4']), '-f', 'image2', '-update', '1', out], options));
+
+/** Loudest sample of every 20 ms, 0..255, from both channels. */
+async function peaks(m, options) {
+  const step = (48000 / PEAK_RATE) * 2; const list = [];
+  let top = 0; let n = 0; let odd = null;
+  await ffmpeg([...readOwn(madePath(m, 'proxy'), 'mov'), '-vn', '-map', '0:a:0', '-f', 's16le', '-ac', '2', '-ar', '48000', 'pipe:1'], {
+    ...options,
+    onData(d) {
+      const b = odd ? Buffer.concat([odd, d]) : d;
+      const whole = b.length & ~1; odd = whole < b.length ? b.subarray(whole) : null;
+      for (let i = 0; i < whole; i += 2) {
+        const v = Math.abs((b[i] | (b[i + 1] << 24 >> 16)));
+        if (v > top) top = v;
+        if (++n === step) { list.push(Math.min(255, Math.round(top / 128.5))); top = 0; n = 0; }
+      }
+    },
+  });
+  if (n) list.push(Math.min(255, Math.round(top / 128.5)));
+  await make(madePath(m, 'peaks'), async (out) => fs.writeFileSync(out, JSON.stringify({ rate: PEAK_RATE, peaks: list })));
+  return list.length / PEAK_RATE;
+}
+export const readPeaks = (m) => { try { return JSON.parse(fs.readFileSync(madePath(m, 'peaks'), 'utf8')).peaks; } catch { return []; } };
+
+/** The whole job for one upload. `options.check` throws when the row is gone. */
+export async function prepareMedia(m, options) {
+  const src = sourcePath(m);
+  if (!fs.existsSync(src)) throw new FileError('The uploaded file is missing. Please upload it again.');
+  const facts = await inspect(src, m.format, options);
+  const row = { ...m, ...facts };
+  const info = { ...facts.info };
+  options.progress(0.05);
+  if (facts.kind === 'image') {
+    Object.assign(facts, await preparePicture(m, src, facts, options));
+    await poster(row, [], facts.alpha ? 'png_pipe' : 'jpeg_pipe', options);
+  } else if (facts.kind === 'video') {
+    const made = await prepareVideo(row, src, facts, options);
+    info.strip = made.strip;
+    facts.durationSec = made.durationSec;
+    options.progress(0.9);
+    if (facts.hasAudio) await peaks(row, options);
+  } else {
+    const total = Math.max(0.1, facts.durationSec);
+    await make(madePath(row, 'proxy'), (out) => ffmpeg([...readUpload(src, m.format), '-vn', '-map', `0:${info.audioIndex}`, '-t', String(LIMITS.maxMediaSec), ...soundArgs(info), '-map_metadata', '-1', '-map_chapters', '-1', '-movflags', '+faststart', '-f', 'mp4', out],
+      { ...options, onProgress: (p) => options.progress(0.05 + 0.8 * Math.min(1, p.seconds / total)), maxBytes: 1024 ** 3 }));
+    facts.durationSec = await readSeconds(madePath(row, 'proxy'), 'mov', options);
+    if (!(facts.durationSec > 0)) throw new FileError('There is no sound in this file.');
+    await peaks(row, options);
+  }
+  db.prepare(`UPDATE editor_media SET status = 'ready', progress = 1, error = NULL, kind = @kind, width = @width, height = @height, fps = @fps, durationSec = @durationSec, hasAudio = @hasAudio,
+    alpha = @alpha, rotation = @rotation, info = @info, storedBytes = @storedBytes, updatedAt = @now WHERE mediaId = @mediaId`).run({
+    mediaId: m.mediaId, kind: facts.kind, width: facts.width, height: facts.height, fps: facts.fps, durationSec: facts.durationSec, hasAudio: +facts.hasAudio, alpha: +facts.alpha, rotation: facts.rotation,
+    info: JSON.stringify(info), storedBytes: Math.max(0, dirBytes(mediaDir(m.mediaId)) - sizeOf(src)), now: Date.now(),
+  });
+}
