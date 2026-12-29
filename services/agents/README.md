@@ -33,6 +33,7 @@ export async function run(input, ctx) { ... }
 | id | Purpose | Route |
 |---|---|---|
 | `db-query` | Groq NL → read-only SELECT on sid.db | `POST /api/agents/db-query` |
+| `system-oracle` | Questions about the live server (processes, queues, tables, crons) | `POST /api/agents/system/stream` |
 
 ## Adding a new agent
 
@@ -48,6 +49,5 @@ Shared helpers under `services/agents/tools/`:
 
 | File | What |
 |---|---|
-| `groqLlm.js` | Thin wrapper on `services/groq.js` — retries + JSON parsing |
 | `sqlSafety.js` | Re-exports `vetSql` + `runSelect` from `services/admin/dbExplorer.js` |
-| `schemaContext.js` | Re-exports `listTables` + `getTableContext` — the schema the LLM sees |
+| `systemContext.js` | Builds the live server context the `system-oracle` agent answers from |
