@@ -15,7 +15,7 @@ const BLOCK = RATE / 200;              // 5 ms: gains are straight lines inside 
 const CEILING = 0.98;
 
 /** Tempo steps ffmpeg can do well: each between a half and double. */
-function tempo(speed) {
+export function tempo(speed) {
   const out = []; let s = speed;
   while (s > 2) { out.push(2); s /= 2; }
   while (s < 0.5) { out.push(0.5); s /= 0.5; }
