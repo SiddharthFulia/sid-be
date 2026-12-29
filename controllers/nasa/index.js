@@ -1,5 +1,6 @@
 import { error } from '../../helpers/res_helper.js';
 import { proxyNasa } from '../../services/nasa.js';
+import { FILE, FOLDER } from '../../services/launchPictures.js';
 import logger from '../../helpers/logger.js';
 
 /**
@@ -47,4 +48,11 @@ export const getNasa = async (req, res) => {
     const status = [400, 404, 429].includes(err.status) ? err.status : 500;
     error(res, err.message, status);
   }
+};
+
+/** GET /launch-pictures/:file, a small copy of a rocket picture. The name changes with the picture. */
+export const getLaunchPicture = (req, res) => {
+  const gone = () => error(res, 'No such picture', 404);
+  if (!FILE.test(req.params.file)) return gone();
+  res.sendFile(req.params.file, { root: FOLDER, maxAge: '30d', immutable: true }, (err) => { if (err && !res.headersSent) gone(); });
 };
