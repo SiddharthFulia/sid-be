@@ -9,7 +9,8 @@ import { FileError, Interrupted } from './errors.js';
 import { claim, renew, release, retry, finish, workerBeat, workerGone } from './jobs.js';
 import { stopAll } from './ffmpeg.js';
 import { prepareMedia, cleanSound } from './prepare.js';
-import { mediaDir, remove } from './storage.js';
+import { renderProject } from './render.js';
+import { mediaDir, renderDir, remove } from './storage.js';
 import { repair } from './sweep.js';
 
 const owner = crypto.randomBytes(8).toString('hex');
@@ -18,6 +19,7 @@ let closing = false;
 const active = new Set();
 
 const mediaRow = (id) => db.prepare('SELECT * FROM editor_media WHERE mediaId = ?').get(id);
+const renderRow = (id) => db.prepare('SELECT * FROM editor_renders WHERE renderId = ?').get(id);
 
 const KINDS = {
   process: {
@@ -34,6 +36,22 @@ const KINDS = {
     run: cleanSound,
     fail: (id) => db.prepare("UPDATE editor_media SET cleanStatus = 'failed' WHERE mediaId = ?").run(id),
     cleanUp: (id) => (mediaRow(id) ? null : remove(mediaDir(id))),
+  },
+  render: {
+    load(id) {
+      const r = renderRow(id);
+      if (!r || !['queued', 'running'].includes(r.status)) return null;
+      db.prepare("UPDATE editor_renders SET status = 'running', startedAt = COALESCE(startedAt, ?) WHERE renderId = ?").run(Date.now(), id);
+      return renderRow(id);
+    },
+    alive: (id) => !!renderRow(id),
+    stopped: (id) => !!renderRow(id)?.stopRequested,
+    run: renderProject,
+    progress: db.prepare('UPDATE editor_renders SET progress = @p WHERE renderId = @id'),
+    release: (id) => db.prepare("UPDATE editor_renders SET status = 'queued' WHERE renderId = ? AND status = 'running'").run(id),
+    fail: (id, message) => db.prepare("UPDATE editor_renders SET status = 'failed', error = ?, doc = NULL, drawings = NULL, ipHash = NULL, finishedAt = ? WHERE renderId = ?").run(message, Date.now(), id),
+    stop: (id) => db.prepare("UPDATE editor_renders SET status = 'stopped', doc = NULL, drawings = NULL, ipHash = NULL, finishedAt = ? WHERE renderId = ?").run(Date.now(), id),
+    cleanUp: (id) => (renderRow(id)?.status === 'done' ? null : remove(renderDir(id))),
   },
 };
 
@@ -59,6 +77,7 @@ async function work(job) {
     logger.info(`[editor] ${job.kind} ${id} done in ${((Date.now() - started) / 1000).toFixed(1)} s`);
   } catch (err) {
     const why = err instanceof Interrupted ? err.reason : null;
+    if (job.kind === 'render') db.prepare('UPDATE editor_renders SET workMs = workMs + ? WHERE renderId = ?').run(Date.now() - started, id);
     if (why === 'shutdown' || closing) { kind.release?.(id); release(job); logger.info(`[editor] ${job.kind} ${id} handed back`); }
     else if (why === 'stopped') { kind.stop(id); finish(job); await kind.cleanUp(id); }
     else if (why === 'gone') { finish(job); await kind.cleanUp(id); }
