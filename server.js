@@ -8,6 +8,7 @@ import { disconnect as disconnectRabbit } from './services/aiVideo/messageQueue.
 import { initSentinelRelay } from './services/sentinel/relay.js';
 import { startSwarm, stopSwarm } from './services/swarm/queue.js';
 import { closeStreams } from './controllers/swarm/index.js';
+import { startEditor, stopEditor } from './services/editor/devWorker.js';
 
 const server = http.createServer(app);
 initSentinelRelay(server);
@@ -22,6 +23,8 @@ server.listen(PORT, () => {
   startCrons().catch(err => logger.error(`cron boot failed: ${err.message}`));
   // Agent chat: listens for replies from the consumer and sweeps lost runs.
   startSwarm();
+  // Video editor: PM2 runs its worker; without PM2 the API starts one when needed.
+  startEditor();
   // Keep-alive consumer lives in its own PM2 process now — see
   // consumers/index.js + ecosystem.config.cjs. Nothing to start here.
 });
@@ -49,6 +52,7 @@ async function shutdown(signal) {
   }, 8000);
   forceExitTimer.unref();
   stopSwarm();       // hand any run this process was doing back to the queue
+  stopEditor();
   closeStreams();    // open event streams would keep server.close() waiting
 
   try {
