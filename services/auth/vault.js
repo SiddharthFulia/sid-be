@@ -47,6 +47,13 @@ export function verifyVaultToken(token) {
 // A video or image tag can't send the login header, so private files get a link
 // that opens that one file for half a day. It is not a login: its scope differs.
 export const signFileLink = (file) => jwt.sign({ scope: 'file', file }, VAULT_JWT_SECRET, { expiresIn: '12h' });
+// The same link for everybody who asks within half a day, good for 12 to 24 hours,
+// so a page that asks twice doesn't load a picture or video twice.
+export function signSteadyLink(file) {
+  const half = 12 * 3600;
+  const iat = Math.floor(Date.now() / 1000 / half) * half;
+  return jwt.sign({ scope: 'file', file, iat, exp: iat + 2 * half }, VAULT_JWT_SECRET);
+}
 export function mayReadFile(req, file) {
   if (req.vault) return true;
   try {
