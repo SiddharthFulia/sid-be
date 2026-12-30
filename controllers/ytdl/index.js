@@ -13,10 +13,10 @@
 // No queue: yt-dlp is spawned inline. Concurrency cap is a soft check
 // against the count of 'processing' rows.
 
-import crypto from 'crypto';
 import fs from 'fs';
 import { success, error } from '../../helpers/res_helper.js';
 import logger from '../../helpers/logger.js';
+import { ownerHash } from '../../services/auth/clientKey.js';
 import {
   createJob, getJob, listJobs, updateJob, deleteJob,
 } from '../../services/ytdl/store.js';
@@ -28,11 +28,7 @@ const ALLOWED_AUDIO_Q = new Set(['128', '192', '320']);
 const ALLOWED_VIDEO_Q = new Set(['360', '720', '1080', 'best']);
 const ALLOWED_WORKERS = new Set(['cobalt', 'home']);
 
-const ownerOf = (req) => {
-  const key = req.get('x-client-key') || req.query.k;
-  return typeof key === 'string' && /^[\w-]{24,100}$/.test(key)
-    ? crypto.createHash('sha256').update(`ytdl:${key}`).digest('hex') : null;
-};
+const ownerOf = (req) => ownerHash('ytdl', req.get('x-client-key') || req.query.k);
 // Someone else's job looks exactly like one that doesn't exist.
 const findJob = (req) => {
   const row = getJob(parseInt(req.params.id, 10));
