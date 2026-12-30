@@ -30,6 +30,10 @@ export const GAMES = {
     name: 'Tin Tanks', kind: 'live', v: 1, goal: 'Marbles come back from the walls. Be the last tank in the sandbox.',
     seats: [4, 2, 3, 5, 6], hz: 64, options: { wins: [3, 5] }, late: true, idle: 45,
   },
+  'row-rush': {
+    name: 'Row Rush', kind: 'live', v: 1, goal: 'Clear rows, send rubble to the others, and be the last one standing.',
+    seats: [2, 3, 4, 5, 6], hz: 32, options: {}, late: false, idle: 45,
+  },
   chess: {
     name: 'Chess', kind: 'turns', v: 1, goal: 'Check the king so that no move saves it.',
     seats: [2], options: { clock: ['5+3', '3+2', '10+5', '15+10'] }, late: false,
