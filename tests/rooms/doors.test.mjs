@@ -6,7 +6,8 @@ import assert from 'node:assert/strict';
 import jwt from 'jsonwebtoken';
 import { startServer } from './server.mjs';
 import { groupOf } from '../../services/rooms/doors.js';
-import { loadGames } from '../../services/rooms/games.js';
+import { GAMES, loadGames } from '../../services/rooms/games.js';
+import { heardText } from '../../services/rooms/hall.js';
 import { clock } from '../../services/rooms/loop.js';
 import { ticks } from '../../services/rooms/shared/protocol.js';
 import { enter, liveIsFull, makeWay, newRoom, rooms } from '../../services/rooms/room.js';
@@ -70,10 +71,43 @@ test('when all are taken, the room in which somebody has waited alone for longes
   makeWay(true);
   assert.equal(rooms.size, 3, 'a busy loop has nothing from it');
   clock.full = false;
+  first.asks.push({ pid: 9, conn: visitor('Eli') });
+  makeWay(true);
+  assert.equal(rooms.size, 3, 'somebody is at the door of the first');
+  first.asks.length = 0;
+  const { conn } = first.members[0];
+  first.members[0].conn = null;
+  makeWay(true);
+  assert.equal(rooms.size, 3, 'nobody is there just now, so it does not count as taken anyway');
+  first.members[0].conn = conn;
   makeWay(true);
   assert.deepEqual([first.closed, !!second.closed, !!two.closed], [true, false, false]);
   makeWay(true);
   assert.equal(rooms.size, 2);
   assert.equal(liveIsFull(), false);
+  rooms.clear();
+});
+
+test('who may not open another room ends nobody else\'s by asking, and keeps the one they are in', async () => {
+  await loadGames();
+  const visitor = (name, key = name) => ({ ws: { readyState: 1 }, sock: { writableLength: 0, write() {} }, name, look: {}, key, address: null, games: { 'ribbon-arena': GAMES['ribbon-arena'].v }, room: null, member: null, ask: null });
+  const open = (conn) => heardText(conn, JSON.stringify({ t: 'open', game: 'ribbon-arena', options: { minutes: 3 }, isOpen: true, watch: true, seats: 4 }));
+  clock.tick = 1000;
+  const waiting = Array.from({ length: 6 }, (_, i) => visitor(`Waits${i}`));
+  const [one, two, three] = ['One', 'Two', 'Three'].map((name) => visitor(name, 'the same browser'));
+  for (const conn of [...waiting, one, two]) open(conn);
+  enter(one.room, visitor('Friend'), false);
+  assert.equal(rooms.size, 8);
+  assert.equal(liveIsFull(), true);
+  clock.tick += ticks(6 * 60);
+  const before = [...rooms.keys()], { room } = one;
+  open(three);                                 // a third room for this browser
+  open(one);                                   // the friend stays, so the room would too
+  assert.deepEqual([...rooms.keys()], before);
+  assert.equal(one.room, room);
+  assert.equal(three.room, null);
+  open(visitor('New'));                        // who may open one gets the place of who waits
+  assert.equal(rooms.size, 8);
+  assert.equal(waiting[0].room, null);
   rooms.clear();
 });

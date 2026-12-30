@@ -5,7 +5,7 @@ import { takeInput } from './live.js';
 import { anyLook, cleanLook } from './shared/look.js';
 import { clock, exactTick } from './loop.js';
 import {
-  afterMove, agreeDraw, answer, attempt, change, comeBack, enter, giveUp, inMatch, knock, leave, lineGone, liveIsFull, lobbyCard,
+  afterMove, agreeDraw, answer, attempt, change, comeBack, enter, giveUp, inMatch, isAlone, knock, leave, lineGone, liveIsFull, lobbyCard,
   lookAfter, makeWay, maybeStart, newMember, newRoom, news, rooms, sitDown, standUp, stepRoom, tellRoom, withdraw,
 } from './room.js';
 import { Writer } from './shared/codec.js';
@@ -97,15 +97,20 @@ const HEARD = {
     const wrong = wrongGame(conn, m.game);
     if (wrong) return wrong;
     if (!conn.name) return ['NAME', 'Choose a name first.'];
+    // The room they are in ends with them when nobody else is there.
+    let mine = 0, near = 0;
+    for (const room of rooms.values()) {
+      if (room === conn.room && isAlone(room, conn.member)) continue;
+      if (room.opener.key === conn.key) mine++;
+      if (conn.address && room.opener.address === conn.address) near++;
+    }
+    if (mine >= MOST.ofBrowser || near >= MOST.ofAddress) return ['MANY', 'You have several rooms open already. Close one first.'];
     const live = GAMES[m.game].kind === 'live';
     if (isFull() || (live && liveIsFull())) makeWay(live);
     if (isFull()) return ['FULL', 'All rooms are taken right now. Please try again in a moment.'];
     // A table game needs next to nothing of the loop.
     if (live && liveIsFull()) return ['FULL', 'All rooms for this kind of game are taken right now. Please try again in a moment, or play a board game meanwhile.'];
     out(conn);
-    let mine = 0, near = 0;
-    for (const { opener } of rooms.values()) { if (opener.key === conn.key) mine++; if (conn.address && opener.address === conn.address) near++; }
-    if (mine >= MOST.ofBrowser || near >= MOST.ofAddress) return ['MANY', 'You have several rooms open already. Close one first.'];
     enter(newRoom({ game: m.game, options: m.options, isOpen: m.isOpen, watch: m.watch, seats: m.seats, opener: { key: conn.key, address: conn.address } }), conn, false);
     return null;
   },

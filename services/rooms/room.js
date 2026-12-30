@@ -213,10 +213,12 @@ export function close(room, why, text) {
   for (const conn of conns) { Object.assign(conn, { room: null, member: null, ask: null }); put(conn, frame); }
 }
 
-/** All rooms are taken: the one in which somebody has waited alone for longest ends for another. */
+export const isAlone = (room, member) => people(room).every((m) => m === member);
+/** All rooms are taken: the one in which somebody has waited alone for longest ends for another, if that makes a place. */
 export function makeWay(live) {
-  if (live && clock.full) return;     // the matches keep the loop busy, not who waits
-  const [alone] = [...rooms.values()].filter((r) => (!live || isLive(r)) && !inMatch(r) && people(r).length < 2 && clock.tick - r.touched > ALONE).sort((a, b) => a.touched - b.touched);
+  if (live && (clock.full || liveNow().inLive > MOST_LIVE.people)) return;     // busy with matches, or too many people: one less changes nothing
+  const waits = (r) => (!live || (isLive(r) && r.members.some((m) => m.conn))) && !inMatch(r) && people(r).length < 2 && !r.asks.length && clock.tick - r.touched > ALONE;
+  const [alone] = [...rooms.values()].filter(waits).sort((a, b) => a.touched - b.touched);
   if (alone) close(alone, 'closed', 'All rooms were taken, and you had been alone in yours for a while. Open a new one when you like.');
 }
 
