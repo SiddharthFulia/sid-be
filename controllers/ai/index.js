@@ -1,6 +1,7 @@
 import { success, error } from '../../helpers/res_helper.js';
 import { chatGroq, analyzeImageGroqAsGemini } from '../../services/groq.js';
 import { analyzeImageGemini } from '../../services/gemini.js';
+import { makeScene, PROMPT_CHARS } from '../../services/scene3d.js';
 import logger from '../../helpers/logger.js';
 
 // §76 follow-up — the Gemini vision lane silently falls back to Groq
@@ -25,6 +26,30 @@ export const postGroqChat = async (req, res) => {
     // Pass rate limit info if 429 (user-facing); hide internals for 500s.
     const status = err.message.includes('429') ? 429 : 500;
     error(res, status === 429 ? err.message : 'Something went wrong on our side — please try again.', status);
+  }
+};
+
+// ── POST /api/ai/scene { prompt } → { scene, model } ─────────────
+// The Scene tab of /ai/3d. Every failure is a sentence for the visitor.
+const NO_SCENE = {
+  unreadable: [502, 'The scene that came back could not be read. Try again, or use other words.'],
+  busy:       [429, 'Too many people are building just now. Wait a minute, then try again.'],
+  down:       [503, 'The builder did not answer. Try again in a minute.'],
+};
+
+export const postScene = async (req, res) => {
+  const prompt = typeof req.body?.prompt === 'string' ? req.body.prompt.trim() : '';
+  if (!prompt) return error(res, 'Describe a scene first.', 400);
+  if (prompt.length > PROMPT_CHARS) return error(res, `That is too long. Use at most ${PROMPT_CHARS} characters.`, 400);
+  const start = Date.now();
+  try {
+    const made = await makeScene(prompt);
+    logger.info(`SCENE OK | ${Date.now() - start}ms | ${made.model} | ${made.scene.meshes.length} shapes`);
+    return success(res, made);
+  } catch (err) {
+    logger.error(`SCENE failed | ${Date.now() - start}ms | ${err.message}`);
+    const [status, words] = NO_SCENE[err.kind] || NO_SCENE.down;
+    return error(res, words, status);
   }
 };
 

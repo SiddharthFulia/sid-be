@@ -4,7 +4,7 @@
 import { Router } from 'express';
 import { limitAssist } from '../../middlewares/limitAssist.js';
 import {
-  postGroqChat, postGeminiVision, postPromptCoach,
+  postGroqChat, postGeminiVision, postPromptCoach, postScene,
 } from '../../controllers/ai/index.js';
 
 const router = Router();
@@ -24,5 +24,8 @@ router.post('/gemini/vision', limitAssist, postGeminiVision);
 
 // Prompt coach — turns a plain-English idea into a model-tuned image prompt.
 router.post('/ai/prompt-coach', limitAssist, postPromptCoach);
+
+// A few words become a 3D scene of simple shapes.
+router.post('/ai/scene', limitAssist, postScene);
 
 export default router;
