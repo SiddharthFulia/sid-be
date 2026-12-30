@@ -111,7 +111,7 @@ test('a line that breaks: the clock runs on, the same seat and the same table co
   assert.deepEqual(w.table.view, a.table.view);
   assert.equal(w.seat, -1);
   w.send('move', { n: w.table.n, m: [40, 33] });
-  const gone = t.turn(), stays = t.wait(), { seat } = gone, was = stays.table.n;
+  const gone = t.turn(), stays = t.wait(), { seat } = gone, was = stays.table.n, clock = [stays.table.left, stays.table.since];
   gone.kill();
   await stays.until(() => stays.room.seats[seat] && !stays.room.seats[seat].here);
   await sleep(600);
@@ -121,8 +121,7 @@ test('a line that breaks: the clock runs on, the same seat and the same table co
   assert.equal(again.seat, seat);
   assert.deepEqual(again.table.view, stays.table.view);
   assert.equal(again.table.n, was);
-  assert.ok(left(again, seat) < again.table.left[seat] - 500);
-  assert.ok(Math.abs(left(again, seat) - left(stays, seat)) < 250);
+  assert.deepEqual([again.table.left, again.table.since], clock); // it ran on meanwhile, for both the same
   const u = { a: again, b: stays, turn: () => (again.table.turn === again.seat ? again : stays) };
   await step('checkers', u);
   await w.until(() => w.table.n === was + 1);
