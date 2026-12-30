@@ -8,12 +8,13 @@ import { createHash, randomBytes } from 'node:crypto';
 import './preload.mjs';
 import { clock } from '../../services/rooms/loop.js';
 import { readRooms, saveRooms, waitForThePrevious } from '../../services/rooms/restart.js';
+import { cleanLook } from '../../services/rooms/shared/look.js';
 import { enter, finish, maybeStart, newRoom, rooms, stepRoom } from '../../services/rooms/room.js';
 import { COUNTDOWN } from '../../services/rooms/shared/protocol.js';
 
 const FILE = 'data/rooms-running.json';
 const hash = () => createHash('sha256').update(randomBytes(8)).digest('hex');
-const visitor = (name) => ({ ws: { readyState: 0 }, sock: { writableLength: 0, write() {} }, name, look: { top: 3 }, key: hash(), room: null, member: null, ask: null });
+const visitor = (name) => ({ ws: { readyState: 0 }, sock: { writableLength: 0, write() {} }, name, look: cleanLook({ top: 3 }), key: hash(), room: null, member: null, ask: null });
 fs.mkdirSync('data', { recursive: true });
 beforeEach(() => { rooms.clear(); fs.rmSync(FILE, { force: true }); });
 
@@ -95,7 +96,7 @@ test('one wrong field costs one room, and the others go on', () => {
   fs.writeFileSync(FILE, text);
   assert.equal(read((_, r) => { r.members[0].name = '<b>'; r.members[0].look = { top: 1, bad: { x: 1 } }; r.options = { goal: 1e9, more: 1 }; }), 2);
   const [first] = rooms.values();
-  assert.deepEqual([first.members[0].name, first.members[0].look, first.options.goal], ['Player', { top: 1 }, 3]);
+  assert.deepEqual([first.members[0].name, first.members[0].look, first.options.goal], ['Player', cleanLook({ top: 1 }), 3]);
 });
 
 test('fifty rooms are written in a blink, and read as fast', () => {

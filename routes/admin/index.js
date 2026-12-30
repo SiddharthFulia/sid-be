@@ -20,6 +20,7 @@ import {
 import { postTriggerCityGraphsCron, getCityGraphsCronProgress } from '../../controllers/admin/cityGraphsCron.js';
 import { getApiUsage } from '../../controllers/admin/apiUsage.js';
 import { getRooms, getRoomMatches, getRoomDays, deleteRoom, postRemoveName } from '../../controllers/admin/rooms.js';
+import { getBoards, getBoardLines, deleteBoardLine } from '../../controllers/admin/scoreboards.js';
 
 const router = Router();
 
@@ -68,5 +69,10 @@ router.get(   '/admin/rooms/matches', requireVault, getRoomMatches);
 router.get(   '/admin/rooms/days',    requireVault, getRoomDays);
 router.post(  '/admin/rooms/names',   requireVault, postRemoveName);
 router.delete('/admin/rooms/:id',     requireVault, deleteRoom);
+// Scoreboards of the games: every list with its size and its best line, the lines
+// of one game or the newest of all, and taking one away.
+router.get(   '/admin/scoreboards',           requireVault, getBoards);
+router.get(   '/admin/scoreboards/lines',     requireVault, getBoardLines);
+router.delete('/admin/scoreboards/lines/:id', requireVault, deleteBoardLine);
 
 export default router;

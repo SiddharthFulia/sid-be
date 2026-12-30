@@ -7,6 +7,7 @@ import live from './games/test-live.js';
 import secret from './games/test-secret.js';
 import { newKey } from './client.mjs';
 import { sleep, startServer, twoIn } from './server.mjs';
+import { cleanLook } from '../../services/rooms/shared/look.js';
 
 const S = await startServer();
 after(() => S.stop());
@@ -232,7 +233,7 @@ test('the lobby: all at first, then changes, once a second at most', async () =>
   await look.until(() => look.lobby.some((r) => r.id === id));
   const [first, ...free] = look.lobby.find((r) => r.id === id).seats;
   assert.ok(first.ms === null || first.ms % 10 === 0);
-  assert.deepEqual([first, ...free], [{ name: 'Ada', look: {}, bot: 0, ms: first.ms }, null, null, null, null]);
+  assert.deepEqual([first, ...free], [{ name: 'Ada', look: cleanLook({}), bot: 0, ms: first.ms }, null, null, null, null]);
   const news = () => look.heard.filter((m) => m.t === 'lobby+').length, before = news();
   for (let i = 0; i < 6; i++) { a.send('ready', { on: i % 2 === 0 }); await sleep(300); }
   assert.ok(news() - before <= 3, `${news() - before} messages in 1.8 s`);
