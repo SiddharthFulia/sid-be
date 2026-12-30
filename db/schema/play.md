@@ -45,7 +45,7 @@ At most 200,000; the oldest go, and their players with them.
 | `matchId` | INTEGER NOT NULL FK CASCADE | ref `play_matches.id` |
 | `seat` | INTEGER NOT NULL | PK together with `matchId` |
 | `name` | TEXT NOT NULL | as it was shown |
-| `bare` | TEXT NOT NULL | the same in small letters, without joiners (`bare()` in `shared/names.js`): for the search and for taking a name out |
+| `bare` | TEXT NOT NULL | the same in small letters, without joiners (`bare()` in `shared/names.js`): for the search and for taking a name out. Empty for computers and when the name was taken out |
 | `bot` | INTEGER NOT NULL | 0 a person, 1 to 3 how strong the computer was |
 | `place`, `score` | INTEGER NOT NULL | place 1 won |
 

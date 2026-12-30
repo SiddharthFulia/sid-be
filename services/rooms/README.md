@@ -166,7 +166,7 @@ Clocks ("5+3": minutes, and seconds for every move), offering a draw and giving 
 ## 7. The owner, behind the vault
 
     GET    /api/admin/rooms          { on, tick: { late50, late99, longest, load, rate }, limits: { live, people }, connections, addresses, memory, rooms }
-    GET    /api/admin/rooms/matches  ?game=&day=&q=&offset=   { more, matches: [{ ..., players }] }
+    GET    /api/admin/rooms/matches  ?game=&day=&q=&offset=   (q: two letters at least)   { more, matches: [{ ..., players }] }
     GET    /api/admin/rooms/days     ?from=&to=   { days: [{ day, game, matches, people, seconds }], hours: [24], hard: [...] }
     DELETE /api/admin/rooms/:id
     POST   /api/admin/rooms/names    { name } -> { removed }  it becomes "Player", in history and in running rooms

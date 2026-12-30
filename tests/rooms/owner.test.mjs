@@ -31,6 +31,7 @@ test('running rooms without their keys, ending one, matches, days, and a name th
   assert.deepEqual([kept.game, kept.players.map((p) => p.name)], ['test-live', ['Ada', 'Ben']]);
   assert.equal((await ask('/matches?q=be&game=test-live')).data.matches.length, 1);
   assert.equal((await ask('/matches?q=nobody')).data.matches.length, 0);
+  for (const short of ['b', '%EF%B8%8Fb', '%E2%80%8D']) assert.equal((await ask(`/matches?q=${short}`)).http, 400, short);
   assert.equal((await ask('/matches?day=tomorrow')).http, 400);
   assert.equal((await ask("/matches?q=' OR 1=1 --&offset=-5")).data.matches.length, 0);
   const { data: days } = await ask('/days');
