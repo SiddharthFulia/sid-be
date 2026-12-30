@@ -71,6 +71,11 @@ test('a name that has to go while a match runs does not come back with its end',
   assert.ok((await ask('/names', { method: 'POST', body: { name: 'Ada' } })).data.removed >= 1);
   await b.until(() => b.room.seats[0].name === 'Player');
   assert.deepEqual(b.room.result.places.map((p) => p.name), ['Player', 'Player']);
+  // Typed without the joiner that belongs to it.
+  a.send('me', { name: 'علی\u200cرضا' });
+  await b.until(() => b.room.seats[0].name === 'علی\u200cرضا');
+  assert.equal((await ask('/names', { method: 'POST', body: { name: 'علیرضا' } })).data.removed, 1);
+  await b.until(() => b.room.seats[0].name === 'Player');
   const table = await twoIn(S, 'test-table');
   await table.begun();
   table.a.send('resign');
