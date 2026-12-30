@@ -15,6 +15,7 @@
 // body-parser convention) or err.friendly = true.
 
 import logger from '../helpers/logger.js';
+import { plainError } from '../helpers/plainError.js';
 
 const GENERIC_MESSAGES = {
   400: 'That request looks invalid.',
@@ -56,7 +57,7 @@ export function errorHandler(err, req, res, next) {
   const canExpose = (err?.expose === true || err?.friendly === true)
     && typeof err?.message === 'string' && err.message;
   const message = canExpose
-    ? err.message
+    ? plainError(err.message, status)
     : (GENERIC_MESSAGES[status]
         || (status < 500 ? GENERIC_MESSAGES[400] : GENERIC_MESSAGES[500]));
 
