@@ -126,6 +126,18 @@ export const TABLE_CONTEXT = {
     purpose: 'What was played on /play: sums for each hour (UTC) and game.',
     notes: ['people = players that were no computers, seconds = length of the matches'],
   },
+  scoreboard_players: {
+    purpose: 'Browsers that put a score on a board of the games.',
+    notes: ['keyHash is a hash of a random key, no person; shown as figure + number'],
+  },
+  scoreboard_lines: {
+    purpose: 'Scoreboards of the games: one line per browser, game and difficulty.',
+    notes: [
+      'kind ∈ {points, time, moves, strokes, stars, streak}; difficulty ∈ {Easy, Medium, Hard}',
+      'best = best ever, weekBest = best of the week that began on Monday `week`; bestRank and weekRank sort, lowest first',
+      'JOIN scoreboard_players on playerId = scoreboard_players.id',
+    ],
+  },
   room_jobs: {
     purpose: 'AI Room Designer jobs (sweep video → render).',
     notes: ['status ∈ {queued, analyzing, ready, rendering, completed, failed}'],
