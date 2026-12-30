@@ -135,3 +135,15 @@ test('a video that is being made is stopped when the disk runs low', async () =>
   assert.deepEqual(said(await answer), [507, 'DISK_FULL', 'The server has no room for new videos right now. Your video was not made.']);
   await tidy(); assert.deepEqual(S.disk(), before);
 });
+
+test('without the worker token nothing of a file is kept, in memory or on the disk', async () => {
+  const large = form([['glb', 'm.glb', Buffer.alloc(300 * MB), 'model/gltf-binary']], { jobId: 'mesh-3' }); const memory = async () => parseFloat((await S.get('/stats')).data.memory.rss);
+  S.db.prepare("INSERT INTO mesh_jobs (jobId, status, prompt, model, createdAt) VALUES ('mesh-3', 'processing', 'a chair', 'shap-e', ?)").run(new Date().toISOString());
+  for (const headers of [{}, { authorization: 'Bearer wrong' }]) for (const url of ['/gpu-worker/mesh-complete-binary', '/gpu-worker/yt-complete/901']) {
+    const before = [S.disk(), await memory()]; const up = S.begin(url, large, { headers });
+    for (let at = 0; at < 250; at += 1) await up.part(at * MB, (at + 1) * MB);   // in small steps, so that the server really has it
+    const more = await memory() - before[1]; assert.ok(more < 100, `${url} took ${more} MB of memory`); assert.deepEqual(S.disk(), before[0]);
+    const r = await up.end(250 * MB); assert.deepEqual([r.http, r.message], [401, 'Invalid worker token']);
+  }
+  assert.deepEqual(S.db.prepare("SELECT status, error FROM mesh_jobs WHERE jobId = 'mesh-3'").get(), { status: 'processing', error: null });
+});

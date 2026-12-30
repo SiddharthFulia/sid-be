@@ -494,9 +494,16 @@ export const postMeshComplete = (req, res) => {
 // Multer is wrapped in the controller so the route layer needs no extra
 // middleware (mirrors the yt-complete pattern noted in routes/index.js).
 import multerMod from 'multer';
-import { refuse } from '../../helpers/refuse.js';
+import { drain, refuse } from '../../helpers/refuse.js';
 import { roomStorage, withRoom } from '../../middlewares/uploads.js';
 import { WORKER_FLOOR, assertRoom } from '../../services/diskRoom.js';
+// For routes that take a file: the token has to be in the header, so that nothing
+// of a stranger's file is kept. The rest is read and dropped, or the 401 gets lost.
+const tokenFirst = async (req, res, next) => {
+  if (checkAuth(req)) return next();
+  await drain(req);
+  return error(res, 'Invalid worker token', 401);
+};
 const meshUpload = multerMod({
   storage: multerMod.memoryStorage(),
   // Hunyuan3D at ultra polygon target can push 200MB; 512MB hard cap
@@ -504,9 +511,9 @@ const meshUpload = multerMod({
   limits: { fileSize: 512 * 1024 * 1024 },
 });
 export const postMeshCompleteBinary = [
+  tokenFirst,
   meshUpload.single('glb'),
   (req, res) => {
-    if (!checkAuth(req)) return error(res, 'Invalid worker token', 401);
     const jobId = req.body?.jobId;
     if (!jobId) return error(res, 'jobId required', 400);
     if (!req.file?.buffer) return error(res, 'glb file part required', 400);
@@ -685,7 +692,7 @@ export const postYtProgress = (req, res) => {
 // carries the MP3/MP4 bytes; the form body carries jobId + title +
 // duration so the row reflects the same metadata Cobalt provides.
 export const postYtComplete = [
-  (req, res, next) => (checkAuth(req) ? next() : error(res, 'Invalid worker token', 401)),
+  tokenFirst,
   withRoom(ytUpload.single('file'), {
     floor: WORKER_FLOOR, message: NO_ROOM_FOR_DOWNLOADS,
     refused: (req, err) => {
