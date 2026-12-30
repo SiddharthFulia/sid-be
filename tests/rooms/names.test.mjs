@@ -23,7 +23,7 @@ test('two to fourteen letters, digits and single spaces, in any script', () => {
 });
 
 test('nobody is the owner, the staff or a computer', () => {
-  refused(['SiddharthFulia', 'Sidharth Fulia', 'sid fulia', 'S1dharth Ful1a', 'Fulia', 'Ѕіddharth Fulіа', 'Admin', 'ADMIN 1', 'a d m i n', '4dmin', 'Administrator', 'admin123', 'Moderator', 'Mod', 'The Support', 'System', 'Server', 'Staff', 'Аdmin', 'Админ', '管理员', 'Computer', 'Computer 2', 'Site Owner'], /not free/);
+  refused(['SiddharthFulia', 'Sidharth Fulia', 'sid fulia', 'S1dharth Ful1a', 'Fulia', 'Ѕіddhart Fulіа', 'Admin', 'ADMIN 1', 'a d m i n', '4dmin', 'Administrator', 'admin123', 'Moderator', 'Mod', 'The Support', 'System', 'Server', 'Staff', 'Аdmin', 'Админ', '管理员', 'Computer', 'Computer 2', 'Site Owner'], /not free/);
   fine(['Siddharth', 'Sid', 'Sidney', 'Julia', 'Modesty', 'Rooted', 'Systematic', 'Observer', 'Botticelli', 'Abbot', 'Player']);
 });
 

@@ -2,7 +2,7 @@
 
 import { GAMES, hasGame } from './games.js';
 import { takeInput } from './live.js';
-import { cleanLook } from './look.js';
+import { cleanLook } from './shared/look.js';
 import { clock, exactTick } from './loop.js';
 import {
   afterMove, agreeDraw, answer, attempt, change, comeBack, enter, giveUp, inMatch, knock, leave, lineGone, lobbyCard,

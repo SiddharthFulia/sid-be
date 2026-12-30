@@ -24,7 +24,7 @@ test('open, join, ready, countdown, pictures, the end, and once more', async () 
   b.send('ready', { on: true });
 
   for (let round = 1; round <= 2; round++) {
-    await Promise.all([a, b].map((p) => p.until(() => p.begin && p.picture && p.room.round === round)));
+    await Promise.all([a, b].map((p) => p.until(() => p.room.round === round && p.begin?.at === p.room.at && p.picture)));
     assert.equal(a.room.status, 'countdown');
     assert.equal(a.begin.at, a.room.at);
     assert.equal(a.tick, a.begin.at, 'the first picture shows the step 0');
