@@ -4,7 +4,9 @@ import '../ownFolder.mjs';
 import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import './preload.mjs';
 import { clock } from '../../services/rooms/loop.js';
 import { readRooms, saveRooms, waitForThePrevious } from '../../services/rooms/restart.js';
@@ -136,4 +138,20 @@ test('the next process waits for the one before, but not for ever', async () => 
   assert.ok(performance.now() - from >= 280);
   assert.equal(fs.readFileSync('data/rooms.pid', 'utf8'), String(process.pid));
   for (const text of ['', 'x', '-1', '0', '999999999']) { fs.writeFileSync('data/rooms.pid', text); const at = performance.now(); await waitForThePrevious(3000); assert.ok(performance.now() - at < 500, text); }
+});
+
+test('one that hangs is ended after that, but only when it is sure to be the rooms', async () => {
+  const worker = fileURLToPath(new URL('../../workers/rooms.js', import.meta.url));
+  const old = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)']), ended = new Promise((r) => { old.once('exit', r); });
+  const wait = (...words) => { fs.writeFileSync('data/rooms.pid', String(old.pid)); return waitForThePrevious(200, () => `${words.join('\0')}\0`); };
+  // The same number may belong to anything else by now.
+  await wait('node', '/home/somebody/other.js');
+  await wait('nano', `${worker}.txt`);
+  await wait('');
+  assert.equal(old.exitCode ?? old.signalCode, null);
+  await wait('/usr/bin/node', '--max-old-space-size=320', worker);
+  const end = await Promise.race([ended.then(() => 'ended'), new Promise((r) => { setTimeout(r, 5000, 'still there'); })]);
+  old.kill();
+  assert.equal(end, 'ended');
+  assert.equal(fs.readFileSync('data/rooms.pid', 'utf8'), String(process.pid));
 });

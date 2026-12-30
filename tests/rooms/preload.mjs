@@ -24,6 +24,12 @@ if (isMainThread && process.env.TEST_SIGNAL) {
   timer.unref();
 }
 
+// The first rooms process never gets as far as "ready", and hears nothing either.
+if (isMainThread && process.env.TEST_STUCK_START && /rooms\.js$/.test(process.argv[1] || '') && !fs.existsSync(process.env.TEST_STUCK_START)) {
+  fs.writeFileSync(process.env.TEST_STUCK_START, '');
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
+}
+
 // The rooms process seems to need more memory than it may, once, as soon as the file is there.
 if (isMainThread && process.env.TEST_SIGNAL && /rooms\.js$/.test(process.argv[1] || '')) {
   const { rss } = process.memoryUsage, file = `${process.env.TEST_SIGNAL}-memory`;

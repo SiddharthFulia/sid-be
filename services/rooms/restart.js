@@ -4,6 +4,7 @@
 
 import fs from 'fs';
 import path from 'path';
+import { fileURLToPath } from 'url';
 import logger from '../../helpers/logger.js';
 import { GAMES, hasGame } from './games.js';
 import { startLive } from './live.js';
@@ -102,11 +103,25 @@ export function readRooms() {
 // ── The process before this one ─────────────────────────────────
 
 const lives = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
-/** When the API was killed, the old rooms process may still be writing the file. */
-export async function waitForThePrevious(most = 3000) {
+const WORKER = fileURLToPath(new URL('../../workers/rooms.js', import.meta.url));
+/** The words a process was started with. Only Linux says so in a file; elsewhere nobody is ended. */
+const wordsOf = (pid) => { try { return fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8'); } catch { return ''; } };
+async function gone(pid, most) {
+  for (const until = Date.now() + most; lives(pid) && Date.now() < until;) await new Promise((r) => { setTimeout(r, 50); });
+  return !lives(pid);
+}
+/**
+ * When the API was killed, the old rooms process may still be writing the file. One that hangs would
+ * need a core for ever, so it is ended, but its number may belong to anything else by now.
+ */
+export async function waitForThePrevious(most = 3000, words = wordsOf) {
   let pid = 0;
   try { pid = Number(fs.readFileSync(PID, 'utf8')); } catch { /* the first one */ }
-  for (const until = Date.now() + most; pid > 0 && pid !== process.pid && lives(pid) && Date.now() < until;) await new Promise((r) => { setTimeout(r, 50); });
+  if (pid > 0 && pid !== process.pid && !(await gone(pid, most)) && words(pid).split('\0').includes(WORKER)) {
+    logger.warn(`[rooms] the process before this one (${pid}) hangs and is ended`);
+    try { process.kill(pid, 'SIGKILL'); } catch { /* just now */ }
+    await gone(pid, 1000);
+  }
   fs.mkdirSync(path.dirname(PID), { recursive: true });
   fs.writeFileSync(PID, String(process.pid));
 }

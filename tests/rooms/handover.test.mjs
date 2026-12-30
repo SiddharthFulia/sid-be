@@ -145,6 +145,15 @@ test('a rooms process that hangs is ended, and the next one works', async () => 
   } finally { await S.stop(); }
 });
 
+test('a rooms process that never gets ready is replaced', async () => {
+  const S = await startServer({ env: { TEST_STUCK_START: path.resolve('stuck-start') } });      // waits until the rooms are ready
+  try {
+    assert.match(S.log, /does not get ready/);
+    assert.equal(await statusOf(S), 101);
+    await health(S);
+  } finally { await S.stop(); }
+});
+
 test('at the door: origin, size, ways that are not ours, and a first message in the same packet', async () => {
   const S = await startServer({ env: { SENTINEL_WS_TOKEN: 'worker', FRONTEND_URL: 'https://example.org' } });
   try {

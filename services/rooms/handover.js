@@ -16,6 +16,7 @@ const OF_ADDRESS = { aSecond: 2, atOnce: 2 * MOST.ofAddress, known: 20_000 };
 const ON_THE_WAY = 200;                        // sockets that are being handed over
 const [SOON, LATEST] = [1000, 60_000];         // ms until the next start
 const LOOK = 5000, SILENT = 3;                 // so many looks without a word from the process: it hangs
+const START = 30_000;                          // ms it may take to get ready. It waits 4 s for the one before it
 
 let child = null, ready = false, stopping = false, pause = SOON, born = 0, next = null, silent = 0;
 let figures = null;
@@ -98,12 +99,12 @@ export function initRooms(server) {
     if (!ready || !child?.connected || leaving.size >= ON_THE_WAY || figures?.connections >= MOST.all || !mayCome()) return turnAway(socket, 503, 'Service Unavailable');
     return handOver(req, socket, head);
   });
-  // A process whose loop stands still would keep all rooms waiting for ever.
+  // A process whose loop stands still, or that never gets ready, would keep everybody waiting for ever.
   setInterval(() => {
-    if (!ready || ++silent <= SILENT) return;
-    logger.error('[rooms] the process does not answer any more');
+    if (!child || stopping || (ready ? ++silent <= SILENT : Date.now() - born < START)) return;
+    logger.error(`[rooms] the process does not ${ready ? 'answer any more' : 'get ready'}`);
     ready = false;
-    child?.kill('SIGKILL');
+    child.kill('SIGKILL');
   }, LOOK).unref();
 }
 
