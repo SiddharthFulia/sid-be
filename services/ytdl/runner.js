@@ -16,9 +16,14 @@
 
 import fs from 'fs';
 import path from 'path';
+import { Readable, Transform } from 'stream';
+import { pipeline } from 'stream/promises';
 import logger from '../../helpers/logger.js';
 import { db } from '../aiVideo/db.js';
 import { updateJob } from './store.js';
+import { NoRoom, holdRoom } from '../diskRoom.js';
+
+export const NO_ROOM = 'The server has no room for new downloads right now. Your file was not saved.';
 
 const COBALT_API_URL = (process.env.COBALT_API_URL || 'https://api.cobalt.tools').replace(/\/+$/, '');
 const COBALT_API_KEY = process.env.COBALT_API_KEY || null;
@@ -101,28 +106,24 @@ async function streamToDisk(downloadUrl, finalPath, jobId) {
   const totalBytes = parseInt(res.headers.get('content-length') || '0', 10);
 
   const tmpPath = finalPath + '.tmp';
-  const file = fs.createWriteStream(tmpPath);
   let received = 0;
   let lastPct = 0;
-
-  const reader = res.body.getReader();
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      file.write(Buffer.from(value));
-      received += value.length;
-      if (totalBytes) {
-        const pct = Math.floor((received / totalBytes) * 100);
-        if (pct - lastPct >= 1) {
-          lastPct = pct;
-          updateJob(jobId, { progress: pct });
-        }
-      }
+  const room = holdRoom(totalBytes, { message: NO_ROOM });
+  const count = new Transform({ transform(part, _enc, done) {
+    try { room.wrote(part.length); } catch (err) { return done(err); }
+    received += part.length;
+    const pct = totalBytes ? Math.floor((received / totalBytes) * 100) : 0;
+    if (pct > lastPct) {
+      lastPct = pct;
+      updateJob(jobId, { progress: pct });
     }
-  } finally {
-    await new Promise((resolve, reject) => file.end(err => err ? reject(err) : resolve()));
-  }
+    done(null, part);
+  } });
+  try {
+    await pipeline(Readable.fromWeb(res.body), count, fs.createWriteStream(tmpPath));
+  } catch (err) {
+    throw err.code === 'ENOSPC' ? new NoRoom(NO_ROOM) : err;
+  } finally { room.release(); }
   fs.renameSync(tmpPath, finalPath);
   return received;
 }
