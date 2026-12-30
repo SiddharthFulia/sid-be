@@ -62,13 +62,17 @@ export async function connect(base, { key = newKey(), name = 'Ada', look = {}, g
     gone: (ms) => c.until(() => c.closed, ms, 'the line closes'),
   };
 
+  // The server is at this step. On a busy PC its clock leaves out what it can't catch up with, and an
+  // input by the old clock would be too far ahead, and refused.
+  const follow = (tick) => { const off = c.now() - tick; if (off < 0 || off > 24) c.ahead -= off; };
+
   ws.on('message', (data, isBinary) => {
     c.bytesIn += data.length;
     if (!isBinary) {
       const m = JSON.parse(data);
       c.heard.push(m);
       if (c.heard.length > 2000) c.heard.splice(0, 1000);
-      if (m.t === 'room') { c.room = m; if (m.status === 'gather') { c.begin = null; c.table = null; } }
+      if (m.t === 'room') { if (m.status === 'playing' && c.room?.status === 'countdown') follow(m.at); c.room = m; if (m.status === 'gather') { c.begin = null; c.table = null; } }
       else if (m.t === 'begin') { c.begin = m; c.picture = null; }
       else if (m.t === 'seat') c.token = m.token;
       else if (m.t === 'table') c.table = m;
@@ -84,10 +88,7 @@ export async function connect(base, { key = newKey(), name = 'Ada', look = {}, g
         c.margin = r.i8();
       } else {
         c.tick = wholeTick(r.u16(), c.tick || c.begin.at);
-        // On a busy PC the server's clock leaves out what it can't catch up with. An input by the
-        // old clock would be too far ahead, and refused.
-        const off = c.now() - c.tick;
-        if (off < 0 || off > 24) c.ahead -= off;
+        follow(c.tick);
         c.picture = kind === BIN.FULL ? r.take(r.left).slice() : patch(c.picture, r);
         c.pictures++;
         if (kind === BIN.FULL) c.fulls++;
