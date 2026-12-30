@@ -26,6 +26,9 @@ import { spawn } from "child_process";
 import multer from "multer";
 import logger from "../../helpers/logger.js";
 import { success, error } from "../../helpers/res_helper.js";
+import { refuse } from "../../helpers/refuse.js";
+import { roomStorage, withRoom } from "../../middlewares/uploads.js";
+import { NoRoom } from "../../services/diskRoom.js";
 import { mayReadFile, signFileLink } from "../../services/auth/vault.js";
 import { probeClip } from "../../services/ffmpeg/probe.js";
 
@@ -37,7 +40,7 @@ const VALID_EXTS = new Set([".mp4", ".webm", ".mov", ".mkv"]);
 const MAX_BYTES  = 500 * 1024 * 1024;   // 500 MB cap per video — communicated to the user via the editor hint banner
 
 // ─── multer setup ─────────────────────────────────────────────
-const storage = multer.diskStorage({
+const storage = roomStorage({
   destination: (_req, _file, cb) => cb(null, LIB_DIR),
   filename:    (_req, file, cb) => {
     const id  = crypto.randomBytes(8).toString("hex");
@@ -47,7 +50,7 @@ const storage = multer.diskStorage({
   },
 });
 const upload = multer({ storage, limits: { fileSize: MAX_BYTES } });
-export const editUploadMiddleware = upload.single("video");
+export const editUploadMiddleware = withRoom(upload.single("video"), { maxBytes: MAX_BYTES });
 
 // ─── sidecar JSON metadata ────────────────────────────────────
 function sidecarPath(id) { return path.join(LIB_DIR, `${id}.json`); }
@@ -241,7 +244,7 @@ export const postEditBulkDelete = (req, res) => {
 // Server-side ffmpeg trim + aspect-crop + optional music mix.
 // Multer accepts BOTH 'video' (required) and 'music' (optional)
 // — multer.fields() lets us multiplex one POST for the whole edit.
-const processStorage = multer.diskStorage({
+const processStorage = roomStorage({
   // One folder for all files of a request, so one call removes them all.
   destination: (req, _file, cb) => {
     if (!req.workDir) {
@@ -265,10 +268,11 @@ const processFiles = processUpload.fields([
   { name: "clips",  maxCount: 20 },   // multi-clip path
   { name: "music",  maxCount: 1  },
 ]);
-export const editProcessMiddleware = (req, res, next) => processFiles(req, res, (err) => {
+// The clips and the video made of them are on the disk at the same time.
+export const editProcessMiddleware = withRoom((req, res, next) => processFiles(req, res, (err) => {
   if (err) try { dropWorkDir(req); } catch (_) {}
   next(err);
-});
+}), { copies: 2, message: "The server has no room for new videos right now. Your video was not made." });
 
 const QUALITY_MAP = {
   fast:     { crf: 26, preset: "veryfast" },
@@ -345,13 +349,15 @@ function croppedSize(info, aspect, custom) {
   return { w: even(w), h: even(h) };
 }
 
-function ffmpegRun(args, label = "ffmpeg") {
+function ffmpegRun(args, label, room) {
   return new Promise((resolve, reject) => {
     const proc = spawn("ffmpeg", args, { stdio: ["ignore", "ignore", "pipe"] });
+    room.watch(proc);
     let err = "";
     proc.stderr.on("data", (d) => { err += d.toString(); });
     proc.on("error", (e) => reject(new Error(`${label} spawn failed: ${e.message}`)));
     proc.on("close", (code) => {
+      if (room.low) return reject(room.low);
       if (code !== 0) return reject(new Error(`${label} exit ${code}: ${err.slice(-400)}`));
       resolve();
     });
@@ -472,7 +478,7 @@ async function renderEdit(req, res) {
     );
 
     logger.info(`[edit/process] ${id} · ${title} · clips=${clipsIn.length} windows=${windows.length} aspect=${aspect} fps=${fpsKey} q=${qualityKey} music=${!!musicIn}`);
-    await ffmpegRun(args, "edit-process");
+    await ffmpegRun(args, "edit-process", req.room);
 
     const stat = fs.statSync(out);
     const totalSec = windows.reduce((acc, w) => acc + w.t, 0);
@@ -492,6 +498,7 @@ async function renderEdit(req, res) {
   } catch (e) {
     logger.error(`[edit/process] failed: ${e.message}`);
     try { fs.unlinkSync(out); } catch (_) {}
+    if (e instanceof NoRoom) return refuse(res, e.status, e.code, e.message);
     return error(res, "The video could not be rendered. Try again, or with other clips.", 500);
   }
 }
