@@ -63,6 +63,10 @@ function probe() {
   os.setPriority = () => {};
   syncBuiltinESMExports();
   if (process.platform !== 'win32') return;
+  // Windows looks 64 times a second which thread is at work and calls that its processor time. Our
+  // loop wakes exactly twice as often, so it is caught always or never, and the figure can be five
+  // times too large or too small. The time the loop did not rest is close to the truth here.
+  process.threadCpuUsage = () => ({ user: performance.eventLoopUtilization().active * 1000, system: 0 });
 
   const waker = new Worker(`const { parentPort, workerData } = require('worker_threads');
     for (let last = 0, n = 0;;) {
@@ -225,7 +229,7 @@ async function main() {
     const from = use(), all = machine(), health = [], base = [];
     for (const end = Date.now() + time; Date.now() < end; await sleep(60)) for (const [list, way] of [[health, '/api/health'], [base, '/api/admin/rooms/matches']]) { const t = performance.now(); await (await fetch(url + way, { headers })).arrayBuffer(); list.push(performance.now() - t); }
     const to = use(), part = (i, what) => percent((to[i][what] - from[i][what]) / (to[i].at - from[i].at));
-    return { 'API, of a core': part(0, 'cpu'), 'rooms, of a core': SLOWER === '1' ? part(1, 'cpu') : 'not counted', 'rooms, loop busy': part(1, 'busy'), 'rooms, memory': mb(to[1].rss), 'health p50 / p99': `${ms(at(health, 0.5))} / ${ms(at(health, 0.99))}`, 'database p50 / p99': `${ms(at(base, 0.5))} / ${ms(at(base, 0.99))}`, 'the whole PC': percent(all()) };
+    return { 'API, of a core': part(0, 'cpu'), 'rooms, of a core': SLOWER === '1' && process.platform !== 'win32' ? part(1, 'cpu') : 'not counted', 'rooms, loop busy': part(1, 'busy'), 'rooms, memory': mb(to[1].rss), 'health p50 / p99': `${ms(at(health, 0.5))} / ${ms(at(health, 0.99))}`, 'database p50 / p99': `${ms(at(base, 0.5))} / ${ms(at(base, 0.99))}`, 'the whole PC': percent(all()) };
   };
   try {
     for (let i = 0; ; i++) { await sleep(300); if (await get('/api/admin/rooms').then((d) => d?.on, () => false)) break; if (i > 100) throw new Error('the server does not start'); }
