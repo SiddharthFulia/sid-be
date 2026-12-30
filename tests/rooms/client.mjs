@@ -88,7 +88,7 @@ export async function connect(base, { key = newKey(), name = 'Ada', look = {}, g
         c.margin = r.i8();
       } else {
         c.tick = wholeTick(r.u16(), c.tick || c.begin.at);
-        follow(c.tick);
+        if (c.room.status === 'playing') follow(c.tick);      // the first one speaks of the step at which the match will begin
         c.picture = kind === BIN.FULL ? r.take(r.left).slice() : patch(c.picture, r);
         c.pictures++;
         if (kind === BIN.FULL) c.fulls++;
