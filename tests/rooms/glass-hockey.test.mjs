@@ -132,6 +132,22 @@ test('spin bends the way, and a wall and a mallet change it', () => {
   assert.ok(Math.abs(s.puck.w) > 2);
 });
 
+test('the puck flies a little slower towards a slow line, and equally fast between equal ones', () => {
+  const way = (seen, vy) => {
+    const s = table({ x: 0.3, y: -0.2 * Math.sign(vy), vy });
+    s.m.forEach((m) => { m.x = m.tx = -0.4; });
+    s.late = [...seen];
+    for (let i = 0; i < 20; i++) game.step(s, seen.map((n) => ({ ...game.input.neutral, hit: 0, seen: n })));
+    assert.deepEqual(s.late, seen);
+    return Math.abs(s.puck.y - -0.2 * Math.sign(vy));
+  };
+  const full = way([6, 6], 3);
+  assert.ok(Math.abs(full - way([24, 24], -3)) < 1e-9);
+  assert.ok(way([6, 24], 3) < full * 0.85 && way([6, 24], 3) > full * 0.6);
+  assert.ok(Math.abs(way([6, 24], -3) - full) < 1e-9, 'the other way it is as fast as ever');
+  assert.ok(way([6, 24], 0.5) > way([6, 6], 0.5) * 0.93, 'a slow puck stays as it is');
+});
+
 test('a pinned puck stays whole, and after seven seconds the others get it', () => {
   for (const x of [0.46, -0.46, 0.3, 0.17]) {
     const s = table({ x, y: -0.6 });
