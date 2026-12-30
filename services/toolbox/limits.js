@@ -31,6 +31,8 @@ export function takeJob(who, bytes) {
   must(jobNames(who).map((name) => ({ name, ms: DAY, limit: LIMITS.jobsPerDay })), 'JOBS_USED', `That was the last of today's ${LIMITS.jobsPerDay} jobs. ${RESET}`);
   must([{ name: `toolbox:bytes:ip:${who.ipHash}`, ms: DAY, limit: LIMITS.ipUploadBytes, cost: bytes }], 'RATE_DAY', `You've uploaded a lot today. ${RESET}`);
 }
+/** An upload that came to nothing is not one of the day's jobs. Its bytes still count. */
+export const returnJob = (who, now) => take(jobNames(who).map((name) => ({ name, ms: DAY, limit: LIMITS.jobsPerDay, cost: -1 })), now);
 export const takeHelp = ({ ownerId, ipHash }) => must([
   ...[`toolbox:help:key:${ownerId}`, `toolbox:help:ip:${ipHash}`].map((name) => ({ name, ms: DAY, limit: LIMITS.helpPerDay })),
   { name: 'toolbox:help:site', ms: DAY, limit: LIMITS.siteHelpPerDay },

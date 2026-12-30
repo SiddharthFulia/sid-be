@@ -8,7 +8,7 @@ import path from 'path';
 import { db } from './schema.js';
 import { DATA_DIR, LIMITS } from './config.js';
 import { readOptions } from './kinds.js';
-import { assertRoom, takeJob } from './limits.js';
+import { assertRoom, returnJob, takeJob } from './limits.js';
 import { deleteAllWork } from './work.js';
 import { EditorError, notFound } from '../editor/errors.js';
 import { cancelJobs, enqueue, positionOf } from '../editor/jobs.js';
@@ -116,8 +116,8 @@ export async function createJob(who, { kind, name, options }, req) {
   // Without a length, room for the largest file is kept until it is here.
   const announced = Number(req.headers['content-length']) || LIMITS.maxFileBytes;
   if (announced > LIMITS.maxFileBytes) throw tooLarge();
-  const jobId = newId();
-  beginTx.immediate(who, { jobId, kind, name: cleanName(name), options: checked, bytes: announced, now: Date.now() });
+  const jobId = newId(), now = Date.now();
+  beginTx.immediate(who, { jobId, kind, name: cleanName(name), options: checked, bytes: announced, now });
   try {
     makeDir(jobDir(jobId));
     const { bytes, format } = await receive(req, jobId);
@@ -125,6 +125,7 @@ export async function createJob(who, { kind, name, options }, req) {
   } catch (err) {
     req.resume();                  // a browser reads the answer only when it could send everything
     await dropJob(jobId);
+    returnJob(who, now);
     if (err.code === 'ENOSPC') throw new EditorError(507, 'DISK_FULL', 'The server is out of space. Please try again later.');
     if (req.errored) throw new EditorError(400, 'CUT_OFF', 'The upload was cut off. Please send the file again.');
     throw err;

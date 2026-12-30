@@ -79,6 +79,7 @@ test('files that are no video or sound, whatever they are called', async () => {
   assert.deepEqual(errorOf(await S.visitor().call('POST', '/jobs?kind=video-mute')), [415, 'UNSUPPORTED'], 'no file at all');
   // Four megabytes that are refused after the first few: the answer still arrives
   assert.deepEqual(errorOf(await S.visitor().send(Buffer.alloc(4 * MB, 'x'), 'video-mute')), [415, 'UNSUPPORTED']);
+  const me = S.visitor(); await me.send(files[0], 'video-mute'); assert.equal((await me.call('GET', '/limits')).data.jobsLeft, 6, 'none of the jobs of the day');
   assert.equal(folders().length, before); assert.equal(S.db.prepare("SELECT COUNT(*) FROM toolbox_jobs WHERE status = 'uploading'").pluck().get(), 0);
 });
 
