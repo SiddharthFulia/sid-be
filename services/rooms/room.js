@@ -97,7 +97,7 @@ function quietPhase() {
 }
 
 export function newMember(room, fields) {
-  const member = { pid: ++room.pids, name: '', look: {}, key: null, token: token(), conn: null, seat: -1, ready: false, bot: 0, wins: 0, goneAt: 0, newest: -1, margin: 127, active: clock.tick, wish: null, said: [], ...fields };
+  const member = { pid: ++room.pids, name: '', look: {}, key: null, token: token(), conn: null, seat: -1, ready: false, bot: 0, wins: 0, goneAt: 0, newest: -Infinity, margin: 127, active: clock.tick, wish: null, said: [], ...fields };
   room.members.push(member);
   if (member.seat >= 0) room.seats[member.seat] = member;
   return member;
@@ -124,7 +124,7 @@ export function enter(room, conn, watch) {
 }
 
 function attach(room, member, conn) {
-  Object.assign(member, { conn, goneAt: 0, newest: -1, margin: 127, active: clock.tick });
+  Object.assign(member, { conn, goneAt: 0, newest: -Infinity, margin: 127, active: clock.tick });
   Object.assign(conn, { room, member, ask: null, missed: 0 });
   room.aloneSince = 0;
   room.touched = clock.tick;
@@ -250,7 +250,7 @@ export function sitDown(room, member, to) {
   if (room.seats[to] !== null) return ['SEATS', 'This seat is taken.'];
   if (member.seat >= 0) room.seats[member.seat] = null;
   room.seats[to] = member;
-  Object.assign(member, { seat: to, ready: false, newest: -1, active: clock.tick });
+  Object.assign(member, { seat: to, ready: false, newest: -Infinity, active: clock.tick });
   if (inMatch(room)) { attempt(room, () => joinMatch(room, member)); if (!room.closed) { tellRoom(room); showMatch(room, member); } } else tellRoom(room);
   return null;
 }
@@ -289,7 +289,7 @@ export function maybeStart(room) {
     if (!room.info.late) closeUp(room);
     Object.assign(room, { status: STATUS.COUNTDOWN, at: clock.tick + COUNTDOWN, round: room.round + 1, seed: randomInt(2 ** 31), result: null, startedAt: Date.now(), played: 0 });
     room.players = room.seats.map((m) => m && { name: m.name, bot: m.bot });
-    for (const m of room.members) Object.assign(m, { ready: false, newest: -1, margin: 127, wish: null });
+    for (const m of room.members) Object.assign(m, { ready: false, newest: -Infinity, margin: 127, wish: null });
     const { options, seed } = room;
     if (isLive(room)) {
       const seats = room.info.late ? room.seats.length : list.length;
