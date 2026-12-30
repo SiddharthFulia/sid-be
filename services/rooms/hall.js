@@ -257,7 +257,7 @@ const HEARD = {
     const slot = own(m.char, 'slot'), { name, why } = cleanName(own(m.char, 'name'));
     if (!Number.isInteger(slot) || slot < 0 || slot >= LIMITS.characters) return false;
     if (why) return ['NAME', why];
-    return tellChars(conn, saveChar(conn.key, { slot, name, look: cleanLook(m.char.look) }));
+    return tellChars(conn, saveChar(conn.key, { slot, name, look: cleanLook(m.char.look) }, conn.address));
   },
   drop(conn, m) {
     if (!Number.isInteger(m.slot)) return false;
