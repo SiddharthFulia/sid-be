@@ -2,7 +2,7 @@
 //
 //   GET    /admin/scoreboards -> { week, games: [slug], lists: [{ game, difficulty, level, kind, lines, thisWeek, best: Line }] }
 //   GET    /admin/scoreboards/lines?game=&difficulty=&level=&offset= -> { more, lines: [Line] }
-//          with a difficulty one list, best first; else the newest of that game or of all.
+//          with a difficulty or level one list, best first; else the newest of that game or of all.
 //   DELETE /admin/scoreboards/lines/:id
 //
 //   Line { id, game, difficulty, level, kind, figure, number, best, bestSeconds, bestAt, week, weekBest, updatedAt }
@@ -29,7 +29,7 @@ export const getBoardLines = answer((req) => {
   const { game, difficulty, level } = req.query;
   if (game && !Object.hasOwn(BOARDS, game)) throw new BoardError(400, 'GAME', 'There is no scoreboard for this game.');
   const offset = Math.min(Math.max(Math.trunc(Number(req.query.offset)) || 0, 0), 1e6);
-  return ownerLines({ game, list: game && difficulty ? listOf({ game, difficulty, level }) : null, limit: PAGE, offset });
+  return ownerLines({ game, list: game && (difficulty || level) ? listOf({ game, difficulty, level }) : null, limit: PAGE, offset });
 });
 
 export const deleteBoardLine = answer((req) => {

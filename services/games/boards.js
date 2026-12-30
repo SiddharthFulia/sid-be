@@ -109,7 +109,7 @@ export function rankOf(kind, value, seconds) {
 }
 
 /** The list a visitor asks for, or a sentence why there is none. */
-export function listOf({ game, difficulty, level = '' } = {}) {
+export function listOf({ game, difficulty = '', level = '' } = {}) {
   if (typeof game !== 'string' || !Object.hasOwn(BOARDS, game)) throw new BoardError(400, 'GAME', 'There is no scoreboard for this game.');
   const { kind, difficulties, levels } = BOARDS[game];
   if (!difficulties.includes(difficulty)) throw new BoardError(400, 'DIFFICULTY', 'There is no scoreboard for this difficulty.');

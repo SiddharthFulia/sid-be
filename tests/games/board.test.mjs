@@ -142,6 +142,8 @@ test('moves: the fewest first, then the quickest, and each level has its list', 
   assert.deepEqual(two.lines.map((l) => [l.value, l.seconds]), [[14, 200], [20, 29], [20, 30]]);
   assert.equal(two.mine.place, 2);
   assert.equal((await read('ada', { game: 'sokoban', difficulty: '', level: '3' })).data.total, 0);
+  assert.equal((await call('GET', '/games/board?game=sokoban&level=2')).data.total, 3, 'a list without a difficulty');
+  assert.deepEqual((await call('GET', '/admin/scoreboards/lines?game=sokoban&level=2', { vault: true })).data.lines.map((l) => l.best), [14, 20, 20]);
   assert.equal((await s('ada', 12, 60)).code, 'TOO_GOOD', 'thirteen is the shortest way');
   assert.equal((await s('ada', 60, 60, { level: '21' })).code, 'LEVEL');
   assert.equal((await s('ada', 60, 60, { level: undefined })).code, 'LEVEL');
