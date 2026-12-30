@@ -9,6 +9,7 @@ import { EditorError, invalid, notFound } from './errors.js';
 import { FORMATS, sniff } from './sniff.js';
 import { mediaDir, makeDir, newId, isId, remove, sizeOf } from './storage.js';
 import { takeUpload, takeClean, assertRoom, assertDisk, size } from './limits.js';
+import { drain } from '../../helpers/refuse.js';
 import { enqueue, cancelJobs } from './jobs.js';
 import { fileLink } from './links.js';
 
@@ -61,7 +62,7 @@ const createTx = db.transaction((who, m) => {
   const open = (column, value) => db.prepare(`SELECT COUNT(*) AS n FROM editor_media WHERE ${column} = ? AND status = 'uploading'`).get(value).n;
   if (open('workspaceId', who.workspaceId) >= LIMITS.uploadsAtOnce || open('ipHash', who.ipHash) >= LIMITS.ipUploadsAtOnce) throw new EditorError(429, 'TOO_MANY_UPLOADS', 'Too many unfinished uploads. Finish or delete one first.');
   if (db.prepare('SELECT COUNT(*) AS n FROM editor_media WHERE workspaceId = ?').get(who.workspaceId).n >= LIMITS.filesPerWorkspace) throw new EditorError(409, 'TOO_MANY_FILES', `A workspace can hold ${LIMITS.filesPerWorkspace} files. Delete some first.`);
-  assertRoom(who.workspaceId, m.bytes);
+  assertRoom(who.workspaceId, m.bytes, LIMITS.maxUploadTotalBytes);
   takeUpload(who, m.bytes);
   db.prepare(`INSERT INTO editor_media (mediaId, workspaceId, ipHash, name, status, bytes, chunkBytes, fingerprint, createdAt, updatedAt)
     VALUES (@mediaId, @workspaceId, @ipHash, @name, 'uploading', @bytes, @chunkBytes, @fingerprint, @now, @now)`).run({ ...who, ...m, now: Date.now() });
@@ -84,7 +85,6 @@ export function startUpload(who, body) {
 }
 
 const busy = new Map();      // "mediaId:index" -> promise, while a chunk is being written
-const drain = (req) => new Promise((r) => { req.on('end', r); req.on('close', r); req.on('error', r); req.resume(); });
 
 /**
  * Writes one chunk to its place in the file. Chunks may come in any order and
@@ -113,7 +113,8 @@ export async function putChunk(workspaceId, mediaId, rawIndex, req) {
   try {
     file = await fs.promises.open(uploadPath(m.mediaId), fs.constants.O_WRONLY | fs.constants.O_CREAT, 0o600);
     let n = 0; const digest = hash ? crypto.createHash('sha256') : null;
-    for await (const part of req) {
+    // Not closed when this stops early: the answer has to get back on the same connection.
+    for await (const part of req.iterator({ destroyOnReturn: false })) {
       if (n + part.length > wanted) throw new EditorError(400, 'CHUNK_SIZE', `Chunk ${index} must have ${wanted} bytes.`);
       digest?.update(part);
       await file.write(part, 0, part.length, index * m.chunkBytes + n);

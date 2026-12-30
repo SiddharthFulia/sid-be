@@ -13,7 +13,8 @@ fs.statfsSync = (...args) => (free === null ? real(...args) : { bavail: free, bs
 os.setPriority = () => {};
 
 // Nothing in the editor has a reason to call another server.
+globalThis.realFetch = globalThis.fetch;
 globalThis.fetch = (url) => { console.log(`OUTSIDE CALL ${url}`); return Promise.reject(new Error('no network in tests')); };
 
 // Windows can't deliver SIGTERM to a child, so tests ask for a clean shutdown over IPC.
-process.on('message', (m) => { if (m === 'shutdown') process.emit('SIGTERM', 'SIGTERM'); else if (m && 'freeBytes' in m) free = m.freeBytes; });
+process.on('message', (m) => { if (m === 'shutdown') process.emit('SIGTERM', 'SIGTERM'); else if (m && 'freeBytes' in m) { free = m.freeBytes; process.send(m); } });

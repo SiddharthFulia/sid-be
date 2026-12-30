@@ -5,7 +5,7 @@ import { db } from './schema.js';
 import { LIMITS } from './config.js';
 import { EditorError } from './errors.js';
 import { take } from '../swarm/rateLimit.js';
-import { freeBytes } from './storage.js';
+import { countComing, diskLeft } from '../diskRoom.js';
 
 const MINUTE = 60_000;
 export const DAY = 24 * 60 * MINUTE;
@@ -52,20 +52,19 @@ const wsStmt = SUM('WHERE workspaceId = @workspaceId');
 const allStmt = SUM('');
 export const usedBytes = (workspaceId, now = Date.now()) => wsStmt.get({ workspaceId, idle: now - 3600_000 }).n;
 export const totalBytes = (now = Date.now()) => allStmt.get({ idle: now - 3600_000 }).n;
-// Announced but not here yet: free space that is already promised.
-const promised = () => db.prepare("SELECT COALESCE(SUM(MAX(0, bytes - chunkBytes * (SELECT COUNT(*) FROM editor_chunks c WHERE c.mediaId = m.mediaId))), 0) AS n FROM editor_media m WHERE status = 'uploading' AND updatedAt > ?").get(Date.now() - 3600_000).n;
+countComing(() => db.prepare("SELECT COALESCE(SUM(MAX(0, bytes - chunkBytes * (SELECT COUNT(*) FROM editor_chunks c WHERE c.mediaId = m.mediaId))), 0) AS n FROM editor_media m WHERE status = 'uploading' AND updatedAt > ?").get(Date.now() - 3600_000).n);
 
-/** How many bytes this workspace can still add before one of the three limits below is reached. */
-export const roomLeft = (workspaceId) => Math.max(0, Math.floor(Math.min(LIMITS.maxWorkspaceBytes - usedBytes(workspaceId), LIMITS.maxTotalBytes - totalBytes(), freeBytes() - promised() - LIMITS.minFreeBytes)));
+/** How many bytes this workspace can still upload before one of the three limits below is reached. */
+export const roomLeft = (workspaceId) => Math.max(0, Math.floor(Math.min(LIMITS.maxWorkspaceBytes - usedBytes(workspaceId), LIMITS.maxUploadTotalBytes - totalBytes(), diskLeft() - LIMITS.minFreeBytes)));
 
 export function assertDisk(bytes = 0) {
-  if (freeBytes() - promised() - bytes < LIMITS.minFreeBytes) throw new EditorError(507, 'DISK_FULL', 'The server is short of space right now, so it takes no new files. Please try again later.');
+  if (diskLeft() - bytes < LIMITS.minFreeBytes) throw new EditorError(507, 'DISK_FULL', 'The server is short of space right now, so it takes no new files. Please try again later.');
 }
-/** Refuses `bytes` more when the workspace, the editor or the disk has no room for them. */
-export function assertRoom(workspaceId, bytes) {
+/** Refuses `bytes` more when the workspace, the editor (all files together, `total`) or the disk has no room for them. */
+export function assertRoom(workspaceId, bytes, total = LIMITS.maxTotalBytes) {
   const used = usedBytes(workspaceId);
   if (used + bytes > LIMITS.maxWorkspaceBytes) throw new EditorError(413, 'WORKSPACE_FULL', `Your files take ${size(used)} of ${size(LIMITS.maxWorkspaceBytes)}. Delete some files or exports first.`, { data: { usedBytes: used, maxWorkspaceBytes: LIMITS.maxWorkspaceBytes } });
-  if (totalBytes() + bytes > LIMITS.maxTotalBytes) throw new EditorError(507, 'DISK_FULL', 'The editor is full right now, so it takes no new files. Please try again later.');
+  if (totalBytes() + bytes > total) throw new EditorError(507, 'DISK_FULL', 'The editor is full right now, so it takes no new files. Your projects and finished videos are all still here.');
   assertDisk(bytes);
 }
 export { size };

@@ -3,6 +3,7 @@
 
 import express from 'express';
 import { success } from '../../helpers/res_helper.js';
+import { drain } from '../../helpers/refuse.js';
 import { jsonBody } from '../../helpers/jsonBody.js';
 import { mayReadFile } from '../../services/auth/vault.js';
 import { ipHash } from '../../services/swarm/workspace.js';
@@ -104,11 +105,12 @@ export function getFile(req, res) {
 
 // ── Errors ─────────────────────────────────────────────────────
 
-export function editorErrors(err, _req, res, next) {
+export async function editorErrors(err, req, res, next) {
   if (res.headersSent) return next(err);
   if (err.type === 'entity.too.large') err = new EditorError(413, 'TOO_LARGE', `That picture is too large. The limit is ${LIMITS.overlayBytes / 1024 / 1024} MB.`);
   if (err instanceof URIError) err = notFound('That');
   if (!(err instanceof EditorError)) return next(err);
+  await drain(req);
   if (err.retryAfterMs) res.set('Retry-After', String(Math.ceil(err.retryAfterMs / 1000)));
   res.status(err.status).json({ status: false, message: err.message, code: err.code, ...(err.retryAfterMs ? { retryAfterMs: Math.round(err.retryAfterMs) } : {}), ...(err.data ? { data: err.data } : {}) });
 }
