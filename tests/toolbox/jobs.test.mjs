@@ -88,7 +88,7 @@ test('playlists dressed up as videos, and damaged files, end with a plain messag
   const list = `\n#EXTM3U\n#EXTINF:1.0,\nfile://${clip.replace(/\\/g, '/')}\n#EXTINF:1.0,\nhttp://127.0.0.1:${trap.address().port}/x.ts\n`.padEnd(5000, '\n');
   const heads = [Buffer.from('\0\0\0\x18ftypmp42\0\0\0\0mp42isom', 'latin1'), Buffer.from([0x1a, 0x45, 0xdf, 0xa3]), Buffer.from('RIFF\0\0\0\0AVI ', 'latin1'), Buffer.from('OggS'), Buffer.from('ID3'), Buffer.from('GIF89a')];
   const files = [...heads.map((h) => Buffer.concat([h, Buffer.from(list)])), bytes.subarray(0, 3000), Buffer.concat([bytes.subarray(0, 40), randomBytes(20_000)])];
-  for (const file of files) { const me = S.visitor(); const j = await me.run(file, 'video-convert', { to: 'mp4' }); assert.equal(j.status, 'failed'); assert.ok(j.error.length > 10 && !/ffmpeg|ffprobe|[\\/]|Error/.test(j.error), j.error); assert.equal(j.url, null); assert.equal(S.files(j.id), null, 'nothing is left of it'); }
+  for (const file of files) { const me = S.visitor(); const j = await me.run(file, 'video-convert', { to: 'mp4' }); assert.equal(j.status, 'failed'); assert.ok(j.error.length > 10 && !/ffmpeg|ffprobe|[\\/]|Error/.test(j.error), j.error); assert.equal(j.url, null); await S.until('nothing is left of it', () => S.files(j.id) === null); }
   trap.close(); assert.equal(asked, 0); assert.ok(!/OUTSIDE CALL/.test(S.api.log + S.worker.log));
 });
 
