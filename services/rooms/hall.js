@@ -5,8 +5,8 @@ import { takeInput } from './live.js';
 import { anyLook, cleanLook } from './shared/look.js';
 import { clock, exactTick } from './loop.js';
 import {
-  afterMove, agreeDraw, answer, attempt, change, comeBack, enter, giveUp, inMatch, isAlone, knock, leave, lineGone, liveIsFull, lobbyCard,
-  lookAfter, makeWay, maybeStart, newMember, newRoom, news, rooms, sitDown, standUp, stepRoom, tellRoom, withdraw,
+  afterMove, agreeDraw, answer, attempt, change, comeBack, enter, giveUp, inMatch, isAlone, isRefused, knock, leave, lineGone, liveIsFull, lobbyCard,
+  lookAfter, makeWay, maybeStart, newMember, newRoom, news, refuseBack, rooms, sitDown, standUp, stepRoom, tellRoom, withdraw,
 } from './room.js';
 import { Writer } from './shared/codec.js';
 import { cleanName } from './shared/names.js';
@@ -25,7 +25,21 @@ const isFull = () => rooms.size >= MOST.rooms;
 // ── The lobby ───────────────────────────────────────────────────
 
 const lobby = new Set();           // connections that look at it
+const waiting = new Set();         // the ones that want the whole list again so soon that they wait for it
 const shown = new Set();           // ids of the rooms they know
+const LIST_AGAIN = ticks(3);
+let list = null;                   // the frame with all rooms. It may lack what is in `news`: everybody hears that next
+
+function sendList(conn) {
+  if (!list) {
+    const open = [...rooms.values()].filter((r) => r.isOpen).sort((a, b) => b.since - a.since);
+    for (const room of open) shown.add(room.id);
+    list = textFrame({ t: 'lobby', rooms: open.map(lobbyCard) });
+  }
+  conn.listed = clock.tick;
+  lobby.add(conn);
+  put(conn, list);
+}
 
 function tellLobby() {
   const set = [], gone = [];
@@ -33,10 +47,13 @@ function tellLobby() {
     const room = rooms.get(id);
     if (room?.isOpen) { set.push(lobbyCard(room)); shown.add(id); } else if (shown.delete(id)) gone.push(id);
   }
+  if (news.size) list = null;
   news.clear();
-  if (!lobby.size || !(set.length + gone.length)) return;
-  const frame = textFrame({ t: 'lobby+', set, gone });
-  for (const conn of lobby) put(conn, frame);
+  if (lobby.size && set.length + gone.length) {
+    const frame = textFrame({ t: 'lobby+', set, gone });
+    for (const conn of lobby) put(conn, frame);
+  }
+  for (const conn of waiting) if (clock.tick - conn.listed > LIST_AGAIN) { waiting.delete(conn); sendList(conn); }
 }
 
 // ── Messages ────────────────────────────────────────────────────
@@ -87,9 +104,9 @@ const HEARD = {
   },
 
   lobby(conn, m) {
-    if (m.on !== true) { lobby.delete(conn); return null; }
-    lobby.add(conn);
-    say(conn, { t: 'lobby', rooms: [...rooms.values()].filter((r) => r.isOpen).map(lobbyCard).sort((a, b) => b.since - a.since) });
+    if (m.on !== true) { lobby.delete(conn); waiting.delete(conn); return null; }
+    if (lobby.has(conn)) return null;
+    if (clock.tick - conn.listed <= LIST_AGAIN) waiting.add(conn); else sendList(conn);
     return null;
   },
 
@@ -130,7 +147,7 @@ const HEARD = {
     if (!room || (byId && !room.isOpen && room.opener.key !== conn.key)) return ['GONE', 'This room is not there any more.'];
     const wrong = wrongGame(conn, room.game);
     if (wrong) return wrong;
-    if (room.refused.has(conn.key)) return ['ASKED', 'The host has said no.'];
+    if (isRefused(room, conn)) return ['ASKED', 'The host has said no.'];
     if (conn.room === room || conn.ask?.room === room) return null;
     out(conn);
     if (room.closed) return ['GONE', 'This room is not there any more.'];
@@ -201,7 +218,7 @@ const HEARD = {
     if (!who || who === conn.member || who.bot) return ['GONE', 'They have left already.'];
     // Nobody is thrown out of a match they might win.
     if (inMatch(room) && who.seat >= 0) return isPlaying;
-    room.refused.add(who.key);
+    refuseBack(room, who);
     leave(room, who, 'kicked');
     return null;
   }),
@@ -215,6 +232,7 @@ const HEARD = {
   }),
 
   me(conn, m) {
+    if (conn.ask) return ['BUSY', 'The host is looking at your name right now. Wait for their answer, or stop asking first.'];
     const before = conn.name, why = dress(conn, m);
     if (why) { conn.name = before; return ['NAME', why]; }
     if (conn.room) { Object.assign(conn.member, { name: conn.name, look: conn.look }); tellRoom(conn.room); }
@@ -297,7 +315,7 @@ export function heardBytes(conn, bytes) {
   return takeInput(room, me, bytes);
 }
 
-export function hungUp(conn) { lobby.delete(conn); lineGone(conn); }
+export function hungUp(conn) { lobby.delete(conn); waiting.delete(conn); lineGone(conn); }
 
 // ── The clock ───────────────────────────────────────────────────
 

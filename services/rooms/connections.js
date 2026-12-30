@@ -42,7 +42,7 @@ export function accept(req, socket, head, address) {
 function connected(ws, sock, address, many) {
   sock.setNoDelay(true);
   const conn = {
-    ws, sock, address, key: null, name: '', look: {}, games: null, room: null, member: null, ask: null,
+    ws, sock, address, key: null, name: '', look: {}, games: null, room: null, member: null, ask: null, listed: -Infinity,
     missed: 0, born: clock.tick, inputs: INPUTS[1], texts: TEXTS[1], pings: PINGS[1], frames: 0, bytes: 0, quiet: 0, wrong: 0,
     trip: 0, trips: [], unanswered: 0,        // ms there and back, as this side measured it
     ms: null, toldAt: 0, age: 0,              // what the others are told of it

@@ -84,6 +84,10 @@ export async function connect(base, { key = newKey(), name = 'Ada', look = {}, g
         c.margin = r.i8();
       } else {
         c.tick = wholeTick(r.u16(), c.tick || c.begin.at);
+        // On a busy PC the server's clock leaves out what it can't catch up with. An input by the
+        // old clock would be too far ahead, and refused.
+        const off = c.now() - c.tick;
+        if (off < 0 || off > 24) c.ahead -= off;
         c.picture = kind === BIN.FULL ? r.take(r.left).slice() : patch(c.picture, r);
         c.pictures++;
         if (kind === BIN.FULL) c.fulls++;

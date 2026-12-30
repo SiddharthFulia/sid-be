@@ -57,7 +57,7 @@ most. Five wrong ones in a minute close the connection (1008), as does no `hello
 | ready | on | room; all are ready and enough: the countdown |
 | bot | add: 1 to 3 (how strong), or drop: seat | host, not while playing |
 | set | any of isOpen, watch, options, seats | host, not while playing |
-| kick / hand | who | host: that browser stays out / becomes the host |
+| kick / hand | who | host: that browser stays out, and its address too if nobody else in the room has it / becomes the host |
 | me | name, look | room |
 | say | n in SAYINGS | said to all, at most 3 in 5 s |
 | move | n: moves made so far, m | table, or no MOVE |
@@ -86,7 +86,7 @@ most. Five wrong ones in a minute close the connection (1008), as does no `hello
     Card { id, game, options, seats: [null | { name, look, bot, ms }], status, watch, since }
     Room { id, key, game, options, isOpen, watch, status, at, host: pid, you: pid, round, result,
            seats: [null | { pid, name, look, ready, here, bot, wins, ms }], watchers: [{ pid, name }],
-           asks: [{ pid, name, look }] for the host }
+           asks: [{ pid, name, look, watch }] for the host }
     result { places: [{ seat, place, score, name, bot }], note }
 
 - `ms`: the way there and back as the server measured it, to the next ten; null when it is not known yet, not
@@ -121,6 +121,7 @@ gather, countdown (COUNTDOWN), playing, result, and again when all are ready.
 - Whose line is gone keeps the seat for BACK_WITHIN (`here: false`). Who comes back or watches gets begin and FULL.
 - Idle: no input that changed for `idle` seconds of the game's entry; the seat is given up.
 - The host is gone: the next one who came. No people for 60 s, or nothing happened for 30 min: the room ends.
+- The lobby's whole list goes to a line every 3 s at most. Who asks for it again sooner waits for it; who has it gets none.
 - An address opens 6 rooms, 2 of them for live games. It makes 24 connections at once and then 2 a second.
 - All rooms are taken: the one with the same single person in it for longest, over 5 min, ends for a new one. A live
   one also while they play against computers: once the match is over or has lasted 5 min.

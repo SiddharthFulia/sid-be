@@ -26,9 +26,13 @@ test('a closed room needs its key and a yes; a no stays a no', async () => {
   assert.deepEqual(b.last('wait'), { t: 'wait', game: 'test-live', host: 'Ada' });
   await a.until(() => a.room.asks.length);
   assert.equal(b.room, null);
+  // The host decides about the one they see: no other name in the meantime.
+  assert.equal(await codeOf(b, 'me', { name: 'Ada', look: { top: 3 } }), 'BUSY');
+  assert.deepEqual(a.room.asks, [{ pid: 2, name: 'Ben', look: cleanLook({}), watch: false }]);
   a.send('answer', { who: a.room.asks[0].pid, yes: true });
   await b.until(() => b.room);
   assert.equal(b.room.key, room.key);
+  assert.equal(b.room.seats[1].name, 'Ben');
   assert.deepEqual(b.room.asks, []);
 
   c.send('join', { code: room.key });
@@ -41,8 +45,9 @@ test('a closed room needs its key and a yes; a no stays a no', async () => {
   assert.equal(await codeOf(c, 'join', { code: room.key }), 'ASKED');
   // One who gives up asking is off the list.
   const d = await S.player({ name: 'Dora' });
-  d.send('join', { code: room.key });
+  d.send('join', { code: room.key, watch: true });
   await a.until(() => a.room.asks.length);
+  assert.equal(a.room.asks[0].watch, true, 'only to watch');
   d.kill();
   await a.until(() => !a.room.asks.length);
   // Opening the room lets in who waits.
@@ -240,6 +245,25 @@ test('the lobby: all at first, then changes, once a second at most', async () =>
   assert.ok(news() - before <= 3, `${news() - before} messages in 1.8 s`);
   a.send('leave');
   await look.until(() => !look.lobby.some((r) => r.id === id));
+  look.kill(); a.kill();
+});
+
+test('the lobby asked for again and again: the whole list every three seconds at most, but it always comes', async () => {
+  const look = await S.player({ name: '' }), lists = () => look.heard.filter((m) => m.t === 'lobby').length;
+  look.send('lobby', { on: true });
+  await look.until(() => look.lobby);
+  for (let i = 0; i < 6; i++) { look.send('lobby', { on: true }); await sleep(150); }
+  assert.equal(lists(), 1, 'they look at it already');
+  const from = performance.now();
+  for (let i = 0; i < 8; i++) { look.send('lobby', { on: i % 2 === 1 }); await sleep(150); }
+  assert.ok(lists() <= 2, `${lists()} lists`);
+  // The page has thrown its list away, so it needs one, with all that is new.
+  const a = await S.player({ name: 'Ada' }), { id } = await open(a);
+  await look.until(() => lists() === 2 && look.lobby.some((r) => r.id === id));
+  assert.ok(performance.now() - from < 8000);
+  look.send('lobby', { on: false });
+  await sleep(4500);
+  assert.equal(lists(), 2);
   look.kill(); a.kill();
 });
 
