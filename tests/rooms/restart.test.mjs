@@ -54,6 +54,22 @@ test('a room comes back as it was: seats, tokens, wins, the state of the match',
   }
 });
 
+test('a computer player takes its chance from a number of its own, and keeps it over a restart', () => {
+  const rand = [0, 1].map(() => {
+    rooms.clear();
+    const room = playing();
+    room.seed = 5;
+    for (const m of room.members) m.bot = 1;
+    for (const to = clock.tick + 8; clock.tick < to;) { clock.tick++; stepRoom(room, clock.tick, false); }
+    for (const m of room.members) m.key = null;
+    const minds = structuredClone(room.match.minds);
+    saveRooms(); rooms.clear(); readRooms();
+    assert.deepEqual(rooms.get(room.id).match.minds, minds);
+    return minds.map((m) => m.rand);
+  });
+  assert.equal(new Set(rand.flat()).size, 4, 'the same seed, other numbers');
+});
+
 test('a room that shows its result, and one that gathers, come back too', () => {
   const done = playing(), open = newRoom({ game: 'test-table', options: {}, isOpen: true, watch: false, seats: 2, opener: { key: hash(), address: 'x' } });
   enter(open, visitor('Cem'), false);
