@@ -15,9 +15,13 @@ import path from 'path';
 import crypto from 'crypto';
 import multer from 'multer';
 import { success, error } from '../../helpers/res_helper.js';
+import { refuse } from '../../helpers/refuse.js';
+import { roomStorage, withRoom } from '../../middlewares/uploads.js';
+import { assertRoom } from '../../services/diskRoom.js';
+import { sizeOf } from '../../services/editor/storage.js';
 import { checkUrl } from '../../services/swarm/safeFetch.js';
 import logger from '../../helpers/logger.js';
-import { combineVideos } from '../../services/ffmpeg/combine.js';
+import { NO_ROOM, combineVideos } from '../../services/ffmpeg/combine.js';
 import {
   createCombine, getCombine, listCombines, updateCombine, deleteCombine,
 } from '../../services/ffmpeg/combineStore.js';
@@ -104,6 +108,10 @@ export const postCreate = async (req, res) => {
     let resolved;
     try { resolved = await Promise.all(sources.map(resolveSource)); }
     catch (err) { return error(res, err.message, 400); }
+
+    // The film takes about as much as its parts. Those behind an address are counted when they come.
+    try { assertRoom(resolved.reduce((n, r) => n + sizeOf(r.url), 0), { message: NO_ROOM }); }
+    catch (err) { return refuse(res, err.status, err.code, err.message); }
 
     // Vault propagation — if ANY source is from the vault library, the
     // combined output inherits the flag and stays hidden from anonymous
@@ -272,8 +280,9 @@ export const removeJob = async (req, res) => {
 // passes back inside the sources array on POST /api/combine. Files live
 // under data/combine-uploads/ on the Oracle box so ffmpeg can read them
 // directly without going back over HTTP.
-const uploadStorage = multer.diskStorage({
-  destination: COMBINE_UPLOADS_DIR,
+const MAX_BYTES = 500 * 1024 * 1024;
+const uploadStorage = roomStorage({
+  destination: (_req, _file, cb) => cb(null, COMBINE_UPLOADS_DIR),
   filename: (req, file, cb) => {
     const uploadId = crypto.randomUUID();
     const ext = (path.extname(file.originalname) || '.mp4').toLowerCase();
@@ -285,7 +294,7 @@ const upload = multer({
   // 500 MB cap — typical AI-generated clips are well under this.
   // Bumped from 200 MB after user feedback that some hand-shot mp4s
   // were over the limit.
-  limits: { fileSize: 500 * 1024 * 1024 },
+  limits: { fileSize: MAX_BYTES },
   fileFilter: (req, file, cb) => {
     // Permissive on content-type because browsers/iOS occasionally send
     // application/octet-stream for valid mp4s.
@@ -295,7 +304,7 @@ const upload = multer({
   },
 });
 
-export const uploadMiddleware = upload.single('file');
+export const uploadMiddleware = withRoom(upload.single('file'), { maxBytes: MAX_BYTES });
 
 export const postUpload = (req, res) => {
   try {

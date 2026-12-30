@@ -25,6 +25,8 @@ import logger from '../../helpers/logger.js';
 import { chatGroq } from '../../services/groq.js';
 import { mayReadFile, signFileLink } from '../../services/auth/vault.js';
 import { downloadPublic } from '../../services/swarm/safeFetch.js';
+import { refuse } from '../../helpers/refuse.js';
+import { NoRoom } from '../../services/diskRoom.js';
 
 // Style libraries — kept small + concrete so users can pick without
 // being overwhelmed. Each entry is a sentence fragment that gets
@@ -261,6 +263,7 @@ export const postSaveFromUrl = async (req, res) => {
   } catch (e) {
     try { fs.unlinkSync(dest); } catch (_) {}
     logger.error(`[realism/save-from-url] ${id} failed: ${e.message}`);
+    if (e instanceof NoRoom) return refuse(res, e.status, e.code, e.message);
     return error(res, e.message, 502);
   }
 };

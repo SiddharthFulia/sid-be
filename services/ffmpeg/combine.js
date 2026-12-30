@@ -14,7 +14,11 @@ import { spawn } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
+import { NoRoom, holdRoom } from '../diskRoom.js';
+import { sizeOf } from '../editor/storage.js';
 import { downloadPublic } from '../swarm/safeFetch.js';
+
+export const NO_ROOM = 'The server has no room for new videos right now. Your film was not joined.';
 
 const ROOT = process.cwd();
 const COMBINED_DIR = path.join(ROOT, 'data', 'combined-videos');
@@ -24,13 +28,14 @@ fs.mkdirSync(COMBINED_DIR, { recursive: true });
 // Used to pull Cloudinary-hosted videos onto disk so ffmpeg can read
 // them (ffmpeg can stream from HTTP too, but that's flaky on Oracle's
 // shared bandwidth and re-buffers during the concat). Disk-local first.
-const downloadTo = (url, dest) => downloadPublic(url, dest, { kind: 'video', maxBytes: 500 * 1024 * 1024, timeoutMs: 300_000 });
+const downloadTo = (url, dest) => downloadPublic(url, dest, { kind: 'video', maxBytes: 500 * 1024 * 1024, timeoutMs: 300_000, noRoom: NO_ROOM });
 
 // Run ffmpeg + collect stderr (where it writes progress lines). Resolves
 // on exit 0 with the stderr text, rejects with the same text on non-zero.
-function runFfmpeg(args, { onProgress } = {}) {
+function runFfmpeg(args, { onProgress, room }) {
   return new Promise((resolve, reject) => {
     const proc = spawn('ffmpeg', args, { windowsHide: true });
+    room.watch(proc);
     let stderr = '';
     proc.stderr.on('data', (chunk) => {
       const text = String(chunk);
@@ -46,7 +51,8 @@ function runFfmpeg(args, { onProgress } = {}) {
     });
     proc.on('error', reject);
     proc.on('close', (code) => {
-      if (code === 0) resolve(stderr);
+      if (room.low) reject(room.low);
+      else if (code === 0) resolve(stderr);
       else reject(new Error(stderr.slice(-1200) || `ffmpeg exit ${code}`));
     });
   });
@@ -86,18 +92,22 @@ export async function combineVideos(jobId, sources, { onLog, onProgress } = {}) 
   const tmpDir = path.join(os.tmpdir(), `sid-combine-${jobId}`);
   const outputPath = path.join(COMBINED_DIR, `${jobId}.mp4`);
   fs.mkdirSync(tmpDir, { recursive: true });
+  let room;
   try {
-    return await join(sources, { tmpDir, outputPath, onLog, onProgress });
+    const localPaths = await fetchSources(sources, { tmpDir, onLog });
+    room = holdRoom(localPaths.reduce((n, p) => n + sizeOf(p), 0), { message: NO_ROOM });   // the film is about as large as its parts
+    return await join(localPaths, { tmpDir, outputPath, room, onLog, onProgress });
   } catch (err) {
     try { fs.rmSync(outputPath, { force: true }); } catch {}   // half a video
     throw err;
   } finally {
+    room?.release();
     try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
   }
 }
 
-async function join(sources, { tmpDir, outputPath, onLog, onProgress }) {
-  // ── Step 1: download remote sources to disk ────────────────────────
+// ── Step 1: download remote sources to disk ────────────────────────
+async function fetchSources(sources, { tmpDir, onLog }) {
   onLog?.('Resolving sources…');
   const localPaths = [];
   for (let i = 0; i < sources.length; i++) {
@@ -113,7 +123,10 @@ async function join(sources, { tmpDir, outputPath, onLog, onProgress }) {
       localPaths.push(src);
     }
   }
+  return localPaths;
+}
 
+async function join(localPaths, { tmpDir, outputPath, room, onLog, onProgress }) {
   // ── Step 2: measure total duration for progress ────────────────────
   onLog?.('Probing durations…');
   const durations = [];
@@ -138,6 +151,7 @@ async function join(sources, { tmpDir, outputPath, onLog, onProgress }) {
       '-c', 'copy',
       outputPath,
     ], {
+      room,
       onProgress: (seconds) => {
         if (totalSeconds > 0) onProgress?.(Math.min(100, Math.floor((seconds / totalSeconds) * 100)));
       },
@@ -146,6 +160,7 @@ async function join(sources, { tmpDir, outputPath, onLog, onProgress }) {
     onLog?.(`Done · ${(size / 1024 / 1024).toFixed(1)} MB · fast path`);
     return { outputPath, sizeBytes: size, strategy: 'copy' };
   } catch (err) {
+    if (err instanceof NoRoom) throw err;
     onLog?.(`Fast path failed (${err.message.split('\n')[0].slice(0, 120)}) — falling back to re-encode`);
   }
 
@@ -168,6 +183,7 @@ async function join(sources, { tmpDir, outputPath, onLog, onProgress }) {
     '-movflags', '+faststart',
     outputPath,
   ], {
+    room,
     onProgress: (seconds) => {
       if (totalSeconds > 0) onProgress?.(Math.min(100, Math.floor((seconds / totalSeconds) * 100)));
     },

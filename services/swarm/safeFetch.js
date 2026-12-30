@@ -10,6 +10,7 @@ import net from 'net';
 import zlib from 'zlib';
 import { Transform } from 'stream';
 import { pipeline } from 'stream/promises';
+import { NoRoom, assertRoom, holdRoom } from '../diskRoom.js';
 
 const MAX_BYTES = 1_000_000;
 const TIMEOUT_MS = 12_000;
@@ -181,15 +182,28 @@ export async function fetchPage(raw, { signal } = {}) {
 /**
  * Save a file a visitor pointed at. Same address checks, plus a size limit and
  * the kind of file expected ('video', 'image'). Leaves nothing behind when it fails.
+ * Throws NoRoom, with the words of `noRoom`, when the disk has no room for it.
  */
-export async function downloadPublic(raw, dest, { kind, maxBytes, timeoutMs = 120_000 }) {
+export async function downloadPublic(raw, dest, { kind, maxBytes, timeoutMs = 120_000, noRoom }) {
+  assertRoom(0, { message: noRoom });
   const { res } = await open(raw, AbortSignal.timeout(timeoutMs), { accept: `${kind}/*`, 'accept-encoding': 'identity' });
   const type = String(res.headers['content-type'] || '').toLowerCase();
   if (!type.startsWith(`${kind}/`) && !type.startsWith('application/octet-stream')) { res.destroy(); throw new Error(`That address is not ${kind === 'image' ? 'an image' : `a ${kind}`} file`); }
   if (Number(res.headers['content-length']) > maxBytes) { res.destroy(); throw new Error('That file is too large'); }
-  let size = 0;
-  const count = new Transform({ transform(chunk, _enc, done) { size += chunk.length; done(size > maxBytes ? new Error('That file is too large') : null, chunk); } });
-  try { await pipeline(res, count, fs.createWriteStream(dest)); } catch (err) { fs.rmSync(dest, { force: true }); throw err; }
+  let size = 0; let room;
+  const count = new Transform({ transform(chunk, _enc, done) {
+    size += chunk.length;
+    if (size > maxBytes) return done(new Error('That file is too large'));
+    try { room.wrote(chunk.length); done(null, chunk); } catch (err) { done(err); }
+  } });
+  try {
+    room = holdRoom(Number(res.headers['content-length']) || 0, { message: noRoom });
+    await pipeline(res, count, fs.createWriteStream(dest));
+  } catch (err) {
+    res.destroy();
+    fs.rmSync(dest, { force: true });
+    throw err.code === 'ENOSPC' ? new NoRoom(noRoom) : err;
+  } finally { room?.release(); }
   return { type: type.split(';')[0], size };
 }
 
