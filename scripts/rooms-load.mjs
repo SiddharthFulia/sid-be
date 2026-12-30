@@ -1,8 +1,11 @@
 // How much do many rooms cost, and does the API feel it?
 //
-//   node scripts/rooms-load.mjs [rooms, usually 50] [players, usually 300] [seconds, usually 60]
+//   node scripts/rooms-load.mjs [rooms, usually 12] [players, usually 80] [seconds, usually 60]
 //   node scripts/rooms-load.mjs memory [rooms, usually 200] [minutes, usually 10]
 //   SLOWER=3 node scripts/rooms-load.mjs       an estimate of a core with a third of the speed
+//   SLOWER=3,1 node scripts/rooms-load.mjs     only the games are slower, not the sockets (1,3: the other way round)
+//
+// The ceilings of services/rooms/room.js count here too: ROOMS_LIVE=60 ROOMS_LIVE_PEOPLE=600 for more.
 //
 // Starts the real API with its rooms process on an empty folder and a free port, and
 // the players in a third process, so that their work is not counted. The first form
@@ -22,6 +25,7 @@
 // not in it.
 
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fork, spawn } from 'node:child_process';
@@ -59,14 +63,20 @@ function probe() {
       if (++n % 100000 === 0) { const { user, system } = process.threadCpuUsage(); workerData[1] = (user + system) / 1000; }
     }`, { eval: true, workerData: shared });
   waker.unref();
-  const later = globalThis.setTimeout, slower = Number(process.env.SLOWER) || 1;
-  let due = null, before = performance.eventLoopUtilization().active;
+  const later = globalThis.setTimeout, [games, sockets = games] = process.env.SLOWER.split(',').map(Number);
+  let due = null, before = performance.eventLoopUtilization().active, writing = 0;
+  if (games !== 1 || sockets !== 1) {
+    const { write } = net.Socket.prototype;
+    net.Socket.prototype.write = function timed(...what) { const from = performance.now(), more = write.apply(this, what); writing += performance.now() - from; return more; };
+  }
   waker.on('message', () => {
-    const run = due;
+    const run = due, start = performance.now();
     due = null;
+    writing = 0;
     run?.();
-    if (slower === 1) return;
-    const from = performance.now(), wait = (performance.eventLoopUtilization().active - before) * (slower - 1);
+    if (games === 1 && sockets === 1) return;
+    const from = performance.now(), inGames = from - start - writing, all = performance.eventLoopUtilization().active - before;
+    const wait = inGames * (games - 1) + (all - inGames) * (sockets - 1);
     while (performance.now() - from < wait);
     spun += performance.now() - from;
     before = performance.eventLoopUtilization().active;
@@ -87,7 +97,7 @@ async function table(base) {
   const { GAMES } = await import('../services/rooms/shared/games/list.js');
   const games = [];
   for (const [id, g] of Object.entries(GAMES)) if (g.kind === 'live' && fs.existsSync(path.join(root, `services/rooms/shared/games/${id}.js`))) games.push({ id, seats: g.seats, rules: (await import(`../services/rooms/shared/games/${id}.js`)).default });
-  /** Somebody who plays like a computer player, 11 to 14 inputs a second. */
+  /** Somebody who plays like a computer player, but with 30 inputs a second, as a hand on a mouse has. */
   const join = async (code, open) => {
     const who = { name: `Player ${++n}`, ip: `198.51.${(n >> 8) & 255}.${n & 255}` };
     let p = null;
@@ -101,7 +111,7 @@ async function table(base) {
       if (p.closed) { clearInterval(play); return; }
       if (['gather', 'result'].includes(p.room?.status) && !p.room.seats[p.seat]?.ready) p.send('ready', { on: true });
       if (p.playing && p.picture && p.seat >= 0) try { p.input(rules, rules.bot(p.state(rules), p.seat, mind)); } catch { /* the picture of a match that is over */ }
-    }, 70 + (n % 20));
+    }, 33);
     const ping = setInterval(() => { if (p.closed) clearInterval(ping); else p.ping(); }, 1000);
     return p;
   };
@@ -155,14 +165,14 @@ function machine() {
 
 async function main() {
   const forMemory = process.argv[2] === 'memory';
-  const [rooms, people, seconds] = (forMemory ? [200, 10] : [50, 300, 60]).map((usual, i) => Number(process.argv[i + (forMemory ? 3 : 2)]) || usual);
+  const [rooms, people, seconds] = (forMemory ? [200, 10] : [12, 80, 60]).map((usual, i) => Number(process.argv[i + (forMemory ? 3 : 2)]) || usual);
   const { freePort } = await import('../tests/rooms/server.mjs');
   const { default: jwt } = await import('jsonwebtoken');
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'rooms-load-')), port = await freePort(), url = `http://127.0.0.1:${port}`;
-  const { PATH, SystemRoot, TEMP, HOME, USERPROFILE, SLOWER = '1' } = process.env;
+  const { PATH, SystemRoot, TEMP, HOME, USERPROFILE, SLOWER = '1', ROOMS_LIVE, ROOMS_LIVE_PEOPLE } = process.env;
   const api = spawn(process.execPath, ['--import', pathToFileURL(me).href, path.join(root, 'server.js')], {
     cwd, stdio: 'ignore',
-    env: { PATH, SystemRoot, TEMP, HOME, USERPROFILE, SLOWER, PORT: String(port), NODE_ENV: 'development', CRONS: 'off', EDITOR_WORKER: 'off', ROOMS_PORT: '0', DOTENV_CONFIG_PATH: path.join(cwd, 'none.env'), VAULT_JWT_SECRET: 'load', ROOMS_LOAD: 'probe' },
+    env: { PATH, SystemRoot, TEMP, HOME, USERPROFILE, SLOWER, PORT: String(port), NODE_ENV: 'development', CRONS: 'off', EDITOR_WORKER: 'off', ROOMS_PORT: '0', ROOMS_LIVE, ROOMS_LIVE_PEOPLE, DOTENV_CONFIG_PATH: path.join(cwd, 'none.env'), VAULT_JWT_SECRET: 'load', ROOMS_LOAD: 'probe' },
   });
   const headers = { authorization: `Bearer ${jwt.sign({ scope: 'vault' }, 'load')}` };
   const get = async (way) => (await (await fetch(url + way, { headers })).json()).data;
@@ -200,7 +210,7 @@ async function main() {
     const during = await measure(seconds * 1000 - 3000), { tick } = await get('/api/admin/rooms');
     await ended;
     const [{ opened, playing, games }, p] = heard;
-    console.log(`${opened} rooms${opened < rooms ? `, then the server said that it is full` : ''} (${games.join(', ')}), ${playing} people playing, ${seconds} s, Node ${process.version}, ${os.cpus().length} cores${SLOWER === '1' ? '' : `, an estimate: everything on the loop takes ${SLOWER} times as long`}`);
+    console.log(`${opened} rooms${opened < rooms ? `, then the server said that it is full` : ''} (${games.join(', ')}), ${playing} people playing, ${seconds} s, Node ${process.version}, ${os.cpus().length} cores${SLOWER === '1' ? '' : `, an estimate: ${SLOWER.includes(',') ? `the games take ${SLOWER.split(',')[0]} and the sockets ${SLOWER.split(',')[1]} times` : `everything takes ${SLOWER} times`} as long`}`);
     console.table({ before, during });
     console.log(`steps late: p50 ${ms(tick.late50)}, p99 ${ms(tick.late99)}, longest ${ms(tick.longest)}; the loop is busy ${percent(tick.load)} of the time, pictures at ${tick.rate} a second at most`);
     console.log(`a player: ${(p.in / 1024).toFixed(1)} KB/s in ${p.pictures.toFixed(0)} pictures, ${p.out.toFixed(0)} B/s out; ${p.lost} lost the line, ${p.late} with a late input at the end`);
