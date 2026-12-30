@@ -95,8 +95,10 @@ export function initRooms(server) {
     socket.on('error', () => {});
     if (!allowed(req.headers)) return turnAway(socket, 403, 'Forbidden');
     if (sizeOf(req.rawHeaders) > MOST.header || head.length > MOST.header) return turnAway(socket, 431, 'Request Header Fields Too Large');
+    // Nothing is counted while they are not there: after a restart everybody tries a few times.
+    if (!ready || !child?.connected) return turnAway(socket, 503, 'Service Unavailable');
     if (!mayComeFrom(groupOf(socket.remoteAddress, req.headers))) return turnAway(socket, 429, 'Too Many Requests');
-    if (!ready || !child?.connected || leaving.size >= ON_THE_WAY || figures?.connections >= MOST.all || !mayCome()) return turnAway(socket, 503, 'Service Unavailable');
+    if (leaving.size >= ON_THE_WAY || figures?.connections >= MOST.all || !mayCome()) return turnAway(socket, 503, 'Service Unavailable');
     return handOver(req, socket, head);
   });
   // A process whose loop stands still, or that never gets ready, would keep everybody waiting for ever.

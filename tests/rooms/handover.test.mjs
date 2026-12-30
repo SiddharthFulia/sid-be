@@ -226,6 +226,15 @@ test('two hundred who ask for such an address and never hang up do not hold up a
   } finally { for (const s of lines) s.destroy(); await S.stop(); }
 });
 
+test('who tries again and again while the rooms are not there has nothing used up for it', async () => {
+  const S = await startServer({ env: { ROOMS: 'off' } });
+  try {
+    const got = [];
+    for (let i = 0; i < 30; i++) got.push(await statusOf(S, { ip: '203.0.113.9' }));
+    assert.deepEqual([...new Set(got)], [503]);
+  } finally { await S.stop(); }
+});
+
 test('one address that knocks without end keeps nobody else out', async () => {
   const S = await startServer();
   try {
