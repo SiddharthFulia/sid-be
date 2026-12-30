@@ -214,6 +214,7 @@ export function close(room, why, text) {
 }
 
 export const isAlone = (room, member) => people(room).every((m) => m === member);
+const isSolo = (room) => people(room).length < 2 && !room.asks.length;
 const giveWay = (room) => close(room, 'closed', 'All rooms were taken, and you had been alone in yours for a while. Open a new one when you like.');
 /**
  * All rooms are taken: the one with the same single person in it for longest ends for another, if
@@ -223,7 +224,7 @@ const giveWay = (room) => close(room, 'closed', 'All rooms were taken, and you h
 export function makeWay(live) {
   if (live && liveNow().inLive > MOST_LIVE.people) return;       // one less changes nothing
   const long = (since) => clock.tick - since > ALONE;
-  const gives = (r) => people(r).length < 2 && !r.asks.length && long(r.soloSince) && (isLive(r) ? !live || r.members.some((m) => m.conn) : !live && !inMatch(r) && long(r.touched));
+  const gives = (r) => isSolo(r) && long(r.soloSince) && (isLive(r) ? !live || r.members.some((m) => m.conn) : !live && !inMatch(r) && long(r.touched));
   const solo = [...rooms.values()].filter(gives).sort((a, b) => a.soloSince - b.soloSince);
   // While the loop is too busy a place that gets free is not given to anybody yet.
   const now = live && clock.full ? null : solo.find((r) => !inMatch(r) || elapsed(r) > ALONE);
@@ -336,7 +337,7 @@ export function maybeStart(room) {
   if (room.closed || inMatch(room)) return false;
   const list = seated(room);
   if (!enough(room, list.length) || !list.some((m) => !m.bot) || !list.every((m) => m.bot || (m.ready && m.conn))) return false;
-  if (room.last && liveIsFull()) { giveWay(room); return true; }
+  if (room.last && isSolo(room) && liveIsFull()) { giveWay(room); return true; }
   attempt(room, () => {
     if (!room.info.late) closeUp(room);
     Object.assign(room, { status: STATUS.COUNTDOWN, at: clock.tick + COUNTDOWN, round: room.round + 1, seed: randomInt(2 ** 31), result: null, startedAt: Date.now(), played: 0 });

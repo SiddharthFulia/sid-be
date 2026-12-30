@@ -173,6 +173,21 @@ test('alone with computers: the room makes way after five minutes, but no match 
   rooms.clear();
 });
 
+test('a second person who has just come saves the room, also when it was the last match', async () => {
+  await loadGames();
+  clock.tick = 1000;
+  const all = Array.from({ length: 8 }, (_, i) => guest(`Solo${i}`));
+  for (const conn of all) tell(conn, RIBBON);
+  const { room } = all[0];
+  room.last = true;
+  tell(all[0], { t: 'ready', on: true });
+  const friend = guest('Friend');
+  tell(friend, { t: 'join', code: room.id });
+  tell(friend, { t: 'ready', on: true });
+  assert.ok(!room.closed);
+  assert.equal(room.status, STATUS.COUNTDOWN);
+});
+
 test('a room that opens and ends within a second does not stay in anybody\'s lobby', async () => {
   await loadGames();
   const ada = guest('Ada'), look = guest('', { key: 'look' }), heard = [];
