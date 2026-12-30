@@ -53,6 +53,18 @@ test('the own arithmetic is right to a millionth', () => {
   for (let i = 0; i < 5000; i++) { const y = r() * 2 - 1, x = r() * 2 - 1; assert.ok(Math.abs(atan2(y, x) - Math.atan2(y, x)) < 1e-6); }
 });
 
+test('several inputs for one step, as when they come late together: a press counts, letting go does not', () => {
+  for (const held of [0, 1]) for (let n = 1; n <= 4; n++) for (let bits = 0; bits < 2 ** n; bits++) {
+    const list = Array.from({ length: n }, (_, i) => (bits >> i) & 1), t = new Track({ b: 0 });
+    t.push(1, { b: held });
+    t.take(1);
+    for (const b of list) t.push(2, { b });
+    const pressed = list.some((b, i) => b && !(i ? list[i - 1] : held)), { b, hit } = t.take(2);
+    assert.deepEqual([b, hit], [list.at(-1), pressed ? 1 : 0], `held before: ${held}, then ${list}`);
+    assert.equal(t.take(3).hit, 0);
+  }
+});
+
 test('an input holds until the next, presses count once, and what is over stays over', () => {
   const t = new Track({ b: 0 });
   t.push(5, { b: 1 }); t.push(9, { b: 0 }); t.push(9, { b: 4 }); t.push(7, { b: 3 });
