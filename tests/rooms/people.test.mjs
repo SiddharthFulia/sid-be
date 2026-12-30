@@ -269,15 +269,17 @@ test('a ceiling for live rooms and the people in them; board games still open, a
   } finally { await F.stop(); }
 });
 
-test('limits: two rooms for a browser, six for an address, three reactions in five seconds', async () => {
+test('limits: two rooms for a browser, six for an address and two of them live, three reactions in five seconds', async () => {
   const key = newKey(), tabs = [];
   for (let i = 0; i < 3; i++) tabs.push(await S.player({ name: 'Ada', key }));
   await open(tabs[0]); await open(tabs[1]);
   assert.equal(await codeOf(tabs[2], 'open', { game: 'test-live' }), 'MANY');
   const ip = '203.0.113.9', more = [];
   for (let i = 0; i < 7; i++) more.push(await S.player({ name: 'Ben', ip }));
-  for (const p of more.slice(0, 6)) await open(p);
-  assert.equal(await codeOf(more[6], 'open', { game: 'test-live' }), 'MANY');
+  for (const p of more.slice(0, 2)) await open(p);
+  assert.equal(await codeOf(more[2], 'open', { game: 'test-live' }), 'MANY');
+  for (const p of more.slice(2, 6)) await open(p, { game: 'test-table' });
+  assert.equal(await codeOf(more[6], 'open', { game: 'test-table' }), 'MANY');
   more[6].send('join', { code: tabs[0].room.id });
   await more[6].until(() => more[6].room);
   for (let i = 0; i < 3; i++) tabs[0].send('say', { n: i });
