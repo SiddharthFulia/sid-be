@@ -149,7 +149,7 @@ async function table(base) {
       if (a.closed || b.closed) { clearInterval(ping); return; }
       for (const p of [a, b]) {
         if (['gather', 'result'].includes(p.room?.status) && !p.room.seats[p.seat]?.ready) p.send('ready', { on: true });
-        else if (p.playing && p.table?.turn === p.seat) p.send('move', { n: p.table.n, m: rules.bot(p.table.view, p.seat, 1) });
+        else if (p.playing && p.table?.turn === p.seat) p.send('move', { n: p.table.n, m: rules.bot({ ...p.table.view, seed: 1, lot: 1 }, p.seat, 1) });
       }
       setTimeout(play, 2000 + Math.random() * 1000);
     };
@@ -211,10 +211,10 @@ async function main() {
   const { freePort } = await import('../tests/rooms/server.mjs');
   const { default: jwt } = await import('jsonwebtoken');
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'rooms-load-')), port = await freePort(), url = `http://127.0.0.1:${port}`;
-  const { PATH, SystemRoot, TEMP, HOME, USERPROFILE, SLOWER = '1', ROOMS_LIVE, ROOMS_LIVE_PEOPLE } = process.env;
+  const { PATH, SystemRoot, TEMP, HOME, USERPROFILE, SLOWER = '1', ROOMS_LIVE, ROOMS_LIVE_PEOPLE, ROOMS_CONNECTIONS = '600' } = process.env;
   const api = spawn(process.execPath, ['--import', pathToFileURL(me).href, path.join(root, 'server.js')], {
     cwd, stdio: 'ignore',
-    env: { PATH, SystemRoot, TEMP, HOME, USERPROFILE, SLOWER, PORT: String(port), NODE_ENV: 'development', CRONS: 'off', EDITOR_WORKER: 'off', ROOMS_PORT: '0', ROOMS_LIVE, ROOMS_LIVE_PEOPLE, DOTENV_CONFIG_PATH: path.join(cwd, 'none.env'), VAULT_JWT_SECRET: 'load', ROOMS_LOAD: 'probe', ...(forMemory && { ROOMS_LOAD_TIDY: '1' }) },
+    env: { PATH, SystemRoot, TEMP, HOME, USERPROFILE, SLOWER, PORT: String(port), NODE_ENV: 'development', CRONS: 'off', EDITOR_WORKER: 'off', ROOMS_PORT: '0', ROOMS_LIVE, ROOMS_LIVE_PEOPLE, ROOMS_CONNECTIONS, DOTENV_CONFIG_PATH: path.join(cwd, 'none.env'), VAULT_JWT_SECRET: 'load', ROOMS_LOAD: 'probe', ...(forMemory && { ROOMS_LOAD_TIDY: '1' }) },
   });
   const headers = { authorization: `Bearer ${jwt.sign({ scope: 'vault' }, 'load')}` };
   const get = async (way) => (await (await fetch(url + way, { headers })).json()).data;

@@ -2,7 +2,7 @@
 // The bad words stand here turned by 13 letters.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cleanName, fold, hashOf } from '../../services/rooms/shared/names.js';
+import { bare, cleanName, fold, hashOf } from '../../services/rooms/shared/names.js';
 
 const turn = (text) => text.replace(/[a-z]/gi, (c) => String.fromCharCode(c.charCodeAt(0) + (c.toLowerCase() < 'n' ? 13 : -13)));
 const fine = (names) => { for (const name of names) assert.deepEqual(cleanName(name), { name }, name); };
@@ -13,8 +13,8 @@ test('two to fourteen letters, digits and single spaces, in any script', () => {
   assert.deepEqual(cleanName('  Ada \t Lovelace '), { name: 'Ada Lovelace' });
   assert.deepEqual(cleanName('Ａｄａ'), { name: 'Ada' }, 'wide letters are the same letters');
   assert.deepEqual(cleanName('A\u200bd\u200da'), { name: 'Ada' }, 'nothing invisible stays');
-  refused(['', ' ', 'A', 'x'.repeat(15), '\u{1d400}'.repeat(15)], /2 to 14/);
-  refused(['Ada!', 'a_b', '<b>Ada</b>', 'Ada\u0001', 'a@b', 'Ada🙂', 'ㅤㅤㅤ', 'Z\u0351\u0352\u0353\u0354\u0355lgo', '\u0301Ada'], /Letters, digits/);
+  refused(['', ' ', 'A', 'ㅤㅤㅤ', 'x'.repeat(15), '\u{1d400}'.repeat(15)], /2 to 14/);
+  refused(['Ada!', 'a_b', '<b>Ada</b>', 'Ada\u0001', 'a@b', 'Ada🙂', 'Z\u0351\u0352\u0353\u0354\u0355lgo', '\u0301Ada'], /Letters, digits/);
   refused(['12', '1 2 3'], /needs a letter/);
   refused(['Ada 5551234567'.slice(0, 14)], /Fewer digits/);
   refused(['www ada com', 'https ada', 'ada com', 'WWWada'], /No addresses/);
@@ -43,4 +43,37 @@ test('no false alarm for people and places', () => {
 test('the hash is steady, and one can add a word with it', () => {
   assert.equal(hashOf(fold('Ábç')), hashOf('abc'));
   assert.equal(hashOf('abc'), '17k7w30');
+});
+
+test('nothing invisible hides in a name', () => {
+  for (const c of ['\ufe0f', '\ufe00', '\u17b4', '\u17b5', '\u180b', '\u180f', '\u{e0100}', '\u{e01ef}', '\u034f', '\u00ad', '\u061c', '\u200b', '\u200c', '\u200d', '\u2060', '\u2064', '\ufeff', '\u{e0041}']) {
+    assert.deepEqual(cleanName(`A${c}d${c}${c}a${c}`), { name: 'Ada' }, c.codePointAt(0).toString(16));
+    refused([`Ad${c}min`, `${c}Admin`, `Sid Fu${c}lia`], /not free/);
+    refused([turn('shpx').replace('u', `u${c}`)], /another name/);
+  }
+  refused(['Ad\u20ddmin', 'Ad\u1dd3min', 'Ad\ufe20min', 'Ad\u0484min'], /not free/);
+});
+
+test('letters of the Cherokee and the Lisu that look like ours', () => {
+  refused(['ᎪᎠᎷᎥN', 'ᎪDᎷIN', 'ꓮꓓꓟꓲꓠ', 'ᎷꓳꓓᎬᎡᎪꓔꓳᎡ', 'ᏚᎥᎠ FULᎥA', 'ꓝꓴꓡꓲꓮ', 'ꮪystem'], /not free/);
+  refused([turn('SHPX').replace('U', 'ꓴ').replace('C', 'Ꮯ').replace('K', 'Ꮶ')], /another name/);
+  fine(['ᏣᎳᎩ', 'ᏎᏉᏯ', 'ᎠᏂ', 'ꓡꓲꓢꓴ'].map((name) => name.normalize('NFKC')));
+});
+
+test('scripts that need joiners keep them where they can be seen, and only there', () => {
+  // Sinhala Sri and Priya, Bengali Rachel, Nepali, Hindi with an open half letter, Persian names, Kannada
+  fine(['ශ්\u200dරී', 'ප්\u200dරියා', 'චන්ද්\u200dරිකා', 'র\u200d্যাচেল', 'गर्\u200dयो', 'लक्\u200cष्मी', 'علی\u200cرضا', 'نیک\u200cنام', 'ರ\u200d್ಯಾನ್']);
+  fine(['सिद्धार्थ', 'कृष्णा', 'लक्ष्मी', 'श्रेया', 'ज्ञानेश', 'علیرضا', 'مهدی', 'زهرا', 'പ്രിയ', 'அஞ்சலி', 'প্রিয়াঙ্কা']);
+  assert.deepEqual(cleanName('അനില്\u200d'), { name: 'അനിൽ' }, 'the old way to write a chillu');
+  assert.deepEqual(cleanName('ක්\u200d\u200d\u200cෂ'), { name: 'ක්\u200dෂ' }, 'one is enough');
+  // At the ends, beside a space, between letters that never join, and in other scripts they would be invisible.
+  for (const [raw, name] of [['\u200dराम', 'राम'], ['राम\u200c', 'राम'], ['रा\u200dम', 'राम'], ['राम\u200c कुमार', 'राम कुमार'], ['دا\u200cود', 'داود'], ['علی\u200dرضا', 'علیرضا'], ['Ив\u200cан', 'Иван'], ['さく\u200dら', 'さくら']]) assert.deepEqual(cleanName(raw), { name }, JSON.stringify(raw));
+  assert.deepEqual(cleanName(`ක${'්\u200dක'.repeat(6)}`), { name: `ක${'්\u200dක'.repeat(6)}` }, 'they don\'t count as letters');
+  refused(['चू\u200cतिया', 'चूति\u200dया'], /another name/);
+});
+
+test('the same name, however it was typed', () => {
+  for (const [a, b] of [['Ada', ' ADA '], ['Ad\ufe0fa', 'ada'], ['ИВАН', 'Иван'], ['علی\u200cرضا', 'علیرضا'], ['Ａｄａ', 'ada'], ['É', 'E\u0301'], ['ශ්\u200dරී', 'ශ්රී']]) assert.equal(bare(a), bare(b), a);
+  for (const [a, b] of [['José', 'Jose'], ['Ada', 'Adam'], ['Ada L', 'AdaL']]) assert.notEqual(bare(a), bare(b), a);
+  for (const odd of [undefined, null, 7, {}]) assert.equal(bare(odd), '');
 });

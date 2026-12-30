@@ -2,6 +2,7 @@
 // A picture is written once and its bytes go to everybody in the room. A game with
 // `secret: true` is written once for every seat and once for those who watch.
 
+import { randomInt } from 'crypto';
 import { clock } from './loop.js';
 import { Reader, Writer, diff } from './shared/codec.js';
 import { BIN, EARLY, TPS, mostSeen, wholeTick } from './shared/protocol.js';
@@ -36,7 +37,8 @@ export function stepLive(room, tick) {
   for (let seat = 0; seat < match.seats; seat++) {
     const member = room.seats[seat];
     if (member?.bot && (tick + room.phase + seat) % THINK === 0) {
-      match.minds[seat] ??= { level: member.bot, rand: (room.seed + seat * 7919) | 0 };
+      // Not from the seed of the room: a game may send that, and its computer players could be foreseen.
+      match.minds[seat] ??= { level: member.bot, rand: randomInt(2 ** 31) };
       match.tracks[seat].push(tick, play.bot(match.state, seat, match.minds[seat]));
     }
     match.inputs[seat] = match.tracks[seat].take(tick);

@@ -8,7 +8,8 @@ random key it made itself.
 
 ## `play_characters`
 
-At most 50,000; the ones that were not changed for the longest time go first.
+At most 50,000. When they are there, those go that nobody used for half a year; if there are none, new ones
+are refused. New ones: 40 an hour from one address, 1000 from everybody together.
 
 | Column | Type | Purpose |
 |---|---|---|
@@ -17,7 +18,8 @@ At most 50,000; the ones that were not changed for the longest time go first.
 | `slot` | INTEGER NOT NULL | 0 to 7 |
 | `name` | TEXT NOT NULL | cleaned by `shared/names.js` |
 | `look` | TEXT NOT NULL | JSON, cleaned by `cleanLook` |
-| `createdAt`, `updatedAt` | TEXT NOT NULL | |
+| `createdAt` | TEXT NOT NULL | |
+| `updatedAt` | TEXT NOT NULL | changed, or here again (noted once a day at most) |
 
 ## `play_matches`
 
@@ -38,11 +40,15 @@ At most 200,000; the oldest go, and their players with them.
 
 ## `play_players`
 
+After 90 days names become "Player", here and in the note of the match; computers keep theirs. The thread of
+the rooms that writes does it every hour, 100 at a time with pauses.
+
 | Column | Type | Purpose |
 |---|---|---|
 | `matchId` | INTEGER NOT NULL FK CASCADE | ref `play_matches.id` |
 | `seat` | INTEGER NOT NULL | PK together with `matchId` |
-| `name` | TEXT NOT NULL NOCASE | |
+| `name` | TEXT NOT NULL | as it was shown |
+| `bare` | TEXT NOT NULL | the same in small letters, without joiners (`bare()` in `shared/names.js`): for the search and for taking a name out. Empty for computers and when the name was taken out |
 | `bot` | INTEGER NOT NULL | 0 a person, 1 to 3 how strong the computer was |
 | `place`, `score` | INTEGER NOT NULL | place 1 won |
 
@@ -73,7 +79,8 @@ The hardest ten seconds of every hour in which a live match ran, for two years
 | Name | Columns | Query |
 |---|---|---|
 | `idx_play_characters_one` | UNIQUE `(keyHash, slot)` | the characters of a browser |
-| `idx_play_characters_old` | `(updatedAt)` | the ceiling |
+| `idx_play_characters_old` | `(updatedAt)` | those nobody used for half a year |
 | `idx_play_matches_new` | `(createdAt)` | newest matches, a day |
 | `idx_play_matches_game` | `(game, createdAt)` | the same for one game |
-| `idx_play_players_name` | `(name)` | search by name, taking a name out |
+| `idx_play_players_bare` | `(bare)` | search by name, taking a name out |
+| `idx_play_players_named` | `(matchId) WHERE bare <> ''` | the oldest matches that still have names |

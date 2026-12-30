@@ -31,6 +31,7 @@ test('running rooms without their keys, ending one, matches, days, and a name th
   assert.deepEqual([kept.game, kept.players.map((p) => p.name)], ['test-live', ['Ada', 'Ben']]);
   assert.equal((await ask('/matches?q=be&game=test-live')).data.matches.length, 1);
   assert.equal((await ask('/matches?q=nobody')).data.matches.length, 0);
+  for (const short of ['b', '%EF%B8%8Fb', '%E2%80%8D']) assert.equal((await ask(`/matches?q=${short}`)).http, 400, short);
   assert.equal((await ask('/matches?day=tomorrow')).http, 400);
   assert.equal((await ask("/matches?q=' OR 1=1 --&offset=-5")).data.matches.length, 0);
   const { data: days } = await ask('/days');
@@ -71,6 +72,11 @@ test('a name that has to go while a match runs does not come back with its end',
   assert.ok((await ask('/names', { method: 'POST', body: { name: 'Ada' } })).data.removed >= 1);
   await b.until(() => b.room.seats[0].name === 'Player');
   assert.deepEqual(b.room.result.places.map((p) => p.name), ['Player', 'Player']);
+  // Typed without the joiner that belongs to it.
+  a.send('me', { name: 'علی\u200cرضا' });
+  await b.until(() => b.room.seats[0].name === 'علی\u200cرضا');
+  assert.equal((await ask('/names', { method: 'POST', body: { name: 'علیرضا' } })).data.removed, 1);
+  await b.until(() => b.room.seats[0].name === 'Player');
   const table = await twoIn(S, 'test-table');
   await table.begun();
   table.a.send('resign');

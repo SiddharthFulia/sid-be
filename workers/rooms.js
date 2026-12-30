@@ -37,6 +37,7 @@ async function end(why, { code = 0, save = true } = {}) {
 process.on('SIGTERM', () => end('SIGTERM'));
 process.on('SIGINT', () => end('SIGINT'));
 process.on('disconnect', () => end('the API is gone'));
+if (process.connected === false) end('the API is gone');      // it went while this process was still being loaded
 // Rooms that bring the process down right after a start are not tried again.
 process.on('uncaughtException', (err) => { logger.error('[rooms] crashed', err?.stack || err); end('crash', { code: 1, save: Date.now() - born > 60_000 }); });
 
@@ -48,7 +49,11 @@ process.on('message', (m, socket) => {
 // Also here, for the day nginx sends the players directly. Without the port everything else works.
 const server = http.createServer((req, res) => { res.writeHead(404).end(); });
 server.on('upgrade', (req, socket, head) => { socket.on('error', () => {}); if (closing) socket.destroy(); else accept(req, socket, head, socket.remoteAddress); });
-server.on('error', (err) => { logger.warn(`[rooms] port ${PORT}: ${err.code}`); setTimeout(listen, 5000).unref(); });
+let said = -Infinity;
+server.on('error', (err) => {
+  if (Date.now() - said > 3_600_000) { said = Date.now(); logger.warn(`[rooms] port ${PORT}: ${err.code}`); }
+  setTimeout(listen, 5000).unref();
+});
 function listen() { if (PORT && !closing) server.listen({ port: PORT, host: '127.0.0.1', exclusive: true }); }
 
 const figures = (memory) => {

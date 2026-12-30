@@ -127,8 +127,10 @@ gather, countdown (COUNTDOWN), playing, result, and again when all are ready.
   one also while they play against computers: once the match is over or has lasted 5 min.
 - One person is left: they win, if the match was really under way (10 s, or two moves). Else it is called off.
 - A game that throws ends its room and no other.
-- Limits: ROOMS_LIVE (8) rooms for live games with ROOMS_LIVE_PEOPLE (50) people in them, watchers included, both
-  from `.env`; who has a seat in such a room can always sit down. 60 rooms in all, 2 of a browser, 6 of an address; 600 connections, 12 of an address; LIMITS.watchers.
+- Limits: ROOMS_LIVE (8) rooms for live games with ROOMS_LIVE_PEOPLE (50) people in them, watchers included; who
+  has a seat in such a room can always sit down. 60 rooms in all, 2 of a browser, 6 of an address.
+  ROOMS_CONNECTIONS (200) connections, 12 of an address; each costs nginx two of its worker_connections, which it
+  has for all sites together. LIMITS.watchers. The names in CAPITALS are read from `.env`.
 - nginx says who comes in X-Real-IP. Without it the address is unknown and has no limits; the others hold alone.
 
 ## 5. A game: shared/games/<id>.js, and its entry in games/list.js
@@ -165,7 +167,7 @@ Clocks ("5+3": minutes, and seconds for every move), offering a draw and giving 
 ## 7. The owner, behind the vault
 
     GET    /api/admin/rooms          { on, tick: { late50, late99, longest, load, rate }, limits: { live, people }, connections, addresses, memory, rooms }
-    GET    /api/admin/rooms/matches  ?game=&day=&q=&offset=   { more, matches: [{ ..., players }] }
+    GET    /api/admin/rooms/matches  ?game=&day=&q=&offset=   (q: two letters at least)   { more, matches: [{ ..., players }] }
     GET    /api/admin/rooms/days     ?from=&to=   { days: [{ day, game, matches, people, seconds }], hours: [24], hard: [...] }
     DELETE /api/admin/rooms/:id
     POST   /api/admin/rooms/names    { name } -> { removed }  it becomes "Player", in history and in running rooms

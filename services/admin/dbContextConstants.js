@@ -120,7 +120,7 @@ export const TABLE_CONTEXT = {
   },
   play_players: {
     purpose: 'Who sat on which seat in a finished match of /play.',
-    notes: ['bot ∈ {0, 1, 2, 3}; 0 is a person; place 1 won'],
+    notes: ['bot ∈ {0, 1, 2, 3}; 0 is a person; place 1 won', "name is 'Player' and bare is empty in matches older than 90 days"],
   },
   play_hours: {
     purpose: 'What was played on /play: sums for each hour (UTC) and game.',
