@@ -383,7 +383,8 @@ export const getDiskStats = async (_req, res) => {
       }
     }
 
-    const tracked = buckets.reduce((s, b) => s + b.sizeBytes, 0);
+    // The mesh files are part of the database file, which is counted already.
+    const tracked = buckets.reduce((s, b) => s + (b.id === 'mesh_blobs' ? 0 : b.sizeBytes), 0);
     return success(res, { disk, buckets, trackedBytes: tracked, domains, usage: diskUsage.usage() });
   } catch (err) {
     logger.error('admin getDiskStats failed', err.message);

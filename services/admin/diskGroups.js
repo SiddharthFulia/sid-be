@@ -51,4 +51,4 @@ export function diskGroups({ app, home }) {
 
 // Two more that no folder shows.
 export const RESERVED = { id: 'reserved', kind: 'system', label: 'Held back by the file system', paths: [], note: 'Stays. The system keeps this room for emergencies.' };
-export const UNASSIGNED = { id: 'unassigned', kind: 'rest', label: 'Not assigned', paths: [], note: 'Stays. Folders that may not be read, deleted files that a program still has open, and the file system itself.' };
+export const UNASSIGNED = { id: 'unassigned', kind: 'rest', label: 'Not assigned', paths: [], note: 'Stays as it is: folders the site may not read, deleted files that a program still has open, and the file system itself.' };
