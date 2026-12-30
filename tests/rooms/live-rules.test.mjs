@@ -15,9 +15,32 @@ const numbers = (v, at = 's') => {
   else if (v && typeof v === 'object') for (const k of Object.keys(v)) numbers(v[k], `${at}.${k}`);
 };
 
+/** Refuses what doesn't fit into its place on the wire: a page would get another number without a word. */
+class Strict extends Writer {
+  fits(v, least, most) { assert.ok(v >= least && v <= most, `${v} does not fit between ${least} and ${most}, at byte ${this.n}`); }
+  u8(v) { this.fits(v, 0, 255.99); return super.u8(v); }
+  i8(v) { this.fits(v, -128, 127); return super.i8(v); }
+  u16(v) { this.fits(v, 0, 65535); return super.u16(v); }
+  i16(v) { this.fits(v, -32768, 32767); return super.i16(v); }
+  fix(v, scale) { this.fits(v * scale, -32767.5, 32767.5); return super.fix(v, scale); }
+}
+// Written coarser on purpose, or only while they count: [field, how far off it may be].
+const COARSE = {
+  'glass-hockey': [[/\.held$/, 4]],
+  'ribbon-arena': [[/\.(calm|back)$/, Infinity], [/\.lights\.\d+$/, 0.13]],
+  'thin-floor': [[/\.when\.\d+$/, Infinity]],
+};
+/** The numbers of a match beside those a page read from its picture. An angle may come back a whole turn away. */
+function same(a, b, at, coarse = []) {
+  if (typeof a === 'number') {
+    const off = Math.abs(a - b), most = coarse.find(([field]) => field.test(at))?.[1] ?? 0.011;
+    assert.ok(off <= most || Math.abs(off - 2 * Math.PI) < 0.011, `${at} is ${a}, the page has ${b}`);
+  } else if (a && typeof a === 'object') for (const k of Object.keys(a)) if (b && k in b && k !== 'rand') same(a[k], b[k], `${at}.${k}`, coarse);
+}
+
 for (const [id, info] of live) {
   const { default: game } = await import(new URL(`${id}.js`, DIR));
-  const picture = (s) => { const w = new Writer(); game.write(s, w); return w.bytes().slice(); };
+  const picture = (s) => { const w = new Strict(); game.write(s, w); return w.bytes().slice(); };
   const start = (seats, seed, pick = 0) => game.create({ options: Object.fromEntries(Object.entries(info.options).map(([k, v]) => [k, v[pick % v.length]])), seats, seed });
 
   // Bytes a stranger could send become inputs through the game's own door, for some steps each.
@@ -74,6 +97,17 @@ for (const [id, info] of live) {
         numbers(copy);
       } });
       assert.ok(largest < 8192, `${largest} bytes`);
+    }
+  });
+
+  test(`${id}: a page reads what the server wrote, at every number of players`, () => {
+    for (const seats of info.seats) {
+      const s = start(seats, 9 + seats, seats), minds = Array.from({ length: seats }, (_, i) => ({ level: 1 + (i % 3), rand: seats * 10 + i })), tracks = minds.map(() => new Track(game.input.neutral));
+      for (let n = 1; n < 5000 && !game.over(s); n++) {
+        if (n % 8 === 0) minds.forEach((m, i) => tracks[i].push(n, { ...game.bot(s, i, m), seen: 0 }));
+        game.step(s, tracks.map((t) => t.take(n)));
+        if (n % 37 === 1) same(s, game.read(new Reader(picture(s))), `${seats} players, step ${n}: s`, COARSE[id]);
+      }
     }
   });
 
