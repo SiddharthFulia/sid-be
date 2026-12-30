@@ -40,6 +40,7 @@ const GLOBAL_HEADERS = {
   'X-QR-Owner':      'smoke-test-owner-abc123',
   'X-Session-Id':    'smoke-session-abc123',   // some chess/matches routes read a session hdr
   'X-Toolbox-Key':   'SM0KETESTSM0KETESTSM0KETESTSM0KE',
+  'X-Client-Key':    'smoke-test-client-key-abc123',   // yt-dl and saved chess games
   'User-Agent':      'sid-be-smoke/1.0',
 };
 

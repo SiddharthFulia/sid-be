@@ -65,6 +65,7 @@ index after a refactor.
 
 | Query | WHERE | ORDER BY | Index |
 |---|---|---|---|
+| Library of a browser | `ownerHash=?` | `updatedAt DESC` | `idx_chess_games_owner` |
 | Per-collection library | `collection=?` | `updatedAt DESC` | **`idx_chess_games_collection_updated`** (new) |
 | Session validation (white) | `whiteSession=?` | — | **`idx_chess_matches_white_session`** (new) |
 | Session validation (black) | `blackSession=?` | — | **`idx_chess_matches_black_session`** (new) |

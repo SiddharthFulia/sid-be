@@ -21,7 +21,13 @@ Source: `services/aiVideo/db.js` (games, matches) + `services/chess/puzzleStore.
 | `variant` | TEXT NOT NULL DEFAULT 'standard' | `standard`/`chess960`/`koth`/... |
 | `startFen` | TEXT | 960 starting pos etc. |
 | `movesUci` | TEXT | UCI move list (variant-safe) |
+| `ownerHash` | TEXT | sha256 of `chess:` + the browser's `X-Client-Key`. NULL for rows from before there were keys and from pages that sent none: only the vault sees those |
 | `createdAt` `updatedAt` | TEXT NOT NULL | |
+
+Every read and write goes through `ownerHash` or the vault (`services/chess/gameStore.js`). The column is
+in no answer, not in the admin tables and not in the prompts (`HIDDEN_COLUMNS` in
+`services/admin/dbContextConstants.js`). Sizes are checked in `services/chess/gameInput.js`: 100,000
+characters for a PGN, 500 games and 5,000,000 characters for one upload.
 
 ### Indexes
 
@@ -30,7 +36,8 @@ Source: `services/aiVideo/db.js` (games, matches) + `services/chess/puzzleStore.
 | `idx_chess_games_updated` | `(updatedAt DESC)` |
 | `idx_chess_games_result` | `(result, updatedAt DESC)` |
 | `idx_chess_games_variant` | `(variant, updatedAt DESC)` |
-| **NEW** `idx_chess_games_collection_updated` | `(collection, updatedAt DESC)` |
+| `idx_chess_games_collection_updated` | `(collection, updatedAt DESC)` |
+| **NEW** `idx_chess_games_owner` | `(ownerHash, updatedAt DESC)` |
 
 ## `chess_matches` — live 1v1 via link share
 
@@ -51,6 +58,7 @@ No auth. `whiteSession` / `blackSession` random hex tokens.
 | `timeControlId` `baseMs` `incMs` `whiteMs` `blackMs` | | Fischer clocks |
 | `whiteLastSeenAt` `blackLastSeenAt` | TEXT | per-side heartbeat for auto-abort |
 | `takebackRequest` | TEXT | JSON `{requestedBy, requestedAtPly, plyToRevertTo, requestedAt}` or NULL |
+| `whiteOwnerHash` `blackOwnerHash` | TEXT | browser of each player, as `chess_games.ownerHash`. When the match ends after at least one move, each of them gets a copy in `chess_games`; a player without a key gets none. Never in the public view |
 | `createdAt` `updatedAt` `lastMoveAt` `completedAt` | TEXT | |
 
 ### Indexes
