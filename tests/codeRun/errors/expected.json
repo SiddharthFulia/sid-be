@@ -292,7 +292,7 @@
  },
  "java-overflow": {
   "ended": "loud",
-  "note": "The program was stopped because it printed too much. The service that runs it lets about 1,000 letters through in all, error messages included, so print less and run it again.",
+  "note": "The program was stopped because it printed too much. The service that runs it lets about 1,000 letters through in all, error messages included. If your code prints little, look for a function that calls itself without end: the message for that alone is longer.",
   "problems": [],
   "text": [
    ""
