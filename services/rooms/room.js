@@ -4,6 +4,7 @@
 
 import { randomBytes, randomInt } from 'crypto';
 import logger from '../../helpers/logger.js';
+import { number } from './doors.js';
 import { GAMES, rulesOf } from './games.js';
 import { pace, sendFull, sendPictures, startLive, stepLive } from './live.js';
 import { clock } from './loop.js';
@@ -22,7 +23,6 @@ const ALONE = ticks(5 * 60);          // after that a room gives way when all ar
 // Rooms for live games, and people in them, players and watchers: what the server can
 // take with every step on time. To be raised in .env (ROOMS_LIVE, ROOMS_LIVE_PEOPLE)
 // once `rooms` in /api/stats has shown how busy the loop really is.
-const number = (text, or) => (/^\d{1,4}$/.test(text) ? Number(text) : or);
 export const MOST_LIVE = { rooms: number(process.env.ROOMS_LIVE, 8), people: number(process.env.ROOMS_LIVE_PEOPLE, 50) };
 
 export const rooms = new Map();       // id -> room
@@ -103,7 +103,7 @@ export function newRoom({ game, options, isOpen, watch, seats, opener, ...saved 
     seats: Array(info.seats.includes(seats) ? seats : info.seats[0]).fill(null), members: [], asks: [], refused: new Set(), pids: 0, host: null,
     status: GATHER, at: 0, round: 0, first: randomInt(2), seed: 0, result: null, match: null, players: [], startedAt: 0,
     played: 0, waits: false,          // after a restart: steps of the match before it, and whether it waits for its players
-    opener, since: Date.now(), touched: clock.tick, aloneSince: clock.tick, phase: 0, ...saved,
+    opener, since: Date.now(), touched: clock.tick, aloneSince: clock.tick, soloSince: clock.tick, last: false, phase: 0, ...saved,
   };
   room.phase = quietPhase();
   rooms.set(room.id, room);
@@ -214,12 +214,20 @@ export function close(room, why, text) {
 }
 
 export const isAlone = (room, member) => people(room).every((m) => m === member);
-/** All rooms are taken: the one in which somebody has waited alone for longest ends for another, if that makes a place. */
+const giveWay = (room) => close(room, 'closed', 'All rooms were taken, and you had been alone in yours for a while. Open a new one when you like.');
+/**
+ * All rooms are taken: the one with the same single person in it for longest ends for another, if
+ * that makes a place. A live one also when they play against computers. Then the match goes on until
+ * it is over or has lasted for a while, and there is no other after it (maybeStart).
+ */
 export function makeWay(live) {
-  if (live && (clock.full || liveNow().inLive > MOST_LIVE.people)) return;     // busy with matches, or too many people: one less changes nothing
-  const waits = (r) => (!live || (isLive(r) && r.members.some((m) => m.conn))) && !inMatch(r) && people(r).length < 2 && !r.asks.length && clock.tick - r.touched > ALONE;
-  const [alone] = [...rooms.values()].filter(waits).sort((a, b) => a.touched - b.touched);
-  if (alone) close(alone, 'closed', 'All rooms were taken, and you had been alone in yours for a while. Open a new one when you like.');
+  if (live && liveNow().inLive > MOST_LIVE.people) return;       // one less changes nothing
+  const long = (since) => clock.tick - since > ALONE;
+  const gives = (r) => people(r).length < 2 && !r.asks.length && long(r.soloSince) && (isLive(r) ? !live || r.members.some((m) => m.conn) : !live && !inMatch(r) && long(r.touched));
+  const solo = [...rooms.values()].filter(gives).sort((a, b) => a.soloSince - b.soloSince);
+  // While the loop is too busy a place that gets free is not given to anybody yet.
+  const now = live && clock.full ? null : solo.find((r) => !inMatch(r) || elapsed(r) > ALONE);
+  if (now) giveWay(now); else if (solo[0]) solo[0].last = true;
 }
 
 // ── At the door of a closed room ────────────────────────────────
@@ -318,6 +326,7 @@ export function maybeStart(room) {
   if (room.closed || inMatch(room)) return false;
   const list = seated(room);
   if (!enough(room, list.length) || !list.some((m) => !m.bot) || !list.every((m) => m.bot || (m.ready && m.conn))) return false;
+  if (room.last && liveIsFull()) { giveWay(room); return true; }
   attempt(room, () => {
     if (!room.info.late) closeUp(room);
     Object.assign(room, { status: STATUS.COUNTDOWN, at: clock.tick + COUNTDOWN, round: room.round + 1, seed: randomInt(2 ** 31), result: null, startedAt: Date.now(), played: 0 });
@@ -392,6 +401,7 @@ export const agreeDraw = (room) => afterMove(room, DRAW);
 
 /** Once a second: seats nobody came back to, players who do nothing, rooms without people. */
 export function lookAfter(room, tick) {
+  if (people(room).length > 1) Object.assign(room, { soloSince: tick, last: false });
   for (const m of people(room)) {
     if (room.closed) return;
     if (!m.conn) { if (tick - m.goneAt > BACK_WITHIN && !room.waits) leave(room, m); continue; }

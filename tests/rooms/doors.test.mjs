@@ -1,19 +1,20 @@
 // Who comes in, with and without an nginx that says who they are; and what happens
 // when all rooms are taken.
 import '../ownFolder.mjs';
-import test, { after } from 'node:test';
+import test, { after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import jwt from 'jsonwebtoken';
 import { startServer } from './server.mjs';
 import { groupOf } from '../../services/rooms/doors.js';
 import { GAMES, loadGames } from '../../services/rooms/games.js';
-import { heardText } from '../../services/rooms/hall.js';
+import { everySecond, heardText } from '../../services/rooms/hall.js';
 import { clock } from '../../services/rooms/loop.js';
-import { ticks } from '../../services/rooms/shared/protocol.js';
+import { STATUS, ticks } from '../../services/rooms/shared/protocol.js';
 import { enter, liveIsFull, makeWay, newRoom, rooms } from '../../services/rooms/room.js';
 
 const S = await startServer();
 after(() => S.stop());
+beforeEach(() => { rooms.clear(); clock.full = false; });
 const NOBODY = { ip: null };     // no X-Real-IP: the way nginx sends everybody whose block doesn't set it
 const crowd = (many, options) => Promise.all(Array.from({ length: many }, () => S.player(options).catch((err) => err)));
 const inside = (p) => p.welcome?.t === 'welcome';
@@ -62,10 +63,12 @@ test('when all are taken, the room in which somebody has waited alone for longes
   clock.tick = 1000;
   const first = open('Ada'), second = open('Ben'), two = open('Cleo');
   enter(two, visitor('Dan'), false);
+  everySecond();
   clock.tick += minutes(4);
   makeWay(true);
   assert.equal(rooms.size, 3, 'four minutes are not long');
-  second.touched = clock.tick;                 // Ben has just changed something
+  first.touched = clock.tick;                  // who only keeps clicking has no more right to the place
+  second.soloSince = clock.tick;               // a friend of Ben's has just left
   clock.tick += minutes(2);
   clock.full = true;
   makeWay(true);
@@ -109,5 +112,63 @@ test('who may not open another room ends nobody else\'s by asking, and keeps the
   open(visitor('New'));                        // who may open one gets the place of who waits
   assert.equal(rooms.size, 8);
   assert.equal(waiting[0].room, null);
+  rooms.clear();
+});
+
+// A visitor without a socket, for the hall itself.
+const guest = (name, { address = null, key = name } = {}) => ({ ws: { readyState: 1 }, sock: { writableLength: 0, write() {} }, name, look: {}, key, address, games: Object.fromEntries(Object.entries(GAMES).map(([id, g]) => [id, g.v])), room: null, member: null, ask: null });
+const tell = (conn, m) => heardText(conn, JSON.stringify(m));
+const RIBBON = { t: 'open', game: 'ribbon-arena', options: { minutes: 3 }, isOpen: true, seats: 4 };
+
+test('two live rooms for an address, and board games besides; without an address nobody is counted together', async () => {
+  await loadGames();
+  const opens = (name, address, more = {}) => { const conn = guest(name, { address }); tell(conn, { ...RIBBON, ...more }); return !!conn.room; };
+  assert.deepEqual(['Ada', 'Ben', 'Cleo'].map((name) => opens(name, 'one')), [true, true, false]);
+  assert.equal(opens('Dan', 'one', { game: 'chess', options: {}, seats: 2 }), true);
+  assert.equal(opens('Eli', 'another'), true);
+  assert.deepEqual(['F', 'G', 'H', 'I', 'J'].map((name) => opens(name, null)), [true, true, true, true, true]);
+  rooms.clear();
+});
+
+test('alone with computers: the room makes way after five minutes, but no match is cut off without a word before', async () => {
+  await loadGames();
+  const minutes = (n) => { for (let i = 0; i < n * 60; i++) { clock.tick += ticks(1); for (const r of rooms.values()) for (const m of r.members) m.active = clock.tick; everySecond(); } };
+  clock.tick = 1000;
+  const all = Array.from({ length: 8 }, (_, i) => guest(`Solo${i}`));
+  for (const conn of all) {
+    tell(conn, RIBBON);
+    for (let i = 0; i < 3; i++) tell(conn, { t: 'bot', add: 3 });
+    tell(conn, { t: 'ready', on: true });
+    clock.tick += 10;
+  }
+  const first = all[0].room, match = () => { first.status = STATUS.PLAYING; first.at = clock.tick; first.touched = clock.tick; };
+  assert.equal(first.status, STATUS.COUNTDOWN);
+  const comes = (name) => { const conn = guest(name); tell(conn, RIBBON); return !!conn.room; };
+  match();
+  minutes(4);
+  assert.equal(comes('Early'), false);
+  assert.equal(first.closed, undefined, 'four minutes are not long');
+  // Their third match in a row began two minutes ago, and so did those of all others.
+  minutes(4);
+  for (const { room } of all) { room.status = STATUS.PLAYING; room.at = clock.tick; }
+  minutes(2);
+  assert.equal(comes('Vera'), false);
+  assert.equal(rooms.size, 8, 'nobody is thrown out of a match that has just begun');
+  // It was their last one there: once more is not possible while others wait.
+  Object.assign(first, { status: STATUS.RESULT, match: null });
+  tell(all[0], { t: 'ready', on: true });
+  assert.equal(first.closed, true);
+  assert.equal(all[0].room, null);
+  assert.equal(comes('Vera'), true);
+  // And a match that has lasted for more than five minutes ends for somebody.
+  minutes(4);
+  assert.equal(comes('Willi'), true);
+  assert.equal(rooms.size, 8);
+  // With a second person in it a room is safe.
+  for (const { room } of all) if (room) enter(room, guest('Friend'), true);
+  minutes(6);
+  const safe = all.map((c) => c.room).filter(Boolean);
+  comes('Xenia');
+  assert.ok(safe.every((r) => !r.closed));
   rooms.clear();
 });
