@@ -54,6 +54,33 @@ test('running rooms without their keys, ending one, matches, days, and a name th
   a.kill(); b.kill();
 });
 
+test('a name that has to go while a match runs does not come back with its end', async () => {
+  const { a, b } = await (await twoIn(S, 'test-live', { options: { seconds: 2 } })).begun();
+  b.send('me', { name: 'Cleo' });
+  await a.until(() => a.room.seats[1].name === 'Cleo');
+  await a.until(() => a.result);
+  for (const p of [a, b]) p.send('ready', { on: true });
+  await a.until(() => a.playing && a.room.round === 2);
+  a.result = null;
+  assert.ok((await ask('/names', { method: 'POST', body: { name: 'cleo' } })).data.removed >= 1);
+  await a.until(() => a.result);
+  assert.deepEqual(a.result.places.map((p) => p.name).sort(), ['Ada', 'Player']);
+  await S.until('both matches are there', async () => (await ask('/matches?q=ada')).data.matches.length >= 2);
+  assert.equal((await ask('/matches?q=cleo')).data.matches.length, 0);
+  // The result that still stands in the room.
+  assert.ok((await ask('/names', { method: 'POST', body: { name: 'Ada' } })).data.removed >= 1);
+  await b.until(() => b.room.seats[0].name === 'Player');
+  assert.deepEqual(b.room.result.places.map((p) => p.name), ['Player', 'Player']);
+  const table = await twoIn(S, 'test-table');
+  await table.begun();
+  table.a.send('resign');
+  await table.b.until(() => table.b.room.result);
+  assert.match(table.b.room.result.note, /^Ada /);
+  await ask('/names', { method: 'POST', body: { name: 'ada' } });
+  await table.b.until(() => /^Player /.test(table.b.room.result.note));
+  for (const p of [a, b, table.a, table.b]) p.kill();
+});
+
 test('while the rooms are being started the page still opens', async () => {
   process.kill(S.pid(), 'SIGKILL');
   await S.until('the API knows', () => /next one starts/.test(S.log));
