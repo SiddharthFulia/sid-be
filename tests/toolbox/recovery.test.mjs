@@ -60,7 +60,7 @@ test('the video editor goes first', async () => {
   await quit(S.worker); const later = await begin(me, tone, 'audio-convert', { to: 'mp3' });
   const add = S.db.prepare("INSERT INTO editor_jobs (lane, kind, refId, createdAt, status, leaseUntil) VALUES (?, 'render', 'none', ?, ?, ?)"); const code = `const { claim } = await import(${JSON.stringify(new URL('../../services/editor/jobs.js', import.meta.url).href)}); console.log('GOT ' + claim('toolbox', 'test')?.refId);`;
   const claimed = () => /GOT (\w+)/.exec(spawnSync(process.execPath, ['--input-type=module', '-e', code], { cwd: S.cwd, encoding: 'utf8' }).stdout)[1];
-  for (const [status, lease] of [['queued', 0], ['running', Date.now() + 60_000], ['queued', Date.now() + 60_000]]) { add.run('render', Date.now(), status, lease); assert.equal(claimed(), 'undefined', status); S.db.prepare("DELETE FROM editor_jobs WHERE refId = 'none'").run(); }
+  for (const [status, lease] of [['queued', 0], ['running', Date.now() + 60_000], ['queued', Date.now() + 60_000]]) { add.run('render', Date.now(), status, lease); assert.equal(claimed(), 'undefined', status); assert.equal((await me.call('GET', `/jobs/${later}`)).data.job.position, 2, 'the editor is before it'); S.db.prepare("DELETE FROM editor_jobs WHERE refId = 'none'").run(); }
   assert.equal(claimed(), later); assert.equal(claimed(), 'undefined', 'one at a time'); await me.call('DELETE', `/jobs/${later}`); await S.startWorker();
 });
 

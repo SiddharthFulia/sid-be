@@ -10,7 +10,7 @@
 //
 //   Work  { id, tool, title, bytes, createdAt, updatedAt }
 //   Job   { id, kind, name, status: queued|running|done|failed, position, progress 0..1, error, outName, outBytes, seconds, url,
-//           createdAt, expiresAt }. position 1 = next, the job at work counts too. seconds is the length of the result.
+//           createdAt, expiresAt }. position 1 = next; the job at work and those of the editor count too. seconds is the length of the result.
 //
 //   GET    /limits -> every limit, jobsLeft, workerOnline, kinds, and roomBytes: the largest file that is taken right now.
 //   GET    /work?tool= -> { items: [Work], usedBytes, maxBytes, keepDays }, newest first      GET /work/:id -> Work + { data }

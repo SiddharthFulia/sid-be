@@ -34,9 +34,10 @@ export const retry = (job, afterMs = 5_000, now = Date.now()) => db.prepare("UPD
 export const finish = (job) => db.prepare('DELETE FROM editor_jobs WHERE jobId = ? AND owner = ?').run(job.jobId, job.owner);
 
 export const waiting = () => db.prepare('SELECT COUNT(*) AS n FROM editor_jobs').get().n;
+/** 1 = next. A job of the toolbox also waits for everything the editor has to do. */
 export const positionOf = (refId, kind = 'render') => {
   const row = db.prepare('SELECT jobId, lane, status FROM editor_jobs WHERE refId = ? AND kind = ?').get(refId, kind);
-  return row && row.status === 'queued' ? db.prepare('SELECT COUNT(*) AS n FROM editor_jobs WHERE lane = ? AND jobId < ?').get(row.lane, row.jobId).n + 1 : 0;
+  return row && row.status === 'queued' ? db.prepare("SELECT COUNT(*) AS n FROM editor_jobs WHERE (lane = @lane AND jobId < @jobId) OR (@lane = 'toolbox' AND lane != 'toolbox')").get(row).n + 1 : 0;
 };
 
 // ── Is a worker running? ───────────────────────────────────────
