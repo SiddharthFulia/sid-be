@@ -22,7 +22,7 @@ const ASKS = 10;                      // at the door of one room
 // take with every step on time. To be raised in .env (ROOMS_LIVE, ROOMS_LIVE_PEOPLE)
 // once `rooms` in /api/stats has shown how busy the loop really is.
 const number = (text, or) => (/^\d{1,4}$/.test(text) ? Number(text) : or);
-const MOST_LIVE = { rooms: number(process.env.ROOMS_LIVE, 12), people: number(process.env.ROOMS_LIVE_PEOPLE, 80) };
+const MOST_LIVE = { rooms: number(process.env.ROOMS_LIVE, 8), people: number(process.env.ROOMS_LIVE_PEOPLE, 50) };
 
 export const rooms = new Map();       // id -> room
 export const news = new Set();        // ids of rooms the lobby has to hear about

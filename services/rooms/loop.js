@@ -16,8 +16,8 @@ const REST = 50;                 // ms between two looks when no live match runs
 const RATES = [64, 32, 16];
 const LATE = 20;                 // ms. Windows wakes a timer every 15.6 ms at worst, that alone is not late
 // Parts of a core. More than HOT for two seconds: the next lower rate. Less than COOL
-// for ten: the next higher one, which costs twice as much at worst.
-const HOT = [0.3, 0.5, 1], COOL = [-1, 0.15, 0.25];
+// for ten: the next higher one, which takes about a third more of the loop.
+const HOT = [0.3, 0.5, 1], COOL = [-1, 0.2, 0.35];
 const [FULL, ROOM_AGAIN] = [0.45, 0.3];
 
 export const clock = { tick: 0, rate: RATES[0], full: false, load: 0 };

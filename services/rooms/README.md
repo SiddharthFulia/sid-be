@@ -123,7 +123,7 @@ gather, countdown (COUNTDOWN), playing, result, and again when all are ready.
 - The host is gone: the next one who came. No people for 60 s, or nothing happened for 30 min: the room ends.
 - One person is left: they win, if the match was really under way (10 s, or two moves). Else it is called off.
 - A game that throws ends its room and no other.
-- Limits: ROOMS_LIVE (12) rooms for live games with ROOMS_LIVE_PEOPLE (80) people in them, watchers included, both
+- Limits: ROOMS_LIVE (8) rooms for live games with ROOMS_LIVE_PEOPLE (50) people in them, watchers included, both
   from `.env`; who has a seat in such a room can always sit down. 60 rooms in all, 2 of a browser, 6 of an address; 600 connections, 12 of an address; LIMITS.watchers.
 
 ## 5. A game: shared/games/<id>.js, and its entry in games/list.js

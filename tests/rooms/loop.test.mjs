@@ -39,11 +39,11 @@ test('the busier the loop, the fewer pictures; and they come back', () => {
   assert.deepEqual(seconds(1, 0.35), [64, false], 'one bad second is none');
   assert.deepEqual(seconds(1, 0.35), [32, false]);
   assert.deepEqual(seconds(20, 0.4), [32, false], 'it stays: 64 would be too much again');
-  assert.deepEqual(seconds(20, 0.2), [32, false]);
+  assert.deepEqual(seconds(20, 0.25), [32, false]);
   assert.deepEqual(seconds(2, 0.55), [16, true]);
   assert.deepEqual(seconds(5, 0.9), [16, true], 'never less than 16');
-  assert.deepEqual(seconds(9, 0.2), [16, false]);
-  assert.deepEqual(seconds(1, 0.2), [32, false]);
+  assert.deepEqual(seconds(9, 0.29), [16, false]);
+  assert.deepEqual(seconds(1, 0.29), [32, false]);
   assert.deepEqual(seconds(10, 0.1), [64, false]);
   assert.deepEqual(seconds(20, 0), [64, false]);
 });
