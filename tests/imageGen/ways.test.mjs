@@ -159,10 +159,10 @@ test('nothing works: the failure that helps most is told', async () => {
 });
 
 test('stopping is not a failure: nothing else is asked', async () => {
-  fake.flux1 = hang;
   const { generateImage } = await start();
   const stop = new AbortController();
-  setTimeout(() => stop.abort(new Error('stopped')), 5);
+  // while the first one is being asked, whatever the clock says
+  fake.flux1 = (init) => { const answer = hang(init); stop.abort(new Error('stopped')); return answer; };
   const { calls: asked } = await during(() => assert.rejects(generateImage('a kite', { signal: stop.signal }), /stopped/));
   assert.equal(asked, 'flux1');
 });
