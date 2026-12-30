@@ -8,6 +8,7 @@ import live from './games/test-live.js';
 import { newKey } from './client.mjs';
 import { sleep, startServer, twoIn } from './server.mjs';
 import { Writer } from '../../services/rooms/shared/codec.js';
+import { cleanLook } from '../../services/rooms/shared/look.js';
 import { BIN, EARLY, REWIND, mostSeen } from '../../services/rooms/shared/protocol.js';
 
 const S = await startServer();
@@ -55,7 +56,7 @@ test('fields that are no fields: names of prototypes, huge numbers, wrong kinds'
   p.raw('{"t":"set","options":{"goal":null},"seats":2.5}');
   p.raw('{"t":"me","name":"Eve","look":{"__proto__":{"admin":1},"who":"<script>","hat":1e99,"top":3}}');
   await p.until(() => p.room?.seats[0].look.top === 3);
-  assert.deepEqual(p.room.seats[0].look, { top: 3 });
+  assert.deepEqual(p.room.seats[0].look, cleanLook({ top: 3 }));
   p.raw('{"t":"kick","who":"1"}'); p.raw('{"t":"hand","who":null}'); p.raw('{"t":"answer","who":{"pid":1},"yes":true}');
   await sleep(300);
   assert.equal(p.closed, null);
