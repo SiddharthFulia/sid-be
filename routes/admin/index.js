@@ -4,7 +4,7 @@ import { Router } from 'express';
 import { requireVault } from '../../services/auth/vault.js';
 import {
   getServerStats, getDbStats, getQueueStats, getWorkers,
-  postPurgeQueue, getActivityTimeseries, getDiskStats, getMeshStats,
+  postPurgeQueue, getActivityTimeseries, getDiskStats, postMeasureDisk, getMeshStats,
   getCloudinaryUsage, getCloudinaryResources, postCloudinaryDelete,
 } from '../../controllers/admin/index.js';
 import {
@@ -25,6 +25,7 @@ const router = Router();
 router.get( '/admin/server-stats', requireVault, getServerStats);
 router.get( '/admin/db-stats',     requireVault, getDbStats);
 router.get( '/admin/disk-stats',   requireVault, getDiskStats);
+router.post('/admin/disk-stats/measure', requireVault, postMeasureDisk);
 router.get( '/admin/mesh-stats',   requireVault, getMeshStats);
 router.get( '/admin/queues',       requireVault, getQueueStats);
 router.get( '/admin/workers',      requireVault, getWorkers);

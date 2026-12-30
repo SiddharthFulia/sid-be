@@ -1,0 +1,54 @@
+// What the disk is made of, in words. Every path is written down here; nothing
+// of it comes from a request. A path inside another one is taken off the outer
+// one, so the groups never overlap (diskUsage.js).
+//
+//   kind    data    what people saved on the site
+//           app     what the site runs on
+//           go      can be deleted without harm
+//           files   somebody has to look at it first
+//           system  belongs to the server
+
+import path from 'path';
+import { DATA_DIR as EDITOR, LIMITS } from '../editor/config.js';
+import { DATA_DIR as TOOLBOX, LIMITS as TOOLS } from '../toolbox/config.js';
+import { KEEP_MB, MOST_MB } from '../cron/pm2Logs.js';
+
+export function diskGroups({ app, home }) {
+  const inApp = (...p) => path.posix.join(app, ...p);
+  const inHome = (...p) => path.posix.join(home, ...p);
+  return [
+    { id: 'database', kind: 'data', label: 'Database', paths: ['sid.db', 'sid.db-wal', 'sid.db-shm'].map((f) => inApp('data', f)), note: 'Stays. Chats, games, jobs and 3D models are saved in it.' },
+    { id: 'editor', kind: 'data', label: 'Video editor', paths: [EDITOR], note: `Stays. Exports go by themselves after ${LIMITS.renderKeepDays} days, projects nobody opens after ${LIMITS.keepDays}.` },
+    { id: 'saved-videos', kind: 'data', label: 'Saved videos', paths: [inApp('data/edit-library'), inApp('data/realism-library')], note: 'Stays. Each one goes when it is deleted in its library.' },
+    { id: 'combined', kind: 'data', label: 'Joined videos', paths: [inApp('data/combined-videos')], note: 'Stays. Each one goes when it is deleted on the site.' },
+    { id: 'combine-uploads', kind: 'data', label: 'Videos uploaded for joining', paths: [inApp('data/combine-uploads')], note: 'Stays. Nothing removes them after the joining, so they need a look now and then.' },
+    { id: 'places', kind: 'data', label: '3D places', paths: [inApp('data/splat-cache')], note: 'Stays. The server cannot load these scenes again.' },
+    { id: 'ytdl', kind: 'data', label: 'YouTube downloads', paths: [inApp('data/yt-downloads')], note: 'Stays. Each file goes by itself two days after its download.' },
+    { id: 'toolbox', kind: 'data', label: 'Files of the tools', paths: [TOOLBOX], note: `Stays. Results go by themselves after ${TOOLS.resultHours} hours.` },
+    { id: 'data', kind: 'data', label: 'Other data of the site', paths: [inApp('data'), inApp('uploads'), inApp('public')], note: 'Stays. Pictures, faces and kept answers that the pages use.' },
+
+    { id: 'app', kind: 'app', label: 'The app and its packages', paths: [inApp('node_modules'), app], note: 'Stays. The site runs from it.' },
+    { id: 'python', kind: 'app', label: 'Python and its packages', paths: [inApp('python/venv'), inHome('.local/lib')], note: 'Stays. Face, object and text recognition run on it.' },
+    { id: 'models', kind: 'app', label: 'Downloaded models', paths: ['.cache/huggingface', '.cache/torch', '.insightface', '.paddleocr'].map((f) => inHome(f)), note: 'Stays. The picture analysis would have to load them again.' },
+    { id: 'node', kind: 'app', label: 'Node.js', paths: [inHome('.nvm')], note: 'Stays. The site runs on it. Versions that are no longer used can be removed with nvm.' },
+
+    { id: 'pm2-logs', kind: 'go', label: 'Logs of the site', paths: [inHome('.pm2/logs')], note: `Can be deleted, they only tell about the past. A log over ${MOST_MB} MB is cut to its last ${KEEP_MB} MB by itself.` },
+    { id: 'system-logs', kind: 'go', label: 'Logs of the system', paths: ['/var/log'], note: 'Old ones can be deleted, they only tell about the past.' },
+    { id: 'caches', kind: 'go', label: 'Caches', paths: [inHome('.npm'), inHome('.cache/pip'), inHome('.nvm/.cache'), inHome('.cache'), '/var/cache/apt'], note: 'Can be deleted. Programs fill them again when they need them.' },
+
+    { id: 'temp', kind: 'files', label: 'Temporary files', paths: ['/tmp', '/var/tmp'], note: 'Stays while a job runs. What this site leaves behind goes by itself after a day, the rest of /tmp with a restart of the server.' },
+    { id: 'ollama', kind: 'files', label: 'Ollama and its models', paths: [inHome('.ollama'), '/usr/share/ollama', '/usr/local/lib/ollama'], note: 'Look first. The site no longer uses it, so it can be removed if nothing else on the server does.' },
+    { id: 'home', kind: 'files', label: 'Other files in the home folder', paths: [home], note: 'Look first. The site does not know what they are for.' },
+
+    { id: 'docker', kind: 'system', label: 'Docker', paths: ['/var/lib/docker', '/var/lib/containerd'], note: 'Stays. Programs in containers keep their data here.' },
+    { id: 'snap', kind: 'system', label: 'Snap packages', paths: ['/var/lib/snapd', inHome('snap')], note: 'Stays. The system looks after them and keeps older versions too.' },
+    { id: 'swap', kind: 'system', label: 'Swap file', paths: ['/swapfile', '/swap.img'], note: 'Stays. The server uses it when memory is short.' },
+    { id: 'kernels', kind: 'system', label: 'System kernels', paths: ['/boot', '/usr/lib/modules', '/usr/src'], note: 'Stays. The running one is needed, old ones go with the clean-up of the package system.' },
+    { id: 'programs', kind: 'system', label: 'System and programs', paths: ['/usr', '/opt'], note: 'Stays. Ubuntu and everything installed on it.' },
+    { id: 'system', kind: 'system', label: 'Other system folders', paths: ['/'], note: 'Stays. Settings and data of the system.' },
+  ];
+}
+
+// Two more that no folder shows.
+export const RESERVED = { id: 'reserved', kind: 'system', label: 'Held back by the file system', paths: [], note: 'Stays. The system keeps this room for emergencies.' };
+export const UNASSIGNED = { id: 'unassigned', kind: 'rest', label: 'Not assigned', paths: [], note: 'Stays. Folders that may not be read, deleted files that a program still has open, and the file system itself.' };

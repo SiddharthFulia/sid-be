@@ -39,9 +39,9 @@ let closing = false;
 /** Ends every ffmpeg at once, for a shutdown. The jobs go back to the queue. */
 export function stopAll() { closing = true; for (const child of running) child.kill('SIGKILL'); }
 
-// On Linux: low priority, and die together with the worker even if it is killed.
+// On Linux: low priority, and die together with the worker even if it is killed. Also for `du` (services/admin/diskUsage.js).
 const wrappers = {};
-function wrap(nice) {
+export function wrap(nice) {
   if (wrappers[nice]) return wrappers[nice];
   const wrapper = wrappers[nice] = [];
   if (process.platform === 'linux') {

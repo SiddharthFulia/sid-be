@@ -4,6 +4,8 @@
 //
 //   GET  /api/admin/server-stats   — CPU / RAM / load / uptime
 //   GET  /api/admin/db-stats       — sqlite file size + per-table row counts
+//   GET  /api/admin/disk-stats     — room on the disk, our own data, last measurement of the rest
+//   POST /api/admin/disk-stats/measure — measures the rest of the disk
 //   GET  /api/admin/queues         — RabbitMQ queue depths via channel.checkQueue
 //   GET  /api/admin/workers        — worker_heartbeats table (if it exists)
 //   POST /api/admin/queues/purge   — channel.purgeQueue(name) for one whitelisted queue
@@ -23,6 +25,7 @@ import { db } from '../../services/aiVideo/db.js';
 import { getAllWorkerStatuses, isWorkerOnline } from '../../services/aiVideo/jobStore.js';
 import { listTables } from '../../services/admin/dbExplorer.js';
 import { listAllQueues } from '../../services/rabbitmq/managementApi.js';
+import { diskUsage, room } from '../../services/admin/diskUsage.js';
 
 // Whitelist of purgeable queues. Discovery for /admin/queues is dynamic
 // via the management API — this list only bounds the /queues/purge action
@@ -246,6 +249,8 @@ export const getActivityTimeseries = async (req, res) => {
 //        • workersJSON: small status JSONs (tokens, gpu-worker-status)
 //   3) Aggregate row counts that map to "what's in the DB" — chess games,
 //      meshes, videos, audio, lipsync, deepfake, cinema projects.
+//   4) `usage`: the last measurement of the whole disk, or null in it. That
+//      takes minutes, so it only starts with POST /admin/disk-stats/measure.
 //
 // Symlinks are not followed (avoid loops). Hidden/dot files are counted.
 // Errors on individual entries are ignored so one bad symlink doesn't
@@ -284,11 +289,7 @@ export const getDiskStats = async (_req, res) => {
     // Filesystem totals.
     let disk = null;
     try {
-      const st = await fsp.statfs(DATA_DIR);
-      const blockSize = Number(st.bsize || 0);
-      const total = Number(st.blocks || 0) * blockSize;
-      const free  = Number(st.bavail || st.bfree || 0) * blockSize;
-      disk = { totalBytes: total, freeBytes: free, usedBytes: Math.max(0, total - free) };
+      disk = await room(DATA_DIR);
     } catch (e) {
       logger.warn('admin disk statfs failed', e.message);
     }
@@ -334,8 +335,8 @@ export const getDiskStats = async (_req, res) => {
       }
     } catch {}
     buckets.push({
-      id: 'other', label: 'State files',  emoji: '📦',
-      path: 'data/*.json', sizeBytes: other, fileCount: otherCount,
+      id: 'other', label: 'Everything else in the data folder',  emoji: '📦',
+      path: 'data/', sizeBytes: other, fileCount: otherCount,
     });
 
     // Mesh GLBs live as a BLOB column on `mesh_jobs` (not on Cloudinary,
@@ -383,12 +384,16 @@ export const getDiskStats = async (_req, res) => {
     }
 
     const tracked = buckets.reduce((s, b) => s + b.sizeBytes, 0);
-    return success(res, { disk, buckets, trackedBytes: tracked, domains });
+    return success(res, { disk, buckets, trackedBytes: tracked, domains, usage: diskUsage.usage() });
   } catch (err) {
     logger.error('admin getDiskStats failed', err.message);
     return error(res, err.message, 500);
   }
 };
+
+// Starts a measurement and answers at once; disk-stats has the result when it is
+// done. Body: { again: true } to measure although the last one is still fresh.
+export const postMeasureDisk = (req, res) => success(res, diskUsage.measure({ again: req.body?.again === true }));
 
 // ─── Mesh-job stats (Visualize tab "Mesh details" card) ────────
 // Vault-gated, same as everything else here. Returns:
