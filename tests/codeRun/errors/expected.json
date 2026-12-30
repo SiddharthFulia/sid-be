@@ -102,6 +102,19 @@
    ""
   ]
  },
+ "cpp-library": {
+  "ended": "compile",
+  "note": "",
+  "problems": [
+   "error 5:3 'fdsfds' was not declared in this scope",
+   "warning 8:1 no return statement in function returning non-void [-Wreturn-type]"
+  ],
+  "text": [
+   "In function 'std::vector<int> findPair(const std::vector<int>&, int)':",
+   "Line 5, column 3: error: 'fdsfds' was not declared in this scope",
+   "Line 8, column 1: warning: no return statement in function returning non-void [-Wreturn-type]"
+  ]
+ },
  "cpp-linker": {
   "ended": "compile",
   "note": "",
