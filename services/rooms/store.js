@@ -41,7 +41,9 @@ export const chars = (key) => ask('chars', key, undefined, WELCOME).catch(() => 
 export const saveChar = (key, char) => ask('saveChar', key, char);
 export const dropChar = (key, slot) => ask('dropChar', key, slot);
 export const forgetChars = (key) => ask('forget', key);
-export const saveMatch = (match) => { ask('saveMatch', null, match).catch((err) => { if (Date.now() - warned > 60_000) { warned = Date.now(); logger.warn(`[rooms] a match was not saved: ${err.why || err.message}`); } }); };
+const save = (what, name) => (row) => { ask(what, null, row).catch((err) => { if (Date.now() - warned > 60_000) { warned = Date.now(); logger.warn(`[rooms] ${name} was not saved: ${err.why || err.message}`); } }); };
+export const saveMatch = save('saveMatch', 'a match');
+export const saveLoad = save('saveLoad', 'the load of this hour');
 
 /** What was asked before is still written. */
 export async function closeStore() {

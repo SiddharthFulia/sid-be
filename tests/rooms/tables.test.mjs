@@ -54,9 +54,22 @@ test('an older database keeps every table and every row, and a second start chan
   const after = look(file);
   const others = ({ objects, rows }) => [objects.filter((o) => !OURS.test(o.tbl_name)), Object.entries(rows).filter(([name]) => !OURS.test(name))];
   assert.deepEqual(others(after), others(before));
-  assert.deepEqual(after.objects.filter((o) => OURS.test(o.tbl_name) && o.sql).map((o) => o.name).sort(), ['idx_play_characters_old', 'idx_play_characters_one', 'idx_play_matches_game', 'idx_play_matches_new', 'idx_play_players_name', 'play_characters', 'play_hours', 'play_matches', 'play_players']);
+  assert.deepEqual(after.objects.filter((o) => OURS.test(o.tbl_name) && o.sql).map((o) => o.name).sort(), ['idx_play_characters_old', 'idx_play_characters_one', 'idx_play_matches_game', 'idx_play_matches_new', 'idx_play_players_name', 'play_characters', 'play_hours', 'play_load', 'play_matches', 'play_players']);
   start();
   assert.deepEqual(look(file), after);
+});
+
+test('the hardest ten seconds of an hour: the harder ones stay, oldest first, for two years', () => {
+  const t = playTables(new Database(':memory:'));
+  const put = (day, hour, hardness, live) => t.saveLoad({ day, hour, live, people: 9, load: 0.2, late99: 1.5, longest: 6, rate: 64, memory: 7e7, hardness });
+  put('2026-12-31', 14, 0.5, 3); put('2026-12-31', 14, 0.7, 4); put('2026-12-31', 14, 0.6, 5);
+  put('2026-12-31', 9, 0.1, 1); put('2026-12-30', 23, 0.1, 2);
+  assert.deepEqual(t.days('2026-12-31', '2026-12-31').hard, [
+    { hour: '2026-12-31T09:00:00Z', live: 1, people: 9, load: 0.2, late99: 1.5, longest: 6, rate: 64, memory: 7e7 },
+    { hour: '2026-12-31T14:00:00Z', live: 4, people: 9, load: 0.2, late99: 1.5, longest: 6, rate: 64, memory: 7e7 },
+  ]);
+  put('2028-12-31', 0, 0.1, 1);
+  assert.deepEqual(t.days('2000-01-01', '2100-01-01').hard.map((h) => h.hour), ['2026-12-31T09:00:00Z', '2026-12-31T14:00:00Z', '2028-12-31T00:00:00Z']);
 });
 
 test('characters: eight places for a browser, nobody sees those of others, the oldest go', () => {

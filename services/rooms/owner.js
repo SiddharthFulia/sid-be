@@ -1,10 +1,10 @@
 // What the owner's page asks the rooms process, through the API.
 
 import { lateStats } from './loop.js';
-import { close, lobbyCard, rooms, tellRoom } from './room.js';
+import { MOST_LIVE, close, lobbyCard, rooms, tellRoom } from './room.js';
 
 const ANSWERS = {
-  rooms: () => ({ tick: lateStats(), rooms: [...rooms.values()].map((r) => ({ ...lobbyCard(r), isOpen: r.isOpen, round: r.round, people: r.members.filter((m) => m.conn).length, startedAt: r.startedAt })) }),
+  rooms: () => ({ tick: lateStats(), limits: { live: MOST_LIVE.rooms, people: MOST_LIVE.people }, rooms: [...rooms.values()].map((r) => ({ ...lobbyCard(r), isOpen: r.isOpen, round: r.round, people: r.members.filter((m) => m.conn).length, startedAt: r.startedAt })) }),
   end({ id }) {
     const room = rooms.get(id);
     if (room) close(room, 'owner');

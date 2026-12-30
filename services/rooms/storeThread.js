@@ -17,6 +17,7 @@ const DO = {
   dropChar: (key, slot) => tables.dropChar(key, slot),
   forget: (key) => tables.forget(key),
   saveMatch: (_, match) => tables.saveMatch(match),
+  saveLoad: (_, load) => tables.saveLoad(load),
   close: () => { db.close(); },
 };
 parentPort.on('message', ({ id, what, key, more }) => {

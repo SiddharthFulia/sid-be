@@ -53,6 +53,21 @@ At most 200,000; the oldest go, and their players with them.
 | `day`, `hour`, `game` | TEXT, INTEGER, TEXT | PK, UTC, when the match ended |
 | `matches`, `people`, `seconds` | INTEGER NOT NULL | sums |
 
+## `play_load`
+
+The hardest ten seconds of every hour in which a live match ran, for two years
+(`services/rooms/hardest.js`). To read before `ROOMS_LIVE` is raised.
+
+| Column | Type | Purpose |
+|---|---|---|
+| `day`, `hour` | TEXT, INTEGER | PK, UTC |
+| `live`, `people` | INTEGER NOT NULL | rooms of live games, and who was in them, watchers included |
+| `load` | REAL NOT NULL | the part of a core the loop used |
+| `late99`, `longest` | REAL NOT NULL | ms the steps came late |
+| `rate` | INTEGER NOT NULL | pictures a second at most, the lowest |
+| `memory` | INTEGER NOT NULL | bytes |
+| `hardness` | REAL NOT NULL | how close to a limit; the harder ones stay |
+
 ### Indexes
 
 | Name | Columns | Query |

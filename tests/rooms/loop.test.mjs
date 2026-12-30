@@ -2,11 +2,15 @@
 import '../ownFolder.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { clock, exactTick, lateStats, startLoop, weigh } from '../../services/rooms/loop.js';
+import { clock, exactTick, lateSince, lateStats, measured, startLoop, weigh } from '../../services/rooms/loop.js';
 import { STEP_MS } from '../../services/rooms/shared/protocol.js';
 import { sleep } from './client.mjs';
 
 const block = (ms) => { const end = performance.now() + ms; while (performance.now() < end); };
+
+test('before the first match nothing is said about lateness', () => {
+  assert.deepEqual([lateStats().late50, lateStats().late99, lateStats().longest], [null, null, null]);
+});
 
 test('128 steps a second in order; a pause up to 32 steps is caught up, a longer one did not happen', async () => {
   const steps = []; let most = 0, seconds = 0;
@@ -33,7 +37,9 @@ test('128 steps a second in order; a pause up to 32 steps is caught up, a longer
 
 test('the first step after a rest is not late, and what was late is forgotten after ten minutes', async () => {
   seconds(600, 0);
-  assert.equal(lateStats().longest, 0);
+  assert.equal(lateStats().longest, null);
+  const before = measured();
+  assert.equal(lateSince(before), null, 'no match ran');
   let on = false;
   const stop = startLoop({ live: () => on, step() {}, second() {} });
   await sleep(120);
@@ -45,10 +51,11 @@ test('the first step after a rest is not late, and what was late is forgotten af
   await sleep(60);
   stop();
   assert.ok(lateStats().longest > 380, `${lateStats().longest} ms`);
+  assert.equal(lateSince(before).longest, lateStats().longest);
   seconds(480, 0);
   assert.ok(lateStats().longest > 380, 'eight minutes later it still counts');
   seconds(120, 0);
-  assert.equal(lateStats().longest, 0);
+  assert.equal(lateStats().longest, null);
 });
 
 test('busy is what the loop itself does, not what it waits for', { skip: !process.threadCpuUsage }, async () => {

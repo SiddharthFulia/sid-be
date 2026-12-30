@@ -8,6 +8,7 @@ import { accept, addressesUnknown, checkConnections, closeConnections, conns } f
 import { loadGames } from '../services/rooms/games.js';
 import { anyLive, everySecond, stepAll } from '../services/rooms/hall.js';
 import { clock, lateStats, startLoop } from '../services/rooms/loop.js';
+import { watchLoad } from '../services/rooms/hardest.js';
 import { answerOwner } from '../services/rooms/owner.js';
 import { forgetPid, readRooms, saveRooms, waitForThePrevious } from '../services/rooms/restart.js';
 import { liveNow, rooms } from '../services/rooms/room.js';
@@ -60,6 +61,7 @@ let seconds = 0;
 function second() {
   everySecond();
   checkConnections();
+  watchLoad();
   if (++seconds % 2) return;
   const now = figures();
   tell({ t: 'beat', figures: now });
