@@ -1,6 +1,7 @@
 // Runs code in a public sandbox (Piston), never on this server.
 
 import { RUN } from '../config.js';
+import { AGENTS, RunError, askSandbox } from '../../codeRun/sandbox.js';
 
 const LANGUAGES = ['python', 'javascript', 'typescript', 'bash', 'c', 'cpp', 'java', 'rust', 'go'];
 let last = 0;   // the public instance asks for at most five requests a second
@@ -19,15 +20,13 @@ export default [
       const wait = last + 250 - Date.now();
       last = Math.max(Date.now(), last + 250);
       if (wait > 0) await new Promise((r) => setTimeout(r, wait));
-      const res = await fetch('https://emkc.org/api/v1/piston/execute', {
-        method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ language: lang, source: String(code), stdin: String(stdin).slice(0, 4_000) }),
-        signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(20_000)]),
-      });
-      if (!res.ok) return { ok: false, text: `The sandbox is unavailable right now (${res.status}). Say that the code was not run.` };
-      const r = await res.json();
-      const out = [r.stdout?.trim() && `Output:\n${r.stdout.trim()}`, r.stderr?.trim() && `Errors:\n${r.stderr.trim()}`].filter(Boolean).join('\n\n') || '(no output)';
-      return { ok: r.ran !== false && !(r.stderr?.trim() && !r.stdout?.trim()), text: out, detail: `${String(code).slice(0, 3_000)}\n\n${out.slice(0, 1_500)}` };
+      let r;
+      try { r = await askSandbox({ language: lang, code: String(code), stdin: String(stdin).slice(0, 4_000), signal: ctx.signal, who: AGENTS }); } catch (err) {
+        if (!(err instanceof RunError)) throw err;
+        return { ok: false, text: `${err.message} Say that the code was not run.` };
+      }
+      const out = [r.stdout.trim() && `Output:\n${r.stdout.trim()}`, r.stderr.trim() && `Errors:\n${r.stderr.trim()}`].filter(Boolean).join('\n\n') || '(no output)';
+      return { ok: r.ran && !(r.stderr.trim() && !r.stdout.trim()), text: out, detail: `${String(code).slice(0, 3_000)}\n\n${out.slice(0, 1_500)}` };
     },
   },
 ];

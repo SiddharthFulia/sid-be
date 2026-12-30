@@ -132,7 +132,7 @@ slightly from the saved message in `run.done`, which is the one to keep.
   opened page returned, so a hostile page can't make an agent send notes out in
   a URL. Searches refuse addresses for the same reason. `safeFetch.js` checks
   the IP address at connection time.
-- Code runs in a public sandbox (Piston), never on this server.
+- Code runs in a public sandbox (Piston), never on this server. The request goes through `services/codeRun`, which the lessons use too: its limits for the whole site count for both.
 - Text from pages, documents and tools is marked as information, not
   instructions. Agents have no tool that can touch the server or other people's
   workspaces.
