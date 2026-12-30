@@ -7,11 +7,12 @@
 import { fork } from 'child_process';
 import { fileURLToPath } from 'url';
 import logger from '../../helpers/logger.js';
-import { MOST, allowed, isRooms, turnAway } from './doors.js';
+import { MOST, allowed, groupOf, isRooms, turnAway } from './doors.js';
 
 const FILE = fileURLToPath(new URL('../../workers/rooms.js', import.meta.url));
 const HEAP = '--max-old-space-size=320';
 const NEW = { aSecond: 100, atOnce: 300 };     // connections. After a restart everybody comes back at the same time
+const OF_ADDRESS = { aSecond: 2, atOnce: 2 * MOST.ofAddress, known: 20_000 };
 const ON_THE_WAY = 200;                        // sockets that are being handed over
 const [SOON, LATEST] = [1000, 60_000];         // ms until the next start
 const LOOK = 5000, SILENT = 3;                 // so many looks without a word from the process: it hangs
@@ -69,6 +70,22 @@ function mayCome() {
   tokens -= 1;
   return true;
 }
+// The same for every address, before anybody is counted in the pot of all: else one alone could
+// keep it empty. Who was not here for a while has a full pot again and is forgotten, so there
+// are two maps, and every so often the older one goes.
+let pots = new Map(), older = new Map(), turned = Date.now();
+function mayComeFrom(address) {
+  if (!address) return true;                   // nobody says who it is
+  const now = Date.now();
+  if (now - turned > (OF_ADDRESS.atOnce / OF_ADDRESS.aSecond) * 1000 || pots.size >= OF_ADDRESS.known) { older = pots; pots = new Map(); turned = now; }
+  const pot = pots.get(address) || older.get(address) || { left: OF_ADDRESS.atOnce, at: now };
+  pot.left = Math.min(OF_ADDRESS.atOnce, pot.left + ((now - pot.at) / 1000) * OF_ADDRESS.aSecond);
+  pot.at = now;
+  pots.set(address, pot);
+  if (pot.left < 1) return false;
+  pot.left -= 1;
+  return true;
+}
 const sizeOf = (list) => list.reduce((sum, text) => sum + text.length + 2, 0);
 
 export function initRooms(server) {
@@ -77,6 +94,7 @@ export function initRooms(server) {
     socket.on('error', () => {});
     if (!allowed(req.headers)) return turnAway(socket, 403, 'Forbidden');
     if (sizeOf(req.rawHeaders) > MOST.header || head.length > MOST.header) return turnAway(socket, 431, 'Request Header Fields Too Large');
+    if (!mayComeFrom(groupOf(socket.remoteAddress, req.headers))) return turnAway(socket, 429, 'Too Many Requests');
     if (!ready || !child?.connected || leaving.size >= ON_THE_WAY || figures?.connections >= MOST.all || !mayCome()) return turnAway(socket, 503, 'Service Unavailable');
     return handOver(req, socket, head);
   });

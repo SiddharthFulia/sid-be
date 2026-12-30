@@ -200,6 +200,27 @@ test('an address that only looks like that of the rooms is answered as well, and
   } finally { await S.stop(); }
 });
 
+test('one address that knocks without end keeps nobody else out', async () => {
+  const S = await startServer();
+  try {
+    let on = true;
+    const flood = [], ip = '203.0.113.9';
+    const lane = async () => { while (on) flood.push(await statusOf(S, { ip })); };
+    const lanes = Array.from({ length: 60 }, lane);
+    await S.until('the flood', () => flood.length > 400);
+    const others = [];
+    for (let i = 0; i < 40; i++) others.push(await statusOf(S));
+    on = false;
+    await Promise.all(lanes);
+    const count = (list) => Object.fromEntries(Object.entries(Object.groupBy(list, String)).map(([k, v]) => [k, v.length]));
+    assert.deepEqual(count(others), { 101: 40 }, `the flood got ${JSON.stringify(count(flood))}`);
+    assert.ok(count(flood)['429'] > 300, JSON.stringify(count(flood)));
+    // A little later that address may come again as well.
+    await sleep(1500);
+    assert.equal(await statusOf(S, { ip }), 101);
+  } finally { await S.stop(); }
+});
+
 test('while the API is busy, nothing a visitor says gets lost between the two processes', async () => {
   const S = await startServer({ env: { TEST_BUSY_API: '1' } });
   try {
