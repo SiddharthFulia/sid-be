@@ -67,6 +67,7 @@ export const postAnalyzeRoom = async (req, res) => {
     updateProgress(jobId, 'Upload received · starting pipeline…');
   } catch (e) {
     logger.error(`[room/analyze] job row create failed: ${e.message}`);
+    fs.rm(localPath, { force: true }, () => {});
     return error(res, 'Could not start the room job — please try again.', 500);
   }
 

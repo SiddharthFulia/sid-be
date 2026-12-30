@@ -42,7 +42,7 @@ const DETECTION_THRESHOLD = 0.35;
 async function extractKeyframes(videoPath) {
   const tmp = path.join(os.tmpdir(), `room_${crypto.randomBytes(6).toString('hex')}`);
   fs.mkdirSync(tmp, { recursive: true });
-  return new Promise((resolve, reject) => {
+  const made = new Promise((resolve, reject) => {
     // -vf "select='not(mod(n,FRAME_INTERVAL))'" would tie us to a known
     // frame count; better to use fps math: assume worst-case 30 fps and
     // 30s clip = 900 frames → keep every 150th. ffmpeg's `thumbnail`
@@ -70,6 +70,7 @@ async function extractKeyframes(videoPath) {
       resolve({ tmp, frames });
     });
   });
+  return made.catch((err) => { fs.rmSync(tmp, { recursive: true, force: true }); throw err; });
 }
 
 // ── YOLOv8 detection on each keyframe ───────────────────────────

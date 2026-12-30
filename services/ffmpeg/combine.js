@@ -84,8 +84,19 @@ export async function combineVideos(jobId, sources, { onLog, onProgress } = {}) 
     throw new Error('combineVideos needs at least 2 sources');
   }
   const tmpDir = path.join(os.tmpdir(), `sid-combine-${jobId}`);
+  const outputPath = path.join(COMBINED_DIR, `${jobId}.mp4`);
   fs.mkdirSync(tmpDir, { recursive: true });
+  try {
+    return await join(sources, { tmpDir, outputPath, onLog, onProgress });
+  } catch (err) {
+    try { fs.rmSync(outputPath, { force: true }); } catch {}   // half a video
+    throw err;
+  } finally {
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+  }
+}
 
+async function join(sources, { tmpDir, outputPath, onLog, onProgress }) {
   // ── Step 1: download remote sources to disk ────────────────────────
   onLog?.('Resolving sources…');
   const localPaths = [];
@@ -117,8 +128,6 @@ export async function combineVideos(jobId, sources, { onLog, onProgress } = {}) 
     'utf8',
   );
 
-  const outputPath = path.join(COMBINED_DIR, `${jobId}.mp4`);
-
   // ── Step 4a: try fast path (no re-encode) ──────────────────────────
   try {
     onLog?.('Trying fast concat (no re-encode)…');
@@ -135,43 +144,35 @@ export async function combineVideos(jobId, sources, { onLog, onProgress } = {}) 
     });
     const size = fs.statSync(outputPath).size;
     onLog?.(`Done · ${(size / 1024 / 1024).toFixed(1)} MB · fast path`);
-    // Best-effort cleanup of the temp dir.
-    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
     return { outputPath, sizeBytes: size, strategy: 'copy' };
   } catch (err) {
     onLog?.(`Fast path failed (${err.message.split('\n')[0].slice(0, 120)}) — falling back to re-encode`);
   }
 
   // ── Step 4b: fallback — full re-encode with concat filter ──────────
-  try {
-    // Build the filter_complex: [0:v][0:a][1:v][1:a]...concat=n=N:v=1:a=1[v][a]
-    const inputs = [];
-    const filterParts = [];
-    for (let i = 0; i < localPaths.length; i++) {
-      inputs.push('-i', localPaths[i]);
-      filterParts.push(`[${i}:v][${i}:a]`);
-    }
-    const filter = `${filterParts.join('')}concat=n=${localPaths.length}:v=1:a=1[v][a]`;
-    await runFfmpeg([
-      '-y',
-      ...inputs,
-      '-filter_complex', filter,
-      '-map', '[v]', '-map', '[a]',
-      '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20',
-      '-c:a', 'aac', '-b:a', '192k',
-      '-movflags', '+faststart',
-      outputPath,
-    ], {
-      onProgress: (seconds) => {
-        if (totalSeconds > 0) onProgress?.(Math.min(100, Math.floor((seconds / totalSeconds) * 100)));
-      },
-    });
-    const size = fs.statSync(outputPath).size;
-    onLog?.(`Done · ${(size / 1024 / 1024).toFixed(1)} MB · re-encode path`);
-    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
-    return { outputPath, sizeBytes: size, strategy: 'reencode' };
-  } catch (err) {
-    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
-    throw err;
+  // Build the filter_complex: [0:v][0:a][1:v][1:a]...concat=n=N:v=1:a=1[v][a]
+  const inputs = [];
+  const filterParts = [];
+  for (let i = 0; i < localPaths.length; i++) {
+    inputs.push('-i', localPaths[i]);
+    filterParts.push(`[${i}:v][${i}:a]`);
   }
+  const filter = `${filterParts.join('')}concat=n=${localPaths.length}:v=1:a=1[v][a]`;
+  await runFfmpeg([
+    '-y',
+    ...inputs,
+    '-filter_complex', filter,
+    '-map', '[v]', '-map', '[a]',
+    '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20',
+    '-c:a', 'aac', '-b:a', '192k',
+    '-movflags', '+faststart',
+    outputPath,
+  ], {
+    onProgress: (seconds) => {
+      if (totalSeconds > 0) onProgress?.(Math.min(100, Math.floor((seconds / totalSeconds) * 100)));
+    },
+  });
+  const size = fs.statSync(outputPath).size;
+  onLog?.(`Done · ${(size / 1024 / 1024).toFixed(1)} MB · re-encode path`);
+  return { outputPath, sizeBytes: size, strategy: 'reencode' };
 }

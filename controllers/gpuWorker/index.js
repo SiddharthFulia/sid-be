@@ -681,7 +681,10 @@ export const postYtComplete = [
   },
   (req, res) => {
     const jobId = parseInt(req.params.jobId || req.body?.jobId, 10);
-    if (!jobId || !req.file) return error(res, 'jobId + file required', 400);
+    if (!jobId || !req.file) {
+      if (req.file) try { fsNode.unlinkSync(req.file.path); } catch {}
+      return error(res, 'jobId + file required', 400);
+    }
     const row = getYtJob(jobId);
     if (!row) {
       try { fsNode.unlinkSync(req.file.path); } catch {}

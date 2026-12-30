@@ -153,7 +153,8 @@ async function startDownload(job) {
     const finalName = `${job.id}-${cleanFilename}`;
     const finalPath = path.join(DOWNLOADS_DIR, finalName);
 
-    const bytes = await streamToDisk(downloadUrl, finalPath, job.id);
+    const bytes = await streamToDisk(downloadUrl, finalPath, job.id)
+      .catch((err) => { fs.rmSync(`${finalPath}.tmp`, { force: true }); throw err; });
 
     updateJob(job.id, {
       status:      'completed',
