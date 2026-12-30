@@ -36,7 +36,7 @@ export async function startStack() {
   // Only what is listed here reaches the processes: no real key, broker or bot.
   const env = {
     PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE,
-    PORT: String(port), NODE_ENV: 'development', CRONS: 'off', DOTENV_CONFIG_PATH: path.join(cwd, 'none.env'), RABBITMQ_URL: `amqp://127.0.0.1:${stack.broker.port}`,
+    PORT: String(port), NODE_ENV: 'development', CRONS: 'off', ROOMS: 'off', DOTENV_CONFIG_PATH: path.join(cwd, 'none.env'), RABBITMQ_URL: `amqp://127.0.0.1:${stack.broker.port}`,
     GROQ_API_KEY: 'x', CF_ACCOUNT_ID: 'x', CF_API_TOKEN: 'x', VAULT_JWT_SECRET: 'test-secret', KEEP_ALIVE_BASE: `http://127.0.0.1:${port}`,
     CLOUDINARY_CLOUD_NAME: 'test', CLOUDINARY_API_KEY: 'x', CLOUDINARY_API_SECRET: 'x',
   };
