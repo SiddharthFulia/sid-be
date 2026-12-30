@@ -42,11 +42,11 @@ export async function startStack({ preload: more = [], ...settings } = {}) {
     return child;
   };
   stack.until = async (what, fn, ms = 30_000) => {
-    const end = Date.now() + ms; let wrong;
+    const end = Date.now() + ms; let wrong; let pause = 60;
     for (;;) {
       try { const v = await fn(); if (v) return v; } catch (err) { wrong = err; }
       if (Date.now() > end) throw new Error(`timed out: ${what} ${wrong?.message || ''}\n--- api\n${stack.api?.log.slice(-1500)}\n--- worker\n${stack.worker?.log.slice(-2500)}`);
-      await sleep(60);
+      await sleep(pause); pause = Math.min(900, pause * 1.3); // a long wait must not use up the requests per minute
     }
   };
   stack.startApi = async (extra) => {
