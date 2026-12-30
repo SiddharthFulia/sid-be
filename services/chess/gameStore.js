@@ -2,22 +2,30 @@
 //
 // Lichess-style: every game saved as PGN + metadata. The FE library list
 // renders one card per row with preview FEN, engine info, result, etc.
-// Updates (auto-save during play) just bump updatedAt + replace pgn/fen.
+//
+// A game belongs to the browser that saved it. Everything that reads or changes
+// one takes `who` = { ownerHash, vault }: the vault reaches every row, a browser
+// its own, and a caller without a key none. No row leaves this file with its owner.
 
 import { db } from '../aiVideo/db.js';
 
 const insertStmt = db.prepare(`INSERT INTO chess_games (
   name, pgn, fen, side, mode, engineName, engineType, engineStrength,
   timeControl, result, moveCount, collection, variant, startFen, movesUci,
-  createdAt, updatedAt
+  ownerHash, createdAt, updatedAt
 ) VALUES (
   @name, @pgn, @fen, @side, @mode, @engineName, @engineType, @engineStrength,
   @timeControl, @result, @moveCount, @collection, @variant, @startFen, @movesUci,
-  @createdAt, @updatedAt
+  @ownerHash, @createdAt, @updatedAt
 )`);
 
-const selectStmt = db.prepare('SELECT * FROM chess_games WHERE id = ?');
-const deleteStmt = db.prepare('DELETE FROM chess_games WHERE id = ?');
+// `ownerHash = NULL` is never true, so without a key nothing matches.
+const MINE = '(@vault = 1 OR ownerHash = @ownerHash)';
+const reach = (who) => ({ vault: who?.vault ? 1 : 0, ownerHash: who?.ownerHash ?? null });
+const selectStmt = db.prepare(`SELECT * FROM chess_games WHERE id = @id AND ${MINE}`);
+const deleteStmt = db.prepare(`DELETE FROM chess_games WHERE id = @id AND ${MINE}`);
+
+const withoutOwner = ({ ownerHash, ...row }) => row;
 
 const UPDATABLE_COLS = new Set([
   'name', 'pgn', 'fen', 'side', 'mode', 'engineName', 'engineType',
@@ -25,7 +33,7 @@ const UPDATABLE_COLS = new Set([
   'variant', 'startFen', 'movesUci', 'updatedAt',
 ]);
 
-export function createGame(data) {
+function insert(data, ownerHash) {
   const now = new Date().toISOString();
   const row = {
     name: data.name || `Game · ${now.slice(0, 10)}`,
@@ -43,6 +51,7 @@ export function createGame(data) {
     variant: data.variant || 'standard',
     startFen: data.startFen || null,
     movesUci: data.movesUci || null,
+    ownerHash,
     createdAt: now,
     updatedAt: now,
   };
@@ -50,34 +59,40 @@ export function createGame(data) {
   return { id: info.lastInsertRowid, ...row };
 }
 
-export function getGame(id) {
-  return selectStmt.get(id) || null;
+export const createGame = (data, ownerHash = null) => withoutOwner(insert(data, ownerHash));
+
+export function getGame(id, who) {
+  const row = selectStmt.get({ id, ...reach(who) });
+  return row ? withoutOwner(row) : null;
 }
 
-export function updateGame(id, patch) {
-  const existing = selectStmt.get(id);
+export function updateGame(id, patch, who) {
+  const existing = getGame(id, who);
   if (!existing) return null;
   const cols = Object.keys(patch).filter(c => UPDATABLE_COLS.has(c));
   if (cols.length === 0) return existing;
   // Always bump updatedAt on any change.
   if (!cols.includes('updatedAt')) cols.push('updatedAt');
-  const params = { id, updatedAt: new Date().toISOString() };
+  const params = { id, ...reach(who), updatedAt: new Date().toISOString() };
   for (const c of cols) params[c] = c === 'updatedAt' ? params.updatedAt : patch[c];
   const set = cols.map(c => `${c} = @${c}`).join(', ');
-  db.prepare(`UPDATE chess_games SET ${set} WHERE id = @id`).run(params);
-  return selectStmt.get(id);
+  db.prepare(`UPDATE chess_games SET ${set} WHERE id = @id AND ${MINE}`).run(params);
+  return getGame(id, who);
 }
 
-export function deleteGame(id) {
-  return deleteStmt.run(id).changes > 0;
+export function deleteGame(id, who) {
+  return deleteStmt.run({ id, ...reach(who) }).changes > 0;
 }
 
 // One page of saved games, newest first, and how many there are in all.
-export function listGames({ limit = 50, offset = 0, result, variant } = {}) {
+export function listGames({ limit = 50, offset = 0, result, variant, who } = {}) {
   const safe = Math.min(Math.max(parseInt(limit, 10) || 50, 1), 200);
   const skip = Math.min(Math.max(parseInt(offset, 10) || 0, 0), 1_000_000);
   const where = [];
   const params = [];
+  if (!who?.vault) {
+    where.push('ownerHash = ?'); params.push(who?.ownerHash ?? null);
+  }
   if (result && ['1-0', '0-1', '1/2-1/2', '*'].includes(result)) {
     where.push('result = ?'); params.push(result);
   }
@@ -88,7 +103,7 @@ export function listGames({ limit = 50, offset = 0, result, variant } = {}) {
   // The id settles the order of games saved in the same second, so no page repeats one.
   const items = db.prepare(
     `SELECT * FROM chess_games ${clause} ORDER BY updatedAt DESC, id DESC LIMIT ? OFFSET ?`
-  ).all(...params, safe, skip);
+  ).all(...params, safe, skip).map(withoutOwner);
   const { total } = db.prepare(`SELECT COUNT(*) AS total FROM chess_games ${clause}`).get(...params);
   return { items, total };
 }
@@ -101,34 +116,6 @@ export function listGames({ limit = 50, offset = 0, result, variant } = {}) {
 // Bulk insert N games under one collection in a single SQLite transaction
 // so a 100-game PGN file saves atomically (no half-saved batches if the
 // connection drops mid-flight). Returns the array of new row ids.
-export function bulkCreateGames(rows, collection) {
-  const insertMany = db.transaction((games) => {
-    const ids = [];
-    for (const g of games) {
-      const now = new Date().toISOString();
-      const row = {
-        name: g.name || `Game · ${now.slice(0, 10)}`,
-        pgn: g.pgn || '',
-        fen: g.fen || 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
-        side: g.side || null,
-        mode: g.mode || 'analyze',
-        engineName: g.engineName || null,
-        engineType: g.engineType || null,
-        engineStrength: g.engineStrength || null,
-        timeControl: g.timeControl || null,
-        result: g.result || '*',
-        moveCount: g.moveCount || 0,
-        collection: collection || null,
-        variant: g.variant || 'standard',
-        startFen: g.startFen || null,
-        movesUci: g.movesUci || null,
-        createdAt: now,
-        updatedAt: now,
-      };
-      const info = insertStmt.run(row);
-      ids.push(info.lastInsertRowid);
-    }
-    return ids;
-  });
-  return insertMany(rows);
-}
+export const bulkCreateGames = db.transaction((games, collection, ownerHash = null) => (
+  games.map((g) => insert({ mode: 'analyze', ...g, collection }, ownerHash).id)
+));

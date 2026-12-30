@@ -637,7 +637,7 @@ db.exec(`
 // ─── Chess saved games (Lichess-style library) ──────────────────
 // One row per saved game. Stores the full PGN + final FEN + the metadata
 // the FE needs to render the library card (engine name/type/strength,
-// time control, result). No user auth — single-player portfolio toy.
+// time control, result). No accounts: a game belongs to a browser (ownerHash).
 db.exec(`
   CREATE TABLE IF NOT EXISTS chess_games (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -674,6 +674,10 @@ addColumnIfMissing('chess_games', 'variant',  "TEXT NOT NULL DEFAULT 'standard'"
 addColumnIfMissing('chess_games', 'startFen', 'TEXT');
 addColumnIfMissing('chess_games', 'movesUci', 'TEXT');
 try { db.exec('CREATE INDEX IF NOT EXISTS idx_chess_games_variant ON chess_games(variant, updatedAt DESC)'); } catch {}
+// Hash of the key of the browser that saved the game (services/auth/clientKey.js).
+// NULL: saved before there were keys, or by a page that sent none. Only the vault sees those.
+addColumnIfMissing('chess_games', 'ownerHash', 'TEXT');
+try { db.exec('CREATE INDEX IF NOT EXISTS idx_chess_games_owner ON chess_games(ownerHash, updatedAt DESC)'); } catch {}
 
 // ─── QR Compiler saves (public shareable QR library) ────────────
 // Each row is one saved QR from the /qr studio. The owner_key is a
@@ -766,6 +770,9 @@ addColumnIfMissing('chess_matches', 'blackLastSeenAt', 'TEXT');
 // after any new move (in case both sides forgot it was pending). Allows
 // unlimited takebacks throughout a match — there's no counter.
 addColumnIfMissing('chess_matches', 'takebackRequest', 'TEXT');
+// The browser of each player, as in chess_games: the finished game goes to both.
+addColumnIfMissing('chess_matches', 'whiteOwnerHash', 'TEXT');
+addColumnIfMissing('chess_matches', 'blackOwnerHash', 'TEXT');
 
 // `compacted = 1` marks a message in an older conversation that was replaced
 // by a role='system' summary message. It stays in the table but is excluded

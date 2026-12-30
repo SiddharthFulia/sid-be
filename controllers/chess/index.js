@@ -13,6 +13,8 @@ import { success, error } from '../../helpers/res_helper.js';
 import logger from '../../helpers/logger.js';
 import { Chess } from 'chess.js';
 import { bestMove, analyze, play, engineStatus } from '../../services/chess/engine.js';
+import { ownerHash } from '../../services/auth/clientKey.js';
+import { GameRefused, readGame, readGames } from '../../services/chess/gameInput.js';
 import { createGame, getGame, updateGame, deleteGame, listGames, bulkCreateGames } from '../../services/chess/gameStore.js';
 import {
   createMatch, getMatch, publicView, joinMatch, updateMatch, sessionSide, liveClocks,
@@ -123,31 +125,31 @@ export const postVariantPlay = async (req, res) => {
 // GET  /api/chess/games/:id — load
 // PATCH /api/chess/games/:id — rename / autosave updates
 // DELETE /api/chess/games/:id — drop
+//
+// The browser sends its key as X-Client-Key and reaches the games it saved; the
+// vault reaches all of them. Somebody else's game looks exactly like one that
+// doesn't exist. Without a key a game is still saved, and only the vault sees it.
 
-const NAME_MAX = 80;
+const whoAsks = (req) => ({ vault: !!req.vault, ownerHash: ownerHash('chess', req.get('x-client-key')) });
+const idOf = (req) => (/^[1-9]\d{0,14}$/.test(req.params.id) ? Number(req.params.id) : 0);
+
+const refused = (res, err, what) => {
+  if (err instanceof GameRefused) return error(res, err.message, err.status);
+  logger.error(`chess ${what} failed`, err.message);
+  return error(res, err.message);
+};
 
 export const postSaveGame = (req, res) => {
   try {
-    const {
-      name, pgn, fen, side, mode, engineName, engineType, engineStrength,
-      timeControl, result, moveCount,
-      // Variant support — variant id, custom starting FEN (for 960 or any
-      // non-standard position), and the UCI move list (covers drops like
-      // 'P@e4' that PGN can't natively express).
-      variant, startFen, movesUci,
-    } = req.body || {};
+    const { pgn, fen } = req.body || {};
     if (typeof pgn !== 'string') return error(res, 'pgn is required', 400);
     if (typeof fen !== 'string' || !fen.trim()) return error(res, 'fen is required', 400);
-    if (name && String(name).length > NAME_MAX) return error(res, `name too long (max ${NAME_MAX} chars)`, 400);
-    const row = createGame({
-      name: name ? String(name).trim() : undefined,
-      pgn, fen, side, mode, engineName, engineType, engineStrength, timeControl, result, moveCount,
-      variant, startFen, movesUci,
-    });
-    return success(res, row);
+    // Besides the PGN there are a variant, its starting FEN and the UCI move list:
+    // drops like 'P@e4' can't be written in PGN.
+    const { collection, ...game } = readGame(req.body);
+    return success(res, createGame(game, whoAsks(req).ownerHash));
   } catch (err) {
-    logger.error('chess saveGame failed', err.message);
-    return error(res, err.message);
+    return refused(res, err, 'saveGame');
   }
 };
 
@@ -156,8 +158,9 @@ export const getGames = (req, res) => {
     const limit = parseInt(req.query.limit, 10) || 50;
     const result = typeof req.query.result === 'string' ? req.query.result : undefined;
     const variant = typeof req.query.variant === 'string' ? req.query.variant : undefined;
-    const { items, total } = listGames({ limit, offset: req.query.offset, result, variant });
-    return success(res, { items, total });
+    const who = whoAsks(req);
+    const { items, total } = listGames({ limit, offset: req.query.offset, result, variant, who });
+    return success(res, { items, total, scope: who.vault ? 'everyone' : 'browser' });
   } catch (err) {
     logger.error('chess getGames failed', err.message);
     return error(res, err.message);
@@ -165,61 +168,38 @@ export const getGames = (req, res) => {
 };
 
 export const getOneGame = (req, res) => {
-  const row = getGame(parseInt(req.params.id, 10));
+  const row = getGame(idOf(req), whoAsks(req));
   if (!row) return error(res, 'game not found', 404);
   return success(res, row);
 };
 
 export const patchGame = (req, res) => {
   try {
-    const id = parseInt(req.params.id, 10);
-    const patch = req.body || {};
-    if (patch.name && String(patch.name).length > NAME_MAX) {
-      return error(res, `name too long (max ${NAME_MAX} chars)`, 400);
-    }
-    const row = updateGame(id, patch);
+    const row = updateGame(idOf(req), readGame(req.body), whoAsks(req));
     if (!row) return error(res, 'game not found', 404);
     return success(res, row);
   } catch (err) {
-    logger.error('chess patchGame failed', err.message);
-    return error(res, err.message);
+    return refused(res, err, 'patchGame');
   }
 };
 
 export const removeGame = (req, res) => {
-  const id = parseInt(req.params.id, 10);
-  const ok = deleteGame(id);
-  if (!ok) return error(res, 'game not found', 404);
+  if (!deleteGame(idOf(req), whoAsks(req))) return error(res, 'game not found', 404);
   return success(res, { ok: true });
 };
 
 // ─── Collections (bulk PGN upload + folder index) ────────────────────
 // POST /api/chess/games/bulk — body: { games: [{name, pgn, fen, ...}, ...], collection }
 // Saves all N games under a single collection label inside one SQLite
-// transaction so a 100-game tournament file is atomic.
+// transaction so a 100-game tournament file is atomic. The limits are in
+// services/chess/gameInput.js.
 export const postBulkSaveGames = (req, res) => {
   try {
-    const { games, collection } = req.body || {};
-    if (!Array.isArray(games) || games.length === 0) {
-      return error(res, 'games must be a non-empty array', 400);
-    }
-    if (typeof collection !== 'string' || !collection.trim()) {
-      return error(res, 'collection name is required', 400);
-    }
-    const coll = collection.trim();
-    for (const g of games) {
-      if (!g || typeof g.pgn !== 'string') {
-        return error(res, 'every game needs a pgn string', 400);
-      }
-      if (g.name && String(g.name).length > NAME_MAX) {
-        return error(res, `name too long (max ${NAME_MAX} chars)`, 400);
-      }
-    }
-    bulkCreateGames(games, coll);
-    return success(res, { saved: games.length, collection: coll });
+    const { games, collection } = readGames(req.body);
+    bulkCreateGames(games, collection, whoAsks(req).ownerHash);
+    return success(res, { saved: games.length, collection });
   } catch (err) {
-    logger.error('chess bulkSaveGames failed', err.message);
-    return error(res, err.message);
+    return refused(res, err, 'bulkSaveGames');
   }
 };
 

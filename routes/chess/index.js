@@ -2,7 +2,7 @@
 // live online matches.
 
 import { Router } from 'express';
-import { requireVault } from '../../services/auth/vault.js';
+import { maybeVault, requireVault } from '../../services/auth/vault.js';
 import {
   postBestMove, postAnalyze, postPlay, getStatus,
   postSaveGame, getGames, getOneGame, patchGame, removeGame,
@@ -31,13 +31,17 @@ router.get( '/chess/status',    getStatus);
 // doesn't get swallowed by a slug matcher.
 router.post('/chess/variant/play', postVariantPlay);
 
-// Saved-games library
+// Saved-games library. A browser reaches its own games with X-Client-Key, the
+// vault all of them. A page that sends no key can only delete with the vault, so
+// it still gets the 401 that opens the password prompt.
+const keyOrVault = (req, res, next) => (req.get('x-client-key') ? maybeVault : requireVault)(req, res, next);
+router.use(   '/chess/games',         (_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
 router.post(  '/chess/games',         postSaveGame);
-router.get(   '/chess/games',         getGames);
-router.get(   '/chess/games/:id',     getOneGame);
-router.patch( '/chess/games/:id',     patchGame);
+router.get(   '/chess/games',         maybeVault, getGames);
+router.get(   '/chess/games/:id',     maybeVault, getOneGame);
+router.patch( '/chess/games/:id',     maybeVault, patchGame);
 router.post(  '/chess/games/bulk',    postBulkSaveGames);
-router.delete('/chess/games/:id',     requireVault, removeGame);   // §75 — vault gate
+router.delete('/chess/games/:id',     keyOrVault, removeGame);
 
 // ECO opening database (lichess-org/chess-openings, CC0)
 // List is cheap (paginated, name + eco only); detail is lazy per-click.
