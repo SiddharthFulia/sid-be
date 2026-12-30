@@ -31,6 +31,43 @@ test('128 steps a second in order; a pause up to 32 steps is caught up, a longer
   assert.ok(lateStats().longest > 900);
 });
 
+test('the first step after a rest is not late, and what was late is forgotten after ten minutes', async () => {
+  seconds(600, 0);
+  assert.equal(lateStats().longest, 0);
+  let on = false;
+  const stop = startLoop({ live: () => on, step() {}, second() {} });
+  await sleep(120);
+  on = true;
+  block(400);                                  // the loop still rests
+  await sleep(60);
+  assert.ok(lateStats().longest < 300, `${lateStats().longest} ms`);
+  block(400);
+  await sleep(60);
+  stop();
+  assert.ok(lateStats().longest > 380, `${lateStats().longest} ms`);
+  seconds(480, 0);
+  assert.ok(lateStats().longest > 380, 'eight minutes later it still counts');
+  seconds(120, 0);
+  assert.equal(lateStats().longest, 0);
+});
+
+test('busy is what the loop itself does, not what it waits for', { skip: !process.threadCpuUsage }, async () => {
+  let heard = null;
+  const stop = startLoop({ live: () => true, step() {}, second: () => heard?.(clock.load) });
+  const next = () => new Promise((done) => { heard = done; });
+  await next();
+  const waits = next();
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 900);
+  const waited = await waits, works = next();
+  const from = process.threadCpuUsage(), spent = () => { const { user, system } = process.threadCpuUsage(from); return (user + system) / 1000; };
+  const at = performance.now();
+  while (spent() < 500);
+  const worked = await works, least = 500 / (performance.now() - at + 100);
+  stop();
+  assert.ok(waited < 0.25, `waiting: ${waited}`);
+  assert.ok(worked > least * 0.8, `working: ${worked}, at least ${least}`);
+});
+
 const seconds = (n, load, late = 0) => { for (let i = 0; i < n; i++) weigh(load, late); return [clock.rate, clock.full]; };
 
 test('the busier the loop, the fewer pictures; and they come back', () => {

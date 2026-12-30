@@ -18,7 +18,7 @@ What the server and the page agree on. The shared code is in `shared/`; the webs
 - SQLite is only touched by a thread of its own (`storeThread.js`), the computer players of table games think in
   another (`thinkThread.js`). When nothing can be saved, everything else works.
 - `/api/stats` has `rooms`: rooms, players, live (rooms of live games with somebody in them), inLive (people there),
-  connections, addresses (false: nginx sends no X-Real-IP), memory, full, late50, late99, longest (ms), load (the part of the time the loop is busy), rate.
+  connections, addresses (false: nginx sends no X-Real-IP), memory, full, late50, late99 (ms, the last 8192 steps), longest (ms, the last ten minutes), load (the part of a core the loop uses), rate.
 
 | File | |
 |---|---|

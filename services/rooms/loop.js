@@ -26,19 +26,34 @@ const since = () => (performance.now() - origin) / STEP_MS;
 /** The tick with its part, for the clocks of the pages. */
 export const exactTick = () => Math.min(since(), clock.tick + CATCH_UP);
 
-// How late the loop came for a step, in ms: the last 8192 times.
-const lateness = new Float32Array(8192);
-let seen = 0, longest = 0, lateNow = 0, wakes = 0;
+// How late the loop came for a step, in ms: the last 8192 times, and the worst of each
+// of the last ten minutes.
+const lateness = new Float32Array(8192), worst = new Float32Array(10);
+let seen = 0, lateNow = 0, wakes = 0, lived = 0;
+const minute = () => Math.floor(lived / 60) % worst.length;
+function came(late) {
+  lateness[seen++ % lateness.length] = late;
+  if (late > worst[minute()]) worst[minute()] = late;
+  wakes += 1;
+  if (late > LATE) lateNow += 1;
+}
 export function lateStats() {
   const list = lateness.slice(0, Math.min(seen, lateness.length)).sort();
   const at = (part) => (list.length ? Math.round(list[Math.floor((list.length - 1) * part)] * 10) / 10 : 0);
-  return { late50: at(0.5), late99: at(0.99), longest: Math.round(longest * 10) / 10, load: Math.round(clock.load * 1000) / 1000, rate: clock.rate };
+  return { late50: at(0.5), late99: at(0.99), longest: Math.round(Math.max(...worst) * 10) / 10, load: Math.round(clock.load * 1000) / 1000, rate: clock.rate };
 }
 
-let busy = performance.eventLoopUtilization(), level = 0, hot = 0, cool = 0, heavy = 0;
+// ms this thread has worked so far. A Node without threadCpuUsage says how long the loop did
+// not rest: that counts waiting for the processor too, so it errs on the careful side.
+const worked = process.threadCpuUsage
+  ? () => { const { user, system } = process.threadCpuUsage(); return (user + system) / 1000; }
+  : () => performance.eventLoopUtilization().active;
+
+let level = 0, hot = 0, cool = 0, heavy = 0;
 /** Once a second: the part of a core that was used, the part of the steps that came late, and what follows. */
 export function weigh(load, late) {
   clock.load = load;
+  if (++lived % 60 === 0) worst[minute()] = 0;
   hot = load > HOT[level] || late > 0.1 ? hot + 1 : 0;
   cool = hot || load > COOL[level] ? 0 : cool + 1;
   if (hot >= 2 && level < RATES.length - 1) { level += 1; hot = 0; }
@@ -53,28 +68,25 @@ export function weigh(load, late) {
  * second(): once a second
  */
 export function startLoop({ live, step, second }) {
-  let nextSecond = 0, timer = null;
+  let nextSecond = 0, timer = null, rested = true, work = worked(), at = performance.now();
   const run = () => {
     let due = Math.floor(since()) - clock.tick;
     if (due > 0) {
-      if (live()) {
-        const late = (since() - clock.tick - 1) * STEP_MS;
-        lateness[seen++ % lateness.length] = late;
-        if (late > longest) longest = late;
-        wakes += 1;
-        if (late > LATE) lateNow += 1;
-      }
+      // Nobody waits for the first step after a rest.
+      if (live() && !rested) came((since() - clock.tick - 1) * STEP_MS);
       if (due > CATCH_UP) { origin += (due - CATCH_UP) * STEP_MS; due = CATCH_UP; }
       while (due--) { clock.tick += 1; step(clock.tick, due); }
       if (clock.tick >= nextSecond) {
         nextSecond = clock.tick + 128;
-        const now = performance.eventLoopUtilization();
-        weigh(performance.eventLoopUtilization(now, busy).utilization, lateNow / (wakes || 1));
-        busy = now; lateNow = wakes = 0;
+        const before = work, from = at;
+        work = worked(); at = performance.now();
+        weigh(Math.min(1, (work - before) / (at - from)), lateNow / (wakes || 1));
+        lateNow = wakes = 0;
         second();
       }
     }
-    timer = setTimeout(run, live() ? Math.max(1, Math.ceil((clock.tick + 1 - since()) * STEP_MS)) : REST);
+    rested = !live();
+    timer = setTimeout(run, rested ? REST : Math.max(1, Math.ceil((clock.tick + 1 - since()) * STEP_MS)));
   };
   run();
   return () => clearTimeout(timer);
