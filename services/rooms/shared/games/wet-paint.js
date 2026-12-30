@@ -21,6 +21,8 @@ const FLIGHT = 28, SLIP = 52, SAFE = 150;   // steps
 
 export const SPLASH = 1;                    // the button
 
+const square = (x, y) => x * x + y * y;
+
 /** Cells across and along for so many places. */
 const sizeOf = (seats) => [40 + 4 * seats, 26 + 2 * seats];
 /** The radius a tin paints that is so full, thrown by a player of a team that needs so much help. */
@@ -47,7 +49,7 @@ function around(s, x, y, r, each) {
   const y0 = Math.max(0, Math.floor((y - r) / CELL)), y1 = Math.min(s.h - 1, Math.floor((y + r) / CELL));
   for (let cy = y0; cy <= y1; cy++) {
     for (let cx = x0; cx <= x1; cx++) {
-      const mx = (cx + 0.5) * CELL, my = (cy + 0.5) * CELL, d = (mx - x) ** 2 + (my - y) ** 2;
+      const mx = (cx + 0.5) * CELL, my = (cy + 0.5) * CELL, d = square(mx - x, my - y);
       if (d <= r * r) each(cy * s.w + cx, mx, my, d);
     }
   }
@@ -137,9 +139,9 @@ function walls(s, p) {
 
 // A cell under two rollers belongs to the nearer one.
 function roll(s, p, r) {
-  const near = s.people.filter((o) => o.on && o.team !== p.team && (o.x - p.x) ** 2 + (o.y - p.y) ** 2 < 4 * r * r);
+  const near = s.people.filter((o) => o.on && o.team !== p.team && square(o.x - p.x, o.y - p.y) < 4 * r * r);
   around(s, p.x, p.y, r, (i, x, y, d) => {
-    if (!near.some((o) => (o.x - x) ** 2 + (o.y - y) ** 2 <= d)) p.painted += paint(s, i, p.team);
+    if (!near.some((o) => square(o.x - x, o.y - y) <= d)) p.painted += paint(s, i, p.team);
   });
 }
 
@@ -287,7 +289,7 @@ function wayOf(s, me, mind, k, worth) {
       const x = me.x + cx * d, y = me.y + cy * d;
       if (at(s, x, y) === WALL) { good -= 1.2 / d; break; }
       let here = worth(at(s, x, y)) + (worth(at(s, x - cy * 0.5, y + cx * 0.5)) + worth(at(s, x + cy * 0.5, y - cx * 0.5))) / 2;
-      for (const o of s.people) if (o !== me && o.on && o.team === me.team && (o.x - x) ** 2 + (o.y - y) ** 2 < 4) here *= 0.4;
+      for (const o of s.people) if (o !== me && o.on && o.team === me.team && square(o.x - x, o.y - y) < 4) here *= 0.4;
       good += here / (1 + d * 0.25);
     }
     most = Math.max(most, good);
