@@ -37,3 +37,19 @@ if (process.env.TEST_LIKE_LINUX && process.platform === 'win32') {
   childProcess.fork = (file, args, options) => fork(file, args, { ...options, detached: true, windowsHide: true });
   syncBuiltinESMExports();
 }
+
+// The API hears a moment later that the rooms process has a socket, as when it is busy
+// just then. Until it knows, the socket is open in both.
+if (process.env.TEST_BUSY_API && /server\.js$/.test(process.argv[1] || '')) {
+  const { fork } = childProcess;
+  childProcess.fork = (...what) => {
+    const child = fork(...what), { emit } = child;
+    child.emit = (name, m, ...more) => {
+      if (m?.cmd !== 'NODE_HANDLE_ACK') return emit.call(child, name, m, ...more);
+      setTimeout(() => emit.call(child, name, m, ...more), 200);
+      return true;
+    };
+    return child;
+  };
+  syncBuiltinESMExports();
+}

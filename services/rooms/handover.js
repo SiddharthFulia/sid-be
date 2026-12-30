@@ -95,6 +95,10 @@ function handOver(req, socket, head) {
   // server.close() waits for it. Without `server` it is not counted there, and destroy()
   // takes what is left of it here, an empty shell, off the API's own list.
   socket.server = null;
+  // Until the child has confirmed it, the socket is open in both processes. What the API
+  // still read of it, a page's hello for instance, would be lost. pause() is not enough:
+  // it only stops handing on. The field is Node's own.
+  socket._handle?.readStop?.();
   leaving.add(socket);
   const gone = () => { leaving.delete(socket); socket.destroy(); };
   try { child.send({ t: 'conn', req: { method, url, headers }, address, head: head.toString('base64') }, socket, gone); } catch (err) { logger.warn(`[rooms] a socket could not be handed over: ${err.message}`); gone(); }

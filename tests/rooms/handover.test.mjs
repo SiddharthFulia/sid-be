@@ -178,6 +178,15 @@ test('at the door: origin, size, ways that are not ours, and a first message in 
   } finally { await S.stop(); }
 });
 
+test('while the API is busy, nothing a visitor says gets lost between the two processes', async () => {
+  const S = await startServer({ env: { TEST_BUSY_API: '1' } });
+  try {
+    const all = await Promise.all(Array.from({ length: 5 }, () => S.player()));
+    assert.deepEqual(all.map((p) => p.last('welcome')?.t || p.closed), Array(5).fill('welcome'));
+    for (const p of all) p.kill();
+  } finally { await S.stop(); }
+});
+
 test('the own port: the same doors there, and rooms that do without it while somebody else has it', async () => {
   const port = await freePort();
   const other = net.createServer().listen(port, '127.0.0.1');
