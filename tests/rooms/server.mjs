@@ -33,6 +33,7 @@ export async function startServer(settings = {}) {
     const api = spawn(process.execPath, ['--import', preload, path.join(root, 'server.js')], { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
     for (const s of [api.stdout, api.stderr]) s.on('data', (d) => { S.log += d; });
     api.signal = () => fs.writeFileSync(signal, '');      // SIGINT for the API and its rooms, both at once
+    api.swell = () => fs.writeFileSync(`${signal}-memory`, '');
     api.ended = new Promise((done) => { api.once('exit', (code, sig) => done(sig || code)); });
     S.api = api;
     await S.until('the API', async () => (await fetch(`${S.root}/api/health`)).ok);

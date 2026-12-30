@@ -118,6 +118,20 @@ test('the rooms crash again and again: 503 at once, later and later starts, and 
   } finally { await S.stop(); }
 });
 
+test('too much memory: the rooms write themselves down, and the match goes on in the next process', async () => {
+  const S = await startServer();
+  try {
+    const match = await playing(S);
+    S.api.swell();
+    const [first] = await Promise.all([match.a.gone(20_000), match.b.gone(20_000)]);
+    assert.equal(first.code, 1012);
+    assert.match(S.log, /1024 MB of memory, 1 rooms written down/);
+    await S.ready(2);
+    await goesOn(S, match);
+    await health(S);
+  } finally { await S.stop(); }
+});
+
 test('a rooms process that hangs is ended, and the next one works', async () => {
   const S = await startServer();
   try {

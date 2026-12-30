@@ -24,6 +24,12 @@ if (isMainThread && process.env.TEST_SIGNAL) {
   timer.unref();
 }
 
+// The rooms process seems to need more memory than it may, once, as soon as the file is there.
+if (isMainThread && process.env.TEST_SIGNAL && /rooms\.js$/.test(process.argv[1] || '')) {
+  const { rss } = process.memoryUsage, file = `${process.env.TEST_SIGNAL}-memory`;
+  process.memoryUsage.rss = () => { if (!fs.existsSync(file)) return rss(); fs.rmSync(file); return 2 ** 30; };
+}
+
 // On Windows Node lets a child die together with a parent that is killed. On Linux it
 // lives on and notices the lost channel, and so it does here when a test asks for it.
 if (process.env.TEST_LIKE_LINUX && process.platform === 'win32') {
