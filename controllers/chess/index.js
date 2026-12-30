@@ -210,11 +210,20 @@ export const postBulkSaveGames = (req, res) => {
 // every /move and /resign call carries the session so the BE can tell
 // which side is acting. Polling is unauthenticated (publicView strips
 // session tokens out of the response).
+//
+// Creating and joining also take X-Client-Key: the finished game is saved for
+// the browsers of the two players.
+
+// These go into the lobby and into the other player's saved games.
+const shortText = (text) => (typeof text === 'string' && text.trim().slice(0, 40)) || null;
 
 export const postCreateMatch = (req, res) => {
   try {
-    const { whiteName = null, timeControlId = null, baseMs = null, incMs = null } = req.body || {};
-    const row = createMatch({ whiteName, timeControlId, baseMs, incMs });
+    const { whiteName, timeControlId, baseMs = null, incMs = null } = req.body || {};
+    const row = createMatch({
+      whiteName: shortText(whiteName), timeControlId: shortText(timeControlId), baseMs, incMs,
+      whiteOwnerHash: whoAsks(req).ownerHash,
+    });
     return success(res, { matchId: row.id, whiteSession: row.whiteSession });
   } catch (err) {
     logger.error('chess createMatch failed', err.message);
@@ -225,8 +234,7 @@ export const postCreateMatch = (req, res) => {
 export const postJoinMatch = (req, res) => {
   try {
     const { id } = req.params;
-    const { blackName = null } = req.body || {};
-    const result = joinMatch(id, blackName);
+    const result = joinMatch(id, shortText(req.body?.blackName), whoAsks(req).ownerHash);
     if (result?.error) return error(res, result.error, 400);
     return success(res, { blackSession: result.blackSession });
   } catch (err) {
@@ -248,8 +256,9 @@ const msSince = (iso) => Date.now() - new Date(iso).getTime();
 // On every terminal transition (completed | aborted) where ≥1 move was
 // played, snapshot the match into chess_games under the "Live Matches"
 // collection. This is the durable archive: chess_matches is hot working
-// state and the midnight cron sweeps it after 24h, but chess_games is
-// permanent so either player can revisit the game forever from /chess.
+// state and the midnight cron sweeps it after 24h. Each player's browser
+// gets a copy of its own, so one can delete or rename it without the other.
+// A player whose page sent no key gets none, because nobody could open it.
 // Zero-move aborts skip the archive — there's no PGN to keep.
 function archiveMatchToGames(row) {
   try {
@@ -258,20 +267,19 @@ function archiveMatchToGames(row) {
     const white = row.whiteName || 'White';
     const black = row.blackName || 'Black';
     const tag   = row.status === 'aborted' ? ' · aborted' : '';
-    createGame({
+    const game = {
       name:           `Live · ${white} vs ${black} · ${row.moveCount}m${tag} · ${datePart}`,
       pgn:            row.pgn || '',
       fen:            row.fen,
-      side:           'both',
       mode:           'live',
-      engineName:     null,
-      engineType:     null,
-      engineStrength: null,
       timeControl:    row.timeControlId || null,
       result:         row.status === 'aborted' ? '*' : (row.result || '*'),
       moveCount:      row.moveCount,
       collection:     'Live Matches',
-    });
+    };
+    const { whiteOwnerHash: w, blackOwnerHash: b } = row;
+    if (w) createGame({ ...game, side: w === b ? 'both' : 'white' }, w);
+    if (b && b !== w) createGame({ ...game, side: 'black' }, b);
   } catch (err) {
     logger.warn(`chess archive to chess_games failed for ${row?.id}: ${err.message}`);
   }
@@ -443,6 +451,7 @@ export const postResignMatch = (req, res) => {
     const row = getMatch(id);
     if (!row) return error(res, 'match not found', 404);
     if (row.status === 'completed') return error(res, 'match already completed', 400);
+    if (row.status === 'aborted') return error(res, 'match was closed already', 400);
     const side = sessionSide(row, session);
     if (!side) return error(res, 'invalid session for this match', 403);
     // Opponent wins on resignation.

@@ -2,13 +2,13 @@
 // (Asia/Kolkata — set by master_cron_server.js) and deletes:
 //
 //   1. Pure-noise aborts (status='aborted' AND moveCount=0): both tabs
-//      bailed before anyone made a move. No PGN value, no library copy
-//      was created. Hard-delete after 10 minutes so the user's redirect
+//      bailed before anyone made a move. No PGN value, no library copies
+//      were made. Hard-delete after 10 minutes so the user's redirect
 //      countdown finishes cleanly.
 //
 //   2. Any terminal match (completed | aborted) older than 24 hours:
-//      the game lives forever in chess_games (live matches with ≥1 move
-//      auto-copy on termination, see controllers/chess/index.js), so the
+//      each player's browser has its own copy in chess_games (made when
+//      a match with ≥1 move ends, see controllers/chess/index.js), so the
 //      chess_matches row is just URL plumbing past day +1. After 24h
 //      the /chess/m/<id> URL falls back to a clean 404.
 //

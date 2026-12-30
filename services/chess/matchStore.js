@@ -2,9 +2,9 @@
 //
 // Matches are short-lived live games — created by player A, joined by
 // player B via the same matchId, played out with HTTP polling for
-// opponent moves. Once completed, the row is preserved and the same
-// PGN is also copied into chess_games so it shows up in the player's
-// saved library.
+// opponent moves. When one ends, each player's browser gets a copy in
+// chess_games, so the match remembers the hash of both keys. Like the
+// sessions, those never leave through publicView.
 
 import { randomBytes } from 'crypto';
 import { db } from '../aiVideo/db.js';
@@ -33,12 +33,12 @@ const insertStmt = db.prepare(`INSERT INTO chess_matches (
   id, status, whiteSession, blackSession, whiteName, blackName,
   fen, pgn, sideToMove, moveCount, result,
   timeControlId, baseMs, incMs, whiteMs, blackMs,
-  createdAt, updatedAt, lastMoveAt, completedAt
+  whiteOwnerHash, createdAt, updatedAt, lastMoveAt, completedAt
 ) VALUES (
   @id, @status, @whiteSession, @blackSession, @whiteName, @blackName,
   @fen, @pgn, @sideToMove, @moveCount, @result,
   @timeControlId, @baseMs, @incMs, @whiteMs, @blackMs,
-  @createdAt, @updatedAt, @lastMoveAt, @completedAt
+  @whiteOwnerHash, @createdAt, @updatedAt, @lastMoveAt, @completedAt
 )`);
 
 const selectStmt = db.prepare('SELECT * FROM chess_matches WHERE id = ?');
@@ -58,6 +58,7 @@ export function createMatch({
   timeControlId = null,
   baseMs = null,
   incMs = null,
+  whiteOwnerHash = null,
 } = {}) {
   // Retry on collision (rare with 60M id space).
   let id;
@@ -83,6 +84,7 @@ export function createMatch({
     incMs,
     whiteMs: baseMs,
     blackMs: baseMs,
+    whiteOwnerHash,
     createdAt: now,
     updatedAt: now,
     lastMoveAt: null,
@@ -107,12 +109,12 @@ export function liveClocks(row) {
   return clocks;
 }
 
-// Public view — strips session tokens so polling can't leak them.
+// Public view — strips session tokens and owners so polling can't leak them.
 // Parses the takebackRequest JSON blob into an object (or null) so the
 // FE doesn't have to JSON.parse it on every poll.
 export function publicView(row) {
   if (!row) return null;
-  const { whiteSession: _w, blackSession: _b, takebackRequest, ...rest } = row;
+  const { whiteSession: _w, blackSession: _b, whiteOwnerHash: _wo, blackOwnerHash: _bo, takebackRequest, ...rest } = row;
   let parsedTakeback = null;
   if (takebackRequest) {
     try { parsedTakeback = JSON.parse(takebackRequest); } catch { parsedTakeback = null; }
@@ -120,15 +122,15 @@ export function publicView(row) {
   return { ...rest, ...liveClocks(row), takebackRequest: parsedTakeback };
 }
 
-export function joinMatch(id, blackName = null) {
+export function joinMatch(id, blackName = null, blackOwnerHash = null) {
   const row = selectStmt.get(id);
   if (!row) return { error: 'match not found' };
   if (row.status !== 'waiting') return { error: 'match already in progress or finished' };
   const blackSession = genSessionToken();
   const now = new Date().toISOString();
   db.prepare(`UPDATE chess_matches
-    SET blackSession = ?, blackName = ?, status = 'active', updatedAt = ?, lastMoveAt = ?
-    WHERE id = ?`).run(blackSession, blackName, now, now, id);
+    SET blackSession = ?, blackName = ?, blackOwnerHash = ?, status = 'active', updatedAt = ?, lastMoveAt = ?
+    WHERE id = ?`).run(blackSession, blackName, blackOwnerHash, now, now, id);
   return { row: selectStmt.get(id), blackSession };
 }
 
