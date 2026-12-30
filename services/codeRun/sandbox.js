@@ -6,6 +6,7 @@ import logger from '../../helpers/logger.js';
 import { visitorRule } from '../limits/perVisitor.js';
 import { take } from '../swarm/rateLimit.js';
 import { LIMITS, PAUSE, TOLD } from './config.js';
+import { withoutKeeper } from './runErrors.js';
 
 const SANDBOX = 'https://emkc.org/api/v1/piston/execute';
 const MINUTE = 60_000;
@@ -120,7 +121,7 @@ async function ask(program, signal) {
     throw trouble([401, 403].includes(res.status) ? 'SANDBOX_CLOSED' : res.status === 429 ? 'SANDBOX_BUSY' : 'SANDBOX_BROKEN', `status ${res.status}`, seconds > 0 ? seconds * 1000 : 0);
   }
   const text = await readUpTo(res.body, LIMITS.answerBytes);
-  if (text === null) return { ran: true, stdout: '', stderr: 'The program printed far too much, so its output was not kept. Print less and run it again.', truncated: true };
+  if (text === null) return { ran: true, stdout: '', stderr: 'The program printed far too much, so its output was not kept. Print less and run it again.', truncated: true, flooded: true };
   let said;
   try { said = JSON.parse(text); } catch { throw trouble('SANDBOX_BROKEN', 'not JSON'); }
   if (typeof said?.ran !== 'boolean' && typeof said?.stdout !== 'string') throw trouble('SANDBOX_BROKEN', 'JSON without a result');
@@ -128,11 +129,12 @@ async function ask(program, signal) {
 }
 
 const text = (v) => (typeof v === 'string' ? v : '');
-const shorten = (s, most) => (s.length <= most ? s : `${s.slice(0, most).replace(/[\uD800-\uDBFF]$/, '')}\n[Shortened here. Only the first ${most.toLocaleString('en-US')} characters are kept.]`);
+export const shorten = (s, most) => (s.length <= most ? s : `${s.slice(0, most).replace(/[\uD800-\uDBFF]$/, '')}\n[Shortened here. Only the first ${most.toLocaleString('en-US')} characters are kept.]`);
 
 /**
- * Runs a program: { ran, stdout, stderr, version, truncated, ms }. Everything that keeps it from
- * running is a RunError. `who` is the address the limits count for, or AGENTS; `signal` stops the waiting.
+ * Runs a program: { ran, stdout, stderr, version, truncated, ms }, and for readRun `raw`, all of
+ * stderr as it came, and `flooded` when nothing was kept. Everything that keeps it from running is
+ * a RunError. `who` is the address the limits count for, or AGENTS; `signal` stops the waiting.
  */
 export async function askSandbox({ language, code, stdin = '', who, signal }) {
   assertNotPaused(who);
@@ -144,14 +146,19 @@ export async function askSandbox({ language, code, stdin = '', who, signal }) {
   try {
     const said = await ask({ language, source: code, stdin }, signal ? AbortSignal.any([signal, late]) : late);
     noteAnswer();
-    // Its own words for a program that printed more than it lets through.
-    if (/^Sandbox keeper received fatal signal 6\s*$/m.test(said.stderr)) {
-      said.stderr = `The program was stopped because it printed too much. The service that runs it lets about ${TOLD.output_chars.toLocaleString('en-US')} letters through in all, so print less and run it again.`;
+    const raw = text(said.stderr);
+    // Its own words for more output than it lets through. A compiler with a long message is
+    // stopped in the same way: what it said so far is the reason, so that stays.
+    const { text: before, keepers } = said.ran === false ? withoutKeeper(raw) : {};
+    if (keepers) {
+      const letters = TOLD.output_chars.toLocaleString('en-US');
+      said.stderr = before.trim() ? `${before.trimEnd()}\n[Cut off here: the service that runs the code lets about ${letters} letters through in all.]`
+        : `The program was stopped because it printed too much. The service that runs it lets about ${letters} letters through in all, so print less and run it again.`;
       said.truncated = true;
     }
     const stdout = shorten(text(said.stdout), LIMITS.stdoutChars), stderr = shorten(text(said.stderr), LIMITS.stderrChars);
     return {
-      ran: said.ran !== false, stdout, stderr, version: text(said.version).slice(0, 40) || null,
+      raw, flooded: !!said.flooded, ran: said.ran !== false, stdout, stderr, version: text(said.version).slice(0, 40) || null,
       truncated: !!said.truncated || stdout !== text(said.stdout) || stderr !== text(said.stderr), ms: Date.now() - started,
     };
   } catch (err) {
