@@ -45,6 +45,11 @@ const fewest = (kind, least, more) => ({ ...any, kind, ...more, fits: (value, _s
 // The shortest way through each level of Sokoban, found by a full search. 18 and
 // 20 are too large for that: there it is the least number of pushes.
 const SOKOBAN = [6, 13, 18, 23, 40, 17, 16, 32, 44, 21, 26, 54, 19, 55, 28, 23, 14, 18, 28, 10];
+// The same for the 60 levels of Rush Hour on Easy, Medium and Hard, as the page has
+// them: the least first, so it is enough to say how many levels take 6, 7, 8 moves…
+const RUSH_HOUR = [[6, [9, 9, 9, 9, 8, 8, 8]], [13, [7, 7, 7, 7, 7, 6, 5, 6, 6, 2]], [23, [6, 5, 5, 5, 5, 5, 4, 5, 5, 4, 1, 2, 4, 0, 1, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]]]
+  .map(([from, many]) => many.flatMap((n, i) => Array(n).fill(from + i)));
+const numbered = (n) => Array.from({ length: n }, (_, i) => String(i + 1));
 
 export const BOARDS = {
   // Metres. The rules end at 650 a second, at 1,250 with everything earned.
@@ -74,18 +79,20 @@ export const BOARDS = {
   // Waves. The next one can be called as soon as the road is empty.
   'tower-defense': points(1, 10, 5),
   // Rounds of 90, 60 and 45 seconds.
-  whack: upTo([300_000, 250_000, 900_000], 40),
+  whack: upTo([300_000, 250_000, 250_000], 40),
   // Round n pays 10 n and shows n notes before that.
   simon: points(60, 500, 1),
-  // Every note of the song hit, with the highest combo there is.
-  'rhythm-tap': upTo({ 1: [28_000, 18_000, 14_000], 2: [60_000, 39_000, 30_000], 3: [108_000, 85_000, 64_000] }, 5, { levels: ['1', '2', '3'] }),
+  // Every note of the song hit exactly on the beat.
+  'rhythm-tap': upTo({ 1: [15_300, 11_400, 8_700], 2: [11_700, 15_000, 12_000], 3: [18_000, 12_000, 9_000] }, 5, { levels: ['1', '2', '3'] }),
   'rope-cutter': upTo(60_000, 1),
+  // Jars, stones that were left and whatever fell over: about 60,000 for all ten towers.
+  'angry-slings': upTo(200_000, 3),
 
   golf: fewest('strokes', 9),
-  sokoban: fewest('moves', Object.fromEntries(SOKOBAN.map((n, i) => [i + 1, n])), { difficulties: [''], levels: SOKOBAN.map((_, i) => String(i + 1)) }),
+  sokoban: fewest('moves', Object.fromEntries(SOKOBAN.map((n, i) => [i + 1, n])), { difficulties: [''], levels: numbered(20) }),
+  'rush-hour': fewest('moves', Object.fromEntries(numbered(60).map((level, i) => [level, RUSH_HOUR.map((of) => of[i])])), { levels: numbered(60) }),
   // Every board is new, so what counts is how many more than its fewest.
   'lights-out': fewest('moves', 0),
-  'rush-hour': fewest('moves', 0),
 
   minesweeper: time([1, 5, 20]),
   sudoku: time([20, 25], { difficulties: ['Easy', 'Medium'] }), // Hard shows no clock

@@ -117,7 +117,7 @@ test('every game takes a good round of a real player', async () => {
       assert.equal(res.http, 200, `${game} ${difficulty} ${level}: ${res.message}`);
     }
   }
-  assert.equal(Object.keys(BOARDS).length, 39);
+  assert.equal(Object.keys(BOARDS).length, 40);
 });
 
 test('times: the shortest first, and nobody is faster than possible', async () => {
@@ -238,7 +238,7 @@ test('Hand Runner keeps its own list', async () => {
 test('the owner sees every list and takes a line away, nobody else does', async () => {
   for (const [method, path] of [['GET', '/admin/scoreboards'], ['GET', '/admin/scoreboards/lines'], ['DELETE', '/admin/scoreboards/lines/1']]) assert.equal((await call(method, path)).code, 'VAULT_REQUIRED', path);
   const all = (await call('GET', '/admin/scoreboards', { vault: true })).data;
-  assert.equal(all.games.length, 39);
+  assert.equal(all.games.length, 40);
   const flappy = all.lists.find((l) => l.game === 'flappy' && l.difficulty === 'Easy');
   assert.equal(flappy.best.best, 60); assert.ok(flappy.lines > flappy.thisWeek);
   const list = (await call('GET', '/admin/scoreboards/lines?game=flappy&difficulty=Easy', { vault: true })).data;
