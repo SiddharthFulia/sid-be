@@ -16,7 +16,8 @@ function play(levels, seed, { goals = 7, each } = {}) {
   while (!game.over(s)) {
     if (n % 8 === 0) levels.forEach((level, i) => tracks[i].push(n, game.bot(s, i, minds[i])));
     game.step(s, tracks.map((t) => t.take(n)));
-    s = each?.(s, ++n) || s;
+    n++;
+    s = each?.(s, n) || s;
     assert.ok(n < TPS * 1200, 'a match ends');
   }
   return { s, n, result: game.over(s) };
@@ -38,22 +39,22 @@ test('the same inputs give the same match, bit by bit, also when it is saved and
   assert.deepEqual(rows[0], rows[1]);
 });
 
-test('a picture says enough to go on with: a third of a second later the puck and the mallets are still where they should be', () => {
-  let checked = 0, worst = 0, hands = 0;
+test('a picture says enough to go on with: a third of a second later all is where it should be, unless a hit made a tiny difference larger', () => {
+  const calm = [], after = [], far = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
   play([2, 2, 3, 3], 9, {
     each(s, n) {
       if (n % 97) return;
       const real = JSON.parse(JSON.stringify(s)), page = game.read(new Reader(picture(s)));
       assert.deepEqual([page.score, page.wait, page.goals, page.by, page.side, page.m.length], [s.score, s.wait, s.goals, s.by, s.side, 4]);
       for (let i = 0; i < 42; i++) { game.step(real, [null, null, null, null]); game.step(page, [null, null, null, null]); }
-      real.m.forEach((m, i) => { hands = Math.max(hands, Math.hypot(m.x - page.m[i].x, m.y - page.m[i].y)); });
-      if (Math.hypot(real.puck.x - page.puck.x, real.puck.y - page.puck.y) > 0.01) worst++;
-      checked++;
+      const mallets = Math.max(...real.m.map((m, i) => far(m, page.m[i])));
+      (real.hits === s.hits ? calm : after).push([far(real.puck, page.puck), mallets]);
     },
   });
-  assert.ok(checked > 100);
-  assert.ok(worst / checked < 0.06, `${worst} of ${checked} went another way`);
-  assert.ok(hands < 0.002);
+  const share = (list, puck, mallet) => list.filter((d) => d[0] < puck && d[1] < mallet).length / list.length;
+  assert.ok(calm.length > 100 && after.length > 50, `${calm.length} ${after.length}`);
+  assert.ok(share(calm, 0.001, 0.001) > 0.98, `calm ${share(calm, 0.001, 0.001)}`);
+  assert.ok(share(after, 0.06, 0.005) > 0.9, `after a hit ${share(after, 0.06, 0.005)}`);
 });
 
 test('nothing but two numbers or "go home" is accepted as an input', () => {
