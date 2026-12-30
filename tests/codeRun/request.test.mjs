@@ -11,7 +11,7 @@ test('a program runs, and the answer has the shape the lessons read', async () =
   assert.equal(r.http, 200);
   assert.deepEqual(sandbox.asked.at(-1), { language: 'python', source: 'print("hi")', stdin: 'a\nb' });
   const { runtime_ms: ms, limits, ...rest } = r.data;
-  assert.deepEqual(rest, { stdout: 'hi\n', stderr: '', exit_code: 0, compile_output: '', language: 'python', version: '1.2.3', truncated: false, cached: false });
+  assert.deepEqual(rest, { stdout: 'hi\n', stderr: '', exit_code: 0, compile_output: '', problems: [], ended: 'ok', note: '', language: 'python', version: '1.2.3', truncated: false, cached: false });
   assert.ok(ms >= 0);
   assert.deepEqual([limits.run_timeout_ms, limits.compile_timeout_ms, limits.memory_bytes, limits.source_bytes], [3000, 10000, null, 20480]);
 });
@@ -20,13 +20,50 @@ test('every language of the list', async () => {
   for (const language of ['c', 'cpp', 'python', 'java', 'rust', 'go']) assert.equal((await send(fresh({ language }))).http, 200, language);
 });
 
-test('did not compile, and ran with words on stderr', async () => {
-  sandbox.answer = says(result({ ran: false, stdout: '', stderr: 'error: expected ;' }));
-  const no = (await send(fresh())).data;
-  assert.deepEqual([no.exit_code, no.compile_output], [1, 'error: expected ;']);
+test('did not compile, stopped with an error, and ran with words on stderr', async () => {
+  const said = "file0.code.c:1:5: error: expected ';'\n    1 | int x\n      |     ^\nchmod: cannot access 'a.out': No such file or directory\n";
+  sandbox.answer = says(result({ ran: false, stdout: '', stderr: said + said }));
+  const no = (await send(fresh({ language: 'c' }))).data;
+  assert.deepEqual([no.exit_code, no.ended, no.stderr, no.compile_output], [1, 'compile', '', "Line 1, column 5: error: expected ';'\n    1 | int x\n      |     ^"]);
+  assert.deepEqual(no.problems, [{ line: 1, column: 5, kind: 'error', message: "expected ';'" }]);
+  sandbox.answer = says(result({ ran: false, stdout: 'x', stderr: 'Traceback (most recent call last):\n  File "/box/submission/file0.code", line 1, in <module>\n    1/0\nZeroDivisionError: division by zero\n' }));
+  const crash = (await send(fresh())).data;
+  assert.deepEqual([crash.exit_code, crash.ended, crash.stdout, crash.compile_output, crash.problems.length], [1, 'error', 'x', '', 1]);
+  assert.match(crash.stderr, /^Traceback.*\n {2}Line 1, in <module>\n/);
   sandbox.answer = says(result({ stderr: 'warning' }));
-  assert.deepEqual([(await send(fresh())).data.exit_code], [null]);
+  const warned = (await send(fresh())).data;
+  assert.deepEqual([warned.exit_code, warned.stderr, warned.ended, warned.problems], [null, 'warning', 'ok', []]);
+  sandbox.answer = says(result({ ran: false, stdout: '', stderr: '' }));
+  const mute = (await send(fresh())).data;
+  assert.deepEqual([mute.exit_code, mute.ended, mute.stderr], [1, 'error', mute.note]);
+  assert.match(mute.note, /error code and left no message\.$/);
   sandbox.answer = null;
+});
+
+test('the real answers of the sandbox, on their way through the route', async () => {
+  const real = JSON.parse((await import('node:fs')).readFileSync(new URL('errors/sandbox.json', import.meta.url), 'utf8'));
+  for (const [name, { language, code, ran, stdout, stderr }] of Object.entries(real)) {
+    if (!['c', 'cpp', 'python', 'java', 'rust', 'go'].includes(language) || /assert|tales/.test(name)) continue;   // those two print such words themselves
+    sandbox.answer = says(result({ ran, stdout, stderr }));
+    const { data } = await send({ language, code });
+    assert.equal(data.stdout, stdout, name);
+    assert.doesNotMatch(JSON.stringify({ ...data, stdout: '' }), /\/piston|\/box|file0|a\.out|\/tmp|\/home|\/usr|chmod|Sandbox keeper/, name);
+    assert.equal(data.exit_code, ran ? null : 1, name);
+  }
+  sandbox.answer = null;
+});
+
+test('code that is a part of a program: its lines are counted from its own first line', async () => {
+  sandbox.answer = says(result({ ran: false, stdout: '', stderr: 'file0.code.java:13: error: cannot find symbol\n  foo();\n  ^\n1 error\nerror: compilation failed\n' }));
+  const program = fresh({ language: 'java' });
+  assert.equal((await send(program)).data.problems[0].line, 13);
+  assert.equal((await send({ ...program, own: { offset: 10, lines: 5 } })).data.compile_output, 'Line 3: error: cannot find symbol\n  foo();\n  ^\n1 error');
+  assert.equal((await send({ ...program, own: { offset: 20 } })).data.problems[0].line, null);
+  sandbox.answer = null;
+  for (const own of [null, 1, 'x', { offset: -1 }, { offset: 1.5 }, { offset: '3' }, { lines: 0 }, { lines: null, offset: null, file: null }, { file: '' }, { file: '/etc/x' }, { file: 'a b' }, { file: ['x'] }, { file: 'x'.repeat(41) }]) {
+    const r = await send(fresh({ own }));
+    assert.equal(r.http, 400, JSON.stringify(own)); assert.match(r.message, /name and two whole numbers/);
+  }
 });
 
 test('input of a wrong kind is a clean 400 and never reaches the sandbox', async () => {
