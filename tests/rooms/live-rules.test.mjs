@@ -126,3 +126,14 @@ test('the options of a host are cleaned', () => {
   assert.deepEqual(cleanOptions('ribbon-arena', { minutes: 1e9 }), { minutes: 3 });
   assert.deepEqual(cleanOptions('ribbon-arena', null), { minutes: 3 });
 });
+
+test('Ribbon Arena: a page that plays ahead sees that its own ribbon is still safe', async () => {
+  const { default: game } = await import(new URL('ribbon-arena.js', DIR));
+  const s = game.create({ options: cleanOptions('ribbon-arena', {}), seats: 2, seed: 4 }), still = Array(2).fill({ ...game.input.neutral, hit: 0 });
+  game.step(s, still);
+  const w = new Writer(20_000);
+  game.write(s, w);
+  const page = game.read(new Reader(w.bytes()));
+  for (let i = 0; i < 40; i++) { game.step(s, still); game.step(page, [still[0], null]); }
+  assert.ok(s.ribbons[0].calm && page.ribbons[0].calm);
+});
