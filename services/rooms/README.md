@@ -86,7 +86,7 @@ most. Five wrong ones in a minute close the connection (1008), as does no `hello
     Card { id, game, options, seats: [null | { name, look, bot, ms }], status, watch, since }
     Room { id, key, game, options, isOpen, watch, status, at, host: pid, you: pid, round, result,
            seats: [null | { pid, name, look, ready, here, bot, wins, ms }], watchers: [{ pid, name }],
-           asks: [{ pid, name, look }] for the host }
+           asks: [{ pid, name, look, watch }] for the host }
     result { places: [{ seat, place, score, name, bot }], note }
 
 - `ms`: the way there and back as the server measured it, to the next ten; null when it is not known yet, not

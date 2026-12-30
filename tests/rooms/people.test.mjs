@@ -26,9 +26,13 @@ test('a closed room needs its key and a yes; a no stays a no', async () => {
   assert.deepEqual(b.last('wait'), { t: 'wait', game: 'test-live', host: 'Ada' });
   await a.until(() => a.room.asks.length);
   assert.equal(b.room, null);
+  // The host decides about the one they see: no other name in the meantime.
+  assert.equal(await codeOf(b, 'me', { name: 'Ada', look: { top: 3 } }), 'BUSY');
+  assert.deepEqual(a.room.asks, [{ pid: 2, name: 'Ben', look: cleanLook({}), watch: false }]);
   a.send('answer', { who: a.room.asks[0].pid, yes: true });
   await b.until(() => b.room);
   assert.equal(b.room.key, room.key);
+  assert.equal(b.room.seats[1].name, 'Ben');
   assert.deepEqual(b.room.asks, []);
 
   c.send('join', { code: room.key });
@@ -41,8 +45,9 @@ test('a closed room needs its key and a yes; a no stays a no', async () => {
   assert.equal(await codeOf(c, 'join', { code: room.key }), 'ASKED');
   // One who gives up asking is off the list.
   const d = await S.player({ name: 'Dora' });
-  d.send('join', { code: room.key });
+  d.send('join', { code: room.key, watch: true });
   await a.until(() => a.room.asks.length);
+  assert.equal(a.room.asks[0].watch, true, 'only to watch');
   d.kill();
   await a.until(() => !a.room.asks.length);
   // Opening the room lets in who waits.

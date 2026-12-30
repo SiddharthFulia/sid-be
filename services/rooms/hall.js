@@ -232,6 +232,7 @@ const HEARD = {
   }),
 
   me(conn, m) {
+    if (conn.ask) return ['BUSY', 'The host is looking at your name right now. Wait for their answer, or stop asking first.'];
     const before = conn.name, why = dress(conn, m);
     if (why) { conn.name = before; return ['NAME', why]; }
     if (conn.room) { Object.assign(conn.member, { name: conn.name, look: conn.look }); tellRoom(conn.room); }

@@ -68,7 +68,7 @@ export function tellRoom(room) {
   }).slice(0, -1);
   for (const m of room.members) {
     if (!m.conn) continue;
-    const asks = m === room.host ? JSON.stringify(room.asks.map((a) => ({ pid: a.pid, name: a.conn.name, look: a.conn.look }))) : '[]';
+    const asks = m === room.host ? JSON.stringify(room.asks.map((a) => ({ pid: a.pid, name: a.conn.name, look: a.conn.look, watch: a.watch }))) : '[]';
     put(m.conn, textFrame(`${common},"you":${m.pid},"asks":${asks}}`));
   }
 }
