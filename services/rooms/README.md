@@ -1,0 +1,169 @@
+# Rooms: playing together on /play
+
+What the server and the page agree on. The shared code is in `shared/`; the website has a copy
+(`src/components/play/shared/`), made by `node scripts/share-rooms.mjs <website>`. Nobody edits the copy.
+`shared/protocol.js` holds the numbers that are named here in CAPITALS.
+
+## 1. Processes
+
+- The API gets the `upgrade` for `/ws/rooms` and hands the socket to its child `workers/rooms.js`
+  (`handover.js`). No byte of a room passes the API afterwards. Before that it looks at path, Origin, size of
+  the header and how many come at once (`doors.js`). While the child is not there: 503 at once, nobody queues.
+- The child has the same doors on 127.0.0.1:ROOMS_PORT (4005, 0 = none), so that nginx can point there one day.
+- It is started again after 1, 2, 4 ... 60 s, sooner again once it ran for a while. When it says nothing for
+  15 s it is killed. It ends itself above 400 MB. `ROOMS=off` in `.env`: no rooms at all.
+- SIGTERM, SIGINT, or the API is gone: running rooms go to `data/rooms-running.json`, connections close with
+  1012, the process ends. The next one reads the file if it is younger than two minutes, and deletes it.
+  A match that was running waits up to 15 s for its players and starts with a new countdown.
+- SQLite is only touched by a thread of its own (`storeThread.js`), the computer players of table games think in
+  another (`thinkThread.js`). When nothing can be saved, everything else works.
+- `/api/stats` has `rooms`: rooms, players, connections, memory, how late the loop is.
+
+| File | |
+|---|---|
+| `handover.js`, `doors.js` | in the API: starting the child, giving it the sockets; the doors of both |
+| `connections.js`, `wire.js` | connections and what each may send; frames |
+| `hall.js` | every JSON message, the lobby, limits |
+| `room.js` | a room from gathering to the rematch |
+| `loop.js`, `live.js`, `turns.js` | the clock; matches of live games; matches of table games |
+| `restart.js`, `store.js`, `tables.js`, `owner.js` | the file for a restart; saving; the tables; the owner's questions |
+
+## 2. Clock
+
+The global tick counts steps of 1/128 s from the monotonic clock. One loop serves all rooms and catches up to 32
+steps at once. After a longer pause the clock is put back instead: the ticks go on from where they were, pages
+notice it by their pings. A match has `at`: steps run for ticks > `at`, state step n belongs to tick `at` + n.
+
+Pictures go out 64 times a second at most, those of different rooms on different ticks. When the loop is late or
+needs more than half a core it is 32 for everybody, then 16, then no new rooms (`full`). Never fewer steps.
+
+## 3. One connection
+
+`<address>/ws/rooms`, one per tab, no compression. Text is JSON with `t`, binary is play. A message has 1 KB at
+most. Five wrong ones in a minute close the connection (1008), as does no `hello` within 5 s.
+
+### Page to server
+
+| t | fields | answer |
+|---|---|---|
+| hello | p, key (`/^[A-Za-z0-9_-]{32,64}$/`), name ('' to look around), look, games: { id: v } | welcome, or no OLD |
+| lobby | on | lobby, then lobby+ |
+| open | game, options, isOpen, watch, seats | room, seat |
+| join | code, seat (the token of an earlier seat), watch: true | room and seat, or wait, or no |
+| answer | who, yes | the host lets somebody in or not |
+| sit | to: a seat, or -1 to stand up and watch | room |
+| ready | on | room; all are ready and enough: the countdown |
+| bot | add: 1 to 3 (how strong), or drop: seat | host, not while playing |
+| set | any of isOpen, watch, options, seats | host, not while playing |
+| kick / hand | who | host: that browser stays out / becomes the host |
+| me | name, look | room |
+| say | n in SAYINGS | said to all, at most 3 in 5 s |
+| move | n: moves made so far, m | table, or no MOVE |
+| offer / resign | | table games: offer or accept a draw (a move declines it); give up |
+| leave | | left |
+| save / drop / forget | char { slot 0 to 7, name, look } / slot / | chars |
+
+### Server to page
+
+| t | fields |
+|---|---|
+| welcome | p, tick, name as cleaned, chars, full, rate |
+| no | to (the t of the request), code, say (a sentence for people) |
+| lobby | rooms: [Card] |
+| lobby+ | set: [Card], gone: [id]; at most once a second |
+| wait | game, host (a name) |
+| room | Room, after every change |
+| seat | token, to come back with |
+| begin | at, options, seats. With the countdown, so `at` is ahead. FULL follows (live) or table |
+| end | result; the last picture comes before it |
+| said | who, n |
+| table | n, view, turn (seat or -1), left: [ms], since (tick), offer (seat or -1), last (a move) |
+| chars | list |
+| left | why: you, kicked, refused, closed, idle, elsewhere, owner; sometimes `say` |
+
+    Card { id, game, options, seats: [null | { name, look, bot, ms }], status, watch, since }
+    Room { id, key, game, options, isOpen, watch, status, at, host: pid, you: pid, round, result,
+           seats: [null | { pid, name, look, ready, here, bot, wins, ms }], watchers: [{ pid, name }],
+           asks: [{ pid, name, look }] for the host }
+    result { places: [{ seat, place, score, name, bot }], note }
+
+- `ms`: the way there and back as the server measured it, to the next ten; null when it is not known yet, not
+  there for computers. A new value is only told when it moved by 30, every 10 s at most.
+- `pid` means nothing outside the room. `id`: six letters, for open rooms. `key`: 128 random bits, the only way
+  to a closed room, and there the host is asked too. The one who opened it comes in without asking.
+- `since` of Card and Room is `Date.now()` of the opening. The lobby has open rooms only and never a key.
+- Codes of `no`: OLD, NAME, FULL, GONE, SEATS, HOST, BUSY, MOVE, RATE, ASKED, MANY, OFF. OLD and OFF are about the
+  whole page.
+
+### Binary
+
+    INPUT  u8 1 | u16 tick | u8 seen | the game's input.write()      when it changed or after 250 ms, 60 a second at most
+    PING   u8 2 | u32
+    FULL   u8 0x81 | u16 tick | write()                              the tick is `at` during a countdown
+    DELTA  u8 0x82 | u16 tick | diff() against the picture before
+    PONG   u8 0x83 | u32 as sent | u32 tick | u8 parts of 256 | i8 margin
+
+- An input is used at exactly its step; one that is late at the next step; one more than EARLY ahead is refused.
+  Its ticks never go backwards.
+- `seen`: how many steps behind the page shows the others. The server cuts it to `mostSeen(trip, steps between
+  pictures)`; `trip` is the median of its own last eight WebSocket pings, one a second. Not the page's word.
+- While playing there are 8 pictures a second at least, also when nothing changed.
+- `margin`: steps between arrival and use of the latest input since the last PONG, negative: late, 127: none came.
+- Who reads too slowly misses pictures and then gets a FULL; after 10 s the line is closed. 25 s without a byte,
+  or 15 pings without an answer: closed too.
+
+## 4. A room
+
+gather, countdown (COUNTDOWN), playing, result, and again when all are ready.
+
+- Whose line is gone keeps the seat for BACK_WITHIN (`here: false`). Who comes back or watches gets begin and FULL.
+- Idle: no input that changed for `idle` seconds of the game's entry; the seat is given up.
+- The host is gone: the next one who came. No people for 60 s, or nothing happened for 30 min: the room ends.
+- One person is left: they win, if the match was really under way (10 s, or two moves). Else it is called off.
+- A game that throws ends its room and no other.
+- Limits: 60 rooms, 2 of a browser, 6 of an address; 600 connections, 12 of an address; LIMITS.watchers.
+
+## 5. A game: shared/games/<id>.js, and its entry in games/list.js
+
+No DOM, no clock, no `Math.random` or `Math.sin` (use `math.js`), no imports outside `shared/` but chess.js. The
+state is plain JSON and goes on the same after a round trip. `tests/rooms/live-rules.test.mjs` checks every live game.
+
+    create({ options, seats, seed }) -> state
+    join(s, seat)   leave(s, seat)
+    step(s, inputs)             inputs[seat]: the input, `hit` (buttons that went down) and `seen`; on the server
+                                never null, a free seat has `neutral`. null: a page is guessing, go on as before
+    over(s) -> null | { places: [{ seat, place, score }], note }        place 1 may be shared
+    write(s, w)   read(r) -> state
+    input: { neutral, write(input, w), read(r) -> input or null }
+    bot(s, seat, mind) -> input                                         16 times a second; mind.level 1 to 3
+    soft(s, seat) -> [numbers], softMost                                optional: corrections that fade, in the page
+
+Without `late` the players close up to the first seats before the start and `seats` is how many they are. With it,
+create() gets all places and leave() is called for the free ones. `secret: true`: a picture for each seat.
+
+A table game (`kind: 'turns'`):
+
+    create({ options, seed, first })   turn(s) -> seat or -1   move(s, seat, m) -> null or a sentence why not
+    over(s)   view(s, seat)   flag(s, seat) -> result          that seat's time is up
+    bot(s, seat, level) -> m                                   in a thread; after 5 s it has given up
+
+Clocks ("5+3": minutes, and seconds for every move), offering a draw and giving up belong to the room.
+
+## 6. Tables
+
+`db/schema/play.md`. A browser is `sha256('rooms:' + key)`. No addresses, no keys.
+
+## 7. The owner, behind the vault
+
+    GET    /api/admin/rooms          { on, tick: { late50, late99, longest, load, rate }, connections, memory, rooms }
+    GET    /api/admin/rooms/matches  ?game=&day=&q=&offset=   { more, matches: [{ ..., players }] }
+    GET    /api/admin/rooms/days     ?from=&to=   { days: [{ day, game, matches, people, seconds }], hours: [24] }
+    DELETE /api/admin/rooms/:id
+    POST   /api/admin/rooms/names    { name } -> { removed }  it becomes "Player", in history and in running rooms
+
+Days and hours are UTC and belong to the end of a match. `controllers/admin/rooms.js` has the details.
+
+## 8. Trying it
+
+    node --test "tests/rooms/*.test.mjs"     tests/rooms/client.mjs is a player without a page
+    node scripts/rooms-load.mjs              50 rooms with bots against a server of its own
