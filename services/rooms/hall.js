@@ -16,7 +16,7 @@ import { move, offer, sendTables } from './turns.js';
 import { binaryFrame, put, refuse, say, textFrame } from './wire.js';
 
 const KEY = /^[A-Za-z0-9_-]{32,64}$/;
-const MOST = { rooms: 60, ofBrowser: 2, ofAddress: 6 };
+const MOST = { rooms: 60, ofBrowser: 2, ofAddress: 6, liveOfAddress: 2 };
 const BOTS = ['', 'Computer', 'Computer', 'Computer'];
 
 const own = (object, name) => (object && typeof object === 'object' && Object.hasOwn(object, name) ? object[name] : undefined);
@@ -98,14 +98,15 @@ const HEARD = {
     if (wrong) return wrong;
     if (!conn.name) return ['NAME', 'Choose a name first.'];
     // The room they are in ends with them when nobody else is there.
-    let mine = 0, near = 0;
+    let mine = 0, near = 0, nearLive = 0;
     for (const room of rooms.values()) {
       if (room === conn.room && isAlone(room, conn.member)) continue;
       if (room.opener.key === conn.key) mine++;
-      if (conn.address && room.opener.address === conn.address) near++;
+      if (conn.address && room.opener.address === conn.address) { near++; if (room.info.kind === 'live') nearLive++; }
     }
     if (mine >= MOST.ofBrowser || near >= MOST.ofAddress) return ['MANY', 'You have several rooms open already. Close one first.'];
     const live = GAMES[m.game].kind === 'live';
+    if (live && nearLive >= MOST.liveOfAddress) return ['MANY', 'Two rooms for this kind of game are open from your network already. Join one of them, or close one first.'];
     if (isFull() || (live && liveIsFull())) makeWay(live);
     if (isFull()) return ['FULL', 'All rooms are taken right now. Please try again in a moment.'];
     // A table game needs next to nothing of the loop.
