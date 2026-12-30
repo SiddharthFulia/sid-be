@@ -46,6 +46,16 @@ test('long output is shortened with a note', async () => {
   assert.equal((await send(fresh())).data.truncated, false);
 });
 
+test('a program that is ended because it prints too much: a sentence in place of the words of the sandbox', async () => {
+  sandbox.answer = says(result({ ran: false, stdout: 'first line\n', stderr: 'Sandbox keeper received fatal signal 6\n' }));
+  const { data } = await send({ language: 'cpp', code: 'int main() { for (;;) puts("x"); }' });
+  sandbox.answer = null;
+  assert.equal(data.stdout, 'first line\n');
+  assert.match(data.stderr, /printed too much.*about 1,000 letters/);
+  assert.ok(!/signal/.test(data.stderr + data.compile_output));
+  assert.deepEqual([data.truncated, data.limits.output_chars], [true, 1000]);
+});
+
 test('what is kept has a limit in bytes', async () => {
   sandbox.answer = says(result({ output: '', stdout: 'z'.repeat(60_000), stderr: 'y'.repeat(12_000) }));
   const first = fresh();

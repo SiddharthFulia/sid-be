@@ -53,7 +53,7 @@ export const TOLD = {
   memory_bytes:       null,
   source_bytes:       LIMITS.sourceBytes,
   stdin_bytes:        LIMITS.stdinBytes,
-  output_chars:       LIMITS.stdoutChars,
+  output_chars:       1_000,          // measured: 1,000 pass, 4,000 end the program at once
   runs_per_minute:    LIMITS.perMinute,
   runs_per_day:       LIMITS.perDay,
 };

@@ -5,7 +5,7 @@
 import logger from '../../helpers/logger.js';
 import { visitorRule } from '../limits/perVisitor.js';
 import { take } from '../swarm/rateLimit.js';
-import { LIMITS, PAUSE } from './config.js';
+import { LIMITS, PAUSE, TOLD } from './config.js';
 
 const SANDBOX = 'https://emkc.org/api/v1/piston/execute';
 const MINUTE = 60_000;
@@ -144,6 +144,11 @@ export async function askSandbox({ language, code, stdin = '', who, signal }) {
   try {
     const said = await ask({ language, source: code, stdin }, signal ? AbortSignal.any([signal, late]) : late);
     noteAnswer();
+    // Its own words for a program that printed more than it lets through.
+    if (/^Sandbox keeper received fatal signal 6\s*$/m.test(said.stderr)) {
+      said.stderr = `The program was stopped because it printed too much. The service that runs it lets about ${TOLD.output_chars.toLocaleString('en-US')} letters through in all, so print less and run it again.`;
+      said.truncated = true;
+    }
     const stdout = shorten(text(said.stdout), LIMITS.stdoutChars), stderr = shorten(text(said.stderr), LIMITS.stderrChars);
     return {
       ran: said.ran !== false, stdout, stderr, version: text(said.version).slice(0, 40) || null,
