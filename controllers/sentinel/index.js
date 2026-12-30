@@ -13,6 +13,11 @@ import crypto from 'crypto';
 import multer from 'multer';
 import { NODE_ENV, GPU_WORKER_TOKEN } from '../../helpers/constants.js';
 import { error } from '../../helpers/res_helper.js';
+import { drain, refuse } from '../../helpers/refuse.js';
+import { roomStorage, withRoom } from '../../middlewares/uploads.js';
+import { NoRoom, assertRoom } from '../../services/diskRoom.js';
+import { MB, int } from '../../services/editor/config.js';
+import { size } from '../../services/editor/limits.js';
 import logger from '../../helpers/logger.js';
 import { isWorkerOnline, sendToWorker } from '../../services/sentinel/relay.js';
 import {
@@ -22,7 +27,7 @@ import {
 } from '../../services/sentinel/store.js';
 import {
   FACES_DIR, VIDEO_TYPES,
-  chunksDir, countChunks, assembleChunks, findSourceFile, removeSessionFiles,
+  chunksDir, countChunks, assembleChunks, dropChunks, findSourceFile, removeSessionFiles, uploadedBytes,
 } from '../../services/sentinel/uploads.js';
 import { publishLiveProcess } from '../../services/sentinel/queue.js';
 import { tryWakeWorker } from '../../services/aiVideo/wakeWorker.js';
@@ -108,6 +113,7 @@ export const postSessions = (req, res) => {
   if (mode === 'live' && !req.vault) {
     return res.status(401).json({ status: false, message: 'Vault auth required', code: 'VAULT_REQUIRED' });
   }
+  if (mode === 'upload') assertRoom();
   const row = createSession({
     mode,
     preset: PRESETS.has(preset) ? preset : 'auto',
@@ -124,8 +130,19 @@ export const postSessions = (req, res) => {
 // x-filename. Chunks land as <i>.part; the last arrival assembles.
 
 const MAX_CHUNKS = 4096;
+const CHUNK_BYTES = 64 * MB;
+const SESSION_BYTES = int('SENTINEL_MAX_SESSION_MB', 2048) * MB;   // all chunks of a video together
+const TOO_LARGE = `That video is too large. One video can be up to ${size(SESSION_BYTES)}.`;
+const ENDED = 'This upload has ended and takes no more parts. Start again with your video.';
 
-const chunkStorage = multer.diskStorage({
+const takesChunks = (session) => ['created', 'uploading'].includes(session?.status) && !findSourceFile(session.id);
+/** A refused chunk ends the upload: without it the others are of no use. */
+function giveUp(sid, why) {
+  try { dropChunks(sid); } catch (err) { logger.warn(`[sentinel] chunks of ${sid} not removed: ${err.message}`); }
+  updateSession(sid, { status: 'error', error: why, ended_at: new Date().toISOString() });
+}
+
+const chunkStorage = roomStorage({
   destination: (req, _file, cb) => {
     const dir = chunksDir(req.sentinel.sid);
     fs.mkdirSync(dir, { recursive: true });
@@ -135,37 +152,48 @@ const chunkStorage = multer.diskStorage({
 });
 const chunkUpload = multer({
   storage: chunkStorage,
-  limits: { fileSize: 64 * 1024 * 1024 },
+  limits: { fileSize: CHUNK_BYTES },
 });
 
 export const postUploadChunk = [
-  (req, res, next) => {
+  async (req, res, next) => {
+    const no = async (message, status) => { await drain(req); return error(res, message, status); };
     const sid = safeSid(req.params.id);
-    if (!sid) return error(res, 'Bad session id', 400);
+    if (!sid) return no('Bad session id', 400);
     const session = getSession(sid);
-    if (!session || session.status === 'deleted') return error(res, 'Session not found', 404);
-    if (session.mode !== 'upload') return error(res, 'Not an upload session', 400);
+    if (!session || session.status === 'deleted') return no('Session not found', 404);
+    if (session.mode !== 'upload') return no('Not an upload session', 400);
+    if (!takesChunks(session)) return no(ENDED, 409);
+    if (uploadedBytes(sid) >= SESSION_BYTES) { giveUp(sid, TOO_LARGE); return no(TOO_LARGE, 413); }
     const index = parseInt(req.get('x-chunk-index'), 10);
     const total = parseInt(req.get('x-total-chunks'), 10);
     if (!Number.isInteger(index) || index < 0
       || !Number.isInteger(total) || total < 1 || total > MAX_CHUNKS || index >= total) {
-      return error(res, 'x-chunk-index / x-total-chunks headers required', 400);
+      return no('x-chunk-index / x-total-chunks headers required', 400);
     }
     // FE sends x-filename URI-encoded so unicode names survive the
     // ASCII header channel (REQUESTS.md B3 → B2).
     let filename = req.get('x-filename') || 'video.mp4';
     try { filename = decodeURIComponent(filename); } catch {}
-    req.sentinel = { sid, index, total, filename, status: session.status };
+    req.sentinel = { sid, index, total, filename };
     next();
   },
-  chunkUpload.single('chunk'),
+  withRoom(chunkUpload.single('chunk'), { maxBytes: CHUNK_BYTES, refused: (req, err) => giveUp(req.sentinel.sid, err.message) }),
   (req, res) => {
     if (!req.file) return error(res, 'Upload a file field named "chunk"', 400);
-    const { sid, index, total, filename, status } = req.sentinel;
-    if (status === 'created') updateSession(sid, { status: 'uploading' });
+    const { sid, index, total, filename } = req.sentinel;
+    // Another chunk may have finished or ended the upload while this one was on its way.
+    const session = getSession(sid);
+    if (!takesChunks(session)) { dropChunks(sid); return error(res, ENDED, 409); }
+    if (uploadedBytes(sid) > SESSION_BYTES) { giveUp(sid, TOO_LARGE); return refuse(res, 413, 'TOO_LARGE', TOO_LARGE); }
+    if (session.status === 'created') updateSession(sid, { status: 'uploading' });
 
     if (countChunks(sid) >= total) {
-      const sourcePath = assembleChunks(sid, total, filename);
+      let sourcePath;
+      try { sourcePath = assembleChunks(sid, total, filename); } catch (err) {
+        giveUp(sid, err.message);
+        throw err.code === 'ENOSPC' ? new NoRoom() : err;
+      }
       if (!sourcePath) return error(res, 'Upload incomplete — missing chunks', 409);
       const videoUrl = `${publicBase(req)}/api/sentinel/sessions/${sid}/video`;
       logger.info(`[sentinel] source assembled sid=${sid} (${total} chunks)`);
@@ -321,7 +349,7 @@ export const deleteRecordingById = async (req, res) => {
 // the GPU worker fetches the URLs at session start without any auth —
 // the uuid filename is the capability.
 
-const faceStorage = multer.diskStorage({
+const faceStorage = roomStorage({
   destination: (_req, _file, cb) => cb(null, FACES_DIR),
   filename: (_req, file, cb) => {
     const ext = path.extname(file.originalname || '').toLowerCase();
@@ -332,7 +360,7 @@ const faceUpload = multer({
   storage: faceStorage,
   limits: { fileSize: 20 * 1024 * 1024, files: 3 },
 });
-export const facesUploadMiddleware = faceUpload.array('photos', 3);
+export const facesUploadMiddleware = withRoom(faceUpload.array('photos', 3), { message: 'The server has no room for new pictures right now. Your pictures were not saved.' });
 
 export const postFaces = (req, res) => {
   const files = req.files || [];

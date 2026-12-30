@@ -7,6 +7,7 @@
 
 import fs from 'fs';
 import path from 'path';
+import { dirBytes } from '../editor/storage.js';
 
 const ROOT = process.cwd();
 const SENTINEL_UPLOADS_DIR = path.join(ROOT, 'uploads', 'sentinel');
@@ -44,6 +45,9 @@ export function countChunks(sid) {
   }
 }
 
+/** What a session really takes on the disk, chunks that are still arriving included. */
+export const uploadedBytes = (sid) => dirBytes(sessionDir(sid));
+
 export function findSourceFile(sid) {
   const dir = sessionDir(sid);
   try {
@@ -55,7 +59,8 @@ export function findSourceFile(sid) {
 }
 
 // Concatenate every chunk in index order into source.<ext>. Returns the
-// assembled path, or null when any part is missing (client retries).
+// assembled path, or null when any part is missing (client retries). Each chunk
+// goes as soon as it is joined, so the video needs its room only once.
 export function assembleChunks(sid, totalChunks, originalName) {
   const dir = chunksDir(sid);
   const parts = [];
@@ -65,14 +70,17 @@ export function assembleChunks(sid, totalChunks, originalName) {
     parts.push(p);
   }
   const outPath = path.join(sessionDir(sid), `source${safeVideoExt(originalName)}`);
-  const fd = fs.openSync(outPath, 'w');
-  try {
-    for (const p of parts) fs.writeSync(fd, fs.readFileSync(p));
-  } finally {
-    fs.closeSync(fd);
-  }
-  fs.rmSync(dir, { recursive: true, force: true });
+  const whole = path.join(dir, 'whole');
+  const [first, ...rest] = parts;
+  fs.renameSync(first, whole);
+  for (const p of rest) { fs.appendFileSync(whole, fs.readFileSync(p)); fs.rmSync(p); }
+  fs.renameSync(whole, outPath);
+  dropChunks(sid);
   return outPath;
+}
+
+export function dropChunks(sid) {
+  fs.rmSync(chunksDir(sid), { recursive: true, force: true, maxRetries: 3 });
 }
 
 export function removeSessionFiles(sid) {
