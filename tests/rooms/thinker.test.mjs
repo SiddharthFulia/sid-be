@@ -11,22 +11,25 @@ import { startServer } from './server.mjs';
 const url = new URL('./games/test-think.js', import.meta.url).href;
 const ask = (work) => think({ url, state: { work }, seat: 0, level: 1 });
 
-test('the thread lowers its own priority where that is possible, and leaves the process alone elsewhere', async () => {
-  const asked = (platform) => new Promise((done, fail) => {
+test('the thread steps back once it has read the first rules, where that is possible, and leaves the process alone elsewhere', async () => {
+  const said = (platform) => new Promise((done, fail) => {
     const code = `
       import os from 'node:os'; import { parentPort } from 'node:worker_threads';
-      const set = [];
-      os.setPriority = (...a) => { set.push(a); };
+      os.setPriority = (...a) => { parentPort.postMessage(a); };
       Object.defineProperty(process, 'platform', { value: '${platform}' });
       await import('${new URL('../../services/rooms/thinkThread.js', import.meta.url).href}');
-      parentPort.postMessage(set);`;
-    const w = new Worker(new URL(`data:text/javascript,${encodeURIComponent(code)}`));
+      parentPort.postMessage('ready');`;
+    const w = new Worker(new URL(`data:text/javascript,${encodeURIComponent(code)}`)), all = [];
     w.once('error', fail);
-    w.once('message', (set) => { done(set); w.terminate(); });
+    w.on('message', (m) => {
+      all.push(m.id || m);
+      if (m === 'ready' || m.id === 1) w.postMessage({ id: m.id ? 2 : 1, url, state: { work: 1 }, seat: 0, level: 1, ms: 10 });
+      if (m.id === 2) { done(all); w.terminate(); }
+    });
   });
-  assert.deepEqual(await asked('linux'), [[19]]);
-  assert.deepEqual(await asked('win32'), []);
-  assert.deepEqual(await asked('darwin'), []);
+  assert.deepEqual(await said('linux'), ['ready', [19], 1, 2]);
+  assert.deepEqual(await said('win32'), ['ready', 1, 2]);
+  assert.deepEqual(await said('darwin'), ['ready', 1, 2]);
 });
 
 test('the thinking is measured beside the load of the loop', async () => {
