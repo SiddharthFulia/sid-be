@@ -10,7 +10,7 @@ const IP_SALT = process.env.VAULT_JWT_SECRET || 'dev-only-salt';
 
 export const workspaceIdFor = (key) => crypto.createHash('sha256').update(`swarm:${key}`).digest('hex').slice(0, 40);
 
-const isLoopback = (addr) => addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
+export const isLoopback = (addr) => addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
 
 // Nginx sits on the same machine and sets X-Real-IP itself. The header is only
 // believed when the connection really comes from there, so it can't be spoofed.

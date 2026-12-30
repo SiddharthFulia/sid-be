@@ -24,6 +24,8 @@ const WRONG = 5;                                        // messages in a minute
 const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false, clientTracking: false, maxPayload: LIMITS.message, maxFragments: 16, maxBufferedChunks: 128 });
 export const conns = new Set();
 const near = new Map();           // address -> how many connections
+let unknown = null;               // does the newest one come without an address?
+export const addressesUnknown = () => unknown === true;
 
 /** `req`: { method, url, headers }. `address`: the other end of the socket. */
 export function accept(req, socket, head, address) {
@@ -31,6 +33,8 @@ export function accept(req, socket, head, address) {
   if (!allowed(req.headers)) return turnAway(socket, 403, 'Forbidden');
   if (conns.size >= MOST.all) return turnAway(socket, 503, 'Service Unavailable');
   const group = groupOf(address, req.headers), many = near.get(group) || 0;
+  if (!group && unknown === null) logger.warn('[rooms] nginx does not say who comes (X-Real-IP): no limits for an address');
+  unknown = !group;
   if (many >= 2 * MOST.ofAddress) return turnAway(socket, 429, 'Too Many Requests');
   return wss.handleUpgrade(req, socket, head, (ws) => connected(ws, socket, group, many));
 }
@@ -44,12 +48,12 @@ function connected(ws, sock, address, many) {
     ms: null, toldAt: 0, age: 0,              // what the others are told of it
   };
   conns.add(conn);
-  near.set(address, many + 1);
+  if (address) near.set(address, many + 1);
   ws.on('error', () => {});
   ws.on('close', () => {
     conns.delete(conn);
     const left = near.get(address) - 1;
-    if (left) near.set(address, left); else near.delete(address);
+    if (left > 0) near.set(address, left); else near.delete(address);
     hungUp(conn);
   });
   if (many >= MOST.ofAddress) { refuse(conn, 'hello', 'MANY', 'The games are open in many tabs here already. Close one first.'); hangUp(conn, 1008); return; }

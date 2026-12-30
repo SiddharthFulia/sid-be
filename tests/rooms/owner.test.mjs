@@ -20,7 +20,7 @@ test('without the vault there is nothing', async () => {
 test('running rooms without their keys, ending one, matches, days, and a name that has to go', async () => {
   const { a, b } = await (await twoIn(S, 'test-live', { options: { seconds: 1 }, isOpen: false })).begun();
   const { data } = await ask('');
-  assert.deepEqual(Object.keys(data), ['on', 'tick', 'connections', 'memory', 'rooms']);
+  assert.deepEqual(Object.keys(data), ['on', 'tick', 'connections', 'addresses', 'memory', 'rooms']);
   assert.deepEqual(Object.keys(data.tick), ['late50', 'late99', 'longest', 'load', 'rate']);
   assert.deepEqual([data.on, data.rooms.length, data.rooms[0].people, data.rooms[0].isOpen, data.rooms[0].status, data.rooms[0].seats[0].name], [true, 1, 2, false, 'playing', 'Ada']);
   const text = JSON.stringify(data);
@@ -52,7 +52,7 @@ test('while the rooms are being started the page still opens', async () => {
   process.kill(S.pid(), 'SIGKILL');
   await S.until('the API knows', () => /next one starts/.test(S.log));
   const { http, data } = await ask('');
-  assert.deepEqual([http, data], [200, { on: false, tick: null, connections: 0, memory: 0, rooms: [] }]);
+  assert.deepEqual([http, data], [200, { on: false, tick: null, connections: 0, addresses: true, memory: 0, rooms: [] }]);
   assert.equal((await ask('/abc234', { method: 'DELETE' })).http, 503);
   assert.equal((await ask('/matches')).http, 200);
 });

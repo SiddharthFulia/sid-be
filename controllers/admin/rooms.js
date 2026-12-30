@@ -1,7 +1,8 @@
 // Settings, Rooms: what happens on /play. Behind the vault.
 //
-//   GET    /admin/rooms -> { on, tick: { late50, late99, longest, load, rate }, connections, memory, rooms: [Card + isOpen, round, people, startedAt] }
+//   GET    /admin/rooms -> { on, tick: { late50, late99, longest, load, rate }, connections, addresses, memory, rooms: [Card + isOpen, round, people, startedAt] }
 //          on: false while their process is not there; then there are no rooms and no figures
+//          addresses: false when nginx does not say who comes, so that nothing is limited for an address
 //   GET    /admin/rooms/matches?game=&day=&q=&offset= -> { more, matches: [Match] }   q: the beginning of a player's name
 //   GET    /admin/rooms/days?from=&to= -> { days: [{ day, game, matches, people, seconds }], hours: [24 numbers of matches] }   UTC, a year at most
 //   DELETE /admin/rooms/:id
@@ -35,8 +36,8 @@ const daysAgo = (n) => new Date(Date.now() - n * 86_400_000).toISOString().slice
 
 export const getRooms = answer(async () => {
   const now = await askRooms('rooms').catch(() => null);
-  const { connections = 0, memory = 0 } = roomsFigures() || {};
-  return { on: !!now, tick: now?.tick ?? null, connections, memory, rooms: now?.rooms ?? [] };
+  const { connections = 0, addresses = true, memory = 0 } = roomsFigures() || {};
+  return { on: !!now, tick: now?.tick ?? null, connections, addresses, memory, rooms: now?.rooms ?? [] };
 });
 
 export const getRoomMatches = answer((req) => tables().matches({

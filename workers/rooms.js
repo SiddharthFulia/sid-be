@@ -4,7 +4,7 @@
 import http from 'http';
 import os from 'os';
 import logger from '../helpers/logger.js';
-import { accept, checkConnections, closeConnections, conns } from '../services/rooms/connections.js';
+import { accept, addressesUnknown, checkConnections, closeConnections, conns } from '../services/rooms/connections.js';
 import { loadGames } from '../services/rooms/games.js';
 import { anyLive, everySecond, stepAll } from '../services/rooms/hall.js';
 import { clock, lateStats, startLoop } from '../services/rooms/loop.js';
@@ -53,7 +53,7 @@ function listen() { if (PORT && !closing) server.listen({ port: PORT, host: '127
 const figures = () => {
   let players = 0;
   for (const room of rooms.values()) for (const m of room.members) if (m.conn && m.seat >= 0) players++;
-  return { rooms: rooms.size, players, ...liveNow(), connections: conns.size, memory: process.memoryUsage.rss(), full: clock.full, ...lateStats() };
+  return { rooms: rooms.size, players, ...liveNow(), connections: conns.size, addresses: !addressesUnknown(), memory: process.memoryUsage.rss(), full: clock.full, ...lateStats() };
 };
 
 let seconds = 0;
