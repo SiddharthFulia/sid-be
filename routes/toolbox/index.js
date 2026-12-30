@@ -32,7 +32,7 @@
 //
 // Answers are { status, message, data }, errors { status: false, message, code, retryAfterMs? }:
 //   400 TOOLBOX_KEY, VALIDATION, CUT_OFF   403 LINK   404 NOT_FOUND (also for what belongs to somebody else)   409 WORK_FULL
-//   413 TOO_LARGE, FILES_FULL   415 UNSUPPORTED   429 RATE_MINUTE, RATE_DAY, JOBS_USED, TOO_MANY_JOBS, HELP_USED
+//   413 TOO_LARGE, FILES_FULL   415 UNSUPPORTED   429 RATE_MINUTE, RATE_DAY, JOBS_USED, WORK_USED, TOO_MANY_JOBS, HELP_USED
 //   503 BUSY, HELP_OFF   507 DISK_FULL
 
 import { Router } from 'express';

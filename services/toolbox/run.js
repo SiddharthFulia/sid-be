@@ -7,14 +7,21 @@ import path from 'path';
 import { db } from './schema.js';
 import { LIMITS } from './config.js';
 import { jobDir, jobRow, resultOf, sourceOf } from './jobs.js';
-import { roomForResult } from './limits.js';
+import { assertWork, chargeWork, roomForResult } from './limits.js';
 import { DEMUXERS, lengthOf, make } from './recipes.js';
 import { FileError } from '../editor/errors.js';
 import { ffmpeg, probe, readOwn } from '../editor/ffmpeg.js';
 import { inspect } from '../editor/prepare.js';
 import { remove, sizeOf } from '../editor/storage.js';
 
+/** One job. The time it took counts for the address, also when it failed or was stopped. */
 export async function runJob(j, options) {
+  assertWork(j);
+  const started = Date.now();
+  try { await doJob(j, options); } finally { chargeWork(j, Date.now() - started); }
+}
+
+async function doJob(j, options) {
   const dir = jobDir(j.jobId); const source = sourceOf(j);
   if (!fs.existsSync(source)) throw new FileError('The uploaded file is missing. Please send it again.');
   if (!roomForResult()) throw new FileError('The server is short of space right now. Please try again later.', 'DISK_FULL');

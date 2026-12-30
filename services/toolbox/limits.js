@@ -3,7 +3,8 @@
 
 import { db } from './schema.js';
 import { LIMITS } from './config.js';
-import { EditorError } from '../editor/errors.js';
+import { EditorError, FileError } from '../editor/errors.js';
+import { take } from '../swarm/rateLimit.js';
 import { DAY, assertDisk, must, size, usedToday } from '../editor/limits.js';
 import { LIMITS as EDITOR } from '../editor/config.js';
 import { freeBytes } from '../editor/storage.js';
@@ -16,7 +17,17 @@ export const takeFile = slowDown('file', LIMITS.filesPerMinute);
 export const takeWork = ({ ipHash }, bytes) => must([{ name: `toolbox:work:ip:${ipHash}`, ms: DAY, limit: LIMITS.ipWorkBytes, cost: bytes }], 'RATE_DAY', `You've saved a lot today. ${RESET}`);
 
 const jobNames = ({ ownerId, ipHash }) => [`toolbox:job:key:${ownerId}`, `toolbox:job:ip:${ipHash}`];
+
+// How long the jobs of an address have kept the worker busy today. A job that
+// begins may end, so it can be a little more than the limit.
+const workName = (ipHash) => `toolbox:work-seconds:ip:${ipHash}`;
+const ENOUGH = `Your jobs have kept our server busy for ${Math.round(LIMITS.ipWorkSeconds / 60)} minutes today, which is the limit. ${RESET}`;
+const usedUp = ({ ipHash }) => usedToday(workName(ipHash)) >= LIMITS.ipWorkSeconds;
+export const chargeWork = ({ ipHash }, ms) => take([{ name: workName(ipHash), ms: DAY, limit: Number.MAX_SAFE_INTEGER, cost: Math.ceil(ms / 1000) }]);
+export const assertWork = (who) => { if (usedUp(who)) throw new FileError(ENOUGH, 'WORK_USED'); };
+
 export function takeJob(who, bytes) {
+  if (usedUp(who)) throw new EditorError(429, 'WORK_USED', ENOUGH, { retryAfterMs: DAY - (Date.now() % DAY) });
   must(jobNames(who).map((name) => ({ name, ms: DAY, limit: LIMITS.jobsPerDay })), 'JOBS_USED', `That was the last of today's ${LIMITS.jobsPerDay} jobs. ${RESET}`);
   must([{ name: `toolbox:bytes:ip:${who.ipHash}`, ms: DAY, limit: LIMITS.ipUploadBytes, cost: bytes }], 'RATE_DAY', `You've uploaded a lot today. ${RESET}`);
 }
@@ -24,7 +35,7 @@ export const takeHelp = ({ ownerId, ipHash }) => must([
   ...[`toolbox:help:key:${ownerId}`, `toolbox:help:ip:${ipHash}`].map((name) => ({ name, ms: DAY, limit: LIMITS.helpPerDay })),
   { name: 'toolbox:help:site', ms: DAY, limit: LIMITS.siteHelpPerDay },
 ], 'HELP_USED', `The helper has answered enough questions for today. ${RESET}`);
-export const jobsLeft = (who) => Math.max(0, LIMITS.jobsPerDay - Math.max(...jobNames(who).map((name) => usedToday(name))));
+export const jobsLeft = (who) => usedUp(who) ? 0 : Math.max(0, LIMITS.jobsPerDay - Math.max(...jobNames(who).map((name) => usedToday(name))));
 
 // ── Room ───────────────────────────────────────────────────────
 
