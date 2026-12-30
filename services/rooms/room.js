@@ -18,6 +18,12 @@ const EMPTY = ticks(60);              // without anybody a room ends
 const FORGOTTEN = ticks(30 * 60);     // with people in it, but nobody did anything
 const ASKS = 10;                      // at the door of one room
 
+// Rooms for live games, and people in them, players and watchers: what the server can
+// take with every step on time. To be raised in .env (ROOMS_LIVE, ROOMS_LIVE_PEOPLE)
+// once `rooms` in /api/stats has shown how busy the loop really is.
+const number = (text, or) => (/^\d{1,4}$/.test(text) ? Number(text) : or);
+const MOST_LIVE = { rooms: number(process.env.ROOMS_LIVE, 12), people: number(process.env.ROOMS_LIVE_PEOPLE, 80) };
+
 export const rooms = new Map();       // id -> room
 export const news = new Set();        // ids of rooms the lobby has to hear about
 
@@ -30,6 +36,19 @@ const isLive = (room) => room.info.kind === 'live';
 export const inMatch = (room) => room.status === STATUS.COUNTDOWN || room.status === PLAYING;
 const people = (room) => room.members.filter((m) => !m.bot);
 const seated = (room) => room.seats.filter(Boolean);
+
+/** The live games that have somebody in them, and how many that are. */
+export function liveNow() {
+  const now = { live: 0, inLive: 0 };
+  for (const room of rooms.values()) {
+    const here = isLive(room) ? room.members.filter((m) => m.conn).length : 0;
+    if (here) { now.live += 1; now.inLive += here; }
+  }
+  return now;
+}
+const crowded = () => liveNow().inLive >= MOST_LIVE.people;
+/** No new room for a live game: there are enough, or the loop is busy with those it has. */
+export const liveIsFull = () => clock.full || liveNow().live >= MOST_LIVE.rooms || crowded();
 
 // ── What everybody sees ─────────────────────────────────────────
 
@@ -110,7 +129,8 @@ const mayPlayNow = (room) => !inMatch(room) || room.info.late;
 function whyNotWatch(room, conn, watch) {
   if (!watch && !conn.name) return ['NAME', 'Choose a name first.'];
   if (!room.watch) return inMatch(room) ? ['BUSY', 'They are playing right now, and this room has no watchers.'] : ['SEATS', watch ? 'This room has no watchers.' : 'All seats are taken.'];
-  return room.members.filter((m) => m.seat < 0).length >= LIMITS.watchers ? ['SEATS', 'This room is full.'] : null;
+  if (room.members.filter((m) => m.seat < 0).length >= LIMITS.watchers) return ['SEATS', 'This room is full.'];
+  return isLive(room) && crowded() ? ['FULL', 'Many people are here right now, so nobody else can watch. Please try again in a moment.'] : null;
 }
 
 /** Lets a connection in: on a free seat, or else to watch. When that can't be it is told why. */

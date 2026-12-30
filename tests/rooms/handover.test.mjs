@@ -174,7 +174,7 @@ test('at the door: origin, size, ways that are not ours, and a first message in 
     assert.ok(count['503']?.length > 100 && count['101']?.length > 100, JSON.stringify(Object.fromEntries(Object.entries(count).map(([k, v]) => [k, v.length]))));
     await health(S);
     const { data } = await (await fetch(`${S.root}/api/stats`)).json();
-    assert.deepEqual(Object.keys(data.rooms), ['rooms', 'players', 'connections', 'memory', 'full', 'late50', 'late99', 'longest', 'load', 'rate']);
+    assert.deepEqual(Object.keys(data.rooms), ['rooms', 'players', 'live', 'inLive', 'connections', 'memory', 'full', 'late50', 'late99', 'longest', 'load', 'rate']);
   } finally { await S.stop(); }
 });
 

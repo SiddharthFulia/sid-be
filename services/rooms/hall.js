@@ -5,7 +5,7 @@ import { takeInput } from './live.js';
 import { anyLook, cleanLook } from './shared/look.js';
 import { clock, exactTick } from './loop.js';
 import {
-  afterMove, agreeDraw, answer, attempt, change, comeBack, enter, giveUp, inMatch, knock, leave, lineGone, lobbyCard,
+  afterMove, agreeDraw, answer, attempt, change, comeBack, enter, giveUp, inMatch, knock, leave, lineGone, liveIsFull, lobbyCard,
   lookAfter, maybeStart, newMember, newRoom, news, rooms, sitDown, standUp, stepRoom, tellRoom, withdraw,
 } from './room.js';
 import { Writer } from './shared/codec.js';
@@ -20,7 +20,7 @@ const MOST = { rooms: 60, ofBrowser: 2, ofAddress: 6 };
 const BOTS = ['', 'Computer', 'Computer', 'Computer'];
 
 const own = (object, name) => (object && typeof object === 'object' && Object.hasOwn(object, name) ? object[name] : undefined);
-const isFull = () => clock.full || rooms.size >= MOST.rooms;
+const isFull = () => rooms.size >= MOST.rooms;
 
 // ── The lobby ───────────────────────────────────────────────────
 
@@ -82,7 +82,7 @@ const HEARD = {
     conn.key = keyHash(m.key);
     conn.games = m.games;
     dress(conn, m);
-    chars(conn.key).then((list) => say(conn, { t: 'welcome', p: PROTOCOL, tick: clock.tick, name: conn.name, chars: list, full: isFull(), rate: clock.rate }));
+    chars(conn.key).then((list) => say(conn, { t: 'welcome', p: PROTOCOL, tick: clock.tick, name: conn.name, chars: list, full: isFull() || liveIsFull(), rate: clock.rate }));
     return null;
   },
 
@@ -97,8 +97,10 @@ const HEARD = {
     const wrong = wrongGame(conn, m.game);
     if (wrong) return wrong;
     if (!conn.name) return ['NAME', 'Choose a name first.'];
+    if (isFull()) return ['FULL', 'All rooms are taken right now. Please try again in a moment.'];
+    // A table game needs next to nothing of the loop.
+    if (GAMES[m.game].kind === 'live' && liveIsFull()) return ['FULL', 'All rooms for this kind of game are taken right now. Please try again in a moment, or play a board game meanwhile.'];
     out(conn);
-    if (isFull()) return ['FULL', 'All tables are taken right now. Try again in a few minutes.'];
     let mine = 0, near = 0;
     for (const { opener } of rooms.values()) { if (opener.key === conn.key) mine++; if (opener.address === conn.address) near++; }
     if (mine >= MOST.ofBrowser || near >= MOST.ofAddress) return ['MANY', 'You have several rooms open already. Close one first.'];

@@ -243,6 +243,32 @@ test('the lobby: all at first, then changes, once a second at most', async () =>
   look.kill(); a.kill();
 });
 
+test('a ceiling for live rooms and the people in them; board games still open, and a free place is there at once', async () => {
+  const F = await startServer({ env: { ROOMS_LIVE: '2', ROOMS_LIVE_PEOPLE: '4' } });
+  try {
+    const open = async (game) => { const p = await F.player(); p.send('open', { game, isOpen: true, seats: 2 }); await p.until(() => p.room || p.last('no')); return p; };
+    const a = await open('test-live'), b = await open('test-live'), c = await open('test-live');
+    assert.deepEqual([a.welcome.full, !!a.room, !!b.room, c.room, c.last('no').code], [false, true, true, null, 'FULL']);
+    assert.match(c.last('no').say, /try again in a moment/);
+    assert.equal((await F.player()).welcome.full, true);
+    c.send('open', { game: 'test-table', isOpen: true });
+    await c.until(() => c.room);
+    // Seats can always be taken, watching ends at the ceiling of people.
+    const d = await F.player(), e = await F.player(), w = await F.player();
+    d.send('join', { code: a.room.id }); e.send('join', { code: b.room.id });
+    await Promise.all([d, e].map((p) => p.until(() => p.seat === 1)));
+    w.send('join', { code: a.room.id, watch: true });
+    assert.equal((await w.next('no')).code, 'FULL');
+    d.send('leave'); a.send('leave');
+    await a.until(() => a.last('left'));
+    w.send('open', { game: 'test-live', isOpen: true });
+    await w.until(() => w.room);
+    const rooms = await F.until('the figures', async () => (await (await fetch(`${F.root}/api/stats`)).json()).data.rooms);
+    assert.ok(rooms.live <= 2 && rooms.inLive <= 4 && !JSON.stringify(rooms).includes(w.room.id));
+    for (const p of [a, b, c, d, e, w]) p.kill();
+  } finally { await F.stop(); }
+});
+
 test('limits: two rooms for a browser, six for an address, three reactions in five seconds', async () => {
   const key = newKey(), tabs = [];
   for (let i = 0; i < 3; i++) tabs.push(await S.player({ name: 'Ada', key }));

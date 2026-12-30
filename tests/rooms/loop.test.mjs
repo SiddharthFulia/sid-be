@@ -31,21 +31,34 @@ test('128 steps a second in order; a pause up to 32 steps is caught up, a longer
   assert.ok(lateStats().longest > 900);
 });
 
-test('heavy: 64, 32, 16 pictures, then no new rooms; back one by one when it is calm', () => {
-  const now = () => [clock.rate, clock.full];
-  for (let i = 0; i < 12; i++) weigh(0.01, 0);
-  weigh(0.1, 0); assert.deepEqual(now(), [64, false]);
-  weigh(0.6, 0); assert.deepEqual(now(), [64, false], 'one bad second is none');
-  weigh(0.6, 0); assert.deepEqual(now(), [32, false]);
-  for (let i = 0; i < 4; i++) weigh(0.6, 0);
-  assert.deepEqual(now(), [16, true]);
-  for (let i = 0; i < 10; i++) weigh(0.35, 0);
-  assert.deepEqual(now(), [16, true], 'it stays while there is much to do');
-  for (let i = 0; i < 10; i++) weigh(0.1, 0);
-  assert.deepEqual(now(), [16, false]);
-  for (let i = 0; i < 20; i++) weigh(0.1, 0);
-  assert.deepEqual(now(), [64, false]);
-  // Late because of others: fewer pictures, but nobody is turned away.
-  for (let i = 0; i < 10; i++) weigh(0.05, 0.5);
-  assert.deepEqual(now(), [16, false]);
+const seconds = (n, load, late = 0) => { for (let i = 0; i < n; i++) weigh(load, late); return [clock.rate, clock.full]; };
+
+test('the busier the loop, the fewer pictures; and they come back', () => {
+  seconds(40, 0.01);
+  assert.deepEqual(seconds(5, 0.25), [64, false], 'plenty of room');
+  assert.deepEqual(seconds(1, 0.35), [64, false], 'one bad second is none');
+  assert.deepEqual(seconds(1, 0.35), [32, false]);
+  assert.deepEqual(seconds(20, 0.4), [32, false], 'it stays: 64 would be too much again');
+  assert.deepEqual(seconds(20, 0.2), [32, false]);
+  assert.deepEqual(seconds(2, 0.55), [16, true]);
+  assert.deepEqual(seconds(5, 0.9), [16, true], 'never less than 16');
+  assert.deepEqual(seconds(9, 0.2), [16, false]);
+  assert.deepEqual(seconds(1, 0.2), [32, false]);
+  assert.deepEqual(seconds(10, 0.1), [64, false]);
+  assert.deepEqual(seconds(20, 0), [64, false]);
+});
+
+test('no new live rooms from nearly half a core, whatever the rate, and again well below it', () => {
+  seconds(40, 0.01);
+  seconds(2, 0.35);
+  assert.deepEqual(seconds(1, 0.47), [32, false], 'one bad second is none');
+  assert.deepEqual(seconds(1, 0.47), [32, true]);
+  assert.deepEqual(seconds(5, 0.35), [32, true], 'not open and closed all the time');
+  assert.deepEqual(seconds(1, 0.29), [32, false]);
+});
+
+test('late because of other programs: fewer pictures, but nobody is turned away', () => {
+  seconds(40, 0.01);
+  assert.deepEqual(seconds(10, 0.05, 0.5), [16, false]);
+  assert.deepEqual(seconds(20, 0.05), [64, false]);
 });

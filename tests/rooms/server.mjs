@@ -27,7 +27,7 @@ export async function startServer(settings = {}) {
     const signal = path.join(cwd, `signal-${++signals}`);
     const env = {
       PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE,
-      PORT: String(port), NODE_ENV: 'development', CRONS: 'off', EDITOR_WORKER: 'off', ROOMS_PORT: '0', DOTENV_CONFIG_PATH: path.join(cwd, 'none.env'), VAULT_JWT_SECRET: 'test-secret', TEST_SIGNAL: signal, ...settings.env, ...extra,
+      PORT: String(port), NODE_ENV: 'development', CRONS: 'off', EDITOR_WORKER: 'off', ROOMS_PORT: '0', ROOMS_LIVE: '60', ROOMS_LIVE_PEOPLE: '600', DOTENV_CONFIG_PATH: path.join(cwd, 'none.env'), VAULT_JWT_SECRET: 'test-secret', TEST_SIGNAL: signal, ...settings.env, ...extra,
     };
     for (const key of Object.keys(env)) if (env[key] === undefined) delete env[key];
     const api = spawn(process.execPath, ['--import', preload, path.join(root, 'server.js')], { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });

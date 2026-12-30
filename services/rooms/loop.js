@@ -3,10 +3,10 @@
 // most; after a longer pause the clock itself is put back, so for the matches the
 // pause did not happen.
 //
-// When the loop is late or needs more than half a core, everybody gets fewer pictures
-// (64, 32, 16 a second), and after that there are no new rooms. Never fewer steps.
-// A loop that is late although it does little waits for other programs on the machine;
-// then turning people away would help nobody.
+// The busier the loop, the fewer pictures everybody gets (64, 32, 16 a second), and well
+// before it is too busy there are no new live rooms, so that the steps stay on time for
+// those that are there. Never fewer steps. A loop that is late although it does little
+// waits for other programs on the machine: fewer pictures then, but nobody is turned away.
 
 import { performance } from 'perf_hooks';
 import { STEP_MS } from './shared/protocol.js';
@@ -15,7 +15,10 @@ const CATCH_UP = 32;
 const REST = 50;                 // ms between two looks when no live match runs
 const RATES = [64, 32, 16];
 const LATE = 20;                 // ms. Windows wakes a timer every 15.6 ms at worst, that alone is not late
-const [HEAVY, LIGHT] = [0.5, 0.2];
+// Parts of a core. More than HOT for two seconds: the next lower rate. Less than COOL
+// for ten: the next higher one, which costs twice as much at worst.
+const HOT = [0.3, 0.5, 1], COOL = [-1, 0.15, 0.25];
+const [FULL, ROOM_AGAIN] = [0.45, 0.3];
 
 export const clock = { tick: 0, rate: RATES[0], full: false, load: 0 };
 let origin = performance.now();
@@ -32,14 +35,17 @@ export function lateStats() {
   return { late50: at(0.5), late99: at(0.99), longest: Math.round(longest * 10) / 10, load: Math.round(clock.load * 1000) / 1000, rate: clock.rate };
 }
 
-let busy = performance.eventLoopUtilization(), level = 0, hot = 0, calm = 0;
+let busy = performance.eventLoopUtilization(), level = 0, hot = 0, cool = 0, heavy = 0;
 /** Once a second: the part of a core that was used, the part of the steps that came late, and what follows. */
 export function weigh(load, late) {
   clock.load = load;
-  if (load > HEAVY || late > 0.1) { calm = 0; if (++hot < 2) return; hot = 0; level = Math.min(level + 1, load > LIGHT ? RATES.length : RATES.length - 1); }
-  else { hot = 0; if (load > LIGHT) { calm = 0; return; } if (++calm < 10) return; calm = 0; level = Math.max(level - 1, 0); }
-  clock.rate = RATES[Math.min(level, RATES.length - 1)];
-  clock.full = level === RATES.length;
+  hot = load > HOT[level] || late > 0.1 ? hot + 1 : 0;
+  cool = hot || load > COOL[level] ? 0 : cool + 1;
+  if (hot >= 2 && level < RATES.length - 1) { level += 1; hot = 0; }
+  if (cool === 10) { level -= 1; cool = 0; }
+  clock.rate = RATES[level];
+  heavy = load > FULL ? heavy + 1 : 0;
+  if (heavy >= 2) clock.full = true; else if (load < ROOM_AGAIN) clock.full = false;
 }
 
 /**

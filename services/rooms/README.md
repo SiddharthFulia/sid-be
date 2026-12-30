@@ -17,7 +17,8 @@ What the server and the page agree on. The shared code is in `shared/`; the webs
   A match that was running waits up to 15 s for its players and starts with a new countdown.
 - SQLite is only touched by a thread of its own (`storeThread.js`), the computer players of table games think in
   another (`thinkThread.js`). When nothing can be saved, everything else works.
-- `/api/stats` has `rooms`: rooms, players, connections, memory, how late the loop is.
+- `/api/stats` has `rooms`: rooms, players, live (rooms of live games with somebody in them), inLive (people there),
+  connections, memory, full, late50, late99, longest (ms), load (the part of the time the loop is busy), rate.
 
 | File | |
 |---|---|
@@ -34,8 +35,9 @@ The global tick counts steps of 1/128 s from the monotonic clock. One loop serve
 steps at once. After a longer pause the clock is put back instead: the ticks go on from where they were, pages
 notice it by their pings. A match has `at`: steps run for ticks > `at`, state step n belongs to tick `at` + n.
 
-Pictures go out 64 times a second at most, those of different rooms on different ticks. When the loop is late or
-needs more than half a core it is 32 for everybody, then 16, then no new rooms (`full`). Never fewer steps.
+Pictures go out 64 times a second at most, those of different rooms on different ticks. Everybody
+gets 32 when the loop is busy for more than 30 % of the time, or late, and 16 from 50 %. From 45 % there are no new
+rooms for live games (`full`) until it is below 30 % again; table games still open. Never fewer steps.
 
 ## 3. One connection
 
@@ -67,7 +69,7 @@ most. Five wrong ones in a minute close the connection (1008), as does no `hello
 
 | t | fields |
 |---|---|
-| welcome | p, tick, name as cleaned, chars, full, rate |
+| welcome | p, tick, name as cleaned, chars, full (no new live rooms now), rate |
 | no | to (the t of the request), code, say (a sentence for people) |
 | lobby | rooms: [Card] |
 | lobby+ | set: [Card], gone: [id]; at most once a second |
@@ -121,7 +123,8 @@ gather, countdown (COUNTDOWN), playing, result, and again when all are ready.
 - The host is gone: the next one who came. No people for 60 s, or nothing happened for 30 min: the room ends.
 - One person is left: they win, if the match was really under way (10 s, or two moves). Else it is called off.
 - A game that throws ends its room and no other.
-- Limits: 60 rooms, 2 of a browser, 6 of an address; 600 connections, 12 of an address; LIMITS.watchers.
+- Limits: ROOMS_LIVE (12) rooms for live games with ROOMS_LIVE_PEOPLE (80) people in them, watchers included, both
+  from `.env`; who has a seat in such a room can always sit down. 60 rooms in all, 2 of a browser, 6 of an address; 600 connections, 12 of an address; LIMITS.watchers.
 
 ## 5. A game: shared/games/<id>.js, and its entry in games/list.js
 
@@ -167,4 +170,4 @@ Days and hours are UTC and belong to the end of a match. `controllers/admin/room
 ## 8. Trying it
 
     node --test "tests/rooms/*.test.mjs"     tests/rooms/client.mjs is a player without a page
-    node scripts/rooms-load.mjs              50 rooms with bots against a server of its own
+    node scripts/rooms-load.mjs              many rooms with players against a server of its own
