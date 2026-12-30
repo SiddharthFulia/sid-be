@@ -23,9 +23,10 @@ const leaving = new Set();                     // sockets on their way
 const asked = new Map(); let asks = 0;
 
 function ended(why) {
-  // The socket whose arrival it did not confirm any more: Node would keep that one open for ever.
+  // The socket whose arrival it did not confirm any more: Node would keep that one open for
+  // ever. The field is Node's own; without it there is only the leak, and a test that says so.
   const last = child?._pendingMessage;
-  if (last) { child._pendingMessage = null; last.handle.close(); }
+  if (last?.handle?.close) { child._pendingMessage = null; last.handle.close(); }
   child = null;
   ready = false;
   figures = null;
