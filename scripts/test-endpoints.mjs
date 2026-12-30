@@ -8,7 +8,7 @@
 //
 // Usage:
 //   npm run test:endpoints
-//   SMOKE_URL=http://localhost:4001 npm run test:endpoints
+//   SMOKE_URL=http://localhost:4101 npm run test:endpoints
 //
 // Skip semantics (never a FAIL):
 //   • auth_required === 'vault'        → SKIP: vault-required

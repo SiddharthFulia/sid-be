@@ -1,7 +1,7 @@
 // Smoke test for POST /api/tattoo/analyze.
 //
 // Runs three scenarios against a running BE (assumes it's on
-// http://localhost:4001 or whatever process.env.BE_URL points at):
+// http://localhost:4101 or whatever process.env.BE_URL points at):
 //
 //   1. GET /api/tattoo/health          → returns config diagnostics
 //   2. POST /api/tattoo/analyze  (no file)  → 400
@@ -18,7 +18,7 @@
 //   node scripts/test-tattoo.mjs
 //   BE_URL=https://api.siddharthfulia.com node scripts/test-tattoo.mjs
 
-const BE_URL = process.env.BE_URL || 'http://localhost:4001';
+const BE_URL = process.env.BE_URL || 'http://localhost:4101';
 
 // ─── Tiny assertion helpers ─────────────────────────────────────
 let passed = 0;

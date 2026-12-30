@@ -5,7 +5,7 @@
 //   node scripts/test-chernobyl-endpoints.mjs [--base <url>]
 //   BASE=https://api.siddharthfulia.com node scripts/test-chernobyl-endpoints.mjs
 //
-// Defaults to http://localhost:4001. Prints a pass/fail per combination and
+// Defaults to http://localhost:4101. Prints a pass/fail per combination and
 // exits non-zero if any test fails.
 
 import 'dotenv/config';
@@ -19,7 +19,7 @@ const baseFromFlag = (() => {
 const BASE = baseFromFlag
   || process.env.BASE
   || process.env.VITE_BE_URL
-  || 'http://localhost:4001';
+  || 'http://localhost:4101';
 
 // Colour helpers (no chalk dep).
 const c = {
