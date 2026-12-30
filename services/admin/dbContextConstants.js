@@ -107,6 +107,25 @@ export const TABLE_CONTEXT = {
     purpose: 'Endless-runner leaderboard.',
     notes: ['difficulty ∈ {easy,medium,hard,classic}; JOIN games_players on playerName'],
   },
+  play_characters: {
+    purpose: 'Characters that visitors of /play saved: up to eight per browser.',
+    notes: ['keyHash is a hash of a random key, no person; look is JSON'],
+  },
+  play_matches: {
+    purpose: 'Finished matches of the multiplayer rooms (/play).',
+    notes: [
+      'createdAt = when it ended; winner = the seat with place 1, NULL for a draw or a team',
+      'JOIN play_players on play_players.matchId = play_matches.id',
+    ],
+  },
+  play_players: {
+    purpose: 'Who sat on which seat in a finished match of /play.',
+    notes: ['bot ∈ {0, 1, 2, 3}; 0 is a person; place 1 won'],
+  },
+  play_hours: {
+    purpose: 'What was played on /play: sums for each hour (UTC) and game.',
+    notes: ['people = players that were no computers, seconds = length of the matches'],
+  },
   room_jobs: {
     purpose: 'AI Room Designer jobs (sweep video → render).',
     notes: ['status ∈ {queued, analyzing, ready, rendering, completed, failed}'],

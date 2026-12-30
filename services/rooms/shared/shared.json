@@ -11,10 +11,10 @@
  "games/list.js": "aa3e1c9a2a68ed5e",
  "games/nine-mens-morris.js": "2f0bf72b82406c4b",
  "games/reversi.js": "3bbf293a4f143db9",
- "games/ribbon-arena.js": "ad8e4e4c7a64c99a",
+ "games/ribbon-arena.js": "4e4d742d621a4d5b",
  "math.js": "31e9af6d2849ecaa",
- "names.js": "03693e2d448af917",
- "protocol.js": "729a21caed6bb695",
+ "names.js": "9808a811ac286baa",
+ "protocol.js": "6e81b5d2c8d929fa",
  "track.js": "99a54c30e54e8f03",
  "turns.js": "fa58f7cd9cc9f67a"
 }

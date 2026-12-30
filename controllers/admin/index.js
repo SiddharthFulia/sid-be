@@ -208,6 +208,7 @@ export const getActivityTimeseries = async (req, res) => {
       'chess_games',
       'chess_matches',
       'games_scores',
+      'play_matches',
       'chat_messages',
     ];
 

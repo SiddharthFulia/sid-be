@@ -33,7 +33,9 @@ const seated = (room) => room.seats.filter(Boolean);
 
 // ── What everybody sees ─────────────────────────────────────────
 
-const card = (m) => m && { name: m.name, look: m.look, bot: m.bot };
+// How far away they are: ms there and back, null while that is not known.
+const near = (m) => (m.bot ? {} : { ms: m.conn?.ms ?? null });
+const card = (m) => m && { name: m.name, look: m.look, bot: m.bot, ...near(m) };
 export const lobbyCard = (room) => ({ id: room.id, game: room.game, options: room.options, seats: room.seats.map(card), status: room.status, watch: room.watch, since: room.since });
 
 export function tellRoom(room) {
@@ -41,7 +43,7 @@ export function tellRoom(room) {
   const common = JSON.stringify({
     t: 'room', id: room.id, key: room.key, game: room.game, options: room.options, isOpen: room.isOpen, watch: room.watch, status: room.status,
     ...(inMatch(room) && { at: room.at }), host: room.host?.pid ?? 0, round: room.round, result: room.result,
-    seats: room.seats.map((m) => m && { pid: m.pid, name: m.name, look: m.look, ready: m.bot > 0 || m.ready, here: m.bot > 0 || !!m.conn, bot: m.bot, wins: m.wins }),
+    seats: room.seats.map((m) => m && { pid: m.pid, name: m.name, look: m.look, ready: m.bot > 0 || m.ready, here: m.bot > 0 || !!m.conn, bot: m.bot, wins: m.wins, ...near(m) }),
     watchers: room.members.filter((m) => m.seat < 0).map((m) => ({ pid: m.pid, name: m.name })),
   }).slice(0, -1);
   for (const m of room.members) {
@@ -97,7 +99,7 @@ function quietPhase() {
 }
 
 export function newMember(room, fields) {
-  const member = { pid: ++room.pids, name: '', look: {}, key: null, token: token(), conn: null, seat: -1, ready: false, bot: 0, wins: 0, goneAt: 0, newest: -1, margin: 127, active: clock.tick, wish: null, said: [], ...fields };
+  const member = { pid: ++room.pids, name: '', look: {}, key: null, token: token(), conn: null, seat: -1, ready: false, bot: 0, wins: 0, goneAt: 0, newest: -Infinity, margin: 127, active: clock.tick, wish: null, said: [], ...fields };
   room.members.push(member);
   if (member.seat >= 0) room.seats[member.seat] = member;
   return member;
@@ -124,7 +126,7 @@ export function enter(room, conn, watch) {
 }
 
 function attach(room, member, conn) {
-  Object.assign(member, { conn, goneAt: 0, newest: -1, margin: 127, active: clock.tick });
+  Object.assign(member, { conn, goneAt: 0, newest: -Infinity, margin: 127, active: clock.tick });
   Object.assign(conn, { room, member, ask: null, missed: 0 });
   room.aloneSince = 0;
   room.touched = clock.tick;
@@ -250,7 +252,7 @@ export function sitDown(room, member, to) {
   if (room.seats[to] !== null) return ['SEATS', 'This seat is taken.'];
   if (member.seat >= 0) room.seats[member.seat] = null;
   room.seats[to] = member;
-  Object.assign(member, { seat: to, ready: false, newest: -1, active: clock.tick });
+  Object.assign(member, { seat: to, ready: false, newest: -Infinity, active: clock.tick });
   if (inMatch(room)) { attempt(room, () => joinMatch(room, member)); if (!room.closed) { tellRoom(room); showMatch(room, member); } } else tellRoom(room);
   return null;
 }
@@ -289,7 +291,7 @@ export function maybeStart(room) {
     if (!room.info.late) closeUp(room);
     Object.assign(room, { status: STATUS.COUNTDOWN, at: clock.tick + COUNTDOWN, round: room.round + 1, seed: randomInt(2 ** 31), result: null, startedAt: Date.now(), played: 0 });
     room.players = room.seats.map((m) => m && { name: m.name, bot: m.bot });
-    for (const m of room.members) Object.assign(m, { ready: false, newest: -1, margin: 127, wish: null });
+    for (const m of room.members) Object.assign(m, { ready: false, newest: -Infinity, margin: 127, wish: null });
     const { options, seed } = room;
     if (isLive(room)) {
       const seats = room.info.late ? room.seats.length : list.length;
@@ -321,7 +323,7 @@ export function finish(room, { places, note }) {
   if (!draw) for (const p of best) if (room.seats[p.seat]) room.seats[p.seat].wins += 1;
   saveMatch({
     game: room.game, options: room.options, isOpen: room.isOpen, startedAt: room.startedAt, seconds: Math.round((elapsed(room) * STEP_MS) / 1000),
-    players: list, winner: draw ? '' : best.map((p) => p.name).join(', '), note: room.result.note,
+    players: list, winner: best.length === 1 ? best[0].seat : null, note: room.result.note,
   });
   Object.assign(room, { status: RESULT, match: null, waits: false, played: 0, touched: clock.tick });
   for (const m of room.members) Object.assign(m, { ready: false });

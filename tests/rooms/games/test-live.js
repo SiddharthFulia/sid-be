@@ -13,6 +13,7 @@ export default {
   step(s, inputs) {
     s.n++;
     trip(s, 'step');
+    if (s.trouble === 'hang' && s.n > 40) for (;;);
     inputs.forEach((input, i) => {
       if (!input || !s.here[i]) return;
       s.x[i] = clamp(s.x[i] + input.dir * 10 * DT, -100, 100);

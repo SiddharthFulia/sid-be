@@ -5,6 +5,8 @@
 //
 // When the loop is late or needs more than half a core, everybody gets fewer pictures
 // (64, 32, 16 a second), and after that there are no new rooms. Never fewer steps.
+// A loop that is late although it does little waits for other programs on the machine;
+// then turning people away would help nobody.
 
 import { performance } from 'perf_hooks';
 import { STEP_MS } from './shared/protocol.js';
@@ -23,7 +25,7 @@ export const exactTick = () => Math.min(since(), clock.tick + CATCH_UP);
 
 // How late the loop came for a step, in ms: the last 8192 times.
 const lateness = new Float32Array(8192);
-let seen = 0, longest = 0, lateNow = 0;
+let seen = 0, longest = 0, lateNow = 0, wakes = 0;
 export function lateStats() {
   const list = lateness.slice(0, Math.min(seen, lateness.length)).sort();
   const at = (part) => (list.length ? Math.round(list[Math.floor((list.length - 1) * part)] * 10) / 10 : 0);
@@ -31,10 +33,10 @@ export function lateStats() {
 }
 
 let busy = performance.eventLoopUtilization(), level = 0, hot = 0, calm = 0;
-/** Once a second: how much of a core was used, and what follows from it. */
+/** Once a second: the part of a core that was used, the part of the steps that came late, and what follows. */
 export function weigh(load, late) {
   clock.load = load;
-  if (load > HEAVY || late > 2) { calm = 0; if (++hot < 2) return; hot = 0; level = Math.min(level + 1, RATES.length); }
+  if (load > HEAVY || late > 0.1) { calm = 0; if (++hot < 2) return; hot = 0; level = Math.min(level + 1, load > LIGHT ? RATES.length : RATES.length - 1); }
   else { hot = 0; if (load > LIGHT) { calm = 0; return; } if (++calm < 10) return; calm = 0; level = Math.max(level - 1, 0); }
   clock.rate = RATES[Math.min(level, RATES.length - 1)];
   clock.full = level === RATES.length;
@@ -53,6 +55,7 @@ export function startLoop({ live, step, second }) {
         const late = (since() - clock.tick - 1) * STEP_MS;
         lateness[seen++ % lateness.length] = late;
         if (late > longest) longest = late;
+        wakes += 1;
         if (late > LATE) lateNow += 1;
       }
       if (due > CATCH_UP) { origin += (due - CATCH_UP) * STEP_MS; due = CATCH_UP; }
@@ -60,8 +63,8 @@ export function startLoop({ live, step, second }) {
       if (clock.tick >= nextSecond) {
         nextSecond = clock.tick + 128;
         const now = performance.eventLoopUtilization();
-        weigh(performance.eventLoopUtilization(now, busy).utilization, lateNow);
-        busy = now; lateNow = 0;
+        weigh(performance.eventLoopUtilization(now, busy).utilization, lateNow / (wakes || 1));
+        busy = now; lateNow = wakes = 0;
         second();
       }
     }

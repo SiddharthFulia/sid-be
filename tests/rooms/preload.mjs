@@ -1,13 +1,15 @@
 // Loaded before the API and the rooms process in tests (`node --import`): two games of
 // our own, and signals, which Windows can't deliver, through a file.
+import childProcess from 'node:child_process';
 import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import { isMainThread } from 'node:worker_threads';
 import { GAMES, addGame } from '../../services/rooms/games.js';
 
 const seats = [2, 3, 4, 5, 6, 7, 8], live = { kind: 'live', v: 1, hz: 64, late: false, idle: 45, goal: '' };
 export const TEST_GAMES = {
-  'test-live': { ...live, name: 'Test live', seats, options: { goal: [3, 200], seconds: [600, 1, 2, 5], trouble: ['no', 'step', 'write', 'bot'] } },
+  'test-live': { ...live, name: 'Test live', seats, options: { goal: [3, 200], seconds: [600, 1, 2, 5], trouble: ['no', 'step', 'write', 'bot', 'hang'] } },
   'test-late': { ...live, name: 'Test late', seats: [4, 2, 3], hz: 32, late: true, idle: 3, options: { goal: [200, 3], seconds: [600, 1, 2, 5], trouble: ['no'] } },
   'test-secret': { ...live, name: 'Test secret', seats, secret: true, options: { goal: [200], seconds: [600], trouble: ['no'] } },
   'test-table': { kind: 'turns', v: 1, name: 'Test table', goal: '', seats: [2], late: false, options: { clock: ['5+3', '0.05+0', '1+2'], trouble: ['no', 'wrong', 'endless'] } },
@@ -20,4 +22,12 @@ os.setPriority = () => {};       // on a busy PC a process below the others gets
 if (isMainThread && process.env.TEST_SIGNAL) {
   const timer = setInterval(() => { if (fs.existsSync(process.env.TEST_SIGNAL)) { clearInterval(timer); process.emit('SIGINT', 'SIGINT'); } }, 10);
   timer.unref();
+}
+
+// On Windows Node lets a child die together with a parent that is killed. On Linux it
+// lives on and notices the lost channel, and so it does here when a test asks for it.
+if (process.env.TEST_LIKE_LINUX && process.platform === 'win32') {
+  const { fork } = childProcess;
+  childProcess.fork = (file, args, options) => fork(file, args, { ...options, detached: true, windowsHide: true });
+  syncBuiltinESMExports();
 }
