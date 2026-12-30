@@ -74,11 +74,11 @@ export const BOARDS = {
   // Waves. The next one can be called as soon as the road is empty.
   'tower-defense': points(1, 10, 5),
   // Rounds of 90, 60 and 45 seconds.
-  whack: upTo([300_000, 250_000, 900_000], 40),
+  whack: upTo([300_000, 250_000, 250_000], 40),
   // Round n pays 10 n and shows n notes before that.
   simon: points(60, 500, 1),
-  // Every note of the song hit, with the highest combo there is.
-  'rhythm-tap': upTo({ 1: [28_000, 18_000, 14_000], 2: [60_000, 39_000, 30_000], 3: [108_000, 85_000, 64_000] }, 5, { levels: ['1', '2', '3'] }),
+  // Every note of the song hit exactly on the beat.
+  'rhythm-tap': upTo({ 1: [15_300, 11_400, 8_700], 2: [11_700, 15_000, 12_000], 3: [18_000, 12_000, 9_000] }, 5, { levels: ['1', '2', '3'] }),
   'rope-cutter': upTo(60_000, 1),
 
   golf: fewest('strokes', 9),
