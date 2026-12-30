@@ -169,6 +169,18 @@ test('a round ends within ninety seconds, also when nobody can fall off a tile t
   }
 });
 
+test('whoever wins a round stands on a tile and cheers, also when they were falling already', () => {
+  let falling = 0;
+  for (let i = 0; i < 60; i++) {
+    let was = 0;
+    const { s } = play(MAPS[i % 3], [2, 3, 1, 2].slice(0, 2 + (i % 3)), 900 + i, { each(s) { if (s.end && !was) { was = 1; if (s.won >= 0 && s.people[s.won].stun > 30) falling++; } } });
+    if (s.won < 0) continue;
+    const p = s.people[s.won];
+    assert.ok(p.in && p.ground && p.place === 1, `${s.map} ${i}: ${JSON.stringify(p)}`);
+  }
+  assert.ok(falling > 5, String(falling));
+});
+
 test('rounds, wins and places: a match ends when nobody can catch up, and leaving counts as falling', () => {
   const { s, result } = play('harbour', [1, 1, 1, 1], 3, { rounds: 5 });
   assert.deepEqual(result.places.map((p) => p.seat).sort(), [0, 1, 2, 3]);
