@@ -3,6 +3,7 @@
 // check it themselves.
 
 import { Router } from 'express';
+import { plainError } from '../../helpers/plainError.js';
 import {
   postRegister, getNextJob, postJobComplete, postJobFailed, postJobProgress,
   postImageComplete, postImageFailed, postImageProgress,
@@ -15,6 +16,14 @@ import {
 } from '../../controllers/gpuWorker/index.js';
 
 const router = Router();
+
+// What the worker reports is read on the job's page, so a parser's words stop here.
+router.use('/gpu-worker', (req, _res, next) => {
+  for (const key of ['error', 'message', 'logLine']) {
+    if (typeof req.body?.[key] === 'string') req.body[key] = plainError(req.body[key]);
+  }
+  next();
+});
 
 router.post('/gpu-worker/register',         postRegister);
 router.get( '/gpu-worker/next-job',         getNextJob);

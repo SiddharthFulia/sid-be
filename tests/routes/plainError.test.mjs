@@ -5,11 +5,15 @@ import assert from 'node:assert/strict';
 import express from 'express';
 import { error } from '../../helpers/res_helper.js';
 import { errorHandler } from '../../middlewares/errorHandler.js';
+import gpuWorker from '../../routes/gpuWorker/index.js';
 
 const app = express();
 app.use(express.json());
 app.get('/says', (req, res) => error(res, req.query.what, Number(req.query.status) || 500));
 app.post('/takes', (_req, res) => res.json({ ok: true }));
+// The worker's router with an address of our own behind it, which says what a handler would get.
+gpuWorker.post('/gpu-worker/echo', (req, res) => res.json(req.body));
+app.use(gpuWorker);
 app.use(errorHandler);
 const server = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
 test.after(() => server.close());
@@ -31,6 +35,13 @@ test('what Node really says about broken JSON', async () => {
     assert.equal(await says(`It failed: ${words}`, 400), 'That request could not be read.', words);
   }
   assert.match(await says("Expecting ',' delimiter: line 125 column 6 (char 2801)", 502), /could not be read/);
+});
+
+test('what the GPU worker reports', async () => {
+  const report = async (body) => (await fetch(`${root}/gpu-worker/echo`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).json();
+  assert.deepEqual(await report({ jobId: 'j1', error: 'CUDA out of memory', logLine: 'Sampling 3/20' }), { jobId: 'j1', error: 'CUDA out of memory', logLine: 'Sampling 3/20' });
+  const { error: words } = await report({ jobId: 'j1', error: 'caption failed: Expecting value: line 1 column 1 (char 0)' });
+  assert.equal(words, 'The answer of a source could not be read. Try again in a minute.');
 });
 
 test('every other reason stays', async () => {
