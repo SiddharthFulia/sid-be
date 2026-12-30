@@ -7,6 +7,7 @@ import logger from '../../helpers/logger.js';
 import { MOST, allowed, groupOf, isRooms, turnAway } from './doors.js';
 import { heardBytes, heardText, hungUp } from './hall.js';
 import { clock } from './loop.js';
+import { tellRoom } from './room.js';
 import { BIN, LIMITS, ticks } from './shared/protocol.js';
 import { refuse } from './wire.js';
 
@@ -17,6 +18,7 @@ const FLOOD = { frames: 400, bytes: 64 * 1024 };        // in one second: nobody
 const HELLO = ticks(5), READS_NOTHING = ticks(10);
 const [ASK, GIVE_UP] = [10, 25];                        // seconds without a byte
 const UNANSWERED = 15;                                  // pings
+const [NOW_AND_THEN, MOVED, NOT_BEFORE] = [10, 30, ticks(10)];   // seconds between pings of who does not play; ms and time until others hear of a new delay
 const WRONG = 5;                                        // messages in a minute
 
 const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false, clientTracking: false, maxPayload: LIMITS.message, maxFragments: 16, maxBufferedChunks: 128 });
@@ -39,6 +41,7 @@ function connected(ws, sock, address, many) {
     ws, sock, address, key: null, name: '', look: {}, games: null, room: null, member: null, ask: null,
     missed: 0, born: clock.tick, inputs: INPUTS[1], texts: TEXTS[1], pings: PINGS[1], frames: 0, bytes: 0, quiet: 0, wrong: 0,
     trip: 0, trips: [], unanswered: 0,        // ms there and back, as this side measured it
+    ms: null, toldAt: 0, age: 0,              // what the others are told of it
   };
   conns.add(conn);
   near.set(address, many + 1);
@@ -62,6 +65,7 @@ function heard(conn, data, isBinary) {
     if (!isBinary) {
       if (--conn.texts < 0) { if (conn.texts === -1) refuse(conn, '', 'RATE', 'Not so fast.'); return; }
       ours = heardText(conn, data.toString());
+      if (conn.key && !conn.trips.length && !conn.unanswered) ping(conn);
     } else {
       if (data[0] === BIN.INPUT ? --conn.inputs < 0 : --conn.pings < 0) return;
       ours = heardBytes(conn, data);
@@ -86,6 +90,11 @@ function answered(conn, data) {
   conn.trips.push((clockNow() - data.readUInt32LE()) >>> 0);
   if (conn.trips.length > 8) conn.trips.shift();
   conn.trip = [...conn.trips].sort((a, b) => a - b)[conn.trips.length >> 1];
+  const ms = Math.round(conn.trip / 10) * 10;
+  if (conn.ms !== null && (Math.abs(ms - conn.ms) < MOVED || clock.tick - conn.toldAt < NOT_BEFORE)) return;
+  conn.ms = ms;
+  conn.toldAt = clock.tick;
+  if (conn.member?.seat >= 0) tellRoom(conn.room);
 }
 const playsLive = ({ room, member }) => room?.info.kind === 'live' && member.seat >= 0;
 
@@ -108,7 +117,7 @@ export function checkConnections() {
     conn.texts = Math.min(Math.max(0, conn.texts) + TEXTS[0], TEXTS[1]);
     conn.pings = Math.min(Math.max(0, conn.pings) + PINGS[0], PINGS[1]);
     if (forgive) conn.wrong = 0;
-    if (ws.readyState === 1 && (playsLive(conn) || conn.quiet === ASK)) ping(conn);
+    if (ws.readyState === 1 && (playsLive(conn) || (conn.key && ++conn.age % NOW_AND_THEN === 0) || conn.quiet === ASK)) ping(conn);
     if (conn.quiet >= GIVE_UP || conn.unanswered > UNANSWERED || (conn.missed && clock.tick - conn.missed > READS_NOTHING)) ws.terminate();
     else if (!conn.key && clock.tick - conn.born > HELLO) hangUp(conn, 1008);
   }

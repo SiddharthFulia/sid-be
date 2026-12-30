@@ -130,6 +130,13 @@ test('how far a hit looks back is what the server measured, not what the page sa
   socket.on('ping', (data) => setTimeout(() => { if (socket.readyState === 1) answer(data); }, 200));
   await sleep(6500);
   assert.equal(await press(b, 1, 255), REWIND);
+  // The others see it, and the lobby too: a multiple of ten, not more often than it is worth.
+  await a.until(() => a.room.seats[1].ms >= 200);
+  assert.ok(a.room.seats[1].ms % 10 === 0 && a.room.seats[1].ms < 700 && a.room.seats[0].ms < 200, JSON.stringify(a.room.seats.map((x) => x.ms)));
+  a.send('lobby', { on: true });
+  await a.until(() => a.lobby);
+  assert.equal(a.lobby.find((r) => r.id === a.room.id).seats[1].ms, a.room.seats[1].ms);
+  a.send('lobby', { on: false });
   // Pongs nobody asked for, with a clock of their own, change nothing.
   for (let i = 0; i < 12; i++) a.ws.pong(Buffer.from([0, 0, 0, 0]));
   a.ws.pong(Buffer.alloc(100)); a.ws.pong();

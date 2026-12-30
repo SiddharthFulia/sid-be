@@ -33,7 +33,9 @@ const seated = (room) => room.seats.filter(Boolean);
 
 // ── What everybody sees ─────────────────────────────────────────
 
-const card = (m) => m && { name: m.name, look: m.look, bot: m.bot };
+// How far away they are: ms there and back, null while that is not known.
+const near = (m) => (m.bot ? {} : { ms: m.conn?.ms ?? null });
+const card = (m) => m && { name: m.name, look: m.look, bot: m.bot, ...near(m) };
 export const lobbyCard = (room) => ({ id: room.id, game: room.game, options: room.options, seats: room.seats.map(card), status: room.status, watch: room.watch, since: room.since });
 
 export function tellRoom(room) {
@@ -41,7 +43,7 @@ export function tellRoom(room) {
   const common = JSON.stringify({
     t: 'room', id: room.id, key: room.key, game: room.game, options: room.options, isOpen: room.isOpen, watch: room.watch, status: room.status,
     ...(inMatch(room) && { at: room.at }), host: room.host?.pid ?? 0, round: room.round, result: room.result,
-    seats: room.seats.map((m) => m && { pid: m.pid, name: m.name, look: m.look, ready: m.bot > 0 || m.ready, here: m.bot > 0 || !!m.conn, bot: m.bot, wins: m.wins }),
+    seats: room.seats.map((m) => m && { pid: m.pid, name: m.name, look: m.look, ready: m.bot > 0 || m.ready, here: m.bot > 0 || !!m.conn, bot: m.bot, wins: m.wins, ...near(m) }),
     watchers: room.members.filter((m) => m.seat < 0).map((m) => ({ pid: m.pid, name: m.name })),
   }).slice(0, -1);
   for (const m of room.members) {
