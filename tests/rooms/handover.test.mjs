@@ -14,7 +14,11 @@ import { freePort, sleep, startServer, twoIn } from './server.mjs';
 const lives = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const fileOf = (S) => path.join(S.cwd, 'data/rooms-running.json');
 const health = async (S) => { const from = performance.now(); assert.ok((await fetch(`${S.root}/api/health`)).ok); return performance.now() - from; };
-const statusOf = (S, options) => S.player(options).then((p) => { p.kill(); return 101; }, (err) => err.status || err.code);
+/** What a visitor gets: 101, a status, the code of an error; or that nobody ever answers. */
+const statusOf = (S, options) => Promise.race([
+  S.player(options).then((p) => { p.kill(); return 101; }, (err) => err.status || err.code || err.message),
+  sleep(20_000).then(() => 'no answer'),
+]);
 
 /** Two players in a match, with something in its state to recognise it by. */
 async function playing(S) {
@@ -64,16 +68,17 @@ test('a deploy: everybody gets the signal at once, and the match goes on afterwa
   } finally { await S.stop(); }
 });
 
-test('only the API is asked to end: the rooms go with it', async () => {
-  // On Linux a signal may reach the parent alone. Here the rooms hear of it from the parent.
-  const S = await startServer();
+test('the API is killed hard: the rooms notice, write themselves down and end', async () => {
+  const S = await startServer({ env: { TEST_LIKE_LINUX: '1' } });
   try {
     const match = await playing(S), pid = S.pid();
     S.api.kill('SIGKILL');
     await S.api.ended;
+    // PM2 starts the next API at once. Its rooms wait until the old ones have written the file.
+    const next = S.start();
     await S.until('the rooms end', () => !lives(pid), 5000);
-    assert.deepEqual([(await match.a.gone()).code, fs.existsSync(fileOf(S))], [1012, true]);
-    await S.start();
+    assert.equal((await match.a.gone()).code, 1012);
+    await next;
     await S.ready(2);
     await goesOn(S, match);
   } finally { await S.stop(); }

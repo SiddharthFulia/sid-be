@@ -4,7 +4,7 @@
 
 import { clock } from './loop.js';
 import { Reader, Writer, diff } from './shared/codec.js';
-import { BIN, EARLY, REWIND, TPS, wholeTick } from './shared/protocol.js';
+import { BIN, EARLY, TPS, mostSeen, wholeTick } from './shared/protocol.js';
 import { Track } from './shared/track.js';
 import { binaryFrame, put } from './wire.js';
 
@@ -86,7 +86,7 @@ export function takeInput(room, member, bytes) {
   // Too far ahead, or for a step before one it already sent an input for.
   if (margin > EARLY || tick < member.newest) return true;
   member.newest = tick;
-  input.seen = Math.min(REWIND, seen);
+  input.seen = Math.min(seen, mostSeen(member.conn.trip, pace(room)));
   room.match.tracks[member.seat].push(Math.max(tick, clock.tick + 1), input);
   if (!sameWish(member.wish, bytes)) { member.wish = Uint8Array.from(bytes); member.active = clock.tick; }
   return true;

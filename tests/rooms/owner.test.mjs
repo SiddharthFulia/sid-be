@@ -1,0 +1,58 @@
+// What the owner sees and may do, behind the vault.
+import '../ownFolder.mjs';
+import test, { after } from 'node:test';
+import assert from 'node:assert/strict';
+import jwt from 'jsonwebtoken';
+import { startServer, twoIn } from './server.mjs';
+
+const S = await startServer();
+after(() => S.stop());
+const vault = { authorization: `Bearer ${jwt.sign({ scope: 'vault' }, 'test-secret')}` };
+const ask = async (way, { method = 'GET', body, headers = vault } = {}) => {
+  const res = await fetch(`${S.root}/api/admin/rooms${way}`, { method, headers: { ...headers, ...(body && { 'content-type': 'application/json' }) }, body: body && JSON.stringify(body) });
+  return { http: res.status, ...await res.json() };
+};
+
+test('without the vault there is nothing', async () => {
+  for (const [way, method] of [['', 'GET'], ['/matches', 'GET'], ['/days', 'GET'], ['/abc234', 'DELETE'], ['/names', 'POST']]) assert.equal((await ask(way, { method, headers: {}, ...(method === 'POST' && { body: { name: 'Ada' } }) })).http, 401);
+});
+
+test('running rooms without their keys, ending one, matches, days, and a name that has to go', async () => {
+  const { a, b } = await (await twoIn(S, 'test-live', { options: { seconds: 1 }, isOpen: false })).begun();
+  const { data } = await ask('');
+  assert.deepEqual(Object.keys(data), ['on', 'tick', 'connections', 'memory', 'rooms']);
+  assert.deepEqual(Object.keys(data.tick), ['late50', 'late99', 'longest', 'load', 'rate']);
+  assert.deepEqual([data.on, data.rooms.length, data.rooms[0].people, data.rooms[0].isOpen, data.rooms[0].status, data.rooms[0].seats[0].name], [true, 1, 2, false, 'playing', 'Ada']);
+  const text = JSON.stringify(data);
+  assert.ok(!text.includes(a.room.key) && !text.includes(a.token) && !text.includes('198.51.'));
+  await a.until(() => a.result);
+  const kept = await S.until('the match is there', async () => (await ask('/matches')).data.matches[0]);
+  assert.deepEqual([kept.game, kept.players.map((p) => p.name)], ['test-live', ['Ada', 'Ben']]);
+  assert.equal((await ask('/matches?q=be&game=test-live')).data.matches.length, 1);
+  assert.equal((await ask('/matches?q=nobody')).data.matches.length, 0);
+  assert.equal((await ask('/matches?day=tomorrow')).http, 400);
+  assert.equal((await ask("/matches?q=' OR 1=1 --&offset=-5")).data.matches.length, 0);
+  const { data: days } = await ask('/days');
+  assert.deepEqual([days.days.length, days.hours.length, days.hours.reduce((x, y) => x + y)], [1, 24, 1]);
+  assert.equal((await ask('/days?from=1900-01-01&to=2100-01-01')).http, 200);
+
+  assert.equal((await ask('/names', { method: 'POST', body: {} })).http, 400);
+  assert.deepEqual((await ask('/names', { method: 'POST', body: { name: 'ben' } })).data, { removed: 2 });
+  await b.until(() => b.room.seats[1].name === 'Player');
+  assert.equal((await ask('/matches?q=ben')).data.matches.length, 0);
+
+  const { id } = a.room;
+  assert.deepEqual((await ask(`/${id}`, { method: 'DELETE' })).data, { ended: 1 });
+  await a.until(() => a.last('left')?.why === 'owner');
+  assert.equal((await ask(`/${id}`, { method: 'DELETE' })).http, 404);
+  a.kill(); b.kill();
+});
+
+test('while the rooms are being started the page still opens', async () => {
+  process.kill(S.pid(), 'SIGKILL');
+  await S.until('the API knows', () => /next one starts/.test(S.log));
+  const { http, data } = await ask('');
+  assert.deepEqual([http, data], [200, { on: false, tick: null, connections: 0, memory: 0, rooms: [] }]);
+  assert.equal((await ask('/abc234', { method: 'DELETE' })).http, 503);
+  assert.equal((await ask('/matches')).http, 200);
+});

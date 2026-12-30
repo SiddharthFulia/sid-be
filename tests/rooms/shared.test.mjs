@@ -14,7 +14,9 @@ test('the rules need nothing but each other and chess.js, no clock and no chance
     const text = fs.readFileSync(path.join(SHARED, file), 'utf8').replace(/\/\/.*$|\/\*[\s\S]*?\*\//gm, '');
     for (const [, from] of text.matchAll(/from\s+['"]([^'"]+)['"]/g)) assert.ok(from.startsWith('.') || from === 'chess.js', `${file} imports ${from}`);
     if (!file.startsWith('games/') && !file.startsWith('engines/')) continue;
-    assert.doesNotMatch(text, /\b(Date|performance|document|window|process)\b\s*[.(]/, `${file} asks the world outside`);
+    // The searches of the computer players stop at a time; what they choose is judged by the rules like any move.
+    const world = file.startsWith('engines/') ? text.replaceAll('performance.now()', '') : text.replaceAll('performance.now() + THINK_MS', '');
+    assert.doesNotMatch(world, /\b(Date|performance|document|window|process)\b\s*[.(]/, `${file} asks the world outside`);
     if (file.startsWith('games/')) assert.doesNotMatch(text, /Math\.(random|sin|cos|tan|atan2?|hypot|pow|exp|log)\b/, `${file}: math.js has one with the same bits everywhere`);
   }
 });

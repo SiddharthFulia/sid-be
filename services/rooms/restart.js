@@ -7,7 +7,7 @@ import path from 'path';
 import logger from '../../helpers/logger.js';
 import { GAMES, hasGame } from './games.js';
 import { startLive } from './live.js';
-import { cleanLook } from './look.js';
+import { cleanLook } from './shared/look.js';
 import { clock } from './loop.js';
 import { begin, elapsed, inMatch, newMember, newRoom, rooms } from './room.js';
 import { cleanName } from './shared/names.js';

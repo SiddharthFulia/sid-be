@@ -1,6 +1,8 @@
 // Loaded before the API and the rooms process in tests (`node --import`): two games of
 // our own, and signals, which Windows can't deliver, through a file.
+import childProcess from 'node:child_process';
 import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import { isMainThread } from 'node:worker_threads';
 import { GAMES, addGame } from '../../services/rooms/games.js';
@@ -20,4 +22,12 @@ os.setPriority = () => {};       // on a busy PC a process below the others gets
 if (isMainThread && process.env.TEST_SIGNAL) {
   const timer = setInterval(() => { if (fs.existsSync(process.env.TEST_SIGNAL)) { clearInterval(timer); process.emit('SIGINT', 'SIGINT'); } }, 10);
   timer.unref();
+}
+
+// On Windows Node lets a child die together with a parent that is killed. On Linux it
+// lives on and notices the lost channel, and so it does here when a test asks for it.
+if (process.env.TEST_LIKE_LINUX && process.platform === 'win32') {
+  const { fork } = childProcess;
+  childProcess.fork = (file, args, options) => fork(file, args, { ...options, detached: true, windowsHide: true });
+  syncBuiltinESMExports();
 }
