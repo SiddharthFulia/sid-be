@@ -20,6 +20,7 @@ db/
 │   ├── cinema.md             ← cinema_projects, cinema_renders, job_logs
 │   ├── games.md              ← games_players, games_scores
 │   ├── editor.md             ← editor_* (video editor: files, projects, exports, queue)
+│   ├── lab.md                ← lab_copies (which Lab code is copied, per day)
 │   ├── toolbox.md            ← toolbox_* (Tools section: saved work, ffmpeg jobs)
 │   └── chess.md              ← chess_games, chess_matches, chess_puzzles, users, attempts
 ├── indexes/
