@@ -30,8 +30,8 @@ export const LIMITS = {
   maxSeconds:       int('TOOLBOX_MAX_MINUTES', 20) * 60,
   jobMs:            int('TOOLBOX_JOB_MAX_MIN', 30) * 60_000,
   gifSeconds:       30,
-  // Pixels an encoder may be given: 20 minutes of 1080p30, or 5 of 4K
-  pixels:           1e11,
+  workSeconds:      int('TOOLBOX_WORK_SECONDS', 900),            // a job that would take longer is refused (secondsFor in recipes.js)
+  ipWorkSeconds:    int('TOOLBOX_IP_WORK_MINUTES_PER_DAY', 60) * 60,   // time an address may keep the worker busy, measured
 
   // Questions to the helper
   helpPerDay:       int('TOOLBOX_HELP_PER_DAY', 20),              // for the key and for the address each

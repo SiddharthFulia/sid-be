@@ -16,6 +16,11 @@ const MUXERS = { mp4: 'mp4', mov: 'mov', mkv: 'matroska', webm: 'webm', gif: 'gi
 export const DEMUXERS = { ...MUXERS, mp4: 'mov', m4a: 'mov', webm: 'matroska' };
 
 const minutes = (s) => `${+(s / 60).toFixed(1)} minutes`;
+
+// How long our server needs for a video, in seconds per pixel, from jobs timed
+// on it (the test has them). A film is read once per pass.
+const READ = 5e-9; const WRITE = { small: 8e-9, webm: 10.5e-9, best: 13e-9, passes: 13e-9 };
+export const secondsFor = (way, read, write) => read * READ * (way === 'passes' ? 2 : 1) + write * WRITE[way];
 const wrote = (ext) => ['-map_metadata', '-1', '-map_chapters', '-1', '-sn', '-dn', '-t', String(LIMITS.maxSeconds), ...(['mp4', 'mov', 'm4a'].includes(ext) ? ['-movflags', '+faststart'] : []), '-f', MUXERS[ext]];
 
 // ── Sound ──────────────────────────────────────────────────────
@@ -172,8 +177,9 @@ async function video(kind, o, job) {
     return { ext, seconds: length };
   }
 
-  const heavy = size.width * size.height * fps * length * (ext === 'webm' ? 2 : goal ? 1.6 : 1) + (info.codedWidth * info.codedHeight * facts.fps * cut.length) / 4;
-  if (heavy > LIMITS.pixels) throw new FileError('This video is too much work for the server. Use a shorter part, or make it smaller first.', 'TOO_LARGE');
+  const way = ext === 'webm' ? 'webm' : goal ? 'passes' : o.level ? 'small' : 'best';
+  const work = secondsFor(way, info.codedWidth * info.codedHeight * facts.fps * cut.length, size.width * size.height * fps * length);
+  if (work > LIMITS.workSeconds) throw new FileError(`This video would keep our server busy for about ${Math.round(work / 60)} minutes, and ${Math.round(LIMITS.workSeconds / 60)} is the most. Use a shorter part, or make it smaller first.`, 'TOO_LARGE');
 
   const picture = ['-vf', [...filters, ...paint(info, size)].filter(Boolean).join(','), '-g', String(Math.max(2, Math.round(fps * 2))), '-threads', String(RUN.threads)];
   const encode = ({ crf, max, rate }) => {
