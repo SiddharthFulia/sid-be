@@ -321,7 +321,7 @@ export function finish(room, { places, note }) {
   if (!draw) for (const p of best) if (room.seats[p.seat]) room.seats[p.seat].wins += 1;
   saveMatch({
     game: room.game, options: room.options, isOpen: room.isOpen, startedAt: room.startedAt, seconds: Math.round((elapsed(room) * STEP_MS) / 1000),
-    players: list, winner: draw ? '' : best.map((p) => p.name).join(', '), note: room.result.note,
+    players: list, winner: best.length === 1 ? best[0].seat : null, note: room.result.note,
   });
   Object.assign(room, { status: RESULT, match: null, waits: false, played: 0, touched: clock.tick });
   for (const m of room.members) Object.assign(m, { ready: false });
