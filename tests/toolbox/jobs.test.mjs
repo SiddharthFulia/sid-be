@@ -165,7 +165,29 @@ test('files that are too long or too much work', async () => {
     await failed(sound(f('ok.mp3'), 'sine=440:r=8000', 50, ['-b:a', '8k']), 'audio-tempo', { tempo: 0.5, semitones: 0 }, /1.7 minutes long.*1 minutes/);
     // Says nothing about its length, but is too long
     fs.writeFileSync(f('live.webm'), run(['-f', 'lavfi', '-i', 'anullsrc=r=48000', '-t', '90', '-c:a', 'libopus', '-b:a', '8k', '-f', 'webm', '-'])); await failed(f('live.webm'), 'audio-convert', { to: 'mp3' }, /2 minutes long/);
-    run(['-f', 'lavfi', '-i', 'color=black:s=160x90:r=240:d=58', '-c:v', 'libx264', '-preset', 'ultrafast', f('heavy.mp4')]); await failed(f('heavy.mp4'), 'video-resize', { width: 3840 }, /too much work/);
+    run(['-f', 'lavfi', '-i', 'color=black:s=160x90:r=240:d=58', '-c:v', 'libx264', '-preset', 'ultrafast', f('heavy.mp4')]); await failed(f('heavy.mp4'), 'video-resize', { width: 3840 }, /busy for about \d+ minutes, and 15 is the most/);
+  } finally { await T.close(); }
+});
+
+test('the time a job needs, against the jobs that were timed on the server', async () => {
+  const { secondsFor } = await import('../../services/toolbox/recipes.js'); const full = 1920 * 1080 * 30 * 60;
+  const near = (got, measured) => assert.ok(got >= measured && got < measured * 1.25, `${got} for ${measured}`);
+  near(secondsFor('small', full * 5, full * 5), 230); near(secondsFor('webm', full * 5, full * 5), 271); near(secondsFor('passes', full * 5, 854 * 480 * 30 * 300), 210);
+  near(secondsFor('best', full * 2, full * 2), 130); near(secondsFor('best', full * 2, 1280 * 720 * 30 * 120), 77);
+});
+
+test('an hour of server time per day and address', async () => {
+  const T = await startStack({ TOOLBOX_IP_WORK_MINUTES_PER_DAY: '1' });
+  try {
+    const ip = '203.0.113.80'; const me = T.visitor({ ip }); const go = (who) => who.run(tone, 'audio-convert', { to: 'mp3' });
+    const first = await go(me); assert.equal(first.status, 'done');
+    const used = () => T.db.prepare("SELECT bucket, count FROM swarm_rate WHERE bucket LIKE 'toolbox:work-seconds:ip:' || ? || ':%'").get(T.job(first.id).ipHash);
+    await T.until('the time is counted', async () => used()?.count >= 1);
+    // A failed job counts too
+    const before = used().count; assert.equal((await me.run(Buffer.from('RIFF____WAVEnothing'), 'audio-convert', { to: 'mp3' }, 'x.wav')).status, 'failed'); await T.until('the failed one too', async () => used().count > before);
+    T.db.prepare('UPDATE swarm_rate SET count = 60 WHERE bucket = ?').run(used().bucket);
+    for (const who of [me, T.visitor({ ip })]) { const no = await go(who); assert.deepEqual(errorOf(no), [429, 'WORK_USED']); assert.match(no.message, /1 minutes today/); assert.ok(no.retryAfterMs > 0); assert.equal((await who.call('GET', '/limits')).data.jobsLeft, 0); }
+    assert.equal((await go(T.visitor())).status, 'done', 'another address goes on');
   } finally { await T.close(); }
 });
 
