@@ -1,6 +1,6 @@
 // How much do many rooms cost, and does the API feel it?
 //
-//   node scripts/rooms-load.mjs [rooms, usually 12] [players, usually 80] [seconds, usually 60]
+//   node scripts/rooms-load.mjs [rooms, usually 8] [players, usually 50] [seconds, usually 60]
 //   node scripts/rooms-load.mjs memory [rooms, usually 200] [minutes, usually 10]
 //   SLOWER=3 node scripts/rooms-load.mjs       an estimate of a core with a third of the speed
 //   SLOWER=3,1 node scripts/rooms-load.mjs     only the games are slower, not the sockets (1,3: the other way round)
@@ -12,7 +12,8 @@
 // prints, before and during: the part of a core of either process, memory, and what
 // /api/health and a route with a database query take; then how late the steps came
 // and the bytes of a player (what is in the messages, without the frames around it).
-// The second opens and closes rooms one after the other and prints the memory.
+// The second opens and closes rooms one after the other and prints the memory, always
+// soon after Node was made to collect its garbage, so that a rise means a leak.
 //
 // Lateness on Windows: a timer there wakes up to 15.6 ms late whatever the program
 // does. So in this script alone a thread that watches the clock wakes the loop
@@ -31,6 +32,8 @@ import path from 'node:path';
 import { fork, spawn } from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import v8 from 'node:v8';
+import vm from 'node:vm';
 import { Worker, isMainThread } from 'node:worker_threads';
 
 const me = fileURLToPath(import.meta.url), root = path.resolve(path.dirname(me), '..');
@@ -44,11 +47,14 @@ function probe() {
   if (!isRooms && !/server\.js$/.test(process.argv[1] || '')) return;
   const file = path.join(process.cwd(), isRooms ? 'use-rooms.json' : 'use-api.json');
   const shared = new Float64Array(new SharedArrayBuffer(16));       // when to wake, and what the waker has used, in ms
-  let spun = 0;
+  let spun = 0, tidied = 0;
+  v8.setFlagsFromString('--expose-gc');
+  const tidy = vm.runInNewContext('gc');
   setInterval(() => {
-    const { user, system } = process.cpuUsage(), { rss, heapUsed } = process.memoryUsage();
+    if (process.env.ROOMS_LOAD_TIDY && performance.now() - tidied > 20_000) { tidy(); tidied = performance.now(); }
+    const { user, system } = process.cpuUsage(), { rss, heapUsed, external } = process.memoryUsage();
     const { active } = performance.eventLoopUtilization();
-    fs.writeFileSync(file, JSON.stringify({ cpu: (user + system) / 1000 - shared[1] - spun, busy: active, at: performance.timeOrigin + performance.now(), rss, heapUsed }));
+    fs.writeFileSync(file, JSON.stringify({ cpu: (user + system) / 1000 - shared[1] - spun, busy: active, at: performance.timeOrigin + performance.now(), rss, heapUsed, external }));
   }, 500).unref();
   if (!isRooms) return;
   try { os.setPriority(-7); } catch { /* not allowed here */ }
@@ -97,9 +103,12 @@ async function table(base) {
   const { GAMES } = await import('../services/rooms/shared/games/list.js');
   const games = [];
   for (const [id, g] of Object.entries(GAMES)) if (g.kind === 'live' && fs.existsSync(path.join(root, `services/rooms/shared/games/${id}.js`))) games.push({ id, seats: g.seats, rules: (await import(`../services/rooms/shared/games/${id}.js`)).default });
-  /** Somebody who plays like a computer player, but with 30 inputs a second, as a hand on a mouse has. */
+  /**
+   * Somebody who plays like a computer player and sends as much as a page while a mouse
+   * moves: 60 inputs a second as long as 64 pictures come, else 30.
+   */
   const join = async (code, open) => {
-    const who = { name: `Player ${++n}`, ip: `198.51.${(n >> 8) & 255}.${n & 255}` };
+    const who = { name: `Guest${++n}`, ip: `198.51.${(n >> 8) & 255}.${n & 255}` };
     let p = null;
     // A busy PC has no buffer for a new connection now and then (ENOBUFS). That is no fault of ours.
     for (let again = 0; !p; again++) try { p = await connect(base, who); } catch (err) { if (again === 8) throw err; await sleep(500); }
@@ -107,12 +116,14 @@ async function table(base) {
     await p.until(() => p.room || p.last('no')?.code === 'FULL', 20_000);
     if (!p.room) return null;
     const { rules } = games.find((g) => g.id === p.room.game), mind = { level: 2, rand: n };
+    let often = true, shown = 0, turns = 0;
     const play = setInterval(() => {
       if (p.closed) { clearInterval(play); return; }
+      if (!often && ++turns % 2) return;
       if (['gather', 'result'].includes(p.room?.status) && !p.room.seats[p.seat]?.ready) p.send('ready', { on: true });
       if (p.playing && p.picture && p.seat >= 0) try { p.input(rules, rules.bot(p.state(rules), p.seat, mind)); } catch { /* the picture of a match that is over */ }
-    }, 33);
-    const ping = setInterval(() => { if (p.closed) clearInterval(ping); else p.ping(); }, 1000);
+    }, 16);
+    const ping = setInterval(() => { if (p.closed) clearInterval(ping); else p.ping(); often = p.pictures - shown > 42; shown = p.pictures; }, 1000);
     return p;
   };
   return { games, room: async (r, most) => {
@@ -165,14 +176,14 @@ function machine() {
 
 async function main() {
   const forMemory = process.argv[2] === 'memory';
-  const [rooms, people, seconds] = (forMemory ? [200, 10] : [12, 80, 60]).map((usual, i) => Number(process.argv[i + (forMemory ? 3 : 2)]) || usual);
+  const [rooms, people, seconds] = (forMemory ? [200, 10] : [8, 50, 60]).map((usual, i) => Number(process.argv[i + (forMemory ? 3 : 2)]) || usual);
   const { freePort } = await import('../tests/rooms/server.mjs');
   const { default: jwt } = await import('jsonwebtoken');
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'rooms-load-')), port = await freePort(), url = `http://127.0.0.1:${port}`;
   const { PATH, SystemRoot, TEMP, HOME, USERPROFILE, SLOWER = '1', ROOMS_LIVE, ROOMS_LIVE_PEOPLE } = process.env;
   const api = spawn(process.execPath, ['--import', pathToFileURL(me).href, path.join(root, 'server.js')], {
     cwd, stdio: 'ignore',
-    env: { PATH, SystemRoot, TEMP, HOME, USERPROFILE, SLOWER, PORT: String(port), NODE_ENV: 'development', CRONS: 'off', EDITOR_WORKER: 'off', ROOMS_PORT: '0', ROOMS_LIVE, ROOMS_LIVE_PEOPLE, DOTENV_CONFIG_PATH: path.join(cwd, 'none.env'), VAULT_JWT_SECRET: 'load', ROOMS_LOAD: 'probe' },
+    env: { PATH, SystemRoot, TEMP, HOME, USERPROFILE, SLOWER, PORT: String(port), NODE_ENV: 'development', CRONS: 'off', EDITOR_WORKER: 'off', ROOMS_PORT: '0', ROOMS_LIVE, ROOMS_LIVE_PEOPLE, DOTENV_CONFIG_PATH: path.join(cwd, 'none.env'), VAULT_JWT_SECRET: 'load', ROOMS_LOAD: 'probe', ...(forMemory && { ROOMS_LOAD_TIDY: '1' }) },
   });
   const headers = { authorization: `Bearer ${jwt.sign({ scope: 'vault' }, 'load')}` };
   const get = async (way) => (await (await fetch(url + way, { headers })).json()).data;
@@ -183,19 +194,19 @@ async function main() {
     const from = use(), all = machine(), health = [], base = [];
     for (const end = Date.now() + time; Date.now() < end; await sleep(60)) for (const [list, way] of [[health, '/api/health'], [base, '/api/admin/rooms/matches']]) { const t = performance.now(); await (await fetch(url + way, { headers })).arrayBuffer(); list.push(performance.now() - t); }
     const to = use(), part = (i, what) => percent((to[i][what] - from[i][what]) / (to[i].at - from[i].at));
-    return { 'API, of a core': part(0, 'cpu'), 'rooms, of a core': part(1, 'cpu'), 'rooms, loop busy': part(1, 'busy'), 'rooms, memory': mb(to[1].rss), 'health p50 / p99': `${ms(at(health, 0.5))} / ${ms(at(health, 0.99))}`, 'database p50 / p99': `${ms(at(base, 0.5))} / ${ms(at(base, 0.99))}`, 'the whole PC': percent(all()) };
+    return { 'API, of a core': part(0, 'cpu'), 'rooms, of a core': SLOWER === '1' ? part(1, 'cpu') : 'not counted', 'rooms, loop busy': part(1, 'busy'), 'rooms, memory': mb(to[1].rss), 'health p50 / p99': `${ms(at(health, 0.5))} / ${ms(at(health, 0.99))}`, 'database p50 / p99': `${ms(at(base, 0.5))} / ${ms(at(base, 0.99))}`, 'the whole PC': percent(all()) };
   };
   try {
     for (let i = 0; ; i++) { await sleep(300); if (await get('/api/admin/rooms').then((d) => d?.on, () => false)) break; if (i > 100) throw new Error('the server does not start'); }
     await sleep(1500);
     if (forMemory) {
-      const say = (when) => { const [, u] = use(); console.log(`${when}: ${mb(u.rss)}, of it in use by JavaScript ${mb(u.heapUsed)}`); };
+      const say = (when) => { const [, u] = use(); console.log(`${when}: ${mb(u.rss)}, of it in use by JavaScript ${mb(u.heapUsed)} and buffers ${mb(u.external)}`); };
       say('at the start');
       const them = start('comers', rooms, people);
       const from = Date.now(), timer = setInterval(() => say(`after ${Math.round((Date.now() - from) / 60_000)} min`), 60_000);
       await new Promise((done) => { them.once('exit', done); });
       clearInterval(timer);
-      await sleep(5000);
+      await sleep(25_000);
       say(`${rooms} rooms were opened and closed`);
       const { rooms: left, connections } = await get('/api/admin/rooms');
       console.log(`${left.length} rooms and ${connections} connections are left`);
