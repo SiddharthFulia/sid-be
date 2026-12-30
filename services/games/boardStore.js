@@ -154,7 +154,7 @@ const saveTx = db.transaction((list, { key, figure, value, seconds, rank }, now)
     if (q['count:all'].get(here) >= MOST_LINES) {
       const last = q.last.get(here);
       // Nobody who can be seen among the best of all time makes room.
-      if (!last || q['before:all'].get({ ...here, ...last }) < SHOWN) throw new BoardError(409, 'FULL', 'This scoreboard is full this week. Your score stays in this browser.');
+      if (!last || q['before:all'].get({ ...here, ...last }) < SHOWN) throw new BoardError(409, 'FULL', 'This scoreboard is full. Try again next week.');
       q.dropLine.run(last.id);
       q.dropIdle.run({ id: last.playerId });
     }
