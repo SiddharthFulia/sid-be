@@ -242,25 +242,33 @@ export const postEditBulkDelete = (req, res) => {
 // Multer accepts BOTH 'video' (required) and 'music' (optional)
 // — multer.fields() lets us multiplex one POST for the whole edit.
 const processStorage = multer.diskStorage({
-  destination: (_req, _file, cb) => {
-    const t = path.join(os.tmpdir(), `edit_${crypto.randomBytes(6).toString("hex")}`);
-    fs.mkdirSync(t, { recursive: true });
-    cb(null, t);
+  // One folder for all files of a request, so one call removes them all.
+  destination: (req, _file, cb) => {
+    if (!req.workDir) {
+      req.workDir = path.join(os.tmpdir(), `edit_${crypto.randomBytes(6).toString("hex")}`);
+      fs.mkdirSync(req.workDir, { recursive: true });
+    }
+    cb(null, req.workDir);
   },
   filename: (_req, file, cb) => {
     const ext = path.extname(file.originalname || "") || (file.fieldname === "music" ? ".mp3" : ".mp4");
-    cb(null, `${file.fieldname}${ext}`);
+    cb(null, `${file.fieldname}-${crypto.randomBytes(4).toString("hex")}${ext}`);
   },
 });
 const processUpload = multer({
   storage: processStorage,
   limits:  { fileSize: MAX_BYTES },
 });
-export const editProcessMiddleware = processUpload.fields([
+const dropWorkDir = (req) => { if (req.workDir) fs.rmSync(req.workDir, { recursive: true, force: true, maxRetries: 3 }); };
+const processFiles = processUpload.fields([
   { name: "video",  maxCount: 1  },   // legacy single-clip alias
   { name: "clips",  maxCount: 20 },   // multi-clip path
   { name: "music",  maxCount: 1  },
 ]);
+export const editProcessMiddleware = (req, res, next) => processFiles(req, res, (err) => {
+  if (err) try { dropWorkDir(req); } catch (_) {}
+  next(err);
+});
 
 const QUALITY_MAP = {
   fast:     { crf: 26, preset: "veryfast" },
@@ -351,6 +359,10 @@ function ffmpegRun(args, label = "ffmpeg") {
 }
 
 export const postEditProcess = async (req, res) => {
+  try { return await renderEdit(req, res); } finally { try { dropWorkDir(req); } catch (_) {} }
+};
+
+async function renderEdit(req, res) {
   // Accept both legacy single 'video' and multi 'clips' uploads.
   const clipsIn = (req.files?.clips || []).map((f) => ({ path: f.path, name: f.originalname }));
   const legacyOne = (req.files?.video || [])[0];
@@ -358,7 +370,6 @@ export const postEditProcess = async (req, res) => {
   const musicIn = (req.files?.music || [])[0]?.path || null;
   if (clipsIn.length === 0) return error(res, "Upload at least one 'clips' (or 'video') file", 400);
 
-  const tmpDir = path.dirname(clipsIn[0].path);
   const id     = crypto.randomBytes(8).toString("hex");
   const out    = path.join(LIB_DIR, `${id}.mp4`);
 
@@ -482,7 +493,5 @@ export const postEditProcess = async (req, res) => {
     logger.error(`[edit/process] failed: ${e.message}`);
     try { fs.unlinkSync(out); } catch (_) {}
     return error(res, "The video could not be rendered. Try again, or with other clips.", 500);
-  } finally {
-    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (_) {}
   }
-};
+}
