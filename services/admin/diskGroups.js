@@ -11,7 +11,6 @@
 import path from 'path';
 import { DATA_DIR as EDITOR, LIMITS } from '../editor/config.js';
 import { DATA_DIR as TOOLBOX, LIMITS as TOOLS } from '../toolbox/config.js';
-import { KEEP_MB, MOST_MB } from '../cron/pm2Logs.js';
 
 export function diskGroups({ app, home }) {
   const inApp = (...p) => path.posix.join(app, ...p);
@@ -32,11 +31,11 @@ export function diskGroups({ app, home }) {
     { id: 'models', kind: 'app', label: 'Downloaded models', paths: ['.cache/huggingface', '.cache/torch', '.insightface', '.paddleocr'].map((f) => inHome(f)), note: 'Stays. The picture analysis would have to load them again.' },
     { id: 'node', kind: 'app', label: 'Node.js', paths: [inHome('.nvm')], note: 'Stays. The site runs on it. Versions that are no longer used can be removed with nvm.' },
 
-    { id: 'pm2-logs', kind: 'go', label: 'Logs of the site', paths: [inHome('.pm2/logs')], note: `Can be deleted, with pm2 flush. A log over ${MOST_MB} MB is cut to its last ${KEEP_MB} MB by itself.` },
+    { id: 'pm2-logs', kind: 'go', label: 'Logs of the site', paths: [inHome('.pm2/logs')], note: 'Can be deleted, with pm2 flush. Nothing shortens them by itself.' },
     { id: 'system-logs', kind: 'go', label: 'Logs of the system', paths: ['/var/log'], note: 'Old ones can be deleted, those of the journal with journalctl --vacuum-size=200M.' },
     { id: 'caches', kind: 'go', label: 'Caches', paths: [inHome('.npm'), inHome('.cache/pip'), inHome('.nvm/.cache'), inHome('.cache'), '/var/cache/apt'], note: 'Can be deleted. Programs fill them again when they need them.' },
 
-    { id: 'temp', kind: 'files', label: 'Temporary files', paths: ['/tmp', '/var/tmp'], note: 'Stays while a job runs. What this site leaves behind goes by itself after a day, the rest of /tmp with a restart of the server.' },
+    { id: 'temp', kind: 'files', label: 'Temporary files', paths: ['/tmp', '/var/tmp'], note: 'Stays while a job runs. What an interrupted job left in /tmp goes with a restart of the server.' },
     { id: 'ollama', kind: 'files', label: 'Ollama and its models', paths: [inHome('.ollama'), '/usr/share/ollama', '/usr/local/lib/ollama'], note: 'Look first. The site no longer uses it, so it can be removed if nothing else on the server does.' },
     { id: 'home', kind: 'files', label: 'Other files in the home folder', paths: [home], note: 'Look first. The site does not know what they are for.' },
 
