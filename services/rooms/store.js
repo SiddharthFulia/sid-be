@@ -37,8 +37,12 @@ const ask = (what, key, more, ms = LONGEST) => new Promise((done, fail) => {
 });
 
 /** Never keeps anybody waiting: without an answer they come in without their characters. */
-export const chars = (key) => ask('chars', key, undefined, WELCOME).catch(() => []);
-export const saveChar = (key, char) => ask('saveChar', key, char);
+export async function chars(key) {
+  const list = await ask('chars', key, undefined, WELCOME).catch(() => []);
+  if (list.length) ask('used', key).catch(() => {});
+  return list;
+}
+export const saveChar = (key, char, from) => ask('saveChar', key, { char, from });
 export const dropChar = (key, slot) => ask('dropChar', key, slot);
 export const forgetChars = (key) => ask('forget', key);
 const save = (what, name) => (row) => { ask(what, null, row).catch((err) => { if (Date.now() - warned > 60_000) { warned = Date.now(); logger.warn(`[rooms] ${name} was not saved: ${err.why || err.message}`); } }); };

@@ -4,7 +4,9 @@
 
 import { assertRoom } from '../diskRoom.js';
 
-export const MOST = { characters: 50_000, matches: 200_000, loadDays: 731 };
+// `ofOne`, `ofAll`: new characters in an hour from one address, and from everybody together.
+export const MOST = { characters: 50_000, ofOne: 40, ofAll: 1000, matches: 200_000, loadDays: 731 };
+const HOUR = 3_600_000, DAY = 24 * HOUR, UNUSED = 183 * DAY;
 export const PAGE = 50;
 
 const SCHEMA = `
@@ -80,7 +82,8 @@ export const SQL = {
     ON CONFLICT(keyHash, slot) DO UPDATE SET name = @name, look = @look, updatedAt = @at`,
   dropChar: 'DELETE FROM play_characters WHERE keyHash = ? AND slot = ?',
   forget: 'DELETE FROM play_characters WHERE keyHash = ?',
-  oldChars: 'DELETE FROM play_characters WHERE id IN (SELECT id FROM play_characters ORDER BY updatedAt LIMIT ?)',
+  usedChars: 'UPDATE play_characters SET updatedAt = @at WHERE keyHash = @key AND updatedAt < @before',
+  oldChars: 'DELETE FROM play_characters WHERE updatedAt < ?',
 
   addMatch: 'INSERT INTO play_matches (game, options, isOpen, startedAt, seconds, seats, people, winner, note, createdAt) VALUES (@game, @options, @isOpen, @startedAt, @seconds, @seats, @people, @winner, @note, @at)',
   addPlayer: 'INSERT INTO play_players (matchId, seat, name, bot, place, score) VALUES (@matchId, @seat, @name, @bot, @place, @score)',
@@ -105,12 +108,27 @@ export const SQL = {
   renamePlayers: "UPDATE play_players SET name = 'Player' WHERE name = ? AND bot = 0",
 };
 
+const refused = (why) => Object.assign(new Error(why), { name: 'Refused' });
+/** So many in an hour for each. They come back evenly. */
+function hourly(most) {
+  const used = new Map();
+  const left = (who) => { const u = used.get(who); return u ? Math.min(most, u.left + (Math.max(0, Date.now() - u.at) / HOUR) * most) : most; };
+  return {
+    left,
+    take(who) {
+      used.set(who, { left: left(who) - 1, at: Date.now() });
+      if (used.size > 5000) for (const [one, { at }] of used) if (Date.now() - at > HOUR) used.delete(one);
+    },
+  };
+}
+
 /** Makes the tables if they are not there. Throws when that can't be. */
 export function playTables(db, most = MOST) {
   db.exec(SCHEMA);
   const q = Object.fromEntries(Object.entries(SQL).map(([name, sql]) => [name, db.prepare(sql)]));
   let characters = db.prepare('SELECT COUNT(*) FROM play_characters').pluck().get();
-  const now = () => new Date().toISOString();
+  const now = (before = 0) => new Date(Date.now() - before).toISOString();
+  const ofOne = hourly(most.ofOne), ofAll = hourly(most.ofAll);
   const chars = (key) => q.chars.all(key).map((c) => ({ ...c, look: JSON.parse(c.look) }));
 
   const saveMatch = db.transaction(({ game, options, isOpen, startedAt, seconds, players, winner, note }) => {
@@ -123,13 +141,21 @@ export function playTables(db, most = MOST) {
 
   return {
     chars,
-    saveChar(key, { slot, name, look }) {
+    /** `from`: the address it comes from, when that is known. Nobody loses a character to somebody else's new one. */
+    saveChar(key, { slot, name, look }, from) {
       assertRoom(0, { message: 'The server is short of room and can not save characters right now.' });
-      const had = q.chars.all(key).some((c) => c.slot === slot);
+      const isNew = !q.chars.all(key).some((c) => c.slot === slot);
+      if (isNew) {
+        if ((from && ofOne.left(from) < 1) || ofAll.left('') < 1) throw refused('Too many new characters in a short time. Please try again later.');
+        if (characters >= most.characters) characters -= q.oldChars.run(now(UNUSED)).changes;
+        if (characters >= most.characters) throw refused('There is no room for new characters right now.');
+      }
       q.putChar.run({ key, slot, name, look: JSON.stringify(look), at: now() });
-      if (!had && ++characters > most.characters) characters -= q.oldChars.run(characters - most.characters).changes;
+      if (isNew) { characters += 1; ofAll.take(''); if (from) ofOne.take(from); }
       return chars(key);
     },
+    /** They were here again. Written down once a day at most. */
+    used(key) { assertRoom(0); q.usedChars.run({ key, at: now(), before: now(DAY) }); },
     dropChar(key, slot) { characters -= q.dropChar.run(key, slot).changes; return chars(key); },
     forget(key) { characters -= q.forget.run(key).changes; return []; },
     saveMatch(match) { assertRoom(0); saveMatch.immediate(match); },

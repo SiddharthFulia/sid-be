@@ -10,7 +10,7 @@ import { randomBytes } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import Database from 'better-sqlite3';
-import { SQL, playTables } from '../../services/rooms/tables.js';
+import { MOST, SQL, playTables } from '../../services/rooms/tables.js';
 import { cleanLook } from '../../services/rooms/shared/look.js';
 import { startServer, twoIn } from './server.mjs';
 
@@ -72,8 +72,8 @@ test('the hardest ten seconds of an hour: the harder ones stay, oldest first, fo
   assert.deepEqual(t.days('2000-01-01', '2100-01-01').hard.map((h) => h.hour), ['2026-12-31T09:00:00Z', '2026-12-31T14:00:00Z', '2028-12-31T00:00:00Z']);
 });
 
-test('characters: eight places for a browser, nobody sees those of others, the oldest go', () => {
-  const t = playTables(memory(), { characters: 20, matches: 100 });
+test('characters: eight places for a browser, nobody sees those of others', () => {
+  const t = playTables(memory());
   for (let slot = 0; slot < 8; slot++) t.saveChar(key(1), { slot, name: `Ada ${slot}`, look: { top: slot } });
   assert.equal(t.chars(key(1)).length, 8);
   assert.deepEqual(t.saveChar(key(1), { slot: 3, name: 'New', look: {} })[3], { slot: 3, name: 'New', look: {} });
@@ -81,11 +81,33 @@ test('characters: eight places for a browser, nobody sees those of others, the o
   assert.deepEqual(t.chars(key(2)), []);
   assert.equal(t.dropChar(key(2), 0).length, 0);
   assert.equal(t.dropChar(key(1), 0).length, 7);
-  for (let i = 0; i < 30; i++) t.saveChar(key(100 + i), { slot: 0, name: 'Ben', look: {} });
-  assert.equal(t.chars(key(1)).length, 0, 'the oldest made room');
-  assert.equal(t.chars(key(129)).length, 1);
-  assert.deepEqual(t.forget(key(129)), []);
-  assert.deepEqual(t.chars(key(129)), []);
+  assert.deepEqual(t.forget(key(1)), []);
+  assert.deepEqual(t.chars(key(1)), []);
+});
+
+test('nobody can push out the characters of others: so many new ones an hour, and at the ceiling none', (c) => {
+  c.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 31) });
+  const hours = (n) => c.mock.timers.tick(n * 3_600_000), ben = { slot: 0, name: 'Ben', look: {} };
+  let n = 0;
+  const many = (t, count, from) => { let saved = 0; for (let i = 0; i < count; i++) { try { t.saveChar(key(++n), ben, from); saved++; } catch (err) { assert.match(err.message, /new characters/); assert.equal(err.name, 'Refused'); } } return saved; };
+
+  let t = playTables(memory());
+  assert.deepEqual([many(t, 100, 'a'), many(t, 100, 'b'), many(t, 100, 'a')], [40, 40, 0], 'each address has its own');
+  hours(0.5);
+  assert.equal(many(t, 100, 'a'), 20, 'they come back evenly');
+  assert.equal(t.saveChar(key(1), { ...ben, name: 'Changed' }, 'a')[0].name, 'Changed', 'changing one costs nothing');
+  hours(2);
+  assert.equal(many(t, 1500, null), 1000, 'without an address all have one together');
+  assert.equal(many(t, 1, 'c'), 0);
+
+  t = playTables(memory(), { ...MOST, characters: 20 });
+  t.saveChar(key(1_000_000), ben, 'v');
+  assert.equal(many(t, 30, 'a'), 19);
+  assert.equal(t.chars(key(1_000_000)).length, 1, 'the oldest is still there');
+  assert.equal(t.saveChar(key(1_000_000), { ...ben, name: 'Vera' }, 'v')[0].name, 'Vera', 'who has one can change it');
+  hours(24 * 100); t.used(key(1_000_000)); hours(24 * 100);
+  assert.equal(many(t, 30, 'b'), 19, 'what nobody used for half a year makes room');
+  assert.equal(t.chars(key(1_000_000)).length, 1, 'used in the meantime');
 });
 
 test('matches: newest first, by game, day and name; a name can be taken out; the oldest go', () => {
@@ -139,8 +161,8 @@ test('with 200,000 matches no question reads a whole table', () => {
     const plan = db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...(marks ? Array(marks).fill(1) : [Object.fromEntries(named.map((k) => [k, words[k]]))])).map((r) => r.detail);
     if (process.env.SHOW_PLANS) console.log(`${name}: ${plan.join(' | ')}`);
     const whole = plan.filter((step) => /^SCAN|TEMP B-TREE/.test(step));
-    // The first goes along an index and stops at its LIMIT, the others add up the days that were asked for.
-    const short = { oldChars: /^SCAN play_characters USING COVERING INDEX idx_play_characters_old$/, days: /^USE TEMP B-TREE FOR GROUP BY$/, hours: /^USE TEMP B-TREE FOR GROUP BY$/ };
+    // They add up the days that were asked for.
+    const short = { days: /^USE TEMP B-TREE FOR GROUP BY$/, hours: /^USE TEMP B-TREE FOR GROUP BY$/ };
     assert.deepEqual(whole.filter((step) => !short[name]?.test(step)), [], `${name}: ${plan.join(' | ')}`);
   }
   const time = (what) => { const all = []; for (let i = 0; i < 9; i++) { const from = performance.now(); what(i); all.push(performance.now() - from); } return all.sort((a, b) => a - b)[4]; };
@@ -159,6 +181,15 @@ test('over the line: characters come with welcome, a match is written down, and 
   const again = await S.player({ name: 'Ada', key: a.key });
   assert.equal(again.welcome.chars.length, 1);
   assert.deepEqual((await S.player()).welcome.chars, []);
+  // Eight characters, and again with a new key, from one address.
+  let saved = 0, why = '';
+  for (let i = 0; i < 6; i++) {
+    const p = await S.player({ ip: '203.0.113.9' });
+    for (let slot = 0; slot < 8; slot++) p.send('save', { char: { slot, name: 'Troll', look: {} } });
+    await p.until(() => p.heard.filter((m) => m.t === 'chars' || m.t === 'no').length === 8);
+    saved += p.heard.filter((m) => m.t === 'chars').length; why = p.last('no')?.say || why; p.kill();
+  }
+  assert.deepEqual([saved, why], [40, 'Too many new characters in a short time. Please try again later.']);
   again.send('forget');
   assert.deepEqual((await again.next('chars')).list, []);
   const { a: x, b: y } = await (await twoIn(S, 'test-live', { options: { seconds: 1 } })).begun();

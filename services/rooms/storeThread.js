@@ -13,7 +13,8 @@ const tables = playTables(db);
 
 const DO = {
   chars: (key) => tables.chars(key),
-  saveChar: (key, char) => tables.saveChar(key, char),
+  saveChar: (key, { char, from }) => tables.saveChar(key, char, from),
+  used: (key) => tables.used(key),
   dropChar: (key, slot) => tables.dropChar(key, slot),
   forget: (key) => tables.forget(key),
   saveMatch: (_, match) => tables.saveMatch(match),
@@ -21,5 +22,5 @@ const DO = {
   close: () => { db.close(); },
 };
 parentPort.on('message', ({ id, what, key, more }) => {
-  try { parentPort.postMessage({ id, value: DO[what](key && Buffer.from(key, 'hex'), more) }); } catch (err) { parentPort.postMessage({ id, error: err.message, ours: err.name === 'NoRoom' }); }
+  try { parentPort.postMessage({ id, value: DO[what](key && Buffer.from(key, 'hex'), more) }); } catch (err) { parentPort.postMessage({ id, error: err.message, ours: err.name === 'NoRoom' || err.name === 'Refused' }); }
 });
