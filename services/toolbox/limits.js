@@ -8,6 +8,7 @@ import { take } from '../swarm/rateLimit.js';
 import { DAY, assertDisk, must, size, usedToday } from '../editor/limits.js';
 import { LIMITS as EDITOR } from '../editor/config.js';
 import { freeBytes } from '../editor/storage.js';
+import { countComing, diskLeft } from '../diskRoom.js';
 
 const RESET = 'The limit resets at midnight UTC.';
 const slowDown = (what, limit) => (ipHash) => must([{ name: `toolbox:${what}:ip:${ipHash}`, ms: 60_000, limit }], 'RATE_MINUTE', 'Too many requests. Give it a moment.');
@@ -47,9 +48,10 @@ const sum = (where) => db.prepare(`SELECT COALESCE(SUM(bytes), 0) FROM toolbox_j
 const [totalStmt, ownerStmt, ipStmt, comingStmt] = ['', 'AND ownerId = @ownerId', 'AND ipHash = @ipHash', "AND status = 'uploading'"].map(sum);
 const used = (who, now) => Math.max(ownerStmt.get({ ...who, now }), ipStmt.get({ ...who, now }));
 const total = (now) => totalStmt.get({ now }) + LIMITS.maxResultBytes;       // one result is always being made
+countComing(() => comingStmt.get({ now: Date.now() }));
 
 export function roomBytes(who, now = Date.now()) {
-  const disk = freeBytes() - EDITOR.minFreeBytes - comingStmt.get({ now }) - LIMITS.maxResultBytes;
+  const disk = diskLeft() - EDITOR.minFreeBytes - LIMITS.maxResultBytes;
   return Math.max(0, Math.floor(Math.min(LIMITS.maxFileBytes, LIMITS.maxOwnerBytes - used(who, now), LIMITS.maxTotalBytes - total(now), disk)));
 }
 
@@ -58,7 +60,7 @@ export function assertRoom(who, bytes, now = Date.now()) {
   const mine = used(who, now);
   if (mine + bytes > LIMITS.maxOwnerBytes) throw new EditorError(413, 'FILES_FULL', `Your files take ${size(mine)} of ${size(LIMITS.maxOwnerBytes)}. Delete a finished job first, or wait: results go after ${LIMITS.resultHours} hours.`);
   if (total(now) + bytes > LIMITS.maxTotalBytes) throw new EditorError(507, 'DISK_FULL', FULL);
-  assertDisk(bytes + comingStmt.get({ now }) + LIMITS.maxResultBytes);
+  assertDisk(bytes + LIMITS.maxResultBytes);
 }
 /** Whether the worker may write a result of the largest size. */
 export const roomForResult = (now = Date.now()) => total(now) <= LIMITS.maxTotalBytes && freeBytes() - LIMITS.maxResultBytes >= EDITOR.minFreeBytes;
