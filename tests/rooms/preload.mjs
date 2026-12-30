@@ -7,7 +7,7 @@ import { GAMES, addGame } from '../../services/rooms/games.js';
 
 const seats = [2, 3, 4, 5, 6, 7, 8], live = { kind: 'live', v: 1, hz: 64, late: false, idle: 45, goal: '' };
 export const TEST_GAMES = {
-  'test-live': { ...live, name: 'Test live', seats, options: { goal: [3, 200], seconds: [600, 1, 2, 5], trouble: ['no', 'step', 'write', 'bot'] } },
+  'test-live': { ...live, name: 'Test live', seats, options: { goal: [3, 200], seconds: [600, 1, 2, 5], trouble: ['no', 'step', 'write', 'bot', 'hang'] } },
   'test-late': { ...live, name: 'Test late', seats: [4, 2, 3], hz: 32, late: true, idle: 3, options: { goal: [200, 3], seconds: [600, 1, 2, 5], trouble: ['no'] } },
   'test-secret': { ...live, name: 'Test secret', seats, secret: true, options: { goal: [200], seconds: [600], trouble: ['no'] } },
   'test-table': { kind: 'turns', v: 1, name: 'Test table', goal: '', seats: [2], late: false, options: { clock: ['5+3', '0.05+0', '1+2'], trouble: ['no', 'wrong', 'endless'] } },
