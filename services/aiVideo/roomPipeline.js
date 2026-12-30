@@ -16,9 +16,9 @@
 //   3. Cluster detections by label, drop low-confidence + duplicate
 //      across frames. Compute a coarse `spaceGapPct` from the
 //      fraction of frame area not covered by detections.
-//   4. Hand the structured detection summary to Groq with a tight
-//      JSON-only prompt. Groq returns roomType, toneNotes,
-//      missing[{label, why}].
+//   4. Hand the structured detection summary to a language model
+//      (roomCritique.js), which returns roomType, toneNotes and
+//      missing[{label, why}], or general ideas when it can't.
 //   5. Merge worker output with our detections into the final
 //      analysis JSON the FE renders.
 
@@ -28,7 +28,7 @@ import os from 'os';
 import crypto from 'crypto';
 import { spawn } from 'child_process';
 import { detectObjects } from '../face.js';
-import { chatGroq } from '../groq.js';
+import { critiqueRoom } from './roomCritique.js';
 import { appendLog as appendJobLog } from './logStore.js';
 import { updateProgress } from './roomStore.js';
 import logger from '../../helpers/logger.js';
@@ -145,51 +145,6 @@ function estimateGap(rawDetections, frameCount) {
   return Math.min(80, pct);
 }
 
-// ── Groq critique ───────────────────────────────────────────────
-// Prompted for JSON-only response so we can JSON.parse cleanly. If
-// it returns prose we fall back to a synthesized critique built
-// from the detection summary.
-const GROQ_SYSTEM = `You are an interior designer who critiques rooms from object-detection summaries.
-You receive a list of items detected in a room video and the percentage of unused space.
-You must respond with a SINGLE JSON object and NO prose, in this exact shape:
-
-{
-  "roomType": "Short label like 'Living room · approx 3 m × 4 m'",
-  "toneNotes": ["3 short observations about lighting/palette/mood, one per item"],
-  "missing": [
-    { "label": "Item that's missing (e.g. 'Floor lamp')", "why": "One short reason, ≤ 14 words" }
-  ]
-}
-
-Return 3-5 missing items. Keep every string under 90 chars. No markdown, no code fences.`;
-
-async function groqCritique({ detected, spaceGapPct }) {
-  const detectedSummary = detected.map((d) =>
-    `${d.label} (conf ${(d.conf * 100).toFixed(0)}%, in ${(d.stability * 100).toFixed(0)}% of frames)`
-  ).join('; ');
-
-  const userMsg =
-    `Room scan summary:\n` +
-    `Detected items: ${detectedSummary || '(nothing detected)'}\n` +
-    `Estimated unused space: ${spaceGapPct}%\n\n` +
-    `Critique this room. Return the JSON only.`;
-
-  let parsed = null;
-  try {
-    const { reply } = await chatGroq(userMsg, [], 'llama-3.3-70b', {
-      system: GROQ_SYSTEM,
-      temperature: 0.4,
-      maxTokens: 700,
-    });
-    // Strip code fences if Groq added any.
-    const cleaned = String(reply || '').replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim();
-    parsed = JSON.parse(cleaned);
-  } catch (err) {
-    logger.warn(`[room] Groq critique JSON parse failed: ${err.message}`);
-  }
-  return parsed;
-}
-
 // Internal helper — writes both to the row's progressMessage AND
 // appends a line to the shared job_logs table so the FE log strip
 // has a timestamped feed. jobId is optional: when omitted (testing)
@@ -219,36 +174,18 @@ export async function analyzeRoom(videoPath, { jobId } = {}) {
     step(jobId, `Detected ${detected.length} distinct items · ~${spaceGapPct}% unused`);
 
     step(jobId, 'Asking Groq for a room critique…');
-    let critique = await groqCritique({ detected, spaceGapPct });
+    const critique = await critiqueRoom({ detected, spaceGapPct });
 
-    // Synthesize a fallback if Groq returns garbage so the user never
-    // sees an empty analysis card.
-    if (!critique || !Array.isArray(critique.missing)) {
-      critique = {
-        roomType: detected.length ? `Indoor space · ${detected.length} items detected` : 'Indoor space',
-        toneNotes: [
-          'Auto-fallback critique — Groq did not return valid JSON',
-          `Detected ${detected.length} distinct items across ${frames.length} keyframes`,
-          `Estimated ${spaceGapPct}% unused space`,
-        ],
-        missing: [
-          { label: 'Floor lamp',       why: 'Layered lighting reads warmer than a single ceiling source' },
-          { label: 'Plant or greenery',why: 'Biophilia softens corners and adds depth' },
-          { label: 'Art or photography', why: 'Wall area above eye-line is the easiest fill' },
-        ],
-      };
-    }
-
-    step(jobId, `Critique complete · ${critique.missing?.length || 0} suggestions`);
+    step(jobId, `Critique complete · ${critique.missing.length} suggestions`);
     const elapsedMs = Date.now() - startedAt;
     return {
       analysis: {
         roomType:    critique.roomType,
-        toneNotes:   Array.isArray(critique.toneNotes) ? critique.toneNotes.slice(0, 5) : [],
+        toneNotes:   critique.toneNotes,
         detected:    detected.map((d) => ({
           label: d.label, conf: d.conf, box: d.stability >= 0.5 ? 'stable' : 'partial',
         })),
-        missing:     critique.missing.slice(0, 6),
+        missing:     critique.missing,
         spaceGapPct,
       },
       keyframeCount: frames.length,

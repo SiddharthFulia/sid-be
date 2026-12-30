@@ -115,7 +115,7 @@ export const getSplatSample = async (req, res) => {
       await inflight.get(slug);
     } catch (err) {
       logger.error(`[splat-sample] download failed for ${slug}: ${err.message}`);
-      return error(res, `Could not fetch sample: ${err.message}`, 502);
+      return error(res, 'This place could not be loaded just now. Try again in a minute.', 502);
     } finally {
       inflight.delete(slug);
     }

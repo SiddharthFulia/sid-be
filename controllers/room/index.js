@@ -115,9 +115,13 @@ async function runAnalyzeInBackground({ jobId, localPath, req }) {
     logger.info(`[room/analyze] ${jobId} done in ${elapsedMs}ms`);
   } catch (err) {
     logger.error(`[room/analyze] ${jobId} failed: ${err.message}`);
+    // The words of ffmpeg stay in the log above, the visitor reads these.
+    const words = /^ffmpeg (exit|produced)/.test(err.message)
+      ? 'That video could not be read. Try another one, an MP4 works best.'
+      : 'Your room could not be read just now. Try again in a minute.';
     try {
-      appendJobLog(jobId, 'room', `FAILED: ${err.message}`);
-      markFailed(jobId, err.message);
+      appendJobLog(jobId, 'room', words);
+      markFailed(jobId, words);
     } catch (_) {}
   } finally {
     try { fs.unlinkSync(localPath); } catch (_) {}
