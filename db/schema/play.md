@@ -40,6 +40,9 @@ At most 200,000; the oldest go, and their players with them.
 
 ## `play_players`
 
+After 90 days names become "Player", here and in the note of the match; computers keep theirs. The thread of
+the rooms that writes does it every hour, 100 at a time with pauses.
+
 | Column | Type | Purpose |
 |---|---|---|
 | `matchId` | INTEGER NOT NULL FK CASCADE | ref `play_matches.id` |
@@ -80,3 +83,4 @@ The hardest ten seconds of every hour in which a live match ran, for two years
 | `idx_play_matches_new` | `(createdAt)` | newest matches, a day |
 | `idx_play_matches_game` | `(game, createdAt)` | the same for one game |
 | `idx_play_players_bare` | `(bare)` | search by name, taking a name out |
+| `idx_play_players_named` | `(matchId) WHERE bare <> ''` | the oldest matches that still have names |

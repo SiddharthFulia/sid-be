@@ -12,7 +12,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import Database from 'better-sqlite3';
 import { MOST, SQL, playTables } from '../../services/rooms/tables.js';
 import { cleanLook } from '../../services/rooms/shared/look.js';
-import { startServer, twoIn } from './server.mjs';
+import { chars, closeStore, openStore, saveChar } from '../../services/rooms/store.js';
+import { sleep, startServer, twoIn } from './server.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const mod = (file) => JSON.stringify(pathToFileURL(path.join(root, file)).href);
@@ -54,7 +55,7 @@ test('an older database keeps every table and every row, and a second start chan
   const after = look(file);
   const others = ({ objects, rows }) => [objects.filter((o) => !OURS.test(o.tbl_name)), Object.entries(rows).filter(([name]) => !OURS.test(name))];
   assert.deepEqual(others(after), others(before));
-  assert.deepEqual(after.objects.filter((o) => OURS.test(o.tbl_name) && o.sql).map((o) => o.name).sort(), ['idx_play_characters_old', 'idx_play_characters_one', 'idx_play_matches_game', 'idx_play_matches_new', 'idx_play_players_bare', 'play_characters', 'play_hours', 'play_load', 'play_matches', 'play_players']);
+  assert.deepEqual(after.objects.filter((o) => OURS.test(o.tbl_name) && o.sql).map((o) => o.name).sort(), ['idx_play_characters_old', 'idx_play_characters_one', 'idx_play_matches_game', 'idx_play_matches_new', 'idx_play_players_bare', 'idx_play_players_named', 'play_characters', 'play_hours', 'play_load', 'play_matches', 'play_players']);
   start();
   assert.deepEqual(look(file), after);
 });
@@ -153,6 +154,23 @@ test('matches: newest first, by game, day and name; a name can be taken out; the
   assert.equal(hours.reduce((a, b) => a + b), 71);
 });
 
+test('names in matches older than 90 days go, a few at a time, and nothing else', (c) => {
+  c.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 31) });
+  const db = memory(), t = playTables(db), days = (n) => c.mock.timers.tick(n * 86_400_000), three = (note) => match({ note, players: [{ seat: 0, name: 'Ada', bot: 0, place: 1, score: 1 }, { seat: 1, name: 'Ada Lace', bot: 0, place: 2, score: 0 }, { seat: 2, name: 'Computer', bot: 2, place: 3, score: 0 }] });
+  for (const note of ['Ada Lace gave up.', 'Computer gave up.', 'Time ran out.']) t.saveMatch(three(note));
+  for (let i = 0; i < 200; i++) t.saveMatch(match());
+  days(89); t.saveMatch(three('Ada left the table.'));
+  assert.equal(t.oldNames(), 0, 'not yet');
+  days(2);
+  const took = []; do took.push(t.oldNames()); while (took.at(-1));
+  assert.deepEqual(took, [100, 100, 100, 100, 6, 0]);
+  const all = [t.matches({}), t.matches({ offset: 50 }), t.matches({ offset: 200 })].flatMap((m) => m.matches), names = (m) => m.players.map((p) => p.name);
+  assert.deepEqual([names(all[0]), all[0].note], [['Ada', 'Ada Lace', 'Computer'], 'Ada left the table.'], 'the new one stays as it is');
+  assert.deepEqual(all.slice(-3).map((m) => [names(m), m.note]), ['Time ran out.', 'Computer gave up.', 'Player gave up.'].map((note) => [['Player', 'Player', 'Computer'], note]));
+  assert.ok(all.slice(1).every((m) => !/Ada|Ben/.test(JSON.stringify([m.players, m.note]))));
+  assert.equal(t.matches({ name: 'ada' }).matches.length, 1);
+});
+
 test('with 200,000 matches no question reads a whole table, and taking out a name lets others have their turn', async () => {
   const db = memory(), t = playTables(db);
   db.transaction(() => {
@@ -174,8 +192,8 @@ test('with 200,000 matches no question reads a whole table, and taking out a nam
     const plan = db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...(marks ? Array(marks).fill(1) : [Object.fromEntries(named.map((k) => [k, words[k]]))])).map((r) => r.detail);
     if (process.env.SHOW_PLANS) console.log(`${name}: ${plan.join(' | ')}`);
     const whole = plan.filter((step) => /^SCAN|TEMP B-TREE/.test(step));
-    // They add up the days that were asked for.
-    const short = { days: /^USE TEMP B-TREE FOR GROUP BY$/, hours: /^USE TEMP B-TREE FOR GROUP BY$/ };
+    // The first goes along an index and stops at its LIMIT, the others add up the days that were asked for.
+    const short = { withNames: /^SCAN play_players USING INDEX idx_play_players_named$/, days: /^USE TEMP B-TREE FOR GROUP BY$/, hours: /^USE TEMP B-TREE FOR GROUP BY$/ };
     assert.deepEqual(whole.filter((step) => !short[name]?.test(step)), [], `${name}: ${plan.join(' | ')}`);
   }
   const time = (what) => { const all = []; for (let i = 0; i < 9; i++) { const from = performance.now(); what(i); all.push(performance.now() - from); } return all.sort((a, b) => a - b)[4]; };
@@ -191,6 +209,21 @@ test('with 200,000 matches no question reads a whole table, and taking out a nam
   on = false;
   if (process.env.SHOW_PLANS) console.log({ turns, longest });
   assert.ok(turns >= 400, `${turns} turns`);
+});
+
+test('the rooms take old names out by themselves', async () => {
+  const cwd = path.resolve('old'), file = path.join(cwd, 'data/sid.db');
+  fs.mkdirSync(path.join(cwd, 'data'), { recursive: true });
+  const db = new Database(file);
+  db.pragma('journal_mode = WAL'); db.pragma('foreign_keys = ON');
+  const t = playTables(db);
+  for (let i = 0; i < 260; i++) t.saveMatch(match());
+  db.prepare('UPDATE play_matches SET createdAt = ? WHERE id <= 255').run(new Date(Date.now() - 91 * 86_400_000).toISOString());
+  const S = await startServer({ cwd });
+  const left = db.prepare("SELECT COUNT(*) FROM play_players WHERE name = 'Ada'").pluck();
+  await S.until('only the new ones have names', () => left.get() === 5);
+  assert.equal(db.prepare("SELECT COUNT(*) FROM play_matches WHERE note LIKE 'Ben %'").pluck().get(), 5);
+  db.close(); await S.stop();
 });
 
 test('over the line: characters come with welcome, a match is written down, and a table that can not be made harms nobody', async () => {
@@ -236,4 +269,25 @@ test('over the line: characters come with welcome, a match is written down, and 
   assert.match((await c.next('no')).say, /can not be saved right now/);
   c.kill(); d.kill();
   await B.stop();
+});
+
+test('when saving fails the line says why, and it comes back by itself', async (c) => {
+  const lines = [], home = process.cwd(), until = async (test) => { for (let i = 0; i < 200 && !await test(); i++) await sleep(50); };
+  for (const how of ['error', 'log']) c.mock.method(console, how, (...words) => lines.push(words.join(' ')));
+  fs.mkdirSync('again/data', { recursive: true });
+  process.chdir('again');
+  const db = new Database('data/sid.db'), save = () => saveChar(key(1).toString('hex'), { slot: 0, name: 'Ada', look: {} });
+  db.exec('CREATE VIEW play_matches AS SELECT 1 AS id');
+  openStore(100);
+  await until(() => lines.length);
+  assert.match(lines[0], /nothing can be saved.*SQLITE_ERROR/);
+  await assert.rejects(save, /can not be saved right now/);
+  await sleep(600);
+  assert.equal(lines.length, 1, 'said once, not at every try');
+  db.exec('DROP VIEW play_matches');
+  await until(() => save().then((list) => list.length === 1, () => false));
+  assert.equal((await chars(key(1).toString('hex'))).length, 1);
+  assert.match(lines.at(-1), /can be saved again/);
+  await closeStore();
+  db.close(); process.chdir(home);
 });

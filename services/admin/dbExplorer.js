@@ -92,7 +92,8 @@ function buildSchema() {
       // shapes without bloating tokens. Each cell truncated to 50 chars
       // (was 200, was 3 rows — together that overflowed Groq's 12k TPM
       // budget on llama-3.3-70b for a ~30-table sid.db).
-      sample = ro.prepare(`SELECT * FROM ${quoteIdent(name)} LIMIT 1`).all().map(truncateRowForPrompt);
+      // None from the rooms: the names of players stay here.
+      if (!name.startsWith('play_')) sample = ro.prepare(`SELECT * FROM ${quoteIdent(name)} LIMIT 1`).all().map(truncateRowForPrompt);
     } catch (e) {
       // Some tables (e.g. virtual FTS shadow tables) can't be SELECTed
       // generically; skip silently.
