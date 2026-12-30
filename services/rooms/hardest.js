@@ -11,14 +11,14 @@ const fresh = () => ({ seconds: 0, from: measured(), live: 0, people: 0, load: 0
 let now = fresh(), hour = '', hardest = 0;
 
 /** Once a second. */
-export function watchLoad() {
+export function watchLoad(memory) {
   const { live, inLive } = liveNow();
   now.seconds += 1;
   now.live = Math.max(now.live, live);
   now.people = Math.max(now.people, inLive);
   now.load += clock.load / LONG;
   now.rate = Math.min(now.rate, clock.rate);
-  now.memory = Math.max(now.memory, process.memoryUsage.rss());
+  now.memory = Math.max(now.memory, memory);
   if (now.seconds < LONG) return;
   const { seconds, from, ...ten } = now, late = lateSince(from);
   now = fresh();

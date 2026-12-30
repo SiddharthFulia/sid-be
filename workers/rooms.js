@@ -51,21 +51,21 @@ server.on('upgrade', (req, socket, head) => { socket.on('error', () => {}); if (
 server.on('error', (err) => { logger.warn(`[rooms] port ${PORT}: ${err.code}`); setTimeout(listen, 5000).unref(); });
 function listen() { if (PORT && !closing) server.listen({ port: PORT, host: '127.0.0.1', exclusive: true }); }
 
-const figures = () => {
+const figures = (memory) => {
   let players = 0;
   for (const room of rooms.values()) for (const m of room.members) if (m.conn && m.seat >= 0) players++;
-  return { rooms: rooms.size, players, ...liveNow(), connections: conns.size, addresses: !addressesUnknown(), memory: process.memoryUsage.rss(), full: clock.full, ...lateStats() };
+  return { rooms: rooms.size, players, ...liveNow(), connections: conns.size, addresses: !addressesUnknown(), memory, full: clock.full, ...lateStats() };
 };
 
 let seconds = 0;
 function second() {
   everySecond();
   checkConnections();
-  watchLoad();
+  const memory = process.memoryUsage.rss();
+  watchLoad(memory);
+  if (memory > MOST_MEMORY) { end(`${Math.round(memory / 1024 ** 2)} MB of memory`); return; }
   if (++seconds % 2) return;
-  const now = figures();
-  tell({ t: 'beat', figures: now });
-  if (now.memory > MOST_MEMORY) end(`${Math.round(now.memory / 1024 ** 2)} MB of memory`);
+  tell({ t: 'beat', figures: figures(memory) });
 }
 
 try { os.setPriority(10); } catch { /* not allowed here */ }
