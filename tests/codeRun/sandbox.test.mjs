@@ -53,7 +53,29 @@ test('a program that is ended because it prints too much: a sentence in place of
   assert.equal(data.stdout, 'first line\n');
   assert.match(data.stderr, /printed too much.*about 1,000 letters/);
   assert.ok(!/signal/.test(data.stderr + data.compile_output));
-  assert.deepEqual([data.truncated, data.limits.output_chars], [true, 1000]);
+  assert.deepEqual([data.truncated, data.limits.output_chars, data.ended], [true, 1000, 'loud']);
+});
+
+test('a compiler whose message was cut off: the message stays, for the page and for the agents', async () => {
+  const said = "error[E0382]: borrow of moved value: `v`\n --> file0.code:7:26\n  |\n7 |     v.len();\n  |     ^ value borrowed here after move\nSandbox keeper received fatal signal 6\n";
+  sandbox.answer = says(result({ ran: false, stdout: '', stderr: said + said }));
+  const { data } = await send(fresh({ language: 'rust' }));
+  assert.deepEqual([data.ended, data.truncated, data.problems[0].line], ['compile', true, 7]);
+  assert.match(data.compile_output, /^error\[E0382\]: borrow of moved value: `v`\n --> line 7, column 26\n[\s\S]*\nThe rest of the message is missing/);
+  const told = await tool.run({ language: 'rust', code: 'fn main() {}' }, { count: () => 1 });
+  assert.equal(told.ok, false);
+  assert.equal(told.text.split('borrow of moved value').length, 2, 'once');
+  assert.match(told.text, /file0\.code:7:26[\s\S]*\[Cut off here: /, 'the agents get the words of the compiler as they are');
+  sandbox.answer = null;
+});
+
+test('a message that comes twice is not cut in the middle of the first one', async () => {
+  const said = `${Array.from({ length: 120 }, (_, i) => `file0.code.c:${i + 1}:1: error: expected something before number ${i + 1}\n`).join('')}chmod: cannot access 'a.out': No such file or directory\n`;
+  sandbox.answer = says(result({ ran: false, stdout: '', stderr: said + said }));
+  const { data } = await send(fresh({ language: 'c' }));
+  assert.match(data.compile_output, /^Line 1, column 1: .*[\s\S]*number 120$/);
+  assert.equal(data.problems.length, 20);
+  sandbox.answer = null;
 });
 
 test('what is kept has a limit in bytes', async () => {
