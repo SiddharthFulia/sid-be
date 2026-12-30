@@ -1,4 +1,5 @@
 import { success } from '../../helpers/res_helper.js';
+import { roomsFigures } from '../../services/rooms/handover.js';
 
 export const getHealth = (req, res) => {
   success(res, { uptime: process.uptime(), timestamp: new Date().toISOString() }, 'OK');
@@ -15,5 +16,6 @@ export const getStats = (req, res) => {
     node: process.version,
     platform: process.platform,
     arch: process.arch,
+    rooms: roomsFigures(),   // what the process of /play said last, null while it is not there
   });
 };

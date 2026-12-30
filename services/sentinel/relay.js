@@ -20,6 +20,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { SENTINEL_WS_TOKEN } from '../../helpers/constants.js';
 import { verifyVaultToken } from '../auth/vault.js';
 import { getSession, updateSession } from './store.js';
+import { PATH as ROOMS_PATH } from '../rooms/doors.js';
 import logger from '../../helpers/logger.js';
 
 const wss = new WebSocketServer({ noServer: true });
@@ -269,7 +270,8 @@ export function initSentinelRelay(server) {
       return;
     }
 
-    // No other upgrade consumers exist on this server.
+    // services/rooms/handover.js listens for this one. There are no other upgrades.
+    if (url.pathname === ROOMS_PATH) return;
     rejectUpgrade(socket, 404, 'Not Found');
   });
 
