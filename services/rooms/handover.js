@@ -54,7 +54,7 @@ export function startRooms() {
   mine.on('exit', (code, signal) => gone(signal || `code ${code}`));
   mine.on('message', (m) => {
     silent = 0;
-    if (m.t === 'ready') ready = true;
+    if (m.t === 'ready') { ready = true; logger.info(`[rooms] ready: ${m.games} games, ${m.kept} rooms go on`); }
     else if (m.t === 'beat') figures = m.figures;
     else if (m.answer && asked.has(m.answer)) { const { done, timer } = asked.get(m.answer); clearTimeout(timer); asked.delete(m.answer); done(m); }
   });
