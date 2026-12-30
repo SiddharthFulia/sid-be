@@ -18,7 +18,7 @@ What the server and the page agree on. The shared code is in `shared/`; the webs
 - SQLite is only touched by a thread of its own (`storeThread.js`), the computer players of table games think in
   another (`thinkThread.js`). When nothing can be saved, everything else works.
 - `/api/stats` has `rooms`: rooms, players, live (rooms of live games with somebody in them), inLive (people there),
-  connections, addresses (false: nginx sends no X-Real-IP), memory, full, late50, late99 (ms, the last 8192 steps), longest (ms, the last ten minutes), load (the part of a core the loop uses), rate.
+  connections, memory, full, late50, late99 (ms, the last 8192 steps), longest (ms, the last ten minutes), load (the part of a core the loop uses), rate.
 
 | File | |
 |---|---|
@@ -169,6 +169,8 @@ Clocks ("5+3": minutes, and seconds for every move), offering a draw and giving 
 
 `hard` is for whoever wants to raise ROOMS_LIVE: the hardest ten seconds of every hour in which a live match ran, kept
 for two years (`hardest.js`). Hardest: closest to a limit, load against 0.45 or late99 against 25 ms.
+
+`addresses` is false when nginx sends no X-Real-IP: then nothing is limited for an address. `/api/stats` doesn't say it.
 
 Days and hours are UTC and belong to the end of a match. `controllers/admin/rooms.js` has the details.
 

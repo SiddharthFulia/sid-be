@@ -7,6 +7,9 @@ export const getHealth = (req, res) => {
 
 export const getStats = (req, res) => {
   const mem = process.memoryUsage();
+  // What the process of /play said last, null while it is not there. Everybody may read this, so it does
+  // not say whether visitors can be told apart by their address; the owner's page does.
+  const { addresses, ...rooms } = roomsFigures() || {};
   success(res, {
     uptime: Math.floor(process.uptime()),
     memory: {
@@ -16,6 +19,6 @@ export const getStats = (req, res) => {
     node: process.version,
     platform: process.platform,
     arch: process.arch,
-    rooms: roomsFigures(),   // what the process of /play said last, null while it is not there
+    rooms: roomsFigures() && rooms,
   });
 };
