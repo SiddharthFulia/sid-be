@@ -12,6 +12,7 @@ import { Writer } from './shared/codec.js';
 import { cleanName } from './shared/names.js';
 import { BIN, LIMITS, PROTOCOL, SAYINGS, STATUS, ticks } from './shared/protocol.js';
 import { chars, dropChar, forgetChars, keyHash, saveChar } from './store.js';
+import { noComputer } from './thinker.js';
 import { move, offer, sendTables } from './turns.js';
 import { binaryFrame, put, refuse, say, textFrame } from './wire.js';
 
@@ -186,7 +187,7 @@ const HEARD = {
     return null;
   },
 
-  bot: asHost((room, m) => {
+  bot: asHost((room, m, conn) => {
     if (inMatch(room)) return isPlaying;
     if (m.drop !== undefined) {
       const bot = Number.isInteger(m.drop) ? room.seats[m.drop] : null;
@@ -195,6 +196,8 @@ const HEARD = {
       return null;
     }
     if (![1, 2, 3].includes(m.add)) return false;
+    const no = noComputer(rooms, room, conn.address);
+    if (no) return no;
     const seat = room.seats.indexOf(null);
     if (seat < 0) return ['SEATS', 'All seats are taken.'];
     const taken = new Set(room.members.map((x) => x.name));
