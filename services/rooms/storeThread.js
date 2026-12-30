@@ -21,6 +21,14 @@ const DO = {
   saveLoad: (_, load) => tables.saveLoad(load),
   close: () => { db.close(); },
 };
+
+/** Every hour, a few at a time with pauses, so that nobody else who writes has to wait. */
+function oldNames() {
+  let more = 0;
+  try { more = tables.oldNames(); } catch (err) { parentPort.postMessage({ error: `old names stay for now: ${err.message}` }); }
+  setTimeout(oldNames, more ? 100 : 3_600_000).unref();
+}
+setTimeout(oldNames, 5000).unref();
 parentPort.on('message', ({ id, what, key, more }) => {
   try { parentPort.postMessage({ id, value: DO[what](key && Buffer.from(key, 'hex'), more) }); } catch (err) { parentPort.postMessage({ id, error: err.message, ours: err.name === 'NoRoom' || err.name === 'Refused' }); }
 });

@@ -8,7 +8,7 @@ import { bare } from './shared/names.js';
 
 // `ofOne`, `ofAll`: new characters in an hour from one address, and from everybody together.
 export const MOST = { characters: 50_000, ofOne: 40, ofAll: 1000, matches: 200_000, loadDays: 731 };
-const HOUR = 3_600_000, DAY = 24 * HOUR, UNUSED = 183 * DAY;
+const HOUR = 3_600_000, DAY = 24 * HOUR, UNUSED = 183 * DAY, NAMES = 90 * DAY;
 export const PAGE = 50;
 
 const SCHEMA = `
@@ -50,7 +50,8 @@ const SCHEMA = `
     score      INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (matchId, seat)
   ) WITHOUT ROWID;
-  CREATE INDEX IF NOT EXISTS idx_play_players_bare ON play_players(bare);
+  CREATE INDEX IF NOT EXISTS idx_play_players_bare  ON play_players(bare);
+  CREATE INDEX IF NOT EXISTS idx_play_players_named ON play_players(matchId) WHERE bare <> '';
 
   CREATE TABLE IF NOT EXISTS play_hours (
     day        TEXT    NOT NULL CHECK (length(day) = 10),
@@ -107,6 +108,8 @@ export const SQL = {
   hours: 'SELECT hour, SUM(matches) AS matches FROM play_hours WHERE day BETWEEN ? AND ? GROUP BY hour',
 
   someOfName: `SELECT matchId, seat FROM play_players WHERE bare = ? LIMIT ${AT_ONCE}`,
+  withNames: `SELECT matchId, seat FROM play_players INDEXED BY idx_play_players_named WHERE bare <> '' ORDER BY matchId LIMIT ${AT_ONCE}`,
+  endedAt: 'SELECT createdAt FROM play_matches WHERE id = ?',
   note: 'SELECT note FROM play_matches WHERE id = ?',
   setNote: 'UPDATE play_matches SET note = ? WHERE id = ?',
   takeName: "UPDATE play_players SET name = 'Player', bare = '' WHERE matchId = ? AND seat = ?",
@@ -179,6 +182,13 @@ export function playTables(db, most = MOST) {
       assertRoom(0);
       q.putLoad.run(load);
       q.oldLoad.run(new Date(Date.parse(load.day) - MOST.loadDays * 86_400_000).toISOString().slice(0, 10));
+    },
+
+    /** Takes the names out of some matches older than 90 days. Gives back how many; 0: no more. */
+    oldNames() {
+      assertRoom(0);
+      const limit = now(NAMES), seats = q.withNames.all(), young = seats.findIndex((s) => q.endedAt.pluck().get(s.matchId) >= limit);
+      return takeNames.immediate(young < 0 ? seats : seats.slice(0, young));
     },
 
     // ── For the owner ──

@@ -22,7 +22,10 @@ export function openStore() {
     logger.error('[rooms] nothing can be saved, the rooms run on without', why);
     for (const w of waiting.values()) w(new Error(OFF));
   };
-  mine.on('message', ({ id: which, value, error, ours }) => waiting.get(which)?.(error ? Object.assign(new Error(ours ? error : OFF), { why: error }) : null, value));
+  mine.on('message', ({ id: which, value, error, ours }) => {
+    if (!which) logger.warn(`[rooms] ${error}`);
+    waiting.get(which)?.(error ? Object.assign(new Error(ours ? error : OFF), { why: error }) : null, value);
+  });
   mine.on('error', (err) => off(err.message));
   mine.on('exit', () => off('the thread ended'));
 }
