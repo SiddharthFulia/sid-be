@@ -108,14 +108,46 @@ test('what is not allowed is refused with a sentence', async () => {
 });
 
 test('every game takes a good round of a real player', async () => {
-  for (const [game, { figures }] of Object.entries(BOARDS)) {
+  const good = { flappy: 60, 'icy-tower': 60, 'tower-defense': 12, simon: 550, golf: 31, reaction: 243 };
+  const usual = { points: 5000, time: 95_000, moves: 130 };
+  for (const [game, { kind, figures, difficulties, levels }] of Object.entries(BOARDS)) {
     assert.ok(figures.length >= 5 && figures.every((f) => FIGURES.includes(f)));
-    for (const difficulty of ['Easy', 'Medium', 'Hard']) {
-      const res = await send(`good-${game}`, { game, difficulty, figure: figures[0], value: game === 'flappy' || game === 'icy-tower' ? 60 : 5000, seconds: 60 });
-      assert.equal(res.http, 200, `${game} ${difficulty}: ${res.message}`);
+    for (const difficulty of difficulties) for (const level of levels.length > 3 ? levels.filter((l) => l % 7 === 1) : levels) {
+      const res = await send(`good-${game}`, { game, difficulty, level, figure: figures[0], value: good[game] ?? usual[kind], seconds: 60 });
+      assert.equal(res.http, 200, `${game} ${difficulty} ${level}: ${res.message}`);
     }
   }
-  assert.equal(Object.keys(BOARDS).length, 19);
+  assert.equal(Object.keys(BOARDS).length, 39);
+});
+
+test('times: the shortest first, and nobody is faster than possible', async () => {
+  const t = (as, value, more) => send(as, { game: 'minesweeper', value, seconds: Math.floor(value / 1000), ...more });
+  await t('tim', 41_000); await t('tom', 12_000); await t('tim', 9000);
+  assert.deepEqual((await t('tim', 30_000)).data.better, { all: false, week: false });
+  const { lines, kind } = (await read('tim', { game: 'minesweeper' })).data;
+  assert.deepEqual([kind, lines.map((l) => l.value), lines[0].mine], ['time', [9000, 12_000, 95_000], true]);
+  for (const [value, code] of [[900, 'TOO_GOOD'], [0, 'TOO_GOOD'], [86_400_001, 'SCORE'], [-5, 'SCORE']]) assert.equal((await t('tim', value, { seconds: 5 })).code, code, String(value));
+  assert.match((await t('tim', 900, { seconds: 5 })).message, /^Nobody can be that fast/);
+  assert.equal((await t('tim', 4000, { difficulty: 'Hard' })).code, 'TOO_GOOD');
+  assert.equal((await t('tim', 60_000, { game: 'sudoku', difficulty: 'Hard' })).code, 'DIFFICULTY');
+  assert.equal((await t('tim', 99, { game: 'reaction', level: 'single' })).code, 'TOO_GOOD');
+});
+
+test('moves: the fewest first, then the quickest, and each level has its list', async () => {
+  const s = (as, value, seconds, more) => send(as, { game: 'sokoban', difficulty: '', level: '2', value, seconds, ...more });
+  await s('ada', 20, 50); await s('bob', 20, 30); await s('cem', 14, 200);
+  assert.equal((await s('ada', 20, 60)).data.better.all, false);
+  assert.equal((await s('ada', 20, 29)).data.better.all, true);
+  const two = (await read('ada', { game: 'sokoban', difficulty: '', level: '2' })).data;
+  assert.deepEqual(two.lines.map((l) => [l.value, l.seconds]), [[14, 200], [20, 29], [20, 30]]);
+  assert.equal(two.mine.place, 2);
+  assert.equal((await read('ada', { game: 'sokoban', difficulty: '', level: '3' })).data.total, 0);
+  assert.equal((await s('ada', 12, 60)).code, 'TOO_GOOD', 'thirteen is the shortest way');
+  assert.equal((await s('ada', 60, 60, { level: '21' })).code, 'LEVEL');
+  assert.equal((await s('ada', 60, 60, { level: undefined })).code, 'LEVEL');
+  assert.equal((await s('ada', 60, 60, { difficulty: 'Easy' })).code, 'DIFFICULTY');
+  assert.equal((await s('ada', 8, 60, { game: 'golf', difficulty: 'Easy', level: '' })).code, 'TOO_GOOD');
+  assert.equal((await s('ada', 0, 12, { game: 'lights-out', difficulty: 'Easy', level: '' })).http, 200, 'none more than the fewest');
 });
 
 test('week and all time', async () => {
@@ -204,7 +236,7 @@ test('Hand Runner keeps its own list', async () => {
 test('the owner sees every list and takes a line away, nobody else does', async () => {
   for (const [method, path] of [['GET', '/admin/scoreboards'], ['GET', '/admin/scoreboards/lines'], ['DELETE', '/admin/scoreboards/lines/1']]) assert.equal((await call(method, path)).code, 'VAULT_REQUIRED', path);
   const all = (await call('GET', '/admin/scoreboards', { vault: true })).data;
-  assert.equal(all.games.length, 19);
+  assert.equal(all.games.length, 39);
   const flappy = all.lists.find((l) => l.game === 'flappy' && l.difficulty === 'Easy');
   assert.equal(flappy.best.best, 60); assert.ok(flappy.lines > flappy.thisWeek);
   const list = (await call('GET', '/admin/scoreboards/lines?game=flappy&difficulty=Easy', { vault: true })).data;
