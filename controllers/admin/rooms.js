@@ -1,0 +1,65 @@
+// Settings, Rooms: what happens on /play. Behind the vault.
+//
+//   GET    /admin/rooms -> { on, tick: { late50, late99, longest, load, rate }, connections, memory, rooms: [Card + isOpen, round, people, startedAt] }
+//          on: false while their process is not there; then there are no rooms and no figures
+//   GET    /admin/rooms/matches?game=&day=&q=&offset= -> { more, matches: [Match] }   q: the beginning of a player's name
+//   GET    /admin/rooms/days?from=&to= -> { days: [{ day, game, matches, people, seconds }], hours: [24 numbers of matches] }   UTC, a year at most
+//   DELETE /admin/rooms/:id
+//   POST   /admin/rooms/names { name } -> { removed }   in finished matches and in running rooms it becomes "Player"
+//
+//   Match { id, game, options, isOpen, startedAt, createdAt (the end), seconds, seats, people, winner: seat or null, note, players: [{ seat, name, bot, place, score }] }
+
+import logger from '../../helpers/logger.js';
+import { error, success } from '../../helpers/res_helper.js';
+import { db } from '../../services/aiVideo/db.js';
+import { askRooms, roomsFigures } from '../../services/rooms/handover.js';
+import { playTables } from '../../services/rooms/tables.js';
+
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const wrong = (message, status = 400) => Object.assign(new Error(message), { status });
+
+let kept = null;
+const tables = () => {
+  try { return (kept ??= playTables(db)); } catch (err) { logger.error('[rooms] tables', err.message); throw wrong('The history of the rooms is not available right now.', 503); }
+};
+
+const answer = (what) => async (req, res) => {
+  try { return success(res, await what(req)); } catch (err) {
+    if (!err.status) logger.error('admin rooms', err.message);
+    return error(res, err.message, err.status || 500);
+  }
+};
+const text = (v) => (typeof v === 'string' ? v.trim().slice(0, 40) : '');
+const day = (v, usual) => { if (v === undefined || v === '') return usual; if (!DAY.test(v)) throw wrong('A day looks like 2026-12-31.'); return v; };
+const daysAgo = (n) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10);
+
+export const getRooms = answer(async () => {
+  const now = await askRooms('rooms').catch(() => null);
+  const { connections = 0, memory = 0 } = roomsFigures() || {};
+  return { on: !!now, tick: now?.tick ?? null, connections, memory, rooms: now?.rooms ?? [] };
+});
+
+export const getRoomMatches = answer((req) => tables().matches({
+  game: text(req.query.game), day: day(req.query.day, ''), name: text(req.query.q), offset: Math.min(Math.max(Math.trunc(Number(req.query.offset)) || 0, 0), 1e6),
+}));
+
+export const getRoomDays = answer((req) => {
+  const to = day(req.query.to, daysAgo(0)), from = day(req.query.from, daysAgo(29));
+  const longest = new Date(Date.parse(to) - 366 * 86_400_000).toISOString().slice(0, 10);
+  return tables().days(from < longest ? longest : from, to);
+});
+
+export const deleteRoom = answer(async (req) => {
+  const { ended } = await askRooms('end', { id: req.params.id }).catch(() => { throw wrong('The rooms are being started. Try again in a moment.', 503); });
+  if (!ended) throw wrong('This room is not there any more.', 404);
+  logger.info(`ROOMS | room ${req.params.id} ended by the owner`);
+  return { ended: 1 };
+});
+
+export const postRemoveName = answer(async (req) => {
+  const name = text(req.body?.name);
+  if (!name) throw wrong('Which name?');
+  const inMatches = tables().removeName(name);
+  const { removed = 0 } = await askRooms('name', { name }).catch(() => ({}));
+  return { removed: inMatches + removed };
+});

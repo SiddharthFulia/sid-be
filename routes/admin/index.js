@@ -19,6 +19,7 @@ import {
 } from '../../controllers/admin/keepAlive.js';
 import { postTriggerCityGraphsCron, getCityGraphsCronProgress } from '../../controllers/admin/cityGraphsCron.js';
 import { getApiUsage } from '../../controllers/admin/apiUsage.js';
+import { getRooms, getRoomMatches, getRoomDays, deleteRoom, postRemoveName } from '../../controllers/admin/rooms.js';
 
 const router = Router();
 
@@ -59,5 +60,13 @@ router.get( '/admin/city-graphs/cron/status',  requireVault, getCityGraphsCronPr
 // Per-endpoint API metrics — aggregated hourly buckets from api_metrics.
 // Populated by the apiMetrics middleware wired in app.js.
 router.get('/admin/api-usage', requireVault, getApiUsage);
+
+// The rooms of /play: what runs now, finished matches, days and hours, ending a
+// room, and taking a name out of everything.
+router.get(   '/admin/rooms',         requireVault, getRooms);
+router.get(   '/admin/rooms/matches', requireVault, getRoomMatches);
+router.get(   '/admin/rooms/days',    requireVault, getRoomDays);
+router.post(  '/admin/rooms/names',   requireVault, postRemoveName);
+router.delete('/admin/rooms/:id',     requireVault, deleteRoom);
 
 export default router;
