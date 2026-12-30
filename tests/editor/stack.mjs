@@ -69,6 +69,9 @@ export async function startStack({ preload: more = [], ...settings } = {}) {
     const me = { ip, key };
     me.call = async (method, url, body, headers = {}) => {
       const raw = Buffer.isBuffer(body);
+      // Making a clip blocks this process. The server may have closed the idle
+      // connection meanwhile, and a request at once would still go out on it.
+      await sleep(5);
       const res = await fetch(stack.base + url, { method, headers: { 'x-workspace-key': key, 'x-real-ip': ip, ...(raw || body === undefined ? {} : { 'content-type': 'application/json' }), ...headers }, body: raw ? body : body === undefined ? undefined : JSON.stringify(body) });
       const text = await res.text(); let json; try { json = JSON.parse(text); } catch { json = { text }; }
       return { ...json, http: res.status, headers: res.headers };
