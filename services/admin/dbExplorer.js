@@ -24,7 +24,7 @@ import Database from 'better-sqlite3';
 import path from 'path';
 import { chatGroq } from '../groq.js';
 import logger from '../../helpers/logger.js';
-import { getTableContext } from './dbContextConstants.js';
+import { HIDDEN_COLUMNS, getTableContext } from './dbContextConstants.js';
 
 // ── Read-only connection ────────────────────────────────────────
 // Opened once on module load, reused for every /query and /ask call.
@@ -72,7 +72,7 @@ function buildSchema() {
     let rowCount = 0;
     let sample = [];
     try {
-      columns = ro.prepare(`PRAGMA table_info(${quoteIdent(name)})`).all().map(c => ({
+      columns = ro.prepare(`PRAGMA table_info(${quoteIdent(name)})`).all().filter(c => !HIDDEN_COLUMNS.includes(c.name)).map(c => ({
         name:    String(c.name || ''),
         type:    String(c.type || ''),
         notnull: Number(c.notnull || 0) === 1,
@@ -176,6 +176,7 @@ const DENY_KEYWORDS = [
   'CREATE', 'ATTACH', 'DETACH', 'PRAGMA', 'REINDEX', 'REPLACE', 'VACUUM',
 ];
 const DENY_RE = new RegExp(`\\b(${DENY_KEYWORDS.join('|')})\\b`, 'i');
+const HIDDEN_RE = new RegExp(`\\b(${HIDDEN_COLUMNS.join('|')})\\b`, 'i');
 
 export function vetSql(rawSql) {
   if (!rawSql || typeof rawSql !== 'string') {
@@ -204,6 +205,9 @@ export function vetSql(rawSql) {
   const m = sql.match(DENY_RE);
   if (m) {
     return { ok: false, reason: `Disallowed keyword in SQL: ${m[1].toUpperCase()}.` };
+  }
+  if (HIDDEN_RE.test(sql)) {
+    return { ok: false, reason: 'Which browser a row belongs to is not shown here.' };
   }
   // Cap at 200 rows. If the user supplied a LIMIT we leave it (they may
   // want fewer); only append when there's no explicit LIMIT clause.
@@ -242,7 +246,8 @@ export function runSelect(sql) {
   }
   const durationMs = Date.now() - started;
   const safeRows = (rows || []).slice(0, 200).map(coerceRowForJson);
-  const columns = safeRows.length ? Object.keys(safeRows[0]) : (stmt.columns?.() || []).map(c => c.name);
+  const columns = safeRows.length ? Object.keys(safeRows[0])
+    : (stmt.columns?.() || []).map(c => c.name).filter(c => !HIDDEN_COLUMNS.includes(c));
   return {
     rows: safeRows,
     columns,
@@ -431,6 +436,7 @@ function quoteIdent(name) {
 function truncateRowForPrompt(row) {
   const out = {};
   for (const [k, v] of Object.entries(row || {})) {
+    if (HIDDEN_COLUMNS.includes(k)) continue;
     if (v == null) { out[k] = null; continue; }
     if (typeof v === 'string' && v.length > 50) {
       out[k] = v.slice(0, 50) + '…';
@@ -451,6 +457,7 @@ function truncateRowForPrompt(row) {
 function coerceRowForJson(row) {
   const out = {};
   for (const [k, v] of Object.entries(row || {})) {
+    if (HIDDEN_COLUMNS.includes(k)) continue;
     if (Buffer.isBuffer(v)) {
       out[k] = { kind: 'blob', bytes: v.length };
     } else if (typeof v === 'bigint') {

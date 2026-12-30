@@ -8,9 +8,13 @@
 // join hints / JSON shapes the model can't infer from column names. The
 // goal is token-cheap, not exhaustive prose.
 
+// Which browser a row belongs to is nobody's business: the explorer, its queries
+// and the prompts for the model leave these columns out.
+export const HIDDEN_COLUMNS = ['ownerHash', 'whiteOwnerHash', 'blackOwnerHash'];
+
 export const TABLE_CONTEXT = {
   chess_games: {
-    purpose: 'Saved chess games library.',
+    purpose: 'Saved chess games library. An online game is there once for each player.',
     notes: [
       'variant ∈ {standard, chess960, koth, threeCheck, atomic, antichess, horde, crazyhouse, racingKings, offline}',
       'result ∈ {"1-0","0-1","1/2-1/2","*"}; mode is "play"/"analyze"/"human-vs-human"',
