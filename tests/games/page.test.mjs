@@ -24,3 +24,22 @@ test('the website and the server know the same scoreboards', { skip }, async () 
     assert.deepEqual(page.peopleOf(board).map((p) => p.id), here.BOARDS[game].figures, game);
   }
 });
+
+// These two have a highest score, so the best round there can be is played here.
+test('the best round of Rhythm Tap and of Whack-a-Mole still goes on the board', { skip }, async () => {
+  const { BOARDS, DIFFICULTIES } = await import('../../services/games/boards.js');
+  const rules = (game) => import(pathToFileURL(path.join(site, `src/pages/arcade/${game}/rules.js`)).href);
+  const rhythm = await rules('rhythm');
+  for (const [i, song] of rhythm.TRACKS.entries()) for (const difficulty of DIFFICULTIES) {
+    const cfg = rhythm.DIFFICULTIES[difficulty], run = rhythm.newRun(rhythm.fitTrack(song, cfg), cfg), list = { difficulty, level: String(i + 1) };
+    for (const note of run.notes) rhythm.tap(run, note.lane, note.t);
+    assert.ok(BOARDS['rhythm-tap'].fits(run.score, 60, list), `${song.name}, ${difficulty}: ${run.score}`);
+    assert.ok(!BOARDS['rhythm-tap'].fits(run.score + 1, 60, list), `${song.name}, ${difficulty}: more than ${run.score}`);
+  }
+  const whack = await rules('whack');
+  for (const difficulty of DIFFICULTIES) for (let n = 0; n < 40; n++) {
+    const run = whack.newRound(whack.DIFFICULTIES[difficulty], (what, at) => { if (what === 'up') whack.strike(run, at.i); });
+    whack.pass(run, 100_000);
+    assert.ok(run.over && BOARDS.whack.fits(run.score, 60, { difficulty }), `${difficulty}: ${run.score}`);
+  }
+});
