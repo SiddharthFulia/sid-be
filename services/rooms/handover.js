@@ -12,7 +12,7 @@ import { MOST, allowed, isRooms, turnAway } from './doors.js';
 const FILE = fileURLToPath(new URL('../../workers/rooms.js', import.meta.url));
 const HEAP = '--max-old-space-size=320';
 const NEW = { aSecond: 100, atOnce: 300 };     // connections. After a restart everybody comes back at the same time
-const ON_THE_WAY = 64;                         // sockets that are being handed over
+const ON_THE_WAY = 200;                        // sockets that are being handed over
 const [SOON, LATEST] = [1000, 60_000];         // ms until the next start
 const LOOK = 5000, SILENT = 3;                 // so many looks without a word from the process: it hangs
 
@@ -23,6 +23,9 @@ const leaving = new Set();                     // sockets on their way
 const asked = new Map(); let asks = 0;
 
 function ended(why) {
+  // The socket whose arrival it did not confirm any more: Node would keep that one open for ever.
+  const last = child?._pendingMessage;
+  if (last) { child._pendingMessage = null; last.handle.close(); }
   child = null;
   ready = false;
   figures = null;
