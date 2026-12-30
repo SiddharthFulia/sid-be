@@ -32,8 +32,8 @@ export function diskGroups({ app, home }) {
     { id: 'models', kind: 'app', label: 'Downloaded models', paths: ['.cache/huggingface', '.cache/torch', '.insightface', '.paddleocr'].map((f) => inHome(f)), note: 'Stays. The picture analysis would have to load them again.' },
     { id: 'node', kind: 'app', label: 'Node.js', paths: [inHome('.nvm')], note: 'Stays. The site runs on it. Versions that are no longer used can be removed with nvm.' },
 
-    { id: 'pm2-logs', kind: 'go', label: 'Logs of the site', paths: [inHome('.pm2/logs')], note: `Can be deleted, they only tell about the past. A log over ${MOST_MB} MB is cut to its last ${KEEP_MB} MB by itself.` },
-    { id: 'system-logs', kind: 'go', label: 'Logs of the system', paths: ['/var/log'], note: 'Old ones can be deleted, they only tell about the past.' },
+    { id: 'pm2-logs', kind: 'go', label: 'Logs of the site', paths: [inHome('.pm2/logs')], note: `Can be deleted, with pm2 flush. A log over ${MOST_MB} MB is cut to its last ${KEEP_MB} MB by itself.` },
+    { id: 'system-logs', kind: 'go', label: 'Logs of the system', paths: ['/var/log'], note: 'Old ones can be deleted, those of the journal with journalctl --vacuum-size=200M.' },
     { id: 'caches', kind: 'go', label: 'Caches', paths: [inHome('.npm'), inHome('.cache/pip'), inHome('.nvm/.cache'), inHome('.cache'), '/var/cache/apt'], note: 'Can be deleted. Programs fill them again when they need them.' },
 
     { id: 'temp', kind: 'files', label: 'Temporary files', paths: ['/tmp', '/var/tmp'], note: 'Stays while a job runs. What this site leaves behind goes by itself after a day, the rest of /tmp with a restart of the server.' },
