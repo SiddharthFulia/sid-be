@@ -16,7 +16,7 @@ const OWN = 6.6, BARE = 5, OTHER = 3.1;     // speeds
 const GRIP = 34, SLIDE = 7, TURN = 16;      // how quickly the wish is followed, also after a push
 const FILL = 4.2, TRICKLE = 0.16;           // seconds for a full tin on the own colour, and the part of it that comes anywhere
 const LEAST = 1 / 3, BIG = 2.6;             // so much has to be in the tin; the radius a full one paints
-const WIDER = 0.85;                         // the smaller team has wider rollers, quicker tins and larger ones
+const WIDER = 1.1, QUICKER = 0.75, LARGER = 0.72;   // what a smaller team gets: wider rollers, quicker tins and larger ones
 const FLIGHT = 28, SLIP = 52, SAFE = 150;   // steps
 
 export const SPLASH = 1;                    // the button
@@ -26,7 +26,7 @@ const square = (x, y) => x * x + y * y;
 /** Cells across and along for so many places. Eight have 36 m: write() has steps for just that much. */
 const sizeOf = (seats) => [40 + 4 * seats, 26 + 2 * seats];
 /** The radius a tin paints that is so full, thrown by a player of a team that needs so much help. */
-const bigOf = (tin, help) => BIG * Math.sqrt(tin * help);
+const bigOf = (tin, help) => BIG * Math.sqrt(tin * (1 + LARGER * (help - 1)));
 
 const cellAt = (s, i) => (s.cells[i >> 2] >> ((i & 3) * 2)) & 3;
 function setCell(s, i, v) { const k = (i & 3) * 2; s.cells[i >> 2] = (s.cells[i >> 2] & ~(3 << k)) | (v << k); }
@@ -85,7 +85,8 @@ function deal(s) {
   here.forEach((seat, k) => place(s, seat, k & 1, k >> 1));
 }
 
-/** How many more the others are, for every player of a team: 1 when they are as many. */
+// How many more the others are, for every player of a team, 1 when they are not more. What it gives
+// was measured with computer players of every level, so that both sides win about as often.
 function helpOf(s) {
   const a = sizeOfTeam(s, 0), b = sizeOfTeam(s, 1);
   return [clamp(b / a || 1, 1, 3), clamp(a / b || 1, 1, 3)];
@@ -114,7 +115,7 @@ function move(s, p, help) {
   p.x += p.vx * DT; p.y += p.vy * DT;
   if (p.slip) p.slip--;
   if (p.safe) p.safe--;
-  p.tin = Math.min(1, p.tin + (TRICKLE + (1 - TRICKLE) * own * go) * help * DT / FILL);
+  p.tin = Math.min(1, p.tin + (TRICKLE + (1 - TRICKLE) * own * go) * (1 + QUICKER * (help - 1)) * DT / FILL);
   walls(s, p);
 }
 
