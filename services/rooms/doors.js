@@ -13,7 +13,11 @@ import { FRONTEND_URL, NODE_ENV } from '../../helpers/constants.js';
 import { addressGroup, clientIp, isLoopback } from '../swarm/workspace.js';
 
 export const PATH = '/ws/rooms';
-export const MOST = { all: 600, ofAddress: 12, header: 8 * 1024 };
+/** A whole number from .env. */
+export const number = (text, or) => (/^\d{1,4}$/.test(text) ? Number(text) : or);
+// Each connection costs nginx two of its own, and all sites on the machine share those
+// (worker_connections, 768 as Ubuntu sets it up).
+export const MOST = { all: number(process.env.ROOMS_CONNECTIONS, 200), ofAddress: 12, header: 8 * 1024 };
 
 const origins = new Set();
 try {

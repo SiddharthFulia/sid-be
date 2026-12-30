@@ -4,6 +4,7 @@
 
 import { randomBytes, randomInt } from 'crypto';
 import logger from '../../helpers/logger.js';
+import { number } from './doors.js';
 import { GAMES, rulesOf } from './games.js';
 import { pace, sendFull, sendPictures, startLive, stepLive } from './live.js';
 import { clock } from './loop.js';
@@ -22,7 +23,6 @@ const ALONE = ticks(5 * 60);          // after that a room gives way when all ar
 // Rooms for live games, and people in them, players and watchers: what the server can
 // take with every step on time. To be raised in .env (ROOMS_LIVE, ROOMS_LIVE_PEOPLE)
 // once `rooms` in /api/stats has shown how busy the loop really is.
-const number = (text, or) => (/^\d{1,4}$/.test(text) ? Number(text) : or);
 export const MOST_LIVE = { rooms: number(process.env.ROOMS_LIVE, 8), people: number(process.env.ROOMS_LIVE_PEOPLE, 50) };
 
 export const rooms = new Map();       // id -> room
