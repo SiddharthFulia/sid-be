@@ -15,6 +15,11 @@ One number per day, demo and framework. Nothing about the visitor.
 
 Primary key `(day, demo, framework)`, which also serves the weekly sums.
 
+Days older than 104 weeks are removed, up to 500 rows with the first copy of a
+day and with each following one until none is left. With less than 3 GB free on
+the disk nothing new is counted. If the table can't be made, the server runs on
+and only this counter answers 503.
+
 ### Indexes
 
 | Name | Columns |
