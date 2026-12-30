@@ -42,6 +42,7 @@ import sentinelRoutes      from './sentinel/index.js';
 import swarmRoutes         from './swarm/index.js';
 import editorRoutes        from './editor/index.js';
 import toolboxRoutes       from './toolbox/index.js';
+import labRoutes           from './lab/index.js';
 
 const router = Router();
 
@@ -80,5 +81,6 @@ router.use('/', sentinelRoutes);
 router.use('/', swarmRoutes);
 router.use('/', editorRoutes);
 router.use('/', toolboxRoutes);
+router.use('/', labRoutes);
 
 export default router;

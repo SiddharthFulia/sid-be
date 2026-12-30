@@ -149,6 +149,10 @@ export const TABLE_CONTEXT = {
   yt_jobs: {
     purpose: 'YouTube downloader jobs (yt-dlp).',
   },
+  lab_copies: {
+    purpose: 'How often the code of a Lab demo was copied, per day and framework.',
+    notes: ['day is YYYY-MM-DD in UTC; count adds up, one row per day, demo and framework', 'days older than 104 weeks are removed'],
+  },
 };
 
 export function getTableContext(name) {
