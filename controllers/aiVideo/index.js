@@ -12,7 +12,7 @@ import {
 } from '../../services/aiVideo/cloudinaryStore.js';
 import { getWorkerStatus, isWorkerOnline } from '../../services/aiVideo/jobStore.js';
 import { tryWakeWorker } from '../../services/aiVideo/wakeWorker.js';
-import { tokenInfo as zskyTokenInfo, isConfigured as zskyConfigured } from '../../services/aiVideo/zskyAuth.js';
+import { isUsable as zskyUsable, isConfigured as zskyConfigured } from '../../services/aiVideo/zskyAuth.js';
 import { publicImage } from '../../services/swarm/safeFetch.js';
 import logger from '../../helpers/logger.js';
 import { publishJob, publishImageJob } from '../../services/aiVideo/messageQueue.js';
@@ -888,22 +888,21 @@ export const postVideoBulkAction = async (req, res) => {
 export const getVideoProviders = async (_req, res) => {
   const lightning = await getWorkerStatus('worker');
   const local = await getWorkerStatus('local');
-  const ti = zskyConfigured() ? await zskyTokenInfo() : null;
+  // ZSky can be slow with a new key. After three seconds it counts as not usable; the page asks again soon.
+  const usable = await Promise.race([zskyUsable(), new Promise((r) => setTimeout(r, 3000, false).unref())]);
   return success(res, {
     providers: ['zsky', 'worker', 'local'],
     cloudinary: isCloudinaryConfigured(),
     // Lightning worker status (legacy keys for back-compat)
     workerOnline: isWorkerOnline(lightning),
     workerLastSeen: lightning?.lastSeenAt || null,
-    workerId: lightning?.workerId || null,
     workers: {
-      worker: { online: isWorkerOnline(lightning), lastSeenAt: lightning?.lastSeenAt || null, workerId: lightning?.workerId || null },
-      local:  { online: isWorkerOnline(local),     lastSeenAt: local?.lastSeenAt || null,     workerId: local?.workerId || null },
+      worker: { online: isWorkerOnline(lightning), lastSeenAt: lightning?.lastSeenAt || null },
+      local:  { online: isWorkerOnline(local),     lastSeenAt: local?.lastSeenAt || null },
     },
     zsky: {
       configured: zskyConfigured(),
-      hasFreshToken: !!ti?.hasAccess,
-      tokenExpiresAt: ti?.expiresAt || null,
+      usable,
     },
   });
 };

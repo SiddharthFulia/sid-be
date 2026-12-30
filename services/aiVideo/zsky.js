@@ -1,6 +1,7 @@
 import { publicImage } from '../swarm/safeFetch.js';
 import { ZSKY_API_KEY, ZSKY_API_URL } from '../../helpers/constants.js';
-import { getAccessToken, isConfigured as zskyAuthConfigured, forceRefresh } from './zskyAuth.js';
+import { getAccessToken, isConfigured as zskyAuthConfigured, forceRefresh, markRefused } from './zskyAuth.js';
+import logger from '../../helpers/logger.js';
 
 const BASE = (() => {
   try {
@@ -22,6 +23,8 @@ const AR_DIMS = {
 const LENGTH_MAP = { 5: 121, 7: 169, 10: 241 };
 
 const QUALITY_SUFFIX = { sd: '_sd', hd: '', '720p': '', '1080p': '_1080p', '2k': '_2k', '4k': '_4k' };
+
+const NOT_NOW = 'ZSky does not take new videos right now. Choose another way to make it.';
 
 const POLL_INTERVAL = 2500;
 const POLL_TIMEOUT = 6 * 60 * 1000;
@@ -178,15 +181,15 @@ async function runZsky(prompt, opts = {}) {
       detail = err.error || err.message || JSON.stringify(err);
     } catch {}
     if (res.status === 401 || res.status === 403) {
-      const hint = zskyAuthConfigured()
-        ? 'ZSky token refresh failed — your refresh_token may have expired. Log in at zsky.ai again, copy the new refresh_token from DevTools (Application → Local Storage → sb-yrkfputkviojshtnguwt-auth-token), paste into ZSKY_REFRESH_TOKEN in sid-be/.env, restart BE.'
-        : 'ZSky requires sign-in. Get a free account at zsky.ai, copy refresh_token from DevTools (Application → Local Storage), paste into ZSKY_REFRESH_TOKEN in sid-be/.env, restart BE.';
-      throw new Error(hint);
+      // For the owner: log in at zsky.ai and put a new refresh_token into ZSKY_REFRESH_TOKEN.
+      logger.error(`ZSky turned the key away (${res.status}): ${detail || 'no reason given'}`);
+      markRefused();
+      throw new Error(NOT_NOW);
     }
     if (res.status === 402) {
-      const e = new Error(`ZSky credit limit hit — ${detail}`);
-      e.contentPolicy = false;
-      throw e;
+      logger.error(`ZSky has no credit left: ${detail}`);
+      markRefused();
+      throw new Error(NOT_NOW);
     }
     if (res.status === 429) {
       const m = detail.match(/(\d+)\s*seconds?/i);

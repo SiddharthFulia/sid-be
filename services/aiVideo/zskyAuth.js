@@ -12,7 +12,7 @@
 
 import fs from 'fs/promises';
 import path from 'path';
-import { ZSKY_REFRESH_TOKEN, ZSKY_ACCESS_TOKEN } from '../../helpers/constants.js';
+import { ZSKY_REFRESH_TOKEN, ZSKY_ACCESS_TOKEN, ZSKY_API_KEY } from '../../helpers/constants.js';
 import logger from '../../helpers/logger.js';
 
 const SUPABASE_URL = 'https://auth.zsky.ai';
@@ -23,6 +23,9 @@ const REFRESH_BUFFER_SEC = 60;
 
 let memCache = null;
 let _initialized = false;
+let renewing = null;
+let refusedAt = 0;                       // when ZSky last turned our key away
+const ASK_AGAIN_MS = 30 * 60_000;
 
 async function loadFromDisk() {
   try {
@@ -69,6 +72,7 @@ async function callRefresh(refreshToken) {
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({ refresh_token: refreshToken }),
+    signal: AbortSignal.timeout(10_000),
   });
 
   if (!res.ok) {
@@ -101,6 +105,12 @@ export async function getAccessToken({ force = false } = {}) {
     return memCache.access_token;
   }
 
+  // Every refresh token works once, so two requests at the same time share one refresh.
+  renewing ||= renew().finally(() => { renewing = null; });
+  return renewing;
+}
+
+async function renew() {
   const refreshToken = memCache?.refresh_token || ZSKY_REFRESH_TOKEN;
   if (!refreshToken) {
     throw new Error(
@@ -119,13 +129,21 @@ export async function forceRefresh() {
   return getAccessToken({ force: true });
 }
 
-export async function tokenInfo() {
-  await init();
-  if (!memCache) return null;
-  return {
-    hasAccess: !!memCache.access_token,
-    hasRefresh: !!memCache.refresh_token,
-    expiresAt: memCache.expires_at ? new Date(memCache.expires_at * 1000).toISOString() : null,
-    refreshedAt: memCache.refreshed_at || null,
-  };
+/** ZSky did not take our key, or the account has nothing left: not offered for a while. */
+export function markRefused() { refusedAt = Date.now(); }
+
+/**
+ * Can ZSky make a video right now? Pages offer it only then. Asks for a new key
+ * when the old one has run out; after a refusal not again for half an hour.
+ */
+export async function isUsable() {
+  if (Date.now() - refusedAt < ASK_AGAIN_MS) return false;
+  if (!isConfigured()) return !!ZSKY_API_KEY;
+  try {
+    return !!(await getAccessToken());
+  } catch (err) {
+    markRefused();
+    logger.warn(`ZSky is not offered for now: ${err.message}`);
+    return false;
+  }
 }
