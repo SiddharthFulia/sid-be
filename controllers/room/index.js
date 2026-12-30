@@ -15,6 +15,7 @@ import path from 'path';
 import crypto from 'crypto';
 import multer from 'multer';
 import { success, error } from '../../helpers/res_helper.js';
+import { roomStorage, withRoom } from '../../middlewares/uploads.js';
 import logger from '../../helpers/logger.js';
 import { analyzeRoom } from '../../services/aiVideo/roomPipeline.js';
 import {
@@ -29,9 +30,10 @@ const ROOT = process.cwd();
 const ROOM_UPLOADS_DIR = path.join(ROOT, 'data', 'room-uploads');
 fs.mkdirSync(ROOM_UPLOADS_DIR, { recursive: true });
 
-// multer.diskStorage so a large video doesn't sit in RAM. The file
+// On disk so a large video doesn't sit in RAM. The file
 // is read by ffmpeg directly off disk, then deleted in a finally{}.
-const storage = multer.diskStorage({
+const MAX_BYTES = 120 * 1024 * 1024;
+const storage = roomStorage({
   destination: (_req, _file, cb) => cb(null, ROOM_UPLOADS_DIR),
   filename:    (_req, file, cb) => {
     const id  = crypto.randomBytes(6).toString('hex');
@@ -41,13 +43,13 @@ const storage = multer.diskStorage({
 });
 const upload = multer({
   storage,
-  limits: { fileSize: 120 * 1024 * 1024 },   // 120 MB
+  limits: { fileSize: MAX_BYTES },
   fileFilter: (_req, file, cb) => {
     if (!file.mimetype?.startsWith('video/')) return cb(new Error('video/* only'), false);
     cb(null, true);
   },
 });
-export const roomUploadMiddleware = upload.single('video');
+export const roomUploadMiddleware = withRoom(upload.single('video'), { maxBytes: MAX_BYTES });
 
 // ── POST /api/room/analyze ─────────────────────────────────────
 export const postAnalyzeRoom = async (req, res) => {
