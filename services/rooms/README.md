@@ -18,7 +18,7 @@ What the server and the page agree on. The shared code is in `shared/`; the webs
 - SQLite is only touched by a thread of its own (`storeThread.js`), the computer players of table games think in
   another (`thinkThread.js`). When nothing can be saved, everything else works.
 - `/api/stats` has `rooms`: rooms, players, live (rooms of live games with somebody in them), inLive (people there),
-  connections, memory, full, late50, late99, longest (ms), load (the part of the time the loop is busy), rate.
+  connections, addresses (false: nginx sends no X-Real-IP), memory, full, late50, late99, longest (ms), load (the part of the time the loop is busy), rate.
 
 | File | |
 |---|---|
@@ -121,10 +121,12 @@ gather, countdown (COUNTDOWN), playing, result, and again when all are ready.
 - Whose line is gone keeps the seat for BACK_WITHIN (`here: false`). Who comes back or watches gets begin and FULL.
 - Idle: no input that changed for `idle` seconds of the game's entry; the seat is given up.
 - The host is gone: the next one who came. No people for 60 s, or nothing happened for 30 min: the room ends.
+- All rooms are taken: the one in which somebody has been alone for longest, over 5 min, ends for a new one.
 - One person is left: they win, if the match was really under way (10 s, or two moves). Else it is called off.
 - A game that throws ends its room and no other.
 - Limits: ROOMS_LIVE (8) rooms for live games with ROOMS_LIVE_PEOPLE (50) people in them, watchers included, both
   from `.env`; who has a seat in such a room can always sit down. 60 rooms in all, 2 of a browser, 6 of an address; 600 connections, 12 of an address; LIMITS.watchers.
+- nginx says who comes in X-Real-IP. Without it the address is unknown and has no limits; the others hold alone.
 
 ## 5. A game: shared/games/<id>.js, and its entry in games/list.js
 

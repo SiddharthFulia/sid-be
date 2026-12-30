@@ -17,6 +17,7 @@ const { GATHER, PLAYING, RESULT } = STATUS;
 const EMPTY = ticks(60);              // without anybody a room ends
 const FORGOTTEN = ticks(30 * 60);     // with people in it, but nobody did anything
 const ASKS = 10;                      // at the door of one room
+const ALONE = ticks(5 * 60);          // after that a room gives way when all are taken
 
 // Rooms for live games, and people in them, players and watchers: what the server can
 // take with every step on time. To be raised in .env (ROOMS_LIVE, ROOMS_LIVE_PEOPLE)
@@ -210,6 +211,13 @@ export function close(room, why, text) {
   const conns = [...room.members.map((m) => m.conn), ...room.asks.map((a) => a.conn)].filter(Boolean);
   const frame = textFrame({ t: 'left', why, ...(text && { say: text }) });
   for (const conn of conns) { Object.assign(conn, { room: null, member: null, ask: null }); put(conn, frame); }
+}
+
+/** All rooms are taken: the one in which somebody has waited alone for longest ends for another. */
+export function makeWay(live) {
+  if (live && clock.full) return;     // the matches keep the loop busy, not who waits
+  const [alone] = [...rooms.values()].filter((r) => (!live || isLive(r)) && !inMatch(r) && people(r).length < 2 && clock.tick - r.touched > ALONE).sort((a, b) => a.touched - b.touched);
+  if (alone) close(alone, 'closed', 'All rooms were taken, and you had been alone in yours for a while. Open a new one when you like.');
 }
 
 // ── At the door of a closed room ────────────────────────────────
