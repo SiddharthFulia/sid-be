@@ -121,6 +121,7 @@ gather, countdown (COUNTDOWN), playing, result, and again when all are ready.
 - Whose line is gone keeps the seat for BACK_WITHIN (`here: false`). Who comes back or watches gets begin and FULL.
 - Idle: no input that changed for `idle` seconds of the game's entry; the seat is given up.
 - The host is gone: the next one who came. No people for 60 s, or nothing happened for 30 min: the room ends.
+- The lobby's whole list goes to a line every 3 s at most. Who asks for it again sooner waits for it; who has it gets none.
 - An address opens 6 rooms, 2 of them for live games. It makes 24 connections at once and then 2 a second.
 - All rooms are taken: the one with the same single person in it for longest, over 5 min, ends for a new one. A live
   one also while they play against computers: once the match is over or has lasted 5 min.

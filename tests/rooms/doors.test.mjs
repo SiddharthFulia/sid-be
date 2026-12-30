@@ -172,3 +172,17 @@ test('alone with computers: the room makes way after five minutes, but no match 
   assert.ok(safe.every((r) => !r.closed));
   rooms.clear();
 });
+
+test('a room that opens and ends within a second does not stay in anybody\'s lobby', async () => {
+  await loadGames();
+  const ada = guest('Ada'), look = guest('', { key: 'look' }), heard = [];
+  look.sock.write = (frame) => heard.push(String(frame));
+  everySecond();
+  tell(ada, RIBBON);
+  const { id } = ada.room;
+  tell(look, { t: 'lobby', on: true });
+  assert.ok(heard.at(-1).includes(`"id":"${id}"`));
+  tell(ada, { t: 'leave' });
+  everySecond();
+  assert.match(heard.at(-1), new RegExp(`"gone":\\["${id}"\\]`));
+});

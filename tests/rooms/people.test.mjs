@@ -243,6 +243,25 @@ test('the lobby: all at first, then changes, once a second at most', async () =>
   look.kill(); a.kill();
 });
 
+test('the lobby asked for again and again: the whole list every three seconds at most, but it always comes', async () => {
+  const look = await S.player({ name: '' }), lists = () => look.heard.filter((m) => m.t === 'lobby').length;
+  look.send('lobby', { on: true });
+  await look.until(() => look.lobby);
+  for (let i = 0; i < 6; i++) { look.send('lobby', { on: true }); await sleep(150); }
+  assert.equal(lists(), 1, 'they look at it already');
+  const from = performance.now();
+  for (let i = 0; i < 8; i++) { look.send('lobby', { on: i % 2 === 1 }); await sleep(150); }
+  assert.ok(lists() <= 2, `${lists()} lists`);
+  // The page has thrown its list away, so it needs one, with all that is new.
+  const a = await S.player({ name: 'Ada' }), { id } = await open(a);
+  await look.until(() => lists() === 2 && look.lobby.some((r) => r.id === id));
+  assert.ok(performance.now() - from < 8000);
+  look.send('lobby', { on: false });
+  await sleep(4500);
+  assert.equal(lists(), 2);
+  look.kill(); a.kill();
+});
+
 test('a ceiling for live rooms and the people in them; board games still open, and a free place is there at once', async () => {
   const F = await startServer({ env: { ROOMS_LIVE: '2', ROOMS_LIVE_PEOPLE: '4' } });
   try {
