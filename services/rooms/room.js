@@ -100,7 +100,7 @@ export function newRoom({ game, options, isOpen, watch, seats, opener, ...saved 
   const info = GAMES[game], { play, url } = rulesOf(game);
   const room = {
     id: newId(), key: token(), game, info, play, url, options: cleanOptions(game, options), isOpen: isOpen === true, watch: watch !== false,
-    seats: Array(info.seats.includes(seats) ? seats : info.seats[0]).fill(null), members: [], asks: [], refused: new Set(), pids: 0, host: null,
+    seats: Array(info.seats.includes(seats) ? seats : info.seats[0]).fill(null), members: [], asks: [], refused: new Set(), refusedFrom: new Set(), pids: 0, host: null,
     status: GATHER, at: 0, round: 0, first: randomInt(2), seed: 0, result: null, match: null, players: [], startedAt: 0,
     played: 0, waits: false,          // after a restart: steps of the match before it, and whether it waits for its players
     opener, since: Date.now(), touched: clock.tick, aloneSince: clock.tick, soloSince: clock.tick, last: false, phase: 0, ...saved,
@@ -147,7 +147,7 @@ export function enter(room, conn, watch) {
 }
 
 function attach(room, member, conn) {
-  Object.assign(member, { conn, goneAt: 0, newest: -Infinity, margin: 127, active: clock.tick });
+  Object.assign(member, { conn, address: conn.address, goneAt: 0, newest: -Infinity, margin: 127, active: clock.tick });
   Object.assign(conn, { room, member, ask: null, missed: 0 });
   room.aloneSince = 0;
   room.touched = clock.tick;
@@ -230,6 +230,16 @@ export function makeWay(live) {
   if (now) giveWay(now); else if (solo[0]) solo[0].last = true;
 }
 
+/**
+ * They stay out of this room, a member or somebody at the door: this browser, and because a new key
+ * is made at once, their address as well. Not when somebody in the room has the same one.
+ */
+export function refuseBack(room, who) {
+  room.refused.add(who.key);
+  if (who.address && !people(room).some((m) => m !== who && m.address === who.address)) room.refusedFrom.add(who.address);
+}
+export const isRefused = (room, conn) => room.refused.has(conn.key) || (room.refusedFrom.has(conn.address) && room.opener.key !== conn.key);
+
 // ── At the door of a closed room ────────────────────────────────
 
 export function knock(room, conn, watch) {
@@ -249,7 +259,7 @@ export function answer(room, ask, yes) {
   room.asks.splice(room.asks.indexOf(ask), 1);
   ask.conn.ask = null;
   if (yes) enter(room, ask.conn, ask.watch);
-  else { room.refused.add(ask.conn.key); say(ask.conn, { t: 'left', why: 'refused' }); }
+  else { refuseBack(room, ask.conn); say(ask.conn, { t: 'left', why: 'refused' }); }
   if (!room.closed) tellRoom(room);
 }
 

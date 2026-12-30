@@ -57,7 +57,7 @@ most. Five wrong ones in a minute close the connection (1008), as does no `hello
 | ready | on | room; all are ready and enough: the countdown |
 | bot | add: 1 to 3 (how strong), or drop: seat | host, not while playing |
 | set | any of isOpen, watch, options, seats | host, not while playing |
-| kick / hand | who | host: that browser stays out / becomes the host |
+| kick / hand | who | host: that browser stays out, and its address too if nobody else in the room has it / becomes the host |
 | me | name, look | room |
 | say | n in SAYINGS | said to all, at most 3 in 5 s |
 | move | n: moves made so far, m | table, or no MOVE |

@@ -5,8 +5,8 @@ import { takeInput } from './live.js';
 import { anyLook, cleanLook } from './shared/look.js';
 import { clock, exactTick } from './loop.js';
 import {
-  afterMove, agreeDraw, answer, attempt, change, comeBack, enter, giveUp, inMatch, isAlone, knock, leave, lineGone, liveIsFull, lobbyCard,
-  lookAfter, makeWay, maybeStart, newMember, newRoom, news, rooms, sitDown, standUp, stepRoom, tellRoom, withdraw,
+  afterMove, agreeDraw, answer, attempt, change, comeBack, enter, giveUp, inMatch, isAlone, isRefused, knock, leave, lineGone, liveIsFull, lobbyCard,
+  lookAfter, makeWay, maybeStart, newMember, newRoom, news, refuseBack, rooms, sitDown, standUp, stepRoom, tellRoom, withdraw,
 } from './room.js';
 import { Writer } from './shared/codec.js';
 import { cleanName } from './shared/names.js';
@@ -147,7 +147,7 @@ const HEARD = {
     if (!room || (byId && !room.isOpen && room.opener.key !== conn.key)) return ['GONE', 'This room is not there any more.'];
     const wrong = wrongGame(conn, room.game);
     if (wrong) return wrong;
-    if (room.refused.has(conn.key)) return ['ASKED', 'The host has said no.'];
+    if (isRefused(room, conn)) return ['ASKED', 'The host has said no.'];
     if (conn.room === room || conn.ask?.room === room) return null;
     out(conn);
     if (room.closed) return ['GONE', 'This room is not there any more.'];
@@ -218,7 +218,7 @@ const HEARD = {
     if (!who || who === conn.member || who.bot) return ['GONE', 'They have left already.'];
     // Nobody is thrown out of a match they might win.
     if (inMatch(room) && who.seat >= 0) return isPlaying;
-    room.refused.add(who.key);
+    refuseBack(room, who);
     leave(room, who, 'kicked');
     return null;
   }),

@@ -186,3 +186,38 @@ test('a room that opens and ends within a second does not stay in anybody\'s lob
   everySecond();
   assert.match(heard.at(-1), new RegExp(`"gone":\\["${id}"\\]`));
 });
+
+test('sent away is sent away: a new browser from there does not come in, but the others of a house stay welcome', async () => {
+  await loadGames();
+  let n = 0;
+  const comes = (room, address, more = {}) => { const conn = guest(`Guest ${String.fromCharCode(65 + n++)}`, { address, ...more }); tell(conn, { t: 'join', code: room.isOpen ? room.id : room.key }); return conn; };
+  const sendAway = (host, conn) => { tell(host, { t: 'kick', who: conn.member.pid }); assert.equal(conn.room, null); };
+  const host = guest('Ada', { address: 'home' });
+  tell(host, RIBBON);
+  const { room } = host;
+  const eve = comes(room, 'far');
+  sendAway(host, eve);
+  assert.ok(!comes(room, 'far').room, 'the next key from the same address');
+  assert.ok(comes(room, 'elsewhere').room);
+  // Somebody of the host's own house: only that browser stays out.
+  const brother = comes(room, 'home');
+  sendAway(host, brother);
+  assert.ok(!comes(room, 'home', { key: brother.key }).room);
+  assert.ok(comes(room, 'home').room);
+  // The one who opened the room comes back to it in any case.
+  const friend = room.members.find((m) => m.conn.address === 'elsewhere').conn;
+  tell(host, { t: 'hand', who: friend.member.pid });
+  for (const m of room.members.filter((x) => x.conn !== host && x.conn !== friend)) tell(friend, { t: 'kick', who: m.pid });
+  tell(host, { t: 'leave' });
+  assert.ok(comes(room, 'home', { key: 'Ada' }).room);
+
+  // At the door of a closed room it is the same with a no.
+  const closed = guest('Cleo');
+  tell(closed, { ...RIBBON, isOpen: false });
+  const say = (conn, yes) => tell(closed, { t: 'answer', who: conn.ask.pid, yes });
+  say(comes(closed.room, 'far'), false);
+  assert.ok(!comes(closed.room, 'far').ask);
+  // Nobody knows the addresses: a no is for one, not for all.
+  say(comes(closed.room, null), false);
+  assert.ok(comes(closed.room, null).ask);
+});
