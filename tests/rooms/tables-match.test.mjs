@@ -20,10 +20,12 @@ const seated = async (game, room) => {
   const at = (seat) => (a.seat === seat ? a : b);
   return { a, b, at, turn: () => at(a.table.turn), wait: () => at(1 - a.table.turn) };
 };
+/** What the computer player would do. A page isn't told where that takes its chance from, so the test gives it something. */
+const thought = (id, view, seat) => rules[id].bot({ ...structuredClone(view), seed: 1, lot: 1 }, seat, 1);
 /** The move of the computer player of level 1, for whoever is on turn. */
 const step = async (id, t) => {
   const p = t.turn(), { n, view, turn } = p.table;
-  p.send('move', { n, m: rules[id].bot(structuredClone(view), turn, 1) });
+  p.send('move', { n, m: thought(id, view, turn) });
   await Promise.all([t.a, t.b].map((x) => x.until(() => x.table.n > n || x.result, 4000, `move ${n} of ${id}`)));
   await sleep(90);                                       // nobody may send more than some messages a second
 };
@@ -48,7 +50,7 @@ for (const id of TABLES) {
   });
 
   test(`${id}: nothing but a move of who is on turn counts`, async () => {
-    const t = await seated(id), { a, b } = t, good = rules[id].bot(structuredClone(a.table.view), a.table.turn, 1), before = JSON.stringify(a.table.view);
+    const t = await seated(id), { a, b } = t, good = thought(id, a.table.view, a.table.turn), before = JSON.stringify(a.table.view);
     const no = async (p, fields) => { const m = p.next('no'); p.send('move', fields); assert.equal((await m).to, 'move'); await sleep(110); };
     await no(t.wait(), { n: 0, m: good });
     await no(t.turn(), { n: 1, m: good });

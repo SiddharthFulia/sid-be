@@ -106,7 +106,7 @@ async function three(clock = '5+5') {
 }
 const step = async ({ all, at }) => {
   const p = at(all.find((x) => x.room)?.table.turn), { n, view, turn } = p.table;
-  p.send('move', { n, m: game.bot(view, turn, 2) });
+  p.send('move', { n, m: game.bot({ ...view, lot: 1 }, turn, 2) });
   await Promise.all(all.filter((x) => x.room).map((x) => x.until(() => x.table.n > n || x.result, 4000, `move ${n}`)));
   await sleep(60);
 };

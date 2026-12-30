@@ -149,7 +149,7 @@ async function table(base) {
       if (a.closed || b.closed) { clearInterval(ping); return; }
       for (const p of [a, b]) {
         if (['gather', 'result'].includes(p.room?.status) && !p.room.seats[p.seat]?.ready) p.send('ready', { on: true });
-        else if (p.playing && p.table?.turn === p.seat) p.send('move', { n: p.table.n, m: rules.bot(p.table.view, p.seat, 1) });
+        else if (p.playing && p.table?.turn === p.seat) p.send('move', { n: p.table.n, m: rules.bot({ ...p.table.view, seed: 1, lot: 1 }, p.seat, 1) });
       }
       setTimeout(play, 2000 + Math.random() * 1000);
     };
