@@ -1,10 +1,11 @@
-// The rules of Connect Four, Reversi and Checkers in the rooms.
+// The rules of Connect Four, Reversi, Checkers and Nine Men's Morris in the rooms.
 import '../ownFolder.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import connectFour from '../../services/rooms/shared/games/connect-four.js';
 import reversi from '../../services/rooms/shared/games/reversi.js';
 import checkers, { movesOf } from '../../services/rooms/shared/games/checkers.js';
+import morris, { movesOf as morrisMoves } from '../../services/rooms/shared/games/nine-mens-morris.js';
 import { legalCols } from '../../services/rooms/shared/engines/connect-four.js';
 import { legalMoves } from '../../services/rooms/shared/engines/reversi.js';
 import { RUBBISH, computersPlay, playMany } from './tables-play.mjs';
@@ -98,8 +99,48 @@ test('Checkers: the duty to jump, chains, crowning, no move left, forty quiet mo
   t.diagnostic(`500 games, the longest ${longest} moves: ${JSON.stringify(ends)}`);
 });
 
+test('Nine Men\'s Morris: a mill takes a stone, stones in a mill are safe, three may go anywhere, nobody shut in', (t) => {
+  const s = all(morris, start(morris), [[0], [9], [1], [10], [2]]);
+  assert.deepEqual(s.does, { type: 'place', node: 2, from: null, side: 1, mill: [0] });
+  assert.equal(morris.turn(s), 0, 'who closed a mill is on turn once more');
+  assert.equal(morris.move(s, 0, [3]), 'That stone is safe in a mill.');
+  assert.equal(morris.move(s, 1, [3]), 'It is not your turn.');
+  assert.equal(morris.move(s, 0, [9]), null);
+  assert.deepEqual([s.board[9], s.does.type, s.last.type, morris.turn(s)], [0, 'remove', 'place', 1]);
+  assert.equal(morris.move(s, 1, [0]), 'A stone can\'t go there.');
+  assert.equal(morris.move(s, 1, [10, 9]), 'A stone can\'t go there.', 'nobody moves before all stones are laid');
+
+  const late = (stones, side = 1) => {
+    const x = { ...start(morris), board: Array(24).fill(0), turn: side, phase: 'moving', placed: { human: 9, ai: 9 } };
+    for (const [i, v] of Object.entries(stones)) x.board[i] = v;
+    x.onBoard = { human: x.board.filter((v) => v === 1).length, ai: x.board.filter((v) => v === 2).length };
+    return x;
+  };
+  // Slate two in a mill, one outside: only that one can be taken; when all are in mills, any.
+  const safe = late({ 0: 1, 1: 1, 3: 1, 20: 1, 8: 2, 9: 2, 10: 2, 13: 2 });
+  assert.equal(morris.move(safe, 0, [3, 2]), null);
+  assert.deepEqual(morrisMoves(safe), [[13]]);
+  const all3 = late({ 0: 1, 1: 1, 3: 1, 20: 1, 8: 2, 9: 2, 10: 2 });
+  assert.equal(morris.move(all3, 0, [3, 2]), null);
+  assert.deepEqual(morrisMoves(all3), [[8], [9], [10]]);
+  assert.equal(morris.move(all3, 0, [9]), null);
+  assert.deepEqual(morris.over(all3), { places: [{ seat: 0, place: 1, score: 4 }, { seat: 1, place: 2, score: 2 }], note: 'The other side has two stones left.' });
+
+  const three = late({ 0: 1, 4: 1, 9: 1, 8: 2, 16: 2, 22: 2, 20: 2 });
+  assert.equal(morris.move(three, 0, [0, 23]), null, 'with three stones to any free point');
+  assert.equal(morris.move(three, 1, [8, 23]), 'A stone can\'t go there.');
+
+  const shut = late({ 0: 2, 2: 2, 4: 2, 6: 2, 1: 1, 3: 1, 5: 1, 8: 1, 15: 1 });
+  assert.equal(morris.move(shut, 0, [15, 7]), null);
+  assert.equal(morris.over(shut).note, 'The other side can\'t move any more.');
+  assert.equal(morris.over(shut).places[0].place, 1);
+
+  const { ends, longest } = playMany(morris, morrisMoves, { most: 2000 });
+  t.diagnostic(`500 games, the longest ${longest} moves: ${JSON.stringify(ends)}`);
+});
+
 test('nothing but a move of the game gets through', () => {
-  for (const game of [connectFour, reversi, checkers]) {
+  for (const game of [connectFour, reversi, checkers, morris]) {
     const s = start(game), before = JSON.stringify(s);
     for (const m of RUBBISH) for (const seat of [0, 1, -1, 5, '0', null]) assert.equal(typeof game.move(s, seat, m), 'string', `${game.id} ${JSON.stringify(m)?.slice(0, 40)}`);
     assert.equal(JSON.stringify(s), before);
@@ -109,7 +150,7 @@ test('nothing but a move of the game gets through', () => {
 });
 
 test('the computer players answer in time with a move that counts', (t) => {
-  for (const game of [connectFour, reversi, checkers]) {
+  for (const game of [connectFour, reversi, checkers, morris]) {
     const longest = computersPlay(game, { games: 1, plies: 40 });
     assert.ok(longest < 700, `${game.id}: ${longest} ms`); // 400 on a computer that does nothing else
     t.diagnostic(`${game.id}: the longest thought took ${Math.round(longest)} ms`);

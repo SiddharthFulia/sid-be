@@ -127,8 +127,9 @@ test('the host: options, seats, computer players, handing over, sending away', a
   assert.deepEqual(b.room.options, { goal: 3, seconds: 1, trouble: 'no' });
   assert.equal(b.room.seats[1].ready, false, 'ready was meant for other rules');
   a.send('bot', { add: 2 }); a.send('bot', { add: 3 });
-  await a.until(() => a.room.seats.every(Boolean));
+  await a.until(() => a.room.seats.length === 4 && a.room.seats.every(Boolean));
   assert.deepEqual(a.room.seats.map((s) => [s.name, s.bot, s.ready]), [['Ada', 0, false], ['Ben', 0, false], ['Computer', 2, true], ['Computer 2', 3, true]]);
+  for (const { look } of a.room.seats) assert.deepEqual(look, cleanLook(look));
   assert.equal(await codeOf(a, 'set', { seats: 3 }), 'SEATS');
   assert.equal(await codeOf(a, 'set', { seats: 99 }), 'SEATS');
   a.send('bot', { drop: 2 });

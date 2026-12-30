@@ -155,7 +155,7 @@ test('everybody starts on a tile of their own, on all floors and for every numbe
     assert.equal(new Set(s.people.map((p) => p.start)).size, seats);
     for (const p of s.people) assert.equal(floor.tiles[p.start].level, 0);
     assert.ok(floor.tiles.every((t) => t.falls > ticks(20) && t.falls < ticks(79)));
-    run(s, game.look.READY + 20, ...Array(seats).fill({}));
+    run(s, s.go + 20, ...Array(seats).fill({}));
     assert.ok(s.people.every((p) => p.ground && p.y === 0), `${map} ${seats}`);
   }
 });
@@ -167,6 +167,18 @@ test('a round ends within ninety seconds, also when nobody can fall off a tile t
     while (!s.end && s.t - s.go < ticks(90)) { for (const p of s.people) if (s.tile.some((k) => k < GONE)) { p.y = 2; p.vy = 0; } run(s, 1, {}, {}); }
     assert.ok(s.end && s.t - s.go < ticks(84), `${map} after ${(s.t - s.go) / TPS} s`);
   }
+});
+
+test('whoever wins a round stands on a tile and cheers, also when they were falling already', () => {
+  let falling = 0;
+  for (let i = 0; i < 60; i++) {
+    let was = 0;
+    const { s } = play(MAPS[i % 3], [2, 3, 1, 2].slice(0, 2 + (i % 3)), 900 + i, { each(s) { if (s.end && !was) { was = 1; if (s.won >= 0 && s.people[s.won].stun > 30) falling++; } } });
+    if (s.won < 0) continue;
+    const p = s.people[s.won];
+    assert.ok(p.in && p.ground && p.place === 1, `${s.map} ${i}: ${JSON.stringify(p)}`);
+  }
+  assert.ok(falling > 5, String(falling));
 });
 
 test('rounds, wins and places: a match ends when nobody can catch up, and leaving counts as falling', () => {

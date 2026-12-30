@@ -2,7 +2,7 @@
 
 import { GAMES, hasGame } from './games.js';
 import { takeInput } from './live.js';
-import { cleanLook } from './shared/look.js';
+import { anyLook, cleanLook } from './shared/look.js';
 import { clock, exactTick } from './loop.js';
 import {
   afterMove, agreeDraw, answer, attempt, change, comeBack, enter, giveUp, inMatch, knock, leave, lineGone, lobbyCard,
@@ -173,7 +173,7 @@ const HEARD = {
     const taken = new Set(room.members.map((x) => x.name));
     let name = BOTS[m.add];
     for (let i = 2; taken.has(name); i++) name = `${BOTS[m.add]} ${i}`;
-    newMember(room, { name, bot: m.add, seat });
+    newMember(room, { name, look: anyLook(Math.random), bot: m.add, seat });
     if (!maybeStart(room)) tellRoom(room);
     return null;
   }),

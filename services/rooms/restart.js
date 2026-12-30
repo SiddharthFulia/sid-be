@@ -53,7 +53,7 @@ const HASH = /^[0-9a-f]{64}$/, TOKEN = /^[A-Za-z0-9_-]{22}$/, ID = /^[a-z0-9]{6}
 function restore(r) {
   need(r && typeof r === 'object' && hasGame(r.game) && GAMES[r.game].v === r.v, 'game');
   need(isText(r.id, ID) && !rooms.has(r.id) && isText(r.key, TOKEN) && isText(r.opener, HASH), 'names');
-  need(whole(r.round, 0, 1e6) && whole(r.first, 0, 1) && whole(r.seed, 0, 2 ** 31) && whole(r.pids, 1, 1e6) && whole(r.since, 1, 1e14), 'numbers');
+  need(whole(r.round, 0, 1e6) && whole(r.first, 0, 7) && whole(r.seed, 0, 2 ** 31) && whole(r.pids, 1, 1e6) && whole(r.since, 1, 1e14), 'numbers');
   need(GAMES[r.game].seats.includes(r.seats) && Array.isArray(r.members) && r.members.length <= 40, 'seats');
   const taken = new Set();
   const members = r.members.map((m) => {
@@ -79,8 +79,8 @@ function resume(room, { match, players, played, startedAt }) {
   const { state, seats, minds, ...turns } = match;
   if (room.info.kind === 'live') startLive(room, seats, state, Array.isArray(minds) ? minds : []);
   else {
-    need(Array.isArray(turns.left) && turns.left.length === 2 && turns.left.every(Number.isFinite) && whole(turns.n, 0, 1e5) && whole(turns.offer, -1, 1) && whole(turns.offeredAt, -1, 1e5), 'clocks');
-    startTurns(room, { state, ...turns });
+    need(Array.isArray(turns.left) && turns.left.length === seats && seats > 1 && turns.left.every(Number.isFinite) && whole(turns.n, 0, 1e5) && whole(turns.offer, -1, seats - 1) && whole(turns.offeredAt, -1, 1e5), 'clocks');
+    startTurns(room, seats, { state, ...turns });
     room.play.view(state, 0);
   }
   begin(room);

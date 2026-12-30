@@ -28,8 +28,12 @@ export const readBody = [
 // A null byte or half a character can't travel to the sandbox as text.
 const UNSENDABLE = /[\0\p{Cs}]/u;
 
+const whole = (n, from) => Number.isInteger(n) && n >= from && n <= 1_000_000;
+const isPart = (own) => own !== null && typeof own === 'object' && whole(own.offset ?? 0, 0) && whole(own.lines ?? 1, 1)
+  && (own.file === undefined || (typeof own.file === 'string' && /^[\w<][\w.>-]{0,39}$/.test(own.file)));
+
 /** What is wrong with a request: [status, code, message]. Nothing the visitor sent is repeated. */
-function wrongWith({ language, code, stdin }) {
+function wrongWith({ language, code, stdin, own }) {
   const bad = (message) => [400, 'VALIDATION', message];
   if (typeof language !== 'string' || typeof code !== 'string' || typeof stdin !== 'string') return bad('The language, the code and the input have to be text.');
   if (language === 'pseudo') return bad(`Pseudocode is for reading. Pick ${LIST} to run it.`);
@@ -38,18 +42,19 @@ function wrongWith({ language, code, stdin }) {
   if (UNSENDABLE.test(code) || UNSENDABLE.test(stdin)) return bad('The code or the input has a character in it that is not text. Remove it and run it again.');
   if (Buffer.byteLength(code) > LIMITS.sourceBytes) return [413, 'TOO_LARGE', TOO_LONG];
   if (Buffer.byteLength(stdin) > LIMITS.stdinBytes) return [413, 'TOO_LARGE', `The input is too long. The limit is ${LIMITS.stdinBytes / 1024} KB.`];
+  if (own !== undefined && !isPart(own)) return bad('The place of the code in the program has to be a name and two whole numbers.');
   return null;
 }
 
 export const postCodeRun = async (req, res) => {
-  const { language: asked, code, stdin } = req.body ?? {};
+  const { language: asked, code, stdin, own } = req.body ?? {};
   const language = typeof asked === 'string' ? asked.toLowerCase().trim() : asked;
-  const wrong = wrongWith({ language, code, stdin: stdin ?? '' });
+  const wrong = wrongWith({ language, code, stdin: stdin ?? '', own });
   if (wrong) return refuse(res, ...wrong);
 
   const started = Date.now();
   try {
-    const answer = await runProgram({ language, code, stdin: stdin ?? '', who: ipHash(req) });
+    const answer = await runProgram({ language, code, stdin: stdin ?? '', own: own && { file: own.file, offset: own.offset ?? 0, lines: own.lines }, who: ipHash(req) });
     logger.info(`CODE RUN | ${language} | ${answer.cached ? 'cache-hit' : `exit=${answer.exit_code ?? 'x'} | ${answer.runtime_ms}ms`}`);
     return success(res, answer);
   } catch (err) {
