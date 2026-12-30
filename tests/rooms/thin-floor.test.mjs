@@ -155,7 +155,7 @@ test('everybody starts on a tile of their own, on all floors and for every numbe
     assert.equal(new Set(s.people.map((p) => p.start)).size, seats);
     for (const p of s.people) assert.equal(floor.tiles[p.start].level, 0);
     assert.ok(floor.tiles.every((t) => t.falls > ticks(20) && t.falls < ticks(79)));
-    run(s, game.look.READY + 20, ...Array(seats).fill({}));
+    run(s, s.go + 20, ...Array(seats).fill({}));
     assert.ok(s.people.every((p) => p.ground && p.y === 0), `${map} ${seats}`);
   }
 });
