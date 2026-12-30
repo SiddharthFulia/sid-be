@@ -264,7 +264,8 @@ function neverStarted(language, text, { twice, keepers, place }) {
 function once(text) {
   const head = text.slice(0, text.indexOf('\n') + 1 || undefined);
   if (!head || text.length > 400_000) return text;
-  for (let at = text.indexOf(head, Math.ceil(text.length / 2)); at > 0; at = text.indexOf(head, at + 1)) {
+  // Each place costs a look at all of the text, so a text of equal lines gets only so many.
+  for (let at = text.indexOf(head, Math.ceil(text.length / 2)), tries = 100; at > 0 && tries; at = text.indexOf(head, at + 1), tries--) {
     if (text[at - 1] === '\n' && text.startsWith(text.slice(at))) return text.slice(0, at);
   }
   return text;

@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readRun, withNote } from '../../services/codeRun/runErrors.js';
+import { readRun, withNote, withoutKeeper } from '../../services/codeRun/runErrors.js';
 
 const read = (name) => JSON.parse(fs.readFileSync(new URL(`errors/${name}.json`, import.meta.url), 'utf8'));
 const real = read('sandbox'), all = { ...real, ...read('local') }, expected = read('expected');
@@ -186,7 +186,7 @@ test('at most 20 problems, errors before warnings, each once', () => {
 test('hostile text costs no time', () => {
   const long = [
     'a'.repeat(200_000), ' '.repeat(200_000), `${' '.repeat(100_000)}^`, `File "${'/'.repeat(100_000)}`, `  at ${'a('.repeat(60_000)}`, `  at ${'a.b '.repeat(50_000)}(x:1:1)`, 'x\n'.repeat(100_000), 'file0.code.c:1:1: error: x\n'.repeat(7_000),
-    `thread 'main' panicked at '${"', ".repeat(60_000)}`, `/piston/packages/${'a/run: line '.repeat(18_000)}`, `/usr/bin/ld: /${'a.o: '.repeat(40_000)}`, `Exception in thread "${'"'.repeat(100_000)}`, '\n'.repeat(200_000), `/box/submission/${'node:a:'.repeat(28_000)}1`,
+    `thread 'main' panicked at '${"', ".repeat(60_000)}`, `/piston/packages/${'a/run: line '.repeat(18_000)}`, `/usr/bin/ld: /${'a.o: '.repeat(40_000)}`, `Exception in thread "${'"'.repeat(100_000)}`, '\n'.repeat(200_000), `${'x\n'.repeat(100_000)}y\n`, `/box/submission/${'node:a:'.repeat(28_000)}1`,
     `a.out: ${'x:1: '.repeat(40_000)}`, 'a.out: f:1: x: Assertion `'.repeat(7_700), `In file included from ${':1'.repeat(90_000)}`, `(.${'a'.repeat(100_000)}`, '^'.repeat(100_000), `  | ${'- '.repeat(90_000)}`, `(node:1) ${'[a] '.repeat(50_000)}`, 'Sandbox keeper received fatal signal 6\n'.repeat(5_000),
   ];
   for (const language of ['c', 'rust', 'java', 'go', 'python', 'javascript', 'typescript', 'csharp', 'bash']) for (const [i, text] of long.entries()) for (const ran of [true, false]) {
@@ -194,6 +194,10 @@ test('hostile text costs no time', () => {
     readRun({ language, ran, stdout: language === 'csharp' ? text : '', stderr: text, ms: 100, code: 'x' });
     assert.ok(performance.now() - from < 700, `${language} ${i} ${ran}: ${Math.round(performance.now() - from)} ms`);
   }
+  // The sandbox module looks for the second copy itself, in up to a megabyte.
+  const word = 'Sandbox keeper received fatal signal 6\n', from = performance.now();
+  for (const text of [`${'x\n'.repeat(190_000)}y\n${word}${word}`, `x\n${word}`.repeat(25_000)]) withoutKeeper(text);
+  assert.ok(performance.now() - from < 700, `the second copy: ${Math.round(performance.now() - from)} ms`);
 });
 
 // ── The website has the same file ──────────────────────────────
