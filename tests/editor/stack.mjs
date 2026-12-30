@@ -7,7 +7,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomInt } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import Database from 'better-sqlite3';
 
@@ -21,7 +21,11 @@ export const sha = (b) => createHash('sha256').update(b).digest('hex');
 const ended = (child) => !child || child.exitCode !== null || child.signalCode;
 export const quit = (child) => new Promise((r) => { if (ended(child)) return r(); child.once('exit', r); child.send('shutdown'); });
 export const kill = (child) => new Promise((r) => { if (ended(child)) return r(); child.once('exit', r); child.kill('SIGKILL'); });
-const freePort = () => new Promise((r) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => r(port)); }); });
+// A port of our own choice: one the system hands out can go to the next test file before our server has it.
+const freePort = () => new Promise((r) => {
+  const look = () => { const port = 10_000 + randomInt(20_000), s = net.createServer().once('error', look).listen(port, () => s.close(() => r(port))); };
+  look();
+});
 
 /** `preload`: more modules to load before the server and the worker. The rest of the settings are environment variables. */
 export async function startStack({ preload: more = [], ...settings } = {}) {
