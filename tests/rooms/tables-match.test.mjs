@@ -7,7 +7,7 @@ import { STEP_MS } from '../../services/rooms/shared/protocol.js';
 import { sleep, startServer, twoIn } from './server.mjs';
 import { RUBBISH } from './tables-play.mjs';
 
-const TABLES = ['chess', 'connect-four', 'reversi', 'checkers'];
+const TABLES = ['chess', 'connect-four', 'reversi', 'checkers', 'nine-mens-morris'];
 const rules = Object.fromEntries(await Promise.all(TABLES.map(async (id) => [id, (await import(`../../services/rooms/shared/games/${id}.js`)).default])));
 let S;
 before(async () => { S = await startServer({ env: { NODE_OPTIONS: `--import ${new URL('./tables-preload.mjs', import.meta.url).href}` } }); });
