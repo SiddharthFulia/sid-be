@@ -494,6 +494,9 @@ export const postMeshComplete = (req, res) => {
 // Multer is wrapped in the controller so the route layer needs no extra
 // middleware (mirrors the yt-complete pattern noted in routes/index.js).
 import multerMod from 'multer';
+import { refuse } from '../../helpers/refuse.js';
+import { roomStorage, withRoom } from '../../middlewares/uploads.js';
+import { WORKER_FLOOR, assertRoom } from '../../services/diskRoom.js';
 const meshUpload = multerMod({
   storage: multerMod.memoryStorage(),
   // Hunyuan3D at ultra polygon target can push 200MB; 512MB hard cap
@@ -507,6 +510,13 @@ export const postMeshCompleteBinary = [
     const jobId = req.body?.jobId;
     if (!jobId) return error(res, 'jobId required', 400);
     if (!req.file?.buffer) return error(res, 'glb file part required', 400);
+
+    // SQLite writes it twice: into its log, then into the database.
+    try { assertRoom(req.file.size * 2, { floor: WORKER_FLOOR, message: 'The server has no room for new 3D models right now. Your model was not saved.' }); } catch (err) {
+      if (getMeshJob(jobId)?.status !== 'completed') updateMeshJob(jobId, { status: 'failed', error: err.message, completedAt: new Date().toISOString() });
+      logger.warn(`Mesh ${jobId} refused: ${err.code}`);
+      return refuse(res, err.status, err.code, err.message);
+    }
 
     const elapsedRaw = req.body?.elapsedMs;
     const elapsedMs = Number.isFinite(parseInt(elapsedRaw, 10))
@@ -624,14 +634,14 @@ import {
   getJob as getYtJob,
   updateJob as updateYtJob,
 } from '../../services/ytdl/store.js';
-import { DOWNLOADS_DIR as YT_DOWNLOADS_DIR } from '../../services/ytdl/runner.js';
+import { DOWNLOADS_DIR as YT_DOWNLOADS_DIR, NO_ROOM as NO_ROOM_FOR_DOWNLOADS } from '../../services/ytdl/runner.js';
 
 // Worker uploads via multipart, file stored to disk under the standard
-// yt-downloads dir. multer's diskStorage names the file with the jobId
-// prefix to match the Cobalt-lane convention.
+// yt-downloads dir, named with the jobId prefix to match the Cobalt-lane
+// convention.
 const ytUpload = multer({
-  storage: multer.diskStorage({
-    destination: YT_DOWNLOADS_DIR,
+  storage: roomStorage({
+    destination: (_req, _file, cb) => cb(null, YT_DOWNLOADS_DIR),
     filename: (req, file, cb) => {
       const jobId = req.params.jobId || req.body?.jobId || 'noid';
       const ext = (pathNode.extname(file.originalname) || '').toLowerCase() || '.bin';
@@ -675,10 +685,14 @@ export const postYtProgress = (req, res) => {
 // carries the MP3/MP4 bytes; the form body carries jobId + title +
 // duration so the row reflects the same metadata Cobalt provides.
 export const postYtComplete = [
-  (req, res, next) => {
-    if (!checkAuth(req)) return error(res, 'Invalid worker token', 401);
-    return ytUpload.single('file')(req, res, next);
-  },
+  (req, res, next) => (checkAuth(req) ? next() : error(res, 'Invalid worker token', 401)),
+  withRoom(ytUpload.single('file'), {
+    floor: WORKER_FLOOR, message: NO_ROOM_FOR_DOWNLOADS,
+    refused: (req, err) => {
+      const id = parseInt(req.params.jobId, 10);
+      if (getYtJob(id)?.status !== 'completed') updateYtJob(id, { status: 'failed', error: err.message, completedAt: new Date().toISOString() });
+    },
+  }),
   (req, res) => {
     const jobId = parseInt(req.params.jobId || req.body?.jobId, 10);
     if (!jobId || !req.file) {

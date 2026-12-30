@@ -2,6 +2,7 @@
 
 import { Router } from 'express';
 import { requireVault } from '../../services/auth/vault.js';
+import { needsRoom } from '../../middlewares/uploads.js';
 import {
   postCreateMeshJob, getMeshStatus, listMeshJobsCtrl, deleteMeshJobCtrl,
   streamMeshFile,
@@ -9,7 +10,7 @@ import {
 
 const router = Router();
 
-router.post(  '/mesh/generate',      postCreateMeshJob);
+router.post(  '/mesh/generate',      needsRoom({ message: 'The server has no room for new 3D models right now. Try again later.' }), postCreateMeshJob);
 router.get(   '/mesh/status/:jobId', getMeshStatus);
 router.get(   '/mesh/list',          listMeshJobsCtrl);
 router.get(   '/mesh/file/:jobId',   streamMeshFile);
