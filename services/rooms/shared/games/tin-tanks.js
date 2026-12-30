@@ -10,6 +10,8 @@
 // A shell flies by itself, so a page knows at every moment where the server has it: what one
 // dodges is what is there, however slow the line is. The own shell is there from the press on,
 // at the place and in the step it has on the server.
+// A view shows the other tanks ahead as well, where its own guess has them, and hides the
+// corrections: whoever aims at where they were a moment ago loses two duels of three on a slow line.
 import { approach, atan2, clamp, cos, length, random, randomInt, shuffle, sin, wrap } from '../math.js';
 import { DT, ticks } from '../protocol.js';
 
