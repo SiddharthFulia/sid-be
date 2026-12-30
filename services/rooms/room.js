@@ -236,11 +236,12 @@ export function standUp(room, member) {
   }
   const left = seated(room), somebody = left.some((m) => !m.bot);
   if (room.status !== PLAYING && !room.played) { if (!somebody || !room.info.late || !enough(room, left.length)) callOff(room); return; }
-  const result = isLive(room) ? attempt(room, () => room.play.over(room.match.state)) : wentAway(seat, member.name);
+  const result = attempt(room, () => (isLive(room) ? room.play.over(room.match.state) : wentAway(room, seat, member.name)));
   if (room.closed) return;
   if (!somebody || (left.length < 2 && !underWay(room))) callOff(room);
   else if (result) finish(room, result);
   else if (left.length < 2) finish(room, { places: room.players.map((_, s) => ({ seat: s, place: room.seats[s] ? 1 : 2, score: 0 })), note: left.length ? `${left[0].name} is the last one here.` : '' });
+  else if (!isLive(room)) sendTables(room);
 }
 /** Steps of this match so far. */
 export const elapsed = (room) => room.played + (room.status === PLAYING ? clock.tick - room.at : 0);
@@ -299,8 +300,8 @@ export function maybeStart(room) {
       for (let s = 0; s < seats; s++) if (!room.seats[s]) room.play.leave(state, s);
       startLive(room, seats, state);
     } else {
-      startTurns(room, { state: room.play.create({ options, seed, first: room.first }) });
-      room.first = 1 - room.first;
+      startTurns(room, list.length, { state: room.play.create({ options, seats: list.length, seed, first: room.first % list.length }) });
+      room.first = (room.first + 1) % list.length;
     }
     begin(room);
   });

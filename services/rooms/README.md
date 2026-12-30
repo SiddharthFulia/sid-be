@@ -143,8 +143,9 @@ create() gets all places and leave() is called for the free ones. `secret: true`
 
 A table game (`kind: 'turns'`):
 
-    create({ options, seed, first })   turn(s) -> seat or -1   move(s, seat, m) -> null or a sentence why not
-    over(s)   view(s, seat)   flag(s, seat) -> result          that seat's time is up
+    create({ options, seats, seed, first })   turn(s) -> seat or -1   move(s, seat, m) -> null or a sentence why not
+    over(s)   view(s, seat)   flag(s, seat) -> result          that seat's time is up, at a table of two
+    out(s, seat)               with more than two: that seat plays no more (time, gave up, left), the others go on
     bot(s, seat, level) -> m                                   in a thread; after 5 s it has given up
 
 Clocks ("5+3": minutes, and seconds for every move), offering a draw and giving up belong to the room.
