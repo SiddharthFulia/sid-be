@@ -11,6 +11,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import Database from 'better-sqlite3';
 import { SQL, playTables } from '../../services/rooms/tables.js';
+import { cleanLook } from '../../services/rooms/shared/look.js';
 import { startServer, twoIn } from './server.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -139,7 +140,7 @@ test('over the line: characters come with welcome, a match is written down, and 
   const S = await startServer();
   const a = await S.player({ name: 'Ada' });
   a.send('save', { char: { slot: 2, name: 'Rider', look: { top: 4, hat: 'cap', bad: { a: 1 } } } });
-  assert.deepEqual((await a.next('chars')).list, [{ slot: 2, name: 'Rider', look: { top: 4, hat: 'cap' } }]);
+  assert.deepEqual((await a.next('chars')).list, [{ slot: 2, name: 'Rider', look: cleanLook({ top: 4, hat: 'cap' }) }]);
   a.send('save', { char: { slot: 3, name: 'x' } });
   assert.equal((await a.next('no')).code, 'NAME');
   const again = await S.player({ name: 'Ada', key: a.key });
