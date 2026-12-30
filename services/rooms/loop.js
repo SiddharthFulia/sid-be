@@ -18,7 +18,8 @@ const LATE = 20;                 // ms. Windows wakes a timer every 15.6 ms at w
 // Parts of a core. More than HOT for two seconds: the next lower rate. Less than COOL
 // for ten: the next higher one, which takes about a third more of the loop.
 const HOT = [0.3, 0.5, 1], COOL = [-1, 0.2, 0.35];
-const [FULL, ROOM_AGAIN] = [0.45, 0.3];
+export const FULL = 0.45;
+const ROOM_AGAIN = 0.3;
 
 export const clock = { tick: 0, rate: RATES[0], full: false, load: 0 };
 let origin = performance.now();
@@ -28,7 +29,7 @@ export const exactTick = () => Math.min(since(), clock.tick + CATCH_UP);
 
 // How late the loop came for a step, in ms: the last 8192 times, and the worst of each
 // of the last ten minutes.
-const lateness = new Float32Array(8192), worst = new Float32Array(10);
+const lateness = new Float32Array(8192), worst = new Float32Array(10).fill(-1);
 let seen = 0, lateNow = 0, wakes = 0, lived = 0;
 const minute = () => Math.floor(lived / 60) % worst.length;
 function came(late) {
@@ -37,10 +38,19 @@ function came(late) {
   wakes += 1;
   if (late > LATE) lateNow += 1;
 }
+const newest = (many) => Float32Array.from({ length: Math.min(many, seen, lateness.length) }, (_, i) => lateness[(seen - 1 - i) % lateness.length]).sort();
+const tenths = (n) => Math.round(n * 10) / 10;
+const at = (list, part) => (list.length ? tenths(list[Math.floor((list.length - 1) * part)]) : null);
+/** null: no live match ran so far; for `longest`: in the last ten minutes. */
 export function lateStats() {
-  const list = lateness.slice(0, Math.min(seen, lateness.length)).sort();
-  const at = (part) => (list.length ? Math.round(list[Math.floor((list.length - 1) * part)] * 10) / 10 : 0);
-  return { late50: at(0.5), late99: at(0.99), longest: Math.round(Math.max(...worst) * 10) / 10, load: Math.round(clock.load * 1000) / 1000, rate: clock.rate };
+  const list = newest(lateness.length), longest = Math.max(...worst);
+  return { late50: at(list, 0.5), late99: at(list, 0.99), longest: longest < 0 ? null : tenths(longest), load: Math.round(clock.load * 1000) / 1000, rate: clock.rate };
+}
+export const measured = () => seen;
+/** The same since measured() said `from`; null when no live match ran. */
+export function lateSince(from) {
+  const list = newest(seen - from);
+  return list.length ? { late99: at(list, 0.99), longest: at(list, 1) } : null;
 }
 
 // ms this thread has worked so far. A Node without threadCpuUsage says how long the loop did
@@ -53,7 +63,7 @@ let level = 0, hot = 0, cool = 0, heavy = 0;
 /** Once a second: the part of a core that was used, the part of the steps that came late, and what follows. */
 export function weigh(load, late) {
   clock.load = load;
-  if (++lived % 60 === 0) worst[minute()] = 0;
+  if (++lived % 60 === 0) worst[minute()] = -1;
   hot = load > HOT[level] || late > 0.1 ? hot + 1 : 0;
   cool = hot || load > COOL[level] ? 0 : cool + 1;
   if (hot >= 2 && level < RATES.length - 1) { level += 1; hot = 0; }

@@ -126,6 +126,10 @@ export const TABLE_CONTEXT = {
     purpose: 'What was played on /play: sums for each hour (UTC) and game.',
     notes: ['people = players that were no computers, seconds = length of the matches'],
   },
+  play_load: {
+    purpose: 'How hard the live games of /play were for the server: the hardest ten seconds of each hour (UTC) in which one ran.',
+    notes: ['load = part of a core (0 to 1), late99 and longest in ms, rate = pictures a second, memory in bytes', 'hardness: 1 = at a limit'],
+  },
   scoreboard_players: {
     purpose: 'Browsers that put a score on a board of the games.',
     notes: ['keyHash is a hash of a random key, no person; shown as figure + number'],

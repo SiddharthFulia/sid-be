@@ -27,7 +27,7 @@ What the server and the page agree on. The shared code is in `shared/`; the webs
 | `hall.js` | every JSON message, the lobby, limits |
 | `room.js` | a room from gathering to the rematch |
 | `loop.js`, `live.js`, `turns.js` | the clock; matches of live games; matches of table games |
-| `restart.js`, `store.js`, `tables.js`, `owner.js` | the file for a restart; saving; the tables; the owner's questions |
+| `restart.js`, `store.js`, `tables.js`, `owner.js`, `hardest.js` | the file for a restart; saving; the tables; the owner's questions; the hardest seconds of an hour |
 
 ## 2. Clock
 
@@ -161,11 +161,14 @@ Clocks ("5+3": minutes, and seconds for every move), offering a draw and giving 
 
 ## 7. The owner, behind the vault
 
-    GET    /api/admin/rooms          { on, tick: { late50, late99, longest, load, rate }, connections, memory, rooms }
+    GET    /api/admin/rooms          { on, tick: { late50, late99, longest, load, rate }, limits: { live, people }, connections, addresses, memory, rooms }
     GET    /api/admin/rooms/matches  ?game=&day=&q=&offset=   { more, matches: [{ ..., players }] }
-    GET    /api/admin/rooms/days     ?from=&to=   { days: [{ day, game, matches, people, seconds }], hours: [24] }
+    GET    /api/admin/rooms/days     ?from=&to=   { days: [{ day, game, matches, people, seconds }], hours: [24], hard: [...] }
     DELETE /api/admin/rooms/:id
     POST   /api/admin/rooms/names    { name } -> { removed }  it becomes "Player", in history and in running rooms
+
+`hard` is for whoever wants to raise ROOMS_LIVE: the hardest ten seconds of every hour in which a live match ran, kept
+for two years (`hardest.js`). Hardest: closest to a limit, load against 0.45 or late99 against 25 ms.
 
 Days and hours are UTC and belong to the end of a match. `controllers/admin/rooms.js` has the details.
 

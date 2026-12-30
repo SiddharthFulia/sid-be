@@ -4,7 +4,7 @@
 
 import { assertRoom } from '../diskRoom.js';
 
-export const MOST = { characters: 50_000, matches: 200_000 };
+export const MOST = { characters: 50_000, matches: 200_000, loadDays: 731 };
 export const PAGE = 50;
 
 const SCHEMA = `
@@ -56,6 +56,20 @@ const SCHEMA = `
     seconds    INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (day, hour, game)
   ) WITHOUT ROWID;
+
+  CREATE TABLE IF NOT EXISTS play_load (
+    day        TEXT    NOT NULL CHECK (length(day) = 10),
+    hour       INTEGER NOT NULL CHECK (hour BETWEEN 0 AND 23),
+    live       INTEGER NOT NULL,
+    people     INTEGER NOT NULL,
+    load       REAL    NOT NULL,
+    late99     REAL    NOT NULL,
+    longest    REAL    NOT NULL,
+    rate       INTEGER NOT NULL,
+    memory     INTEGER NOT NULL,
+    hardness   REAL    NOT NULL,
+    PRIMARY KEY (day, hour)
+  ) WITHOUT ROWID;
 `;
 
 const BETWEEN = 'm.createdAt >= @from AND m.createdAt < @to';
@@ -73,12 +87,16 @@ export const SQL = {
   addHour: `INSERT INTO play_hours (day, hour, game, matches, people, seconds) VALUES (@day, @hour, @game, 1, @people, @seconds)
     ON CONFLICT(day, hour, game) DO UPDATE SET matches = matches + 1, people = people + @people, seconds = seconds + @seconds`,
   oldMatches: 'DELETE FROM play_matches WHERE id <= ?',
+  putLoad: `INSERT INTO play_load (day, hour, live, people, load, late99, longest, rate, memory, hardness) VALUES (@day, @hour, @live, @people, @load, @late99, @longest, @rate, @memory, @hardness)
+    ON CONFLICT(day, hour) DO UPDATE SET live = @live, people = @people, load = @load, late99 = @late99, longest = @longest, rate = @rate, memory = @memory, hardness = @hardness WHERE @hardness > hardness`,
+  oldLoad: 'DELETE FROM play_load WHERE day < ?',
 
   matches: `SELECT m.* FROM play_matches m WHERE ${BETWEEN} ORDER BY m.createdAt DESC LIMIT @limit OFFSET @offset`,
   matchesOfGame: `SELECT m.* FROM play_matches m WHERE m.game = @game AND ${BETWEEN} ORDER BY m.createdAt DESC LIMIT @limit OFFSET @offset`,
   matchesOfName: `SELECT m.* FROM play_matches m WHERE ${NAMED} AND ${BETWEEN} AND (@game = '' OR m.game = @game) ORDER BY m.id DESC LIMIT @limit OFFSET @offset`,
   players: 'SELECT seat, name, bot, place, score FROM play_players WHERE matchId = ? ORDER BY seat',
   days: 'SELECT day, game, SUM(matches) AS matches, SUM(people) AS people, SUM(seconds) AS seconds FROM play_hours WHERE day BETWEEN ? AND ? GROUP BY day, game',
+  load: 'SELECT day, hour, live, people, load, late99, longest, rate, memory FROM play_load WHERE day BETWEEN ? AND ? ORDER BY day, hour',
   hours: 'SELECT hour, SUM(matches) AS matches FROM play_hours WHERE day BETWEEN ? AND ? GROUP BY hour',
 
   whereName: 'SELECT matchId, name FROM play_players WHERE name = ? AND bot = 0',
@@ -115,6 +133,12 @@ export function playTables(db, most = MOST) {
     dropChar(key, slot) { characters -= q.dropChar.run(key, slot).changes; return chars(key); },
     forget(key) { characters -= q.forget.run(key).changes; return []; },
     saveMatch(match) { assertRoom(0); saveMatch.immediate(match); },
+    /** The hardest ten seconds of an hour (hardest.js). The harder ones stay. */
+    saveLoad(load) {
+      assertRoom(0);
+      q.putLoad.run(load);
+      q.oldLoad.run(new Date(Date.parse(load.day) - MOST.loadDays * 86_400_000).toISOString().slice(0, 10));
+    },
 
     // ── For the owner ──
     /** The newest first. `day`: when they ended (UTC). `name`: the beginning of a player's name. */
@@ -126,11 +150,12 @@ export function playTables(db, most = MOST) {
         matches: list.slice(0, PAGE).map((m) => ({ ...m, options: JSON.parse(m.options), isOpen: m.isOpen === 1, players: q.players.all(m.id) })),
       };
     },
-    /** What was played on each day, and in each hour (UTC) of all these days together: matches. */
+    /** What was played on each day, and in each hour (UTC) of all these days together: matches. `hard`: the hardest ten seconds of every hour with a live match. */
     days(from, to) {
       const hours = Array(24).fill(0);
       for (const { hour, matches } of q.hours.all(from, to)) hours[hour] = matches;
-      return { days: q.days.all(from, to), hours };
+      const hard = q.load.all(from, to).map(({ day, hour, ...load }) => ({ hour: `${day}T${String(hour).padStart(2, '0')}:00:00Z`, ...load }));
+      return { days: q.days.all(from, to), hours, hard };
     },
     /** The name is gone from every match, also from the sentences about them. */
     removeName: db.transaction((name) => { for (const one of q.whereName.all(name)) q.noteOfName.run(one); return q.renamePlayers.run(name).changes; }),
