@@ -33,6 +33,8 @@ const GEMINI_ALIAS_TO_GROQ = {
 const GROQ_VISION_MODEL = process.env.GROQ_VISION_MODEL
   || 'qwen/qwen3.8-27b';
 
+/** options: system, maxTokens, temperature, signal, json (the answer has to be one JSON object).
+ *  `cut` in the result: the answer ended because max_tokens was reached. */
 export async function chatGroq(message, history = [], model = 'openai/gpt-oss-20b', options = {}) {
   if (!GROQ_API_KEY) throw new Error('Groq API key not configured');
 
@@ -56,18 +58,25 @@ export async function chatGroq(message, history = [], model = 'openai/gpt-oss-20
       max_tokens: options.maxTokens || 500,
       temperature: options.temperature ?? 0.7,
       stream: false,
+      // The thinking of GPT-OSS counts against max_tokens: with much of it the JSON is cut off.
+      ...(options.json ? { response_format: { type: 'json_object' }, ...(modelId.startsWith('openai/gpt-oss') ? { reasoning_effort: 'low' } : {}) } : {}),
     }),
+    signal: options.signal,
   });
 
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
-    throw new Error(err.error?.message || `Groq API error: ${res.status}`);
+    // JSON mode refuses an answer that is broken or was cut off, and sends it along.
+    const broken = options.json && err.error?.failed_generation;
+    if (broken && typeof broken === 'string') return { reply: broken, cut: true, model: modelId, provider: 'groq' };
+    throw Object.assign(new Error(err.error?.message || `Groq API error: ${res.status}`), { status: res.status });
   }
 
   const data = await res.json();
 
   return {
     reply: data.choices?.[0]?.message?.content || '',
+    cut: data.choices?.[0]?.finish_reason === 'length',
     model: data.model,
     tokens: data.usage?.completion_tokens,
     totalTokens: data.usage?.total_tokens,
