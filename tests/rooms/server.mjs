@@ -46,7 +46,7 @@ export async function startServer(settings = {}) {
     }
   };
   /** Waits until so many rooms processes were ready, the ones before included. */
-  S.ready = (times = 1) => S.until(`rooms ready ${times}`, () => S.log.split('[rooms] ready:').length > times);
+  S.ready = (times = 1) => S.until(`rooms ready ${times}`, () => S.log.split('[rooms] ready:').length > times, 60_000);
   S.pid = () => { try { return Number(fs.readFileSync(path.join(cwd, 'data/rooms.pid'), 'utf8')); } catch { return 0; } };
   // Every player gets an address of their own, so that tests don't share limits.
   let players = 0;

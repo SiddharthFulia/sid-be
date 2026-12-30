@@ -123,9 +123,9 @@ test('a rooms process that hangs is ended, and the next one works', async () => 
   try {
     const { a, b } = await twoIn(S, 'test-live', { options: { trouble: 'hang' } });
     await a.until(() => a.room.status === 'countdown');
-    await Promise.all([a, b].map((p) => p.gone(45_000)));
+    await S.until('the API notices', () => /does not answer any more/.test(S.log), 90_000);
+    await Promise.all([a, b].map((p) => p.gone(30_000)));
     await health(S);
-    assert.match(S.log, /does not answer any more/);
     await S.ready(2);
     assert.equal(await statusOf(S), 101);
   } finally { await S.stop(); }

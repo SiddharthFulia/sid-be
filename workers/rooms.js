@@ -74,6 +74,5 @@ if (!closing) {
   const kept = readRooms();
   stopLoop = startLoop({ live: anyLive, step: stepAll, second });
   listen();
-  logger.info(`[rooms] ready: ${games.length} games, ${kept} rooms go on`);
-  tell({ t: 'ready' });
+  tell({ t: 'ready', games: games.length, kept });
 }
