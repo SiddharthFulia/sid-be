@@ -9,6 +9,7 @@ import { notFound, errorHandler } from './middlewares/errorHandler.js';
 import { readBody as editorBody } from './controllers/editor/index.js';
 import { readBody as toolboxBody } from './controllers/toolbox/index.js';
 import { readBody as codeBody } from './controllers/codeRun/index.js';
+import { readBody as boardBody } from './controllers/games/board.js';
 
 const app = express();
 
@@ -67,11 +68,12 @@ app.use(compression({
   },
 }));
 
-// Body parsing. The video editor, the tools and the code of the lessons are open to
-// everybody, so they have lower limits.
+// Body parsing. The video editor, the tools, the code of the lessons and the
+// scoreboards are open to everybody, so they have lower limits.
 app.use('/api/editor', editorBody);
 app.use('/api/toolbox', toolboxBody);
 app.use('/api/code/run', codeBody);
+app.use('/api/games/board', boardBody);
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
