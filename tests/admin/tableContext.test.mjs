@@ -9,6 +9,7 @@ import '../../services/chess/puzzleStore.js';
 import { playTables } from '../../services/rooms/tables.js';
 
 playTables(db);
+import '../../services/games/boardStore.js';
 
 const tables = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((r) => r.name));
 
