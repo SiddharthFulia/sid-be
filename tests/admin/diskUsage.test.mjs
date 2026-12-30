@@ -64,7 +64,7 @@ test('the groups add up to what is used, largest first', async () => {
   assert.ok(group(r, 'unassigned').sizeBytes > 0);
   assert.equal(group(r, 'snap'), undefined, 'what is not there has no line');
   assert.equal(group(r, 'swap').closed[0], '/swap.img');
-  assert.deepEqual(group(r, 'home'), { id: 'home', kind: 'files', label: 'Other files in the home folder', note: group(r, 'home').note, canGo: false, paths: ['~'], sizeBytes: 2.5 * GB, closed: [], measured: true, parts: [{ path: '~/old copy.zip', sizeBytes: 2 * GB }] });
+  assert.deepEqual(group(r, 'home'), { id: 'home', kind: 'files', label: 'Other files in the home folder', note: group(r, 'home').note, canGo: false, paths: ['~'], sizeBytes: 2.5 * GB, closed: [], measured: true, parts: [{ path: null, count: 1, sizeBytes: 2 * GB }] });
   assert.deepEqual(group(r, 'caches').parts, [{ path: '~/.cache/pip', sizeBytes: 2 * GB }, { path: '~/.cache', sizeBytes: 100 * MB }]);
   assert.deepEqual(r.groups.filter((g) => g.canGo).map((g) => g.id).sort(), ['caches', 'pm2-logs', 'system-logs']);
   assert.equal(r.canGoBytes, 9 * GB + 100 * MB);
@@ -83,9 +83,40 @@ test('folders that may not be read are named', async () => {
   const { usage } = set({ out: SIZES, err: ["du: cannot read directory '/var/lib/docker': Permission denied", "du: cannot read directory '/root': Permission denied", "du: cannot access '/tmp/gone': No such file or directory"] });
   usage.measure(); await usage.done();
   const { result: r } = usage.usage();
-  assert.deepEqual([r.unreadable, r.unreadableCount], [['/swap.img', '/var/lib/docker', '/root'], 3]);
+  assert.deepEqual([r.unreadable, r.unreadableCount], [['/swap.img', '/var/lib/docker', '/root'].map((p) => ({ path: p, inside: 0 })), 3]);
   assert.deepEqual(group(r, 'docker').closed, ['/var/lib/docker']);
   assert.equal(sum(r), r.usedBytes);
+});
+
+test('names that people gave are counted, never shown', async () => {
+  const closed = (...names) => names.map((name) => `du: cannot read directory ${name}: Permission denied`);
+  const { usage } = set({
+    out: [[300 * MB, `${APP}/data/My private film.mp4`], [200 * MB, `${APP}/data/private-2.mp4`], [2 * GB, '/var/log/journal'], [80 * MB, '/var/log/private-app.log'], ...SIZES],
+    err: [...closed(`'${HOME}/private letters'`, `'${HOME}/private/more'`, `"${HOME}/it's private"`, "'/tmp/systemd-private-1'", "'/srv/private site'", "'/root'"), `du: cannot access '${HOME}/private key.pem': Permission denied`, `du: WARNING: '${HOME}/private loop'`],
+  });
+  usage.measure(); await usage.done();
+  const { result: r } = usage.usage();
+  assert.deepEqual(group(r, 'data').parts, [{ path: null, count: 2, sizeBytes: 500 * MB }]);
+  assert.deepEqual(group(r, 'system-logs').parts, [{ path: '/var/log/journal', sizeBytes: 2 * GB }, { path: null, count: 1, sizeBytes: 80 * MB }]);
+  assert.deepEqual(r.unreadable, [{ path: '/swap.img', inside: 0 }, { path: '~', inside: 4 }, { path: '/tmp', inside: 1 }, { path: '/srv', inside: 1 }, { path: '/root', inside: 0 }]);
+  assert.equal(r.unreadableCount, 8);
+  assert.ok(!/private|old copy/i.test(JSON.stringify(usage.usage())));
+});
+
+test('nothing but `again` of a request counts, and du gets the same words each time', async () => {
+  const { usage, runs } = set({ out: SIZES });
+  usage.measure(); await usage.done();
+  usage.measure({ again: true, paths: ['/etc; id'], app: '$(id)', home: '/root', command: ['id'], limitMs: 1 }); await usage.done();
+  const [first, second] = runs();
+  assert.deepEqual(second.args, first.args);
+});
+
+test('twenty presses at once start one du', async () => {
+  const { usage, runs } = set({ out: SIZES });
+  const answers = Array.from({ length: 20 }, () => usage.measure({ again: true }));
+  assert.equal(new Set(answers.map((a) => a.startedAt)).size, 1);
+  await usage.done();
+  assert.equal(runs().length, 1);
 });
 
 test('when the time is up, du ends and what it said so far counts', async () => {

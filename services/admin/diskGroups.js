@@ -37,7 +37,7 @@ export function diskGroups({ app, home }) {
 
     { id: 'temp', kind: 'files', label: 'Temporary files', paths: ['/tmp', '/var/tmp'], note: 'Stays while a job runs. What an interrupted job left in /tmp goes with a restart of the server.' },
     { id: 'ollama', kind: 'files', label: 'Ollama and its models', paths: [inHome('.ollama'), '/usr/share/ollama', '/usr/local/lib/ollama'], note: 'Look first. The site no longer uses it, so it can be removed if nothing else on the server does.' },
-    { id: 'home', kind: 'files', label: 'Other files in the home folder', paths: [home], note: 'Look first. The site does not know what they are for.' },
+    { id: 'home', kind: 'files', label: 'Other files in the home folder', paths: [home], note: 'Look first. The site does not know what they are for and does not show their names. On the server, du -xah -d1 ~ lists them.' },
 
     { id: 'docker', kind: 'system', label: 'Docker', paths: ['/var/lib/docker', '/var/lib/containerd'], note: 'Stays. Programs in containers keep their data here.' },
     { id: 'snap', kind: 'system', label: 'Snap packages', paths: ['/var/lib/snapd', inHome('snap')], note: 'Stays. The system looks after them and keeps older versions too.' },
@@ -45,6 +45,26 @@ export function diskGroups({ app, home }) {
     { id: 'kernels', kind: 'system', label: 'System kernels', paths: ['/boot', '/usr/lib/modules', '/usr/src'], note: 'Stays. The running one is needed, old ones go with the clean-up of the package system.' },
     { id: 'programs', kind: 'system', label: 'System and programs', paths: ['/usr', '/opt'], note: 'Stays. Ubuntu and everything installed on it.' },
     { id: 'system', kind: 'system', label: 'Other system folders', paths: ['/'], note: 'Stays. Settings and data of the system.' },
+  ];
+}
+
+// The names that may be shown, besides the paths of the groups. What somebody called
+// a file is their own, so everything else is only counted.
+export function openNames({ app, home }) {
+  const inside = (folder, names) => names.split(' ').map((n) => path.posix.join(folder, n));
+  return [
+    ...inside('/', 'bin boot dev etc home lib lost+found media mnt opt root run sbin snap srv tmp usr var'),
+    ...inside('/usr', 'bin include lib libexec local sbin share src'),
+    ...inside('/etc', 'letsencrypt polkit-1 ssl ssl/private sudoers.d'),
+    ...inside('/var', 'backups cache lib log spool tmp'),
+    ...inside('/var/lib', 'apt containerd docker mysql polkit-1 postgresql private snapd'),
+    ...inside('/var/cache', 'apt ldconfig private'),
+    ...inside('/var/log', 'apt audit btmp journal nginx private syslog syslog.1'),
+    ...inside('/var/spool', 'cron rsyslog'),
+    ...inside(EDITOR, 'media projects renders'),
+    ...inside(app, 'python/venv/bin python/venv/lib'),
+    ...inside(home, '.local/lib .nvm/versions'),
+    ...['sid-be', 'sid-be-consumer', 'sid-be-editor', 'face-service'].flatMap((n) => inside(path.posix.join(home, '.pm2/logs'), `${n}-out.log ${n}-error.log`)),
   ];
 }
 
