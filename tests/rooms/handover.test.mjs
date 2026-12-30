@@ -200,6 +200,23 @@ test('an address that only looks like that of the rooms is answered as well, and
   } finally { await S.stop(); }
 });
 
+test('two hundred who ask for such an address and never hang up do not hold up a stop', async () => {
+  const S = await startServer();
+  const lines = await Promise.all(Array.from({ length: 200 }, (_, i) => new Promise((done, fail) => {
+    const s = net.connect({ port: S.port, host: '127.0.0.1', allowHalfOpen: true }, () => { s.write(`GET ${['/ws/./rooms', '/ws/x/../rooms', '/ws/rooms#x', '//h/ws/rooms'][i % 4]} HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n`); done(s); });
+    s.once('error', fail);
+  })));
+  for (const s of lines) s.on('error', () => {});
+  try {
+    await sleep(1500);
+    const from = performance.now();
+    S.api.signal();
+    assert.equal(await S.api.ended, 0, S.log.slice(-600));
+    assert.ok(performance.now() - from < 6000, `${Math.round(performance.now() - from)} ms`);
+    assert.match(S.log, /HTTP server closed/);
+  } finally { for (const s of lines) s.destroy(); await S.stop(); }
+});
+
 test('one address that knocks without end keeps nobody else out', async () => {
   const S = await startServer();
   try {
