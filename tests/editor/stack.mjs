@@ -35,7 +35,7 @@ export async function startStack({ preload: more = [], ...settings } = {}) {
   // Only what is listed here reaches the processes.
   const env = {
     PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, FFMPEG_PATH: process.env.FFMPEG_PATH, FFPROBE_PATH: process.env.FFPROBE_PATH,
-    PORT: String(port), NODE_ENV: 'development', CRONS: 'off', DOTENV_CONFIG_PATH: path.join(cwd, 'none.env'), VAULT_JWT_SECRET: 'test-secret',
+    PORT: String(port), NODE_ENV: 'development', CRONS: 'off', ROOMS: 'off', DOTENV_CONFIG_PATH: path.join(cwd, 'none.env'), VAULT_JWT_SECRET: 'test-secret',
     EDITOR_WORKER: 'off', EDITOR_CHUNK_KB: String(CHUNK / 1024), EDITOR_POLL_MS: '100', TEST_FREE_BYTES: String(500 * 1024 ** 3), ...settings,
   };
   for (const key of Object.keys(env)) if (env[key] === undefined) delete env[key];

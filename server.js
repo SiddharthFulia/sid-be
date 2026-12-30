@@ -9,9 +9,11 @@ import { closeRelay, initSentinelRelay } from './services/sentinel/relay.js';
 import { startSwarm, stopSwarm } from './services/swarm/queue.js';
 import { closeStreams } from './controllers/swarm/index.js';
 import { startEditor, stopEditor } from './services/editor/devWorker.js';
+import { initRooms, startRooms, stopRooms } from './services/rooms/handover.js';
 
 const server = http.createServer(app);
 initSentinelRelay(server);
+initRooms(server);
 
 server.listen(PORT, () => {
   logger.info(`Server running on port ${PORT}`);
@@ -26,6 +28,8 @@ server.listen(PORT, () => {
   startSwarm();
   // Video editor: PM2 runs its worker; without PM2 the API starts one when needed.
   startEditor();
+  // The rooms of /play run in a process of their own.
+  startRooms();
   // Keep-alive consumer lives in its own PM2 process now — see
   // consumers/index.js + ecosystem.config.cjs. Nothing to start here.
 });
@@ -56,6 +60,7 @@ async function shutdown(signal) {
   stopEditor();
   closeStreams();    // open event streams would keep server.close() waiting
   closeRelay();      // and so would the live video sockets
+  const roomsEnded = stopRooms();
 
   try {
     await new Promise((resolve) => server.close((err) => {
@@ -63,6 +68,7 @@ async function shutdown(signal) {
       resolve();
     }));
     logger.info('HTTP server closed');
+    await roomsEnded;  // the next API starts its own rooms, and those read what these write down
     await disconnectRabbit();
     process.exit(0);
   } catch (err) {

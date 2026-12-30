@@ -1,0 +1,33 @@
+// Who may connect. The API asks here before it hands a socket over, and the rooms
+// process asks again, because one day nginx may send people to its port directly.
+//
+//   allowed(headers)   the page they come from is ours
+//   groupOf(...)       their address, shortened to what one home has, and hashed with
+//                      a salt that lives as long as the process. Used for counting only.
+
+import { createHmac, randomBytes } from 'crypto';
+import { FRONTEND_URL, NODE_ENV } from '../../helpers/constants.js';
+import { addressGroup, clientIp } from '../swarm/workspace.js';
+
+export const PATH = '/ws/rooms';
+export const MOST = { all: 600, ofAddress: 12, header: 8 * 1024 };
+
+const origins = new Set();
+try {
+  const { protocol, host } = new URL(FRONTEND_URL);
+  const bare = host.replace(/^www\./, '');
+  origins.add(`${protocol}//${bare}`).add(`${protocol}//www.${bare}`);
+} catch { /* no address of the website: nobody but localhost */ }
+const LOCAL = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
+
+export const allowed = ({ origin }) => typeof origin === 'string' && (origins.has(origin) || (NODE_ENV !== 'production' && LOCAL.test(origin)));
+
+const salt = randomBytes(16);
+/** `address` is the other end of the socket: nginx on this machine, which says in a header who is behind it. */
+export const groupOf = (address, headers) => createHmac('sha256', salt).update(addressGroup(clientIp({ headers, socket: { remoteAddress: address } }))).digest('base64url').slice(0, 16);
+
+export const isRooms = (url) => typeof url === 'string' && url.split('?', 1)[0] === PATH;
+export function turnAway(socket, status, text) {
+  socket.on('error', () => {});
+  socket.end(`HTTP/1.1 ${status} ${text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`, () => socket.destroy());
+}
