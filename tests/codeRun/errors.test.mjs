@@ -81,7 +81,7 @@ test('Java: a trace through the library, notes of the compiler, a printed except
 
 test('Go: several mistakes, a missing package, a deadlock, an exit code', () => {
   const many = fail('go', L('# command-line-arguments', './file0.code.go:9:12: not enough arguments in call to add', '\thave (number)', '\twant (int, int)', './file0.code.go:12:2: undefined: fmt', './file0.code.go:12:2: too many errors'));
-  assert.deepEqual([many.ended, many.text], ['compile', 'Line 9, column 12: not enough arguments in call to add\n\thave (number)\n\twant (int, int)\nLine 12, column 2: undefined: fmt\nLine 12, column 2: too many errors']);
+  assert.deepEqual([many.ended, many.text], ['compile', 'Line 9, column 12: not enough arguments in call to add\n\thave (number)\n\twant (int, int)\nLine 12, column 2: undefined: fmt\ntoo many errors']);
   const missing = fail('go', L('file0.code.go:5:2: cannot find package "github.com/x/y" in any of:', '\t/piston/packages/go/1.16.2/src/github.com/x/y (from $GOROOT)', '\t/tmp/go/src/github.com/x/y (from $GOPATH)'));
   assert.deepEqual([missing.text, short(missing)], ['Line 5, column 2: cannot find package "github.com/x/y"', ['e 5:2 cannot find package "github.com/x/y"']]);
   const stuck = fail('go', L('fatal error: all goroutines are asleep - deadlock!', '', 'goroutine 1 [chan receive]:', 'main.main()', '\t/box/submission/file0.code.go:7 +0x57', '', 'goroutine 4 [select]:', 'runtime.gopark(0x1)', '\t/piston/packages/go/1.16.2/src/runtime/proc.go:337 +0xe5', 'exit status 2'));
@@ -187,7 +187,7 @@ test('hostile text costs no time', () => {
   const long = [
     'a'.repeat(200_000), ' '.repeat(200_000), `${' '.repeat(100_000)}^`, `File "${'/'.repeat(100_000)}`, `  at ${'a('.repeat(60_000)}`, `  at ${'a.b '.repeat(50_000)}(x:1:1)`, 'x\n'.repeat(100_000), 'file0.code.c:1:1: error: x\n'.repeat(7_000),
     `thread 'main' panicked at '${"', ".repeat(60_000)}`, `/piston/packages/${'a/run: line '.repeat(18_000)}`, `/usr/bin/ld: /${'a.o: '.repeat(40_000)}`, `Exception in thread "${'"'.repeat(100_000)}`, '\n'.repeat(200_000), `${'x\n'.repeat(100_000)}y\n`, `/box/submission/${'node:a:'.repeat(28_000)}1`,
-    `a.out: ${'x:1: '.repeat(40_000)}`, 'a.out: f:1: x: Assertion `'.repeat(7_700), `In file included from ${':1'.repeat(90_000)}`, `(.${'a'.repeat(100_000)}`, '^'.repeat(100_000), `  | ${'- '.repeat(90_000)}`, `(node:1) ${'[a] '.repeat(50_000)}`, 'Sandbox keeper received fatal signal 6\n'.repeat(5_000),
+    `a.out: ${'x:1: '.repeat(40_000)}`, 'a.out: f:1: x: Assertion `'.repeat(7_700), "thread 'a' panicked at 'b', ".repeat(7_000), `/usr/bin/ld: ${';'.repeat(200_000)}`, `${'\n'.repeat(200_000)}x\nexit status 1\n`, `error: x\n --> file0.code:1:1\n  |\n  | ${'^'.repeat(200_000)}x\n`, '/piston/packages/'.repeat(12_000), `x: ${' (/piston/'.repeat(20_000)}`, `    at x (eval at ${'(eval at '.repeat(20_000)}`, `In file included from ${':1'.repeat(90_000)}`, `(.${'a'.repeat(100_000)}`, '^'.repeat(100_000), `  | ${'- '.repeat(90_000)}`, `(node:1) ${'[a] '.repeat(50_000)}`, 'Sandbox keeper received fatal signal 6\n'.repeat(5_000),
   ];
   for (const language of ['c', 'rust', 'java', 'go', 'python', 'javascript', 'typescript', 'csharp', 'bash']) for (const [i, text] of long.entries()) for (const ran of [true, false]) {
     const from = performance.now();
