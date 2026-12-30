@@ -1,0 +1,125 @@
+// The API's side of the rooms. It starts their process (workers/rooms.js) and hands it
+// the sockets of the players. After that no byte of a room passes the API.
+//
+// Nothing in here may hurt the API: a rooms process that is not there, hangs or dies
+// again and again costs a visitor of /play a 503 and nobody else anything.
+
+import { fork } from 'child_process';
+import { fileURLToPath } from 'url';
+import logger from '../../helpers/logger.js';
+import { MOST, allowed, isRooms, turnAway } from './doors.js';
+
+const FILE = fileURLToPath(new URL('../../workers/rooms.js', import.meta.url));
+const HEAP = '--max-old-space-size=320';
+const NEW = { aSecond: 100, atOnce: 300 };     // connections. After a restart everybody comes back at the same time
+const ON_THE_WAY = 200;                        // sockets that are being handed over
+const [SOON, LATEST] = [1000, 60_000];         // ms until the next start
+const LOOK = 5000, SILENT = 3;                 // so many looks without a word from the process: it hangs
+
+let child = null, ready = false, stopping = false, pause = SOON, born = 0, next = null, silent = 0;
+let figures = null;
+let tokens = NEW.atOnce, filled = Date.now();
+const leaving = new Set();                     // sockets on their way
+const asked = new Map(); let asks = 0;
+
+function ended(why) {
+  // The socket whose arrival it did not confirm any more: Node would keep that one open for ever.
+  const last = child?._pendingMessage;
+  if (last) { child._pendingMessage = null; last.handle.close(); }
+  child = null;
+  ready = false;
+  figures = null;
+  for (const socket of leaving) socket.destroy();
+  leaving.clear();
+  for (const { fail, timer } of asked.values()) { clearTimeout(timer); fail(new Error('The rooms are being started.')); }
+  asked.clear();
+  if (stopping) return;
+  const wait = Date.now() - born > LATEST ? SOON : pause;
+  pause = Math.min(wait * 2, LATEST);
+  logger.warn(`[rooms] the process ended (${why}), the next one starts in ${wait / 1000} s`);
+  next = setTimeout(startRooms, wait);
+  next.unref();
+}
+
+export function startRooms() {
+  if (child || stopping || process.env.ROOMS === 'off') return;
+  born = Date.now();
+  silent = 0;
+  let mine;
+  try { mine = fork(FILE, [], { execArgv: [...process.execArgv.filter((a) => !a.startsWith('--inspect')), HEAP] }); } catch (err) { ended(err.message); return; }
+  child = mine;
+  const gone = (why) => { if (child === mine) ended(why); };
+  mine.on('error', (err) => { logger.warn(`[rooms] ${err.message}`); if (!mine.pid) gone(err.message); });
+  mine.on('exit', (code, signal) => gone(signal || `code ${code}`));
+  mine.on('message', (m) => {
+    silent = 0;
+    if (m.t === 'ready') ready = true;
+    else if (m.t === 'beat') figures = m.figures;
+    else if (m.answer && asked.has(m.answer)) { const { done, timer } = asked.get(m.answer); clearTimeout(timer); asked.delete(m.answer); done(m); }
+  });
+  mine.on('disconnect', () => { if (child === mine) ready = false; });
+}
+
+function mayCome() {
+  const now = Date.now();
+  tokens = Math.min(NEW.atOnce, tokens + ((now - filled) / 1000) * NEW.aSecond);
+  filled = now;
+  if (tokens < 1) return false;
+  tokens -= 1;
+  return true;
+}
+const sizeOf = (list) => list.reduce((sum, text) => sum + text.length + 2, 0);
+
+export function initRooms(server) {
+  server.on('upgrade', (req, socket, head) => {
+    if (!isRooms(req.url)) return undefined;
+    socket.on('error', () => {});
+    if (!allowed(req.headers)) return turnAway(socket, 403, 'Forbidden');
+    if (sizeOf(req.rawHeaders) > MOST.header || head.length > MOST.header) return turnAway(socket, 431, 'Request Header Fields Too Large');
+    if (!ready || !child?.connected || leaving.size >= ON_THE_WAY || figures?.connections >= MOST.all || !mayCome()) return turnAway(socket, 503, 'Service Unavailable');
+    return handOver(req, socket, head);
+  });
+  // A process whose loop stands still would keep all rooms waiting for ever.
+  setInterval(() => {
+    if (!ready || ++silent <= SILENT) return;
+    logger.error('[rooms] the process does not answer any more');
+    ready = false;
+    child?.kill('SIGKILL');
+  }, LOOK).unref();
+}
+
+function handOver(req, socket, head) {
+  const { method, url, headers } = req, address = socket.remoteAddress;
+  // Node counts a socket that went to a child as open until the child says otherwise, and
+  // server.close() waits for it. Without `server` it is not counted there, and destroy()
+  // takes what is left of it here, an empty shell, off the API's own list.
+  socket.server = null;
+  leaving.add(socket);
+  const gone = () => { leaving.delete(socket); socket.destroy(); };
+  try { child.send({ t: 'conn', req: { method, url, headers }, address, head: head.toString('base64') }, socket, gone); } catch (err) { logger.warn(`[rooms] a socket could not be handed over: ${err.message}`); gone(); }
+}
+
+/** What the process said about itself last, or null. */
+export const roomsFigures = () => figures;
+
+/** Asks the process something for the owner's page. */
+export const askRooms = (what, more = {}) => new Promise((done, fail) => {
+  if (!ready || !child?.connected) { fail(new Error('The rooms are being started.')); return; }
+  const ask = ++asks;
+  asked.set(ask, { done, fail, timer: setTimeout(() => { asked.delete(ask); fail(new Error('The rooms did not answer.')); }, 3000) });
+  child.send({ ask, what, ...more }, () => {});
+});
+
+/** Lets the rooms write themselves down and end. Resolves when they have, after 4 seconds at the latest. */
+export function stopRooms() {
+  stopping = true;
+  ready = false;
+  clearTimeout(next);
+  const mine = child;
+  if (!mine || mine.exitCode !== null || mine.signalCode) return Promise.resolve();
+  return new Promise((done) => {
+    const late = setTimeout(() => { mine.kill('SIGKILL'); done(); }, 4000);
+    mine.once('exit', () => { clearTimeout(late); done(); });
+    if (mine.connected) mine.disconnect();
+  });
+}
