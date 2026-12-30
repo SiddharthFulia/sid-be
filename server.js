@@ -19,8 +19,9 @@ server.listen(PORT, () => {
 
   // Fire-and-forget cron registration — runs after listen() so any
   // startup logs from individual jobs land after the "Server running"
-  // line, keeping the boot log readable.
-  startCrons().catch(err => logger.error(`cron boot failed: ${err.message}`));
+  // line, keeping the boot log readable. The tests run without them: one that
+  // happened to run on the quarter of an hour saw the launch list refresh itself.
+  if (process.env.CRONS !== 'off') startCrons().catch(err => logger.error(`cron boot failed: ${err.message}`));
   // Agent chat: listens for replies from the consumer and sweeps lost runs.
   startSwarm();
   // Video editor: PM2 runs its worker; without PM2 the API starts one when needed.
