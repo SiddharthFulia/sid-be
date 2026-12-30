@@ -11,12 +11,13 @@ import { startStack } from '../editor/stack.mjs';
 const site = path.resolve(process.env.PORTFOLIO_DIR || fileURLToPath(new URL('../../../portfolio', import.meta.url)));
 const today = new Date().toISOString().slice(0, 10);
 let S; let people = 0;
-before(async () => { S = await startStack(); if (!S.api) await S.startApi(); });
-after(() => S.close());
+before(async () => { S = await startStack({ worker: false }); });
+after(() => S?.close());
 
 const visitor = () => `198.18.7.${++people}`;
-const copy = async (body, ip = visitor()) => {
-  const res = await fetch(`${S.root}/api/lab/copies`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-real-ip': ip }, body: typeof body === 'string' ? body : JSON.stringify(body) });
+const vault = () => ({ authorization: `Bearer ${jwt.sign({ scope: 'vault' }, 'test-secret', { expiresIn: 60 })}` });
+const copy = async (body, ip = visitor(), stack = S) => {
+  const res = await fetch(`${stack.root}/api/lab/copies`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-real-ip': ip }, body: typeof body === 'string' ? body : JSON.stringify(body) });
   const text = await res.text();
   return { http: res.status, retry: res.headers.get('retry-after'), ...(text ? JSON.parse(text) : { empty: true }) };
 };
@@ -55,7 +56,7 @@ test('one visitor is counted 60 times in ten minutes, the next one still is', as
 test('the settings read weeks that begin on Monday, only with the vault', async () => {
   const url = `${S.root}/api/admin/lab-copies`;
   assert.equal((await fetch(url)).status, 401);
-  const ask = async (query = '') => (await (await fetch(url + query, { headers: { authorization: `Bearer ${jwt.sign({ scope: 'vault' }, 'test-secret', { expiresIn: 60 })}` } })).json()).data;
+  const ask = async (query = '') => (await (await fetch(url + query, { headers: vault() })).json()).data;
 
   const now = await ask();
   assert.equal(now.weeks.length, 12);
@@ -74,8 +75,48 @@ test('the settings read weeks that begin on Monday, only with the vault', async 
 
 test('the table has its index and shows up in the database explorer with a hint', async () => {
   assert.ok(S.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_lab_copies_demo'").get());
-  const res = await fetch(`${S.root}/api/admin/db/tables`, { headers: { authorization: `Bearer ${jwt.sign({ scope: 'vault' }, 'test-secret', { expiresIn: 60 })}` } });
+  const res = await fetch(`${S.root}/api/admin/db/tables`, { headers: vault() });
   assert.match(JSON.stringify(await res.json()), /"lab_copies"/);
+});
+
+test('with less than 3 GB free nothing new is counted, and it goes on by itself', async () => {
+  const free = (freeBytes) => new Promise((done) => { S.api.once('message', done); S.api.send({ freeBytes }); });
+  const before = rows();
+  await free(3 * 1024 ** 3 - 1);
+  const r = await copy({ demo: 'cube', kit: 'html' });
+  assert.deepEqual([r.http, r.code], [507, 'DISK_FULL']);
+  assert.deepEqual(rows(), before);
+  await free(3 * 1024 ** 3);
+  assert.equal((await copy({ demo: 'cube', kit: 'html' })).http, 204);
+});
+
+test('rows older than 104 weeks go in batches, the oldest week of the settings stays', async () => {
+  const own = await startStack({ worker: false });
+  try {
+    const put = own.db.prepare('INSERT INTO lab_copies VALUES (?, ?, ?, 1)');
+    const oldest = (await (await fetch(`${own.root}/api/admin/lab-copies?weeks=104`, { headers: vault() })).json()).data.weeks[0];
+    own.db.transaction(() => {
+      for (let i = 0; i < 1200; i++) put.run(new Date(Date.UTC(2020, 0, 1 + i)).toISOString().slice(0, 10), 'warp', 'vue');
+      put.run(oldest, 'warp', 'vue');
+    })();
+    const left = () => own.db.prepare('SELECT COUNT(*) FROM lab_copies WHERE day < ?').pluck().get(oldest);
+    const steps = [left()];
+    for (let i = 0; i < 4; i++) { assert.equal((await copy({ demo: 'cube', kit: 'html' }, visitor(), own)).http, 204); steps.push(left()); }
+    assert.deepEqual(steps, [1200, 700, 200, 0, 0]);
+    assert.ok(own.db.prepare('SELECT 1 FROM lab_copies WHERE day = ?').get(oldest));
+  } finally { await own.close(); }
+});
+
+test('if the table can\'t be made, only the counter is missing', async () => {
+  const own = await startStack({ worker: false, preload: [new URL('./table-in-the-way.mjs', import.meta.url).href] });
+  try {
+    assert.match(own.api.log, /lab_copies could not be made/);
+    const r = await copy({ demo: 'cube', kit: 'html' }, visitor(), own);
+    assert.deepEqual([r.http, r.code], [503, 'NOT_AVAILABLE']);
+    const settings = await fetch(`${own.root}/api/admin/lab-copies`, { headers: vault() });
+    assert.deepEqual([settings.status, (await settings.json()).code], [503, 'NOT_AVAILABLE']);
+    assert.equal((await fetch(`${own.root}/api/admin/db/tables`, { headers: vault() })).status, 200);
+  } finally { await own.close(); }
 });
 
 const kits = path.join(site, 'src/data/labKits.js');
