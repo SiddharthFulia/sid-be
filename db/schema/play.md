@@ -1,0 +1,64 @@
+# Schema — Rooms (/play)
+
+Source: `services/rooms/tables.js`. Written by the rooms process (`workers/rooms.js`,
+in a thread of its own), read by the API for Settings. See `services/rooms/README.md`.
+
+No accounts and no addresses. A browser is known by `sha256('rooms:' + key)` of a
+random key it made itself.
+
+## `play_characters`
+
+At most 50,000; the ones that were not changed for the longest time go first.
+
+| Column | Type | Purpose |
+|---|---|---|
+| `id` | INTEGER PK | |
+| `keyHash` | BLOB(32) NOT NULL | the browser |
+| `slot` | INTEGER NOT NULL | 0 to 7 |
+| `name` | TEXT NOT NULL | cleaned by `shared/names.js` |
+| `look` | TEXT NOT NULL | JSON, cleaned by `cleanLook` |
+| `createdAt`, `updatedAt` | TEXT NOT NULL | |
+
+## `play_matches`
+
+At most 200,000; the oldest go, and their players with them.
+
+| Column | Type | Purpose |
+|---|---|---|
+| `id` | INTEGER PK | |
+| `game` | TEXT NOT NULL | id in `shared/games/list.js` |
+| `options` | TEXT NOT NULL | JSON, what the host chose |
+| `isOpen` | INTEGER NOT NULL | 0: a closed room |
+| `startedAt` | TEXT NOT NULL | |
+| `seconds` | INTEGER NOT NULL | length, without waiting |
+| `seats`, `people` | INTEGER NOT NULL | players, and how many of them were no computers |
+| `winner` | INTEGER | the seat; NULL: a draw or a team |
+| `note` | TEXT NOT NULL | "Ada gave up." |
+| `createdAt` | TEXT NOT NULL | when it ended |
+
+## `play_players`
+
+| Column | Type | Purpose |
+|---|---|---|
+| `matchId` | INTEGER NOT NULL FK CASCADE | ref `play_matches.id` |
+| `seat` | INTEGER NOT NULL | PK together with `matchId` |
+| `name` | TEXT NOT NULL NOCASE | |
+| `bot` | INTEGER NOT NULL | 0 a person, 1 to 3 how strong the computer was |
+| `place`, `score` | INTEGER NOT NULL | place 1 won |
+
+## `play_hours`
+
+| Column | Type | Purpose |
+|---|---|---|
+| `day`, `hour`, `game` | TEXT, INTEGER, TEXT | PK, UTC, when the match ended |
+| `matches`, `people`, `seconds` | INTEGER NOT NULL | sums |
+
+### Indexes
+
+| Name | Columns | Query |
+|---|---|---|
+| `idx_play_characters_one` | UNIQUE `(keyHash, slot)` | the characters of a browser |
+| `idx_play_characters_old` | `(updatedAt)` | the ceiling |
+| `idx_play_matches_new` | `(createdAt)` | newest matches, a day |
+| `idx_play_matches_game` | `(game, createdAt)` | the same for one game |
+| `idx_play_players_name` | `(name)` | search by name, taking a name out |

@@ -33,7 +33,9 @@ const seated = (room) => room.seats.filter(Boolean);
 
 // ── What everybody sees ─────────────────────────────────────────
 
-const card = (m) => m && { name: m.name, look: m.look, bot: m.bot };
+// How far away they are: ms there and back, null while that is not known.
+const near = (m) => (m.bot ? {} : { ms: m.conn?.ms ?? null });
+const card = (m) => m && { name: m.name, look: m.look, bot: m.bot, ...near(m) };
 export const lobbyCard = (room) => ({ id: room.id, game: room.game, options: room.options, seats: room.seats.map(card), status: room.status, watch: room.watch, since: room.since });
 
 export function tellRoom(room) {
@@ -41,7 +43,7 @@ export function tellRoom(room) {
   const common = JSON.stringify({
     t: 'room', id: room.id, key: room.key, game: room.game, options: room.options, isOpen: room.isOpen, watch: room.watch, status: room.status,
     ...(inMatch(room) && { at: room.at }), host: room.host?.pid ?? 0, round: room.round, result: room.result,
-    seats: room.seats.map((m) => m && { pid: m.pid, name: m.name, look: m.look, ready: m.bot > 0 || m.ready, here: m.bot > 0 || !!m.conn, bot: m.bot, wins: m.wins }),
+    seats: room.seats.map((m) => m && { pid: m.pid, name: m.name, look: m.look, ready: m.bot > 0 || m.ready, here: m.bot > 0 || !!m.conn, bot: m.bot, wins: m.wins, ...near(m) }),
     watchers: room.members.filter((m) => m.seat < 0).map((m) => ({ pid: m.pid, name: m.name })),
   }).slice(0, -1);
   for (const m of room.members) {
@@ -321,7 +323,7 @@ export function finish(room, { places, note }) {
   if (!draw) for (const p of best) if (room.seats[p.seat]) room.seats[p.seat].wins += 1;
   saveMatch({
     game: room.game, options: room.options, isOpen: room.isOpen, startedAt: room.startedAt, seconds: Math.round((elapsed(room) * STEP_MS) / 1000),
-    players: list, winner: draw ? '' : best.map((p) => p.name).join(', '), note: room.result.note,
+    players: list, winner: best.length === 1 ? best[0].seat : null, note: room.result.note,
   });
   Object.assign(room, { status: RESULT, match: null, waits: false, played: 0, touched: clock.tick });
   for (const m of room.members) Object.assign(m, { ready: false });
