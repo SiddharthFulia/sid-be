@@ -3,6 +3,7 @@
 // lessons and by the agent chat.
 
 import logger from '../../helpers/logger.js';
+import { visitorRule } from '../limits/perVisitor.js';
 import { take } from '../swarm/rateLimit.js';
 import { LIMITS, PAUSE } from './config.js';
 
@@ -77,8 +78,8 @@ function takeRun(who) {
   if (total >= LIMITS.siteAtOnce) throw new RunError(429, 'SITE_BUSY', 'Several people are running code right now. Try again in a few seconds.', 5_000);
   const r = take([
     ...(who === AGENTS ? [] : [
-      { name: `code:ip:${who}`, ms: MINUTE, limit: LIMITS.perMinute, say: 'RATE_MINUTE' },
-      { name: `code:ip:${who}`, ms: DAY, limit: LIMITS.perDay, say: 'RATE_DAY' },
+      visitorRule('code', who, LIMITS.perMinute, MINUTE, 'RATE_MINUTE'),
+      visitorRule('code', who, LIMITS.perDay, DAY, 'RATE_DAY'),
     ]),
     { name: 'code:site', ms: MINUTE, limit: LIMITS.sitePerMinute, say: 'SITE_BUSY' },
     { name: 'code:site', ms: DAY, limit: LIMITS.sitePerDay, say: 'SITE_DAY' },

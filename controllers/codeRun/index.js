@@ -4,15 +4,12 @@
 import { success } from '../../helpers/res_helper.js';
 import { jsonBody } from '../../helpers/jsonBody.js';
 import logger from '../../helpers/logger.js';
+import { refuse } from '../../helpers/refuse.js';
 import { ipHash } from '../../services/swarm/workspace.js';
 import { LANGUAGES, LIMITS } from '../../services/codeRun/config.js';
 import { runProgram } from '../../services/codeRun/runs.js';
 import { RunError } from '../../services/codeRun/sandbox.js';
 
-const refuse = (res, status, code, message, more = {}) => {
-  if (more.retryAfterMs) res.setHeader('Retry-After', Math.ceil(more.retryAfterMs / 1000));
-  return res.status(status).json({ status: false, message, code, data: null, ...more });
-};
 const names = [...LANGUAGES.values()];
 const LIST = `${names.slice(0, -1).join(', ')} or ${names.at(-1)}`;
 const TOO_LONG = `The code is too long. The limit is ${LIMITS.sourceBytes / 1024} KB.`;
