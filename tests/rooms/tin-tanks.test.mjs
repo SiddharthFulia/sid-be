@@ -130,6 +130,17 @@ test('a round ends by itself, and a match too', () => {
   assert.ok(FULL < CLOSED && CLOSED < LONGEST);
 });
 
+test('five rounds to win only among four at most, and it stays as it was when it began', () => {
+  assert.deepEqual([2, 4, 5, 6].map((n) => create(n, 5, 5).goal), [5, 5, 3, 3]);
+  const s = create(6, 5, 5);
+  for (const seat of [2, 4]) game.leave(s, seat);
+  assert.equal(s.goal, 5);
+  run(s, 50);
+  for (const seat of [2, 4]) game.join(s, seat);
+  while (s.round < 2) game.step(s, idle(s));
+  assert.deepEqual([s.many, s.goal], [6, 5]);
+});
+
 test('somebody comes while the others play: in from the next round on, and the yard fits them', () => {
   const s = create(6, 2);
   for (const seat of [1, 3, 4, 5]) game.leave(s, seat);
