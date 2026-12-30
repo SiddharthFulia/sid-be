@@ -5,11 +5,14 @@ import { parentPort } from 'worker_threads';
 import Database from 'better-sqlite3';
 import { playTables } from './tables.js';
 
-const db = new Database(path.join(process.cwd(), 'data', 'sid.db'));
-db.pragma('journal_mode = WAL');
-db.pragma('synchronous = NORMAL');
-db.pragma('foreign_keys = ON');
-const tables = playTables(db);
+let db, tables;
+try {
+  db = new Database(path.join(process.cwd(), 'data', 'sid.db'));
+  db.pragma('journal_mode = WAL');
+  db.pragma('synchronous = NORMAL');
+  db.pragma('foreign_keys = ON');
+  tables = playTables(db);
+} catch (err) { throw new Error(`${err.code} ${err.message}`); }       // errors of SQLite lose their words on the way out of a thread
 
 const DO = {
   chars: (key) => tables.chars(key),

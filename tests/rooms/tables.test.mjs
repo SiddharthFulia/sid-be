@@ -12,7 +12,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import Database from 'better-sqlite3';
 import { MOST, SQL, playTables } from '../../services/rooms/tables.js';
 import { cleanLook } from '../../services/rooms/shared/look.js';
-import { startServer, twoIn } from './server.mjs';
+import { chars, closeStore, openStore, saveChar } from '../../services/rooms/store.js';
+import { sleep, startServer, twoIn } from './server.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const mod = (file) => JSON.stringify(pathToFileURL(path.join(root, file)).href);
@@ -268,4 +269,25 @@ test('over the line: characters come with welcome, a match is written down, and 
   assert.match((await c.next('no')).say, /can not be saved right now/);
   c.kill(); d.kill();
   await B.stop();
+});
+
+test('when saving fails the line says why, and it comes back by itself', async (c) => {
+  const lines = [], home = process.cwd(), until = async (test) => { for (let i = 0; i < 200 && !await test(); i++) await sleep(50); };
+  for (const how of ['error', 'log']) c.mock.method(console, how, (...words) => lines.push(words.join(' ')));
+  fs.mkdirSync('again/data', { recursive: true });
+  process.chdir('again');
+  const db = new Database('data/sid.db'), save = () => saveChar(key(1).toString('hex'), { slot: 0, name: 'Ada', look: {} });
+  db.exec('CREATE VIEW play_matches AS SELECT 1 AS id');
+  openStore(100);
+  await until(() => lines.length);
+  assert.match(lines[0], /nothing can be saved.*SQLITE_ERROR/);
+  await assert.rejects(save, /can not be saved right now/);
+  await sleep(600);
+  assert.equal(lines.length, 1, 'said once, not at every try');
+  db.exec('DROP VIEW play_matches');
+  await until(() => save().then((list) => list.length === 1, () => false));
+  assert.equal((await chars(key(1).toString('hex'))).length, 1);
+  assert.match(lines.at(-1), /can be saved again/);
+  await closeStore();
+  db.close(); process.chdir(home);
 });
