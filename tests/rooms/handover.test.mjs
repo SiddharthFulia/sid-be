@@ -178,6 +178,28 @@ test('at the door: origin, size, ways that are not ours, and a first message in 
   } finally { await S.stop(); }
 });
 
+test('an address that only looks like that of the rooms is answered as well, and a line that breaks off harms nobody', async () => {
+  const S = await startServer({ env: { SENTINEL_WS_TOKEN: 'worker' } });
+  try {
+    const ask = (way, then) => new Promise((done) => {
+      let got = '';
+      const s = net.connect(S.port, '127.0.0.1', () => { s.write(`GET ${way} HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: ${Buffer.alloc(16, 7).toString('base64')}\r\nOrigin: http://localhost:3000\r\n\r\n`); then?.(s); });
+      s.on('data', (d) => { got += d.toString('latin1'); });
+      s.on('error', () => {});
+      s.on('close', () => done(got.split('\r\n', 1)[0] || 'closed'));
+      setTimeout(() => { done(got.split('\r\n', 1)[0] || 'no answer'); s.destroy(); }, 3000);
+    });
+    const alike = ['/ws/./rooms', '/ws/x/../rooms', '/ws/%2e/rooms', '/ws/rooms#x', '//h/ws/rooms', '/ws\\rooms', '/ws/rooms/', '/WS/rooms', '/ws/rooms;x'];
+    assert.deepEqual(await Promise.all(alike.map((way) => ask(way))), alike.map(() => 'HTTP/1.1 404 Not Found'));
+    assert.match(await ask('/ws/rooms?from=here'), /^HTTP\/1\.1 101 /);
+    // They reset the line at once, or a moment later.
+    for (const wait of [0, 5, 60]) await Promise.all([...alike, '/ws/rooms', '/ws/other', '/ws/live-worker?token=wrong', 'http://[', '/ws/live-client/x'].map((way) => ask(way, (s) => setTimeout(() => s.resetAndDestroy(), wait))));
+    await sleep(300);
+    assert.equal(S.api.exitCode, null, S.log.slice(-600));
+    await health(S);
+  } finally { await S.stop(); }
+});
+
 test('while the API is busy, nothing a visitor says gets lost between the two processes', async () => {
   const S = await startServer({ env: { TEST_BUSY_API: '1' } });
   try {

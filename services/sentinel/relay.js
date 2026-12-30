@@ -20,7 +20,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { SENTINEL_WS_TOKEN } from '../../helpers/constants.js';
 import { verifyVaultToken } from '../auth/vault.js';
 import { getSession, updateSession } from './store.js';
-import { PATH as ROOMS_PATH } from '../rooms/doors.js';
+import { isRooms } from '../rooms/doors.js';
 import logger from '../../helpers/logger.js';
 
 const wss = new WebSocketServer({ noServer: true });
@@ -238,6 +238,10 @@ export function closeRelay() {
 
 export function initSentinelRelay(server) {
   server.on('upgrade', (req, socket, head) => {
+    // A line may break at any moment. Without this the whole API would end with it.
+    socket.on('error', () => {});
+    // services/rooms/handover.js answers these, by the same test. Everything else gets its answer here.
+    if (isRooms(req.url)) return;
     let url;
     try { url = new URL(req.url, 'http://localhost'); } catch {
       return rejectUpgrade(socket, 400, 'Bad Request');
@@ -270,8 +274,6 @@ export function initSentinelRelay(server) {
       return;
     }
 
-    // services/rooms/handover.js listens for this one. There are no other upgrades.
-    if (url.pathname === ROOMS_PATH) return;
     rejectUpgrade(socket, 404, 'Not Found');
   });
 
