@@ -89,9 +89,13 @@ function resume(room, { match, players, played, startedAt }) {
 
 export function readRooms() {
   let text;
-  try { text = fs.readFileSync(FILE, 'utf8'); } catch { return 0; }
-  // Gone before it is used: a room that ends the process does so once.
-  fs.rmSync(FILE, { force: true });
+  try {
+    // What a process left that was ended while it wrote.
+    for (const name of fs.readdirSync(path.dirname(FILE))) if (/^rooms-running\.json\.\d+\.tmp$/.test(name)) fs.rmSync(path.join(path.dirname(FILE), name), { force: true });
+    text = fs.readFileSync(FILE, 'utf8');
+    // Gone before it is used: a room that ends the process does so once.
+    fs.rmSync(FILE);
+  } catch (err) { if (err.code !== 'ENOENT') logger.warn(`[rooms] the file with the running rooms can not be used: ${err.message}`); return 0; }
   let kept = null;
   try { kept = JSON.parse(text); } catch { logger.warn('[rooms] the file with the running rooms can not be read'); }
   if (kept?.p !== PROTOCOL || !(Math.abs(Date.now() - kept.at) < FRESH) || !Array.isArray(kept.rooms)) return 0;
@@ -122,7 +126,7 @@ export async function waitForThePrevious(most = 3000, words = wordsOf) {
     try { process.kill(pid, 'SIGKILL'); } catch { /* just now */ }
     await gone(pid, 1000);
   }
-  fs.mkdirSync(path.dirname(PID), { recursive: true });
-  fs.writeFileSync(PID, String(process.pid));
+  // Without the file the rooms work as well: a full disk is no reason to have none.
+  try { fs.mkdirSync(path.dirname(PID), { recursive: true }); fs.writeFileSync(PID, String(process.pid)); } catch (err) { logger.warn(`[rooms] rooms.pid could not be written: ${err.message}`); }
 }
 export function forgetPid() { try { if (Number(fs.readFileSync(PID, 'utf8')) === process.pid) fs.rmSync(PID); } catch { /* the next one has written its own */ } }

@@ -11,10 +11,12 @@ What the server and the page agree on. The shared code is in `shared/`; the webs
   the header and how many come at once (`doors.js`). While the child is not there: 503 at once, nobody queues.
 - The child has the same doors on 127.0.0.1:ROOMS_PORT (4005, 0 = none), so that nginx can point there one day.
 - It is started again after 1, 2, 4 ... 60 s, sooner again once it ran for a while. When it says nothing for
-  15 s it is killed. It ends itself above 400 MB. `ROOMS=off` in `.env`: no rooms at all.
+  15 s, or does not get ready in 30 s, it is killed. It ends itself above 400 MB. `ROOMS=off` in `.env`: no rooms at all.
 - SIGTERM, SIGINT, or the API is gone: running rooms go to `data/rooms-running.json`, connections close with
   1012, the process ends. The next one reads the file if it is younger than two minutes, and deletes it.
   A match that was running waits up to 15 s for its players and starts with a new countdown.
+- `data/rooms.pid`: a new process waits up to 3 s for the one before it. One that still runs then hangs and is
+  killed, on Linux, where `/proc` says that it is ours. Neither file is needed: a full disk costs the restart, not the rooms.
 - SQLite is only touched by a thread of its own (`storeThread.js`), the computer players of table games think in
   another (`thinkThread.js`). When nothing can be saved, everything else works.
 - `/api/stats` has `rooms`: rooms, players, live (rooms of live games with somebody in them), inLive (people there),

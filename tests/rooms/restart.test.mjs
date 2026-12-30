@@ -155,3 +155,31 @@ test('one that hangs is ended after that, but only when it is sure to be the roo
   assert.equal(end, 'ended');
   assert.equal(fs.readFileSync('data/rooms.pid', 'utf8'), String(process.pid));
 });
+
+test('a disk that takes nothing more costs the file, not the rooms; and half written files of before go', async () => {
+  // A folder in the place of a file: nobody can write, read or remove it as one.
+  const inTheWay = (file) => { fs.rmSync(file, { recursive: true, force: true }); fs.mkdirSync(`${file}/x`, { recursive: true }); };
+  inTheWay('data/rooms.pid');
+  await waitForThePrevious(200);
+  fs.rmSync('data/rooms.pid', { recursive: true });
+  inTheWay(FILE);
+  assert.equal(readRooms(), 0);
+  fs.rmSync(FILE, { recursive: true });
+
+  for (const name of ['rooms-running.json.17.tmp', 'rooms-running.json.4711.tmp', 'rooms-running.json.tmp.keep', 'other.17.tmp']) fs.writeFileSync(`data/${name}`, '{"p":');
+  playing();
+  saveRooms();
+  rooms.clear();
+  assert.equal(readRooms(), 1);
+  assert.deepEqual(fs.readdirSync('data').filter((name) => name.includes('.tmp')).sort(), ['other.17.tmp', 'rooms-running.json.tmp.keep']);
+});
+
+test('a file that can be read but not removed is not used: it might end the process again and again', () => {
+  playing();
+  saveRooms();
+  rooms.clear();
+  const { rmSync } = fs;
+  fs.rmSync = () => { throw Object.assign(new Error('read-only file system'), { code: 'EROFS' }); };
+  try { assert.equal(readRooms(), 0); } finally { fs.rmSync = rmSync; }
+  assert.equal(rooms.size, 0);
+});
