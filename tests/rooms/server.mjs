@@ -55,7 +55,8 @@ export async function startServer(settings = {}) {
     const pid = S.pid();
     if (S.api.exitCode === null && !S.api.signalCode) { S.api.kill('SIGKILL'); await S.api.ended; }
     await S.until('the rooms process is gone', () => { try { process.kill(pid, 0); return false; } catch { return true; } }, 8000).catch(() => { try { process.kill(pid); } catch { /* gone */ } });
-    if (!settings.cwd) fs.rmSync(cwd, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
+    // Windows lets go of the folder of a process that was killed a little later. It lies in the temp folder, so that's no reason to fail.
+    if (!settings.cwd) await S.until('the folder is free', () => { fs.rmSync(cwd, { recursive: true, force: true }); return true; }, 10_000).catch((err) => { console.log(`left behind: ${err.message.split('\n')[0]}`); });
   };
   await S.start();
   if (settings.env?.ROOMS !== 'off') await S.ready();
