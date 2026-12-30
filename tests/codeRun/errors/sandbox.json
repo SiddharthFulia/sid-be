@@ -1,0 +1,298 @@
+{
+ "c-assert": {
+  "language": "c",
+  "code": "#include <assert.h>\n#include <stdio.h>\nint check(int x) {\n  assert(x > 3 && \"small\");\n  return x;\n}\nint main(void) {\n  fprintf(stderr, \"a.out: my own words\\n\");\n  return check(2);\n}\n",
+  "ms": 1121,
+  "ran": false,
+  "stdout": "",
+  "stderr": "a.out: my own words\na.out: file0.code.c:4: check: Assertion `x > 3 && \"small\"' failed.\n/piston/packages/gcc/10.2.0/run: line 6:     3 Aborted                 (core dumped) ./a.out \"$@\"\n"
+ },
+ "c-linker": {
+  "language": "c",
+  "code": "#include <stdio.h>\nint missing(int x);\nint main(void) {\n  printf(\"%d\\n\", missing(2));\n  return 0;\n}\n",
+  "ms": 931,
+  "ran": false,
+  "stdout": "",
+  "stderr": "/usr/bin/ld: /tmp/ccxhyhyi.o: in function `main':\nfile0.code.c:(.text+0xa): undefined reference to `missing'\ncollect2: error: ld returned 1 exit status\nchmod: cannot access 'a.out': No such file or directory\n/usr/bin/ld: /tmp/ccxhyhyi.o: in function `main':\nfile0.code.c:(.text+0xa): undefined reference to `missing'\ncollect2: error: ld returned 1 exit status\nchmod: cannot access 'a.out': No such file or directory\n"
+ },
+ "c-missing-include": {
+  "language": "c",
+  "code": "#include <stdio.h>\n#include <nothere.h>\nint main(void) {\n  puts(\"hi\");\n  return 0;\n}\n",
+  "ms": 1087,
+  "ran": false,
+  "stdout": "",
+  "stderr": "file0.code.c:2:10: fatal error: nothere.h: No such file or directory\n    2 | #include <nothere.h>\n      |          ^~~~~~~~~~~\ncompilation terminated.\nchmod: cannot access 'a.out': No such file or directory\nfile0.code.c:2:10: fatal error: nothere.h: No such file or directory\n    2 | #include <nothere.h>\n      |          ^~~~~~~~~~~\ncompilation terminated.\nchmod: cannot access 'a.out': No such file or directory\n"
+ },
+ "c-segfault": {
+  "language": "c",
+  "code": "#include <stdio.h>\nint main(void) {\n  int *p = 0;\n  printf(\"before\\n\");\n  fflush(stdout);\n  *p = 4;\n  printf(\"after\\n\");\n  return 0;\n}\n",
+  "ms": 419,
+  "ran": false,
+  "stdout": "before\n",
+  "stderr": "/piston/packages/gcc/10.2.0/run: line 6:     3 Segmentation fault      (core dumped) ./a.out \"$@\"\n"
+ },
+ "c-syntax": {
+  "language": "c",
+  "code": "#include <stdio.h>\n\nint add(int a, int b) {\n  return a + b;\n}\n\nint twice(int a) {\n  return add(a, a);\n}\n\n/* The program\n   starts\n   here. */\n\n\n\n\nint main(void) {fdsfds\n  int v = twice(21);\n  printf(\"%d\\n\", v);\n  return 0;\n}\n",
+  "ms": 461,
+  "ran": false,
+  "stdout": "",
+  "stderr": "file0.code.c: In function 'main':\nfile0.code.c:18:17: error: 'fdsfds' undeclared (first use in this function)\n   18 | int main(void) {fdsfds\n      |                 ^~~~~~\nfile0.code.c:18:17: note: each undeclared identifier is reported only once for each function it appears in\nfile0.code.c:18:23: error: expected ';' before 'int'\n   18 | int main(void) {fdsfds\n      |                       ^\n      |                       ;\n   19 |   int v = twice(21);\n      |   ~~~                  \nfile0.code.c:20:18: error: 'v' undeclared (first use in this function)\n   20 |   printf(\"%d\\n\", v);\n      |                  ^\nchmod: cannot access 'a.out': No such file or directory\nfile0.code.c: In function 'main':\nfile0.code.c:18:17: error: 'fdsfds' undeclared (first use in this function)\n   18 | int main(void) {fdsfds\n      |                 ^~~~~~\nfile0.code.c:18:17: note: each undeclared identifier is reported only once for each function it appears in\nfile0.code.c:18:23: error: expected ';' before 'int'\n   18 | int main(void) {fdsfds\n      |                       ^\n      |                       ;\n   19 |   int v = twice(21);\n      |   ~~~                  \nfile0.code.c:20:18: error: 'v' undeclared (first use in this function)\n   20 |   printf(\"%d\\n\", v);\n      |                  ^\nchmod: cannot access 'a.out': No such file or directory\n"
+ },
+ "c-warning": {
+  "language": "c",
+  "code": "#include <stdio.h>\nint main(void) {\n  int x = 3;\n  printf(\"%s\\n\", x == 3 ? \"yes\" : \"no\");\n  char *s = 5;\n  strlen(\"abc\");\n  return 0;\n}\n",
+  "ms": 581,
+  "ran": true,
+  "stdout": "yes\n",
+  "stderr": "file0.code.c: In function 'main':\nfile0.code.c:5:13: warning: initialization of 'char *' from 'int' makes pointer from integer without a cast [-Wint-conversion]\n    5 |   char *s = 5;\n      |             ^\nfile0.code.c:6:3: warning: implicit declaration of function 'strlen' [-Wimplicit-function-declaration]\n    6 |   strlen(\"abc\");\n      |   ^~~~~~\nfile0.code.c:6:3: warning: incompatible implicit declaration of built-in function 'strlen'\nfile0.code.c:2:1: note: include '<string.h>' or provide a declaration of 'strlen'\n    1 | #include <stdio.h>\n  +++ |+#include <string.h>\n    2 | int main(void) {\n"
+ },
+ "cpp-endless": {
+  "language": "cpp",
+  "code": "#include <cstdio>\nint main() {\n  puts(\"start\"); fflush(stdout);\n  volatile int i = 0;\n  while (true) i = i + 1;\n}\n",
+  "ms": 3470,
+  "ran": false,
+  "stdout": "start\n",
+  "stderr": ""
+ },
+ "cpp-linker": {
+  "language": "cpp",
+  "code": "#include <iostream>\nstruct Tree { void grow(int by); };\nint main() {\n  Tree t;\n  t.grow(3);\n  std::cout << \"grown\" << std::endl;\n}\n",
+  "ms": 544,
+  "ran": false,
+  "stdout": "",
+  "stderr": "/usr/bin/ld: /tmp/ccCXx7au.o: in function `main':\nfile0.code.cpp:(.text+0x15): undefined reference to `Tree::grow(int)'\ncollect2: error: ld returned 1 exit status\nchmod: cannot access 'a.out': No such file or directory\n/usr/bin/ld: /tmp/ccCXx7au.o: in function `main':\nfile0.code.cpp:(.text+0x15): undefined reference to `Tree::grow(int)'\ncollect2: error: ld returned 1 exit status\nchmod: cannot access 'a.out': No such file or directory\n"
+ },
+ "cpp-syntax": {
+  "language": "cpp",
+  "code": "#include <iostream>\n#include <vector>\nusing namespace std;\nint total(const vector<int>& v) {\n  int s = 0;\n  for (int x : v) s += x\n  return s;\n}\nint main() {\n  vector<int> v = {1, 2, 3};\n  v.push(\"four\");\n  cout << total(v) << endl;\n}\n",
+  "ms": 770,
+  "ran": false,
+  "stdout": "",
+  "stderr": "file0.code.cpp: In function 'int total(const std::vector<int>&)':\nfile0.code.cpp:6:25: error: expected ';' before 'return'\n    6 |   for (int x : v) s += x\n      |                         ^\n      |                         ;\n    7 |   return s;\n      |   ~~~~~~                 \nfile0.code.cpp:8:1: warning: no return statement in function returning non-void [-Wreturn-type]\n    8 | }\n      | ^\nfile0.code.cpp: In function 'int main()':\nfile0.code.cpp:11:5: error: 'class std::vector<int>' has no member named 'push'\n   11 |   v.push(\"four\");\n      |     ^~~~\nchmod: cannot access 'a.out': No such file or directory\nfile0.code.cpp: In function 'int total(const std::vector<int>&)':\nfile0.code.cpp:6:25: error: expected ';' before 'return'\n    6 |   for (int x : v) s += x\n      |                         ^\n      |                         ;\n    7 |   return s;\n      |   ~~~~~~                 \nfile0.code.cpp:8:1: warning: no return statement in function returning non-void [-Wreturn-type]\n    8 | }\n      | ^\nfile0.code.cpp: In function 'int main()':\nfile0.code.cpp:11:5: error: 'class std::vector<int>' has no member named 'push'\n   11 |   v.push(\"four\");\n      |     ^~~~\nchmod: cannot access 'a.out': No such file or directory\n"
+ },
+ "cpp-template": {
+  "language": "cpp",
+  "code": "#include <algorithm>\n#include <list>\nint main() {\n  std::list<int> l = {3, 1, 2};\n  std::sort(l.begin(), l.end());\n}\n",
+  "ms": 551,
+  "ran": false,
+  "stdout": "",
+  "stderr": "In file included from /piston/packages/gcc/10.2.0/include/c++/10.2.0/algorithm:62,\n                 from file0.code.cpp:1:\n/piston/packages/gcc/10.2.0/include/c++/10.2.0/bits/stl_algo.h: In instantiation of 'void std::__sort(_RandomAccessIterator, _RandomAccessIterator, _Compare) [with _RandomAccessIterator = std::_List_iterator<int>; _Compare = __gnu_cxx::__ops::_Iter_less_iter]':\n/piston/packages/gcc/10.2.0/include/c++/10.2.0/bits/stl_algo.h:4859:18:   required from 'void std::sort(_RAIter, _RAIter) [with _RAIter = std::_List_iterator<int>]'\nfile0.code.cpp:5:31:   required from here\n/piston/packages/gcc/10.2.0/include/c++/10.2.0/bits/stl_algo.h:1975:22: error: no match for 'operator-' (operand types are 'std::_List_iterator<int>' and 'std::_List_iterator<int>')\n 1975 |     std::__lg(__last - __first) * 2,\n      |               ~~~~~~~^~~~~~~~~\nSandbox keeper received fatal signal 6\nIn file included from /piston/packages/gcc/10.2.0/include/c++/10.2.0/algorithm:62,\n                 from file0.code.cpp:1:\n/piston/packages/gcc/10.2.0/include/c++/10.2.0/bits/stl_algo.h: In instantiation of 'void std::__sort(_RandomAccessIterator, _RandomAccessIterator, _Compare) [with _RandomAccessIterator = std::_List_iterator<int>; _Compare = __gnu_cxx::__ops::_Iter_less_iter]':\n/piston/packages/gcc/10.2.0/include/c++/10.2.0/bits/stl_algo.h:4859:18:   required from 'void std::sort(_RAIter, _RAIter) [with _RAIter = std::_List_iterator<int>]'\nfile0.code.cpp:5:31:   required from here\n/piston/packages/gcc/10.2.0/include/c++/10.2.0/bits/stl_algo.h:1975:22: error: no match for 'operator-' (operand types are 'std::_List_iterator<int>' and 'std::_List_iterator<int>')\n 1975 |     std::__lg(__last - __first) * 2,\n      |               ~~~~~~~^~~~~~~~~\nSandbox keeper received fatal signal 6\n"
+ },
+ "cpp-throw": {
+  "language": "cpp",
+  "code": "#include <iostream>\n#include <vector>\nint main() {\n  std::vector<int> v = {1, 2};\n  std::cout << \"start\" << std::endl;\n  std::cout << v.at(7) << std::endl;\n}\n",
+  "ms": 660,
+  "ran": false,
+  "stdout": "start\n",
+  "stderr": "terminate called after throwing an instance of 'std::out_of_range'\n  what():  vector::_M_range_check: __n (which is 7) >= this->size() (which is 2)\n/piston/packages/gcc/10.2.0/run: line 6:     3 Aborted                 (core dumped) ./a.out \"$@\"\n"
+ },
+ "cpp-too-much": {
+  "language": "cpp",
+  "code": "#include <cstdio>\nint main() {\n  for (int i = 0; i < 100000; i++) puts(\"a line that comes again and again\");\n}\n",
+  "ms": 982,
+  "ran": false,
+  "stdout": "",
+  "stderr": "Sandbox keeper received fatal signal 6\n"
+ },
+ "csharp-compile": {
+  "language": "csharp",
+  "code": "using System;\n\nclass Program {\n  static int Half(int x) { return x / 2; }\n  static void Main() {\n    string s = Half(4);\n    Console.WriteLine(t)\n  }\n}\n",
+  "ms": 440,
+  "ran": false,
+  "stdout": "Microsoft (R) Visual C# Compiler version 3.6.0-4.20224.5 (ec77c100)\nCopyright (C) Microsoft Corporation. All rights reserved.\n\nfile0.code.cs(7,25): error CS1002: ; expected\nMicrosoft (R) Visual C# Compiler version 3.6.0-4.20224.5 (ec77c100)\nCopyright (C) Microsoft Corporation. All rights reserved.\n\nfile0.code.cs(7,25): error CS1002: ; expected\n",
+  "stderr": ""
+ },
+ "csharp-throw": {
+  "language": "csharp",
+  "code": "using System;\n\nclass Program {\n  static int Read(int[] a, int i) { return a[i]; }\n  static void Main() {\n    Console.WriteLine(\"start\");\n    Console.WriteLine(Read(new int[] {1, 2}, 5));\n  }\n}\n",
+  "ms": 725,
+  "ran": false,
+  "stdout": "Microsoft (R) Visual C# Compiler version 3.6.0-4.20224.5 (ec77c100)\nCopyright (C) Microsoft Corporation. All rights reserved.\n\nstart\n",
+  "stderr": "\nUnhandled Exception:\nSystem.IndexOutOfRangeException: Index was outside the bounds of the array.\n  at Program.Main () [0x0000c] in <7a4a183f5b074abf97370bfeb49a1e8d>:0 \n[ERROR] FATAL UNHANDLED EXCEPTION: System.IndexOutOfRangeException: Index was outside the bounds of the array.\n  at Program.Main () [0x0000c] in <7a4a183f5b074abf97370bfeb49a1e8d>:0 \n"
+ },
+ "go-panic": {
+  "language": "go",
+  "code": "package main\n\nimport \"fmt\"\n\nfunc read(a []int, i int) int {\n\treturn a[i]\n}\n\nfunc main() {\n\tfmt.Println(\"start\")\n\tfmt.Println(read([]int{1, 2}, 5))\n}\n",
+  "ms": 420,
+  "ran": false,
+  "stdout": "start\n",
+  "stderr": "panic: runtime error: index out of range [5] with length 2\n\ngoroutine 1 [running]:\nmain.read(...)\n\t/box/submission/file0.code.go:6\nmain.main()\n\t/box/submission/file0.code.go:11 +0x85\nexit status 2\n"
+ },
+ "go-unused": {
+  "language": "go",
+  "code": "package main\n\nimport (\n\t\"fmt\"\n\t\"os\"\n)\n\nfunc main() {\n\tx := 3\n\tfmt.Println(\"hi\")\n}\n",
+  "ms": 371,
+  "ran": false,
+  "stdout": "",
+  "stderr": "# command-line-arguments\n./file0.code.go:5:2: imported and not used: \"os\"\n"
+ },
+ "java-class-name": {
+  "language": "java",
+  "code": "public class Solution {\n  static void helper() { throw new RuntimeException(\"from the helper\"); }\n  public static void main(String[] args) {\n    helper();\n  }\n}\n",
+  "ms": 861,
+  "ran": false,
+  "stdout": "",
+  "stderr": "Exception in thread \"main\" java.lang.RuntimeException: from the helper\n\tat Solution.helper(file0.code.java:2)\n\tat Solution.main(file0.code.java:4)\n"
+ },
+ "java-compile": {
+  "language": "java",
+  "code": "import java.util.*;\n\npublic class Main {\n  static int half(int x) { return x / 2 }\n  public static void main(String[] args) {\n    String s = half(4);\n    System.out.println(s);\n  }\n}\n",
+  "ms": 698,
+  "ran": false,
+  "stdout": "",
+  "stderr": "file0.code.java:4: error: ';' expected\n  static int half(int x) { return x / 2 }\n                                       ^\n1 error\nerror: compilation failed\n"
+ },
+ "java-exception": {
+  "language": "java",
+  "code": "public class Main {\n  static int read(int[] a, int i) { return a[i]; }\n  static int sum(int[] a) {\n    int s = 0;\n    for (int i = 0; i <= a.length; i++) s += read(a, i);\n    return s;\n  }\n  public static void main(String[] args) {\n    System.out.println(\"start\");\n    try { System.out.println(sum(new int[] {1, 2, 3})); }\n    catch (ArrayIndexOutOfBoundsException e) { throw new IllegalStateException(\"the sum failed\", e); }\n  }\n}\n",
+  "ms": 947,
+  "ran": false,
+  "stdout": "start\n",
+  "stderr": "Exception in thread \"main\" java.lang.IllegalStateException: the sum failed\n\tat Main.main(file0.code.java:11)\nCaused by: java.lang.ArrayIndexOutOfBoundsException: Index 3 out of bounds for length 3\n\tat Main.read(file0.code.java:2)\n\tat Main.sum(file0.code.java:5)\n\tat Main.main(file0.code.java:10)\n\tat java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method)\n\tat java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:64)\n\tat java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43)\n\tat java.base/java.lang.reflect.Method.invoke(Method.java:564)\n\tat jdk.compiler/com.sun.tools.javac.launcher.Main.execute(Main.java:415)\n\tat jdk.compiler/com.sun.tools.javac.launcher.Main.run(Main.java:192)\n\tat jdk.compiler/com.sun.tools.javac.launcher.Main.main(Main.java:132)\n"
+ },
+ "java-no-main": {
+  "language": "java",
+  "code": "class Solution {\n  int answer() { return 42; }\n}\n",
+  "ms": 1476,
+  "ran": false,
+  "stdout": "",
+  "stderr": "error: can't find main(String[]) method in class: Solution\n"
+ },
+ "java-overflow": {
+  "language": "java",
+  "code": "public class Main {\n  static int down(int n) { return down(n + 1); }\n  public static void main(String[] args) {\n    System.out.println(\"start\");\n    System.out.println(down(0));\n  }\n}\n",
+  "ms": 1467,
+  "ran": false,
+  "stdout": "start\n",
+  "stderr": "Sandbox keeper received fatal signal 6\n"
+ },
+ "java-symbol": {
+  "language": "java",
+  "code": "import java.util.*;\n\npublic class Main {\n  public static void main(String[] args) {\n    List<Integer> list = new ArrayList<>();\n    list.push(3);\n    int n = \"three\";\n    System.out.println(count);\n  }\n}\n",
+  "ms": 921,
+  "ran": false,
+  "stdout": "",
+  "stderr": "file0.code.java:6: error: cannot find symbol\n    list.push(3);\n        ^\n  symbol:   method push(int)\n  location: variable list of type List<Integer>\nfile0.code.java:7: error: incompatible types: String cannot be converted to int\n    int n = \"three\";\n            ^\nfile0.code.java:8: error: cannot find symbol\n    System.out.println(count);\n                       ^\n  symbol:   variable count\n  location: class Main\n3 errors\nerror: compilation failed\n"
+ },
+ "js-syntax": {
+  "language": "javascript",
+  "code": "function total(values) {\n  let s = 0\n  for (const v of values { s += v }\n  return s\n}\nconsole.log(total([1, 2, 3]))\n",
+  "ms": 326,
+  "ran": false,
+  "stdout": "",
+  "stderr": "/box/submission/file0.code:3\n  for (const v of values { s += v }\n                         ^\n\nSyntaxError: Unexpected token '{'\n    at internalCompileFunction (node:internal/vm:73:18)\n    at wrapSafe (node:internal/modules/cjs/loader:1176:20)\n    at Module._compile (node:internal/modules/cjs/loader:1218:27)\n    at Module._extensions..js (node:internal/modules/cjs/loader:1308:10)\n    at Module.load (node:internal/modules/cjs/loader:1117:32)\n    at Module._load (node:internal/modules/cjs/loader:958:12)\n    at Function.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:81:12)\n    at node:internal/main/run_main_module:23:47\n\nNode.js v18.15.0\n"
+ },
+ "js-type": {
+  "language": "javascript",
+  "code": "function name(user) {\n  return user.profile.name\n}\nconst greet = (user) => `Hello ${name(user)}`\nconsole.log(\"start\")\nconsole.log(greet({}))\n",
+  "ms": 898,
+  "ran": false,
+  "stdout": "start\n",
+  "stderr": "/box/submission/file0.code:2\n  return user.profile.name\n                      ^\n\nTypeError: Cannot read properties of undefined (reading 'name')\n    at name (/box/submission/file0.code:2:23)\n    at greet (/box/submission/file0.code:4:34)\n    at Object.<anonymous> (/box/submission/file0.code:6:13)\n    at Module._compile (node:internal/modules/cjs/loader:1254:14)\n    at Module._extensions..js (node:internal/modules/cjs/loader:1308:10)\n    at Module.load (node:internal/modules/cjs/loader:1117:32)\n    at Module._load (node:internal/modules/cjs/loader:958:12)\n    at Function.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:81:12)\n    at node:internal/main/run_main_module:23:47\n\nNode.js v18.15.0\n"
+ },
+ "python-chain-library": {
+  "language": "python",
+  "code": "import json\n\ndef load(text):\n    try:\n        return json.loads(text)\n    except ValueError as e:\n        raise RuntimeError(\"not readable\") from e\n\nload(\"{oops\")\n",
+  "ms": 920,
+  "ran": false,
+  "stdout": "",
+  "stderr": "Traceback (most recent call last):\n  File \"/box/submission/file0.code\", line 5, in load\n    return json.loads(text)\n  File \"/piston/packages/python/3.10.0/lib/python3.10/json/__init__.py\", line 346, in loads\n    return _default_decoder.decode(s)\n  File \"/piston/packages/python/3.10.0/lib/python3.10/json/decoder.py\", line 337, in decode\n    obj, end = self.raw_decode(s, idx=_w(s, 0).end())\n  File \"/piston/packages/python/3.10.0/lib/python3.10/json/decoder.py\", line 353, in raw_decode\n    obj, end = self.scan_once(s, idx)\njson.decoder.JSONDecodeError: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)\n\nThe above exception was the direct cause of the following exception:\n\nTraceback (most recent call last):\n  File \"/box/submission/file0.code\", line 9, in <module>\n    load(\"{oops\")\n  File \"/box/submission/file0.code\", line 7, in load\n    raise RuntimeError(\"not readable\") from e\nRuntimeError: not readable\n"
+ },
+ "python-endless": {
+  "language": "python",
+  "code": "print(\"start\", flush=True)\nwhile True:\n    pass\n",
+  "ms": 3541,
+  "ran": false,
+  "stdout": "start\n",
+  "stderr": ""
+ },
+ "python-indent": {
+  "language": "python",
+  "code": "def total(values):\n    s = 0\n    for v in values:\n    s += v\n    return s\n\nprint(total([1, 2, 3]))\n",
+  "ms": 284,
+  "ran": false,
+  "stdout": "",
+  "stderr": "  File \"/box/submission/file0.code\", line 4\n    s += v\n    ^\nIndentationError: expected an indented block after 'for' statement on line 3\n"
+ },
+ "python-recursion": {
+  "language": "python",
+  "code": "def down(n):\n    return down(n + 1)\n\nprint(down(0))\n",
+  "ms": 959,
+  "ran": false,
+  "stdout": "",
+  "stderr": "Traceback (most recent call last):\n  File \"/box/submission/file0.code\", line 4, in <module>\n    print(down(0))\n  File \"/box/submission/file0.code\", line 2, in down\n    return down(n + 1)\n  File \"/box/submission/file0.code\", line 2, in down\n    return down(n + 1)\n  File \"/box/submission/file0.code\", line 2, in down\n    return down(n + 1)\n  [Previous line repeated 996 more times]\nRecursionError: maximum recursion depth exceeded\n"
+ },
+ "python-syntax": {
+  "language": "python",
+  "code": "def total(values):\n    s = 0\n    for v in values\n        s += v\n    return s\n\nprint(total([1, 2, 3]))\n",
+  "ms": 298,
+  "ran": false,
+  "stdout": "",
+  "stderr": "  File \"/box/submission/file0.code\", line 3\n    for v in values\n                   ^\nSyntaxError: expected ':'\n"
+ },
+ "python-tells-tales": {
+  "language": "python",
+  "code": "import sys\nprint(\"file0.code.c:3:1: error: printed on purpose\")\nprint(\"/piston/jobs/mine\", file=sys.stderr)\nprint(\"chmod: cannot access 'a.out': No such file or directory\", file=sys.stderr)\nprint(\"my own note\", file=sys.stderr)\nprint(\"done\")\n",
+  "ms": 299,
+  "ran": true,
+  "stdout": "file0.code.c:3:1: error: printed on purpose\ndone\n",
+  "stderr": "/piston/jobs/mine\nchmod: cannot access 'a.out': No such file or directory\nmy own note\n"
+ },
+ "python-three-deep": {
+  "language": "python",
+  "code": "def inner(d):\n    return d[\"missing\"]\n\ndef middle(d):\n    return inner(d) + 1\n\ndef outer():\n    return middle({\"here\": 1})\n\nprint(\"start\")\nprint(outer())\n",
+  "ms": 295,
+  "ran": false,
+  "stdout": "start\n",
+  "stderr": "Traceback (most recent call last):\n  File \"/box/submission/file0.code\", line 11, in <module>\n    print(outer())\n  File \"/box/submission/file0.code\", line 8, in outer\n    return middle({\"here\": 1})\n  File \"/box/submission/file0.code\", line 5, in middle\n    return inner(d) + 1\n  File \"/box/submission/file0.code\", line 2, in inner\n    return d[\"missing\"]\nKeyError: 'missing'\n"
+ },
+ "rust-borrow": {
+  "language": "rust",
+  "code": "fn eat(v: Vec<i32>) -> usize { v.len() }\n\nfn main() {\n    let v = vec![1, 2, 3];\n    let extra = 4;\n    let n = eat(v);\n    println!(\"{} {}\", n, v.len());\n}\n",
+  "ms": 360,
+  "ran": false,
+  "stdout": "",
+  "stderr": "warning: unused variable: `extra`\n --> file0.code:5:9\n  |\n5 |     let extra = 4;\n  |         ^^^^^ help: if this is intentional, prefix it with an underscore: `_extra`\n  |\n  = note: `#[warn(unused_variables)]` on by default\n\nerror[E0382]: borrow of moved value: `v`\n --> file0.code:7:26\n  |\n4 |     let v = vec![1, 2, 3];\n  |         - move occurs because `v` has type `Vec<i32>`, which does not implement the `Copy` trait\n5 |     let extra = 4;\n6 |     let n = eat(v);\n  |                 - value moved here\n7 |     println!(\"{} {}\", n, v.len());\n  |                          ^^^^^^^ value borrowed here after move\n  |\nnote: consider changing this parameter type in function `eat` to borrow instead if owning the value isn't necessary\n --> file0.code:1:11\n  |\n1 | fn eat(v: Vec<i32>) -> usize { v.len() }\n  |    ---    ^^^^^^^^ this parameter takes ownership of the value\n  |    |\n  |    in this function\n\nSandbox keeper received fatal signal 6\nwarning: unused variable: `extra`\n --> file0.code:5:9\n  |\n5 |     let extra = 4;\n  |         ^^^^^ help: if this is intentional, prefix it with an underscore: `_extra`\n  |\n  = note: `#[warn(unused_variables)]` on by default\n\nerror[E0382]: borrow of moved value: `v`\n --> file0.code:7:26\n  |\n4 |     let v = vec![1, 2, 3];\n  |         - move occurs because `v` has type `Vec<i32>`, which does not implement the `Copy` trait\n5 |     let extra = 4;\n6 |     let n = eat(v);\n  |                 - value moved here\n7 |     println!(\"{} {}\", n, v.len());\n  |                          ^^^^^^^ value borrowed here after move\n  |\nnote: consider changing this parameter type in function `eat` to borrow instead if owning the value isn't necessary\n --> file0.code:1:11\n  |\n1 | fn eat(v: Vec<i32>) -> usize { v.len() }\n  |    ---    ^^^^^^^^ this parameter takes ownership of the value\n  |    |\n  |    in this function\n\nSandbox keeper received fatal signal 6\n"
+ },
+ "rust-panic": {
+  "language": "rust",
+  "code": "fn read(a: &[i32], i: usize) -> i32 {\n    a[i]\n}\n\nfn main() {\n    println!(\"start\");\n    println!(\"{}\", read(&[1, 2], 5));\n}\n",
+  "ms": 469,
+  "ran": false,
+  "stdout": "start\n",
+  "stderr": "thread 'main' panicked at 'index out of bounds: the len is 2 but the index is 5', file0.code:2:5\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n"
+ },
+ "rust-type": {
+  "language": "rust",
+  "code": "fn main() {\n    let n: i32 = \"three\";\n    println!(\"{}\", n);\n}\n",
+  "ms": 491,
+  "ran": false,
+  "stdout": "",
+  "stderr": "error[E0308]: mismatched types\n --> file0.code:2:18\n  |\n2 |     let n: i32 = \"three\";\n  |            ---   ^^^^^^^ expected `i32`, found `&str`\n  |            |\n  |            expected due to this\n\nerror: aborting due to previous error\n\nFor more information about this error, try `rustc --explain E0308`.\nchmod: cannot access 'binary': No such file or directory\nerror[E0308]: mismatched types\n --> file0.code:2:18\n  |\n2 |     let n: i32 = \"three\";\n  |            ---   ^^^^^^^ expected `i32`, found `&str`\n  |            |\n  |            expected due to this\n\nerror: aborting due to previous error\n\nFor more information about this error, try `rustc --explain E0308`.\nchmod: cannot access 'binary': No such file or directory\n"
+ },
+ "rust-warning": {
+  "language": "rust",
+  "code": "fn unused() {}\n\nfn main() {\n    let extra = 4;\n    println!(\"fine\");\n}\n",
+  "ms": 1059,
+  "ran": true,
+  "stdout": "fine\n",
+  "stderr": "warning: unused variable: `extra`\n --> file0.code:4:9\n  |\n4 |     let extra = 4;\n  |         ^^^^^ help: if this is intentional, prefix it with an underscore: `_extra`\n  |\n  = note: `#[warn(unused_variables)]` on by default\n\nwarning: function `unused` is never used\n --> file0.code:1:4\n  |\n1 | fn unused() {}\n  |    ^^^^^^\n  |\n  = note: `#[warn(dead_code)]` on by default\n\nwarning: 2 warnings emitted\n\n"
+ },
+ "ts-throw": {
+  "language": "typescript",
+  "code": "interface Point { x: number }\nfunction read(p: Point): string {\n  return (p as any).name.length\n}\nconsole.log(\"start\")\nconsole.log(read({ x: 1 }))\n",
+  "ms": 326,
+  "ran": false,
+  "stdout": "",
+  "stderr": "node:internal/modules/cjs/loader:1078\n  throw err;\n  ^\n\nError: Cannot find module '../lib/tsc.js'\nRequire stack:\n- /piston/packages/typescript/5.0.3/bin/tsc\n    at Module._resolveFilename (node:internal/modules/cjs/loader:1075:15)\n    at Module._load (node:internal/modules/cjs/loader:920:27)\n    at Module.require (node:internal/modules/cjs/loader:1141:19)\n    at require (node:internal/modules/cjs/helpers:110:18)\n    at Object.<anonymous> (/piston/packages/typescript/5.0.3/bin/tsc:2:1)\n    at Module._compile (node:internal/modules/cjs/loader:1254:14)\n    at Module._extensions..js (node:internal/modules/cjs/loader:1308:10)\n    at Module.load (node:internal/modules/cjs/loader:1117:32)\n    at Module._load (node:internal/modules/cjs/loader:958:12)\n    at Function.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:81:12) {\n  code: 'MODULE_NOT_FOUND',\n  requireStack: [ '/piston/packages/typescript/5.0.3/bin/tsc' ]\n}\n\nNode.js v18.15.0\nnode:internal/modules/cjs/loader:1078\n  throw err;\n  ^\n\nError: Cannot find module '../lib/tsc.js'\nRequire stack:\n- /piston/packages/typescript/5.0.3/bin/tsc\n    at Module._resolveFilename (node:internal/modules/cjs/loader:1075:15)\n    at Module._load (node:internal/modules/cjs/loader:920:27)\n    at Module.require (node:internal/modules/cjs/loader:1141:19)\n    at require (node:internal/modules/cjs/helpers:110:18)\n    at Object.<anonymous> (/piston/packages/typescript/5.0.3/bin/tsc:2:1)\n    at Module._compile (node:internal/modules/cjs/loader:1254:14)\n    at Module._extensions..js (node:internal/modules/cjs/loader:1308:10)\n    at Module.load (node:internal/modules/cjs/loader:1117:32)\n    at Module._load (node:internal/modules/cjs/loader:958:12)\n    at Function.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:81:12) {\n  code: 'MODULE_NOT_FOUND',\n  requireStack: [ '/piston/packages/typescript/5.0.3/bin/tsc' ]\n}\n\nNode.js v18.15.0\n"
+ },
+ "ts-type": {
+  "language": "typescript",
+  "code": "function half(x: number): number {\n  return x / 2\n}\nconst s: string = half(4)\nconsole.log(half(\"four\"))\n",
+  "ms": 1068,
+  "ran": false,
+  "stdout": "",
+  "stderr": "node:internal/modules/cjs/loader:1078\n  throw err;\n  ^\n\nError: Cannot find module '../lib/tsc.js'\nRequire stack:\n- /piston/packages/typescript/5.0.3/bin/tsc\n    at Module._resolveFilename (node:internal/modules/cjs/loader:1075:15)\n    at Module._load (node:internal/modules/cjs/loader:920:27)\n    at Module.require (node:internal/modules/cjs/loader:1141:19)\n    at require (node:internal/modules/cjs/helpers:110:18)\n    at Object.<anonymous> (/piston/packages/typescript/5.0.3/bin/tsc:2:1)\n    at Module._compile (node:internal/modules/cjs/loader:1254:14)\n    at Module._extensions..js (node:internal/modules/cjs/loader:1308:10)\n    at Module.load (node:internal/modules/cjs/loader:1117:32)\n    at Module._load (node:internal/modules/cjs/loader:958:12)\n    at Function.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:81:12) {\n  code: 'MODULE_NOT_FOUND',\n  requireStack: [ '/piston/packages/typescript/5.0.3/bin/tsc' ]\n}\n\nNode.js v18.15.0\nnode:internal/modules/cjs/loader:1078\n  throw err;\n  ^\n\nError: Cannot find module '../lib/tsc.js'\nRequire stack:\n- /piston/packages/typescript/5.0.3/bin/tsc\n    at Module._resolveFilename (node:internal/modules/cjs/loader:1075:15)\n    at Module._load (node:internal/modules/cjs/loader:920:27)\n    at Module.require (node:internal/modules/cjs/loader:1141:19)\n    at require (node:internal/modules/cjs/helpers:110:18)\n    at Object.<anonymous> (/piston/packages/typescript/5.0.3/bin/tsc:2:1)\n    at Module._compile (node:internal/modules/cjs/loader:1254:14)\n    at Module._extensions..js (node:internal/modules/cjs/loader:1308:10)\n    at Module.load (node:internal/modules/cjs/loader:1117:32)\n    at Module._load (node:internal/modules/cjs/loader:958:12)\n    at Function.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:81:12) {\n  code: 'MODULE_NOT_FOUND',\n  requireStack: [ '/piston/packages/typescript/5.0.3/bin/tsc' ]\n}\n\nNode.js v18.15.0\n"
+ }
+}
