@@ -110,7 +110,7 @@ test('nobody can push out the characters of others: so many new ones an hour, an
   assert.equal(t.chars(key(1_000_000)).length, 1, 'used in the meantime');
 });
 
-test('matches: newest first, by game, day and name; a name can be taken out; the oldest go', () => {
+test('matches: newest first, by game, day and name; a name can be taken out; the oldest go', async () => {
   const db = memory(), t = playTables(db, { characters: 10, matches: 60 });
   for (let i = 0; i < 70; i++) t.saveMatch(match({ game: i % 2 ? 'chess' : 'reversi', seconds: i }));
   assert.equal(db.prepare('SELECT COUNT(*) FROM play_matches').pluck().get(), 60);
@@ -129,10 +129,10 @@ test('matches: newest first, by game, day and name; a name can be taken out; the
   assert.equal(t.matches({ name: 'zo' }).matches.length, 1, 'computers are not found by name');
   assert.equal(t.matches({ name: '%' }).matches.length, 0);
   assert.equal(t.matches({ name: 'ada', game: 'reversi' }).matches.length, 29);
-  assert.equal(t.removeName('zoë_1'), 1);
+  assert.equal(await t.removeName('zoë_1'), 1);
   const [gone] = t.matches({}).matches;
   assert.deepEqual([gone.players[0].name, gone.players[1].name, gone.note], ['Player', 'Zora', 'Player is the last one here.']);
-  assert.ok(t.removeName('ben') >= 59);
+  assert.ok(await t.removeName('ben') >= 59);
   assert.equal(t.matches({ name: 'ben' }).matches.length, 0);
   assert.ok(!t.matches({}).matches.some((m) => /Ben/.test(m.note)));
   // The owner types what they read: other letters big, a joiner missing, something invisible copied along.
@@ -140,15 +140,20 @@ test('matches: newest first, by game, day and name; a name can be taken out; the
     const d = memory(), one = playTables(d);
     one.saveMatch(match({ players: [{ seat: 0, name, bot: 0, place: 1, score: 1 }, { seat: 1, name: 'Ben', bot: 0, place: 2, score: 0 }], note: `${name} gave up.` }));
     assert.equal(one.matches({ name: typed.trim() }).matches.length, 1, typed);
-    assert.equal(one.removeName(typed), 1, typed);
-    assert.deepEqual([one.matches({}).matches[0].players[0].name, one.matches({}).matches[0].note, one.removeName('player'), one.removeName('')], ['Player', 'Player gave up.', 0, 0]);
+    assert.equal(await one.removeName(typed), 1, typed);
+    assert.deepEqual([one.matches({}).matches[0].players[0].name, one.matches({}).matches[0].note, await one.removeName('player'), await one.removeName('')], ['Player', 'Player gave up.', 0, 0]);
+    assert.equal(one.matches({ name: 'player' }).matches.length, 0, 'nobody of that name');
   }
+  const d = memory(), one = playTables(d);
+  one.saveMatch(match({ players: [{ seat: 0, name: 'Ada', bot: 0, place: 1, score: 1 }, { seat: 1, name: 'Ada Lace', bot: 0, place: 2, score: 0 }], note: 'Ada Lace gave up.' }));
+  assert.equal(await one.removeName('Ada'), 1);
+  assert.equal(one.matches({}).matches[0].note, 'Ada Lace gave up.', 'somebody else');
   const { days, hours } = t.days(today, today);
   assert.deepEqual(days.find((d) => d.game === 'chess'), { day: today, game: 'chess', matches: 36, people: 71, seconds: Array.from({ length: 35 }, (_, i) => 2 * i + 1).reduce((a, b) => a + b) + 60 });
   assert.equal(hours.reduce((a, b) => a + b), 71);
 });
 
-test('with 200,000 matches no question reads a whole table', () => {
+test('with 200,000 matches no question reads a whole table, and taking out a name lets others have their turn', async () => {
   const db = memory(), t = playTables(db);
   db.transaction(() => {
     const m = db.prepare("INSERT INTO play_matches (game, options, isOpen, startedAt, seconds, seats, people, winner, note, createdAt) VALUES (?, '{}', 1, ?, 60, 2, 2, 0, '', ?)");
@@ -177,6 +182,15 @@ test('with 200,000 matches no question reads a whole table', () => {
   const ms = { save: time(() => t.saveMatch(match())), newest: time(() => t.matches({})), game: time(() => t.matches({ game: 'chess' })), name: time((i) => t.matches({ name: `Name ${i + 100}` })), days: time(() => t.days('2025-06-01', '2026-06-01')), chars: time((i) => t.chars(key(i * 5))), char: time((i) => t.saveChar(key(9_000_000 + i), { slot: 0, name: 'New', look: {} })) };
   if (process.env.SHOW_PLANS) console.log(ms);
   for (const [name, n] of Object.entries(ms)) assert.ok(n < 150, `${name}: ${n} ms`);
+
+  db.exec("UPDATE play_players SET name = 'Troll', bare = 'troll' WHERE seat = 0 AND matchId BETWEEN 1001 AND 51000");
+  let turns = 0, longest = 0, last = performance.now(), on = true;
+  const turn = () => { const at = performance.now(); longest = Math.max(longest, at - last); last = at; turns++; if (on) setImmediate(turn); };
+  setImmediate(turn);
+  assert.equal(await t.removeName('troll'), 50_000);
+  on = false;
+  if (process.env.SHOW_PLANS) console.log({ turns, longest });
+  assert.ok(turns >= 400, `${turns} turns`);
 });
 
 test('over the line: characters come with welcome, a match is written down, and a table that can not be made harms nobody', async () => {

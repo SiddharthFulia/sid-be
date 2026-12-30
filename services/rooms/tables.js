@@ -2,6 +2,7 @@
 // thread, storeThread.js), the API reads for the owner's page. No addresses, no keys:
 // a browser is known by the hash of the random key it made itself.
 
+import { setImmediate } from 'timers/promises';
 import { assertRoom } from '../diskRoom.js';
 import { bare } from './shared/names.js';
 
@@ -76,8 +77,9 @@ const SCHEMA = `
   ) WITHOUT ROWID;
 `;
 
+const AT_ONCE = 100;                       // names taken out in one piece, a few ms
 const BETWEEN = 'm.createdAt >= @from AND m.createdAt < @to';
-const NAMED = 'm.id IN (SELECT matchId FROM play_players WHERE bare >= @name AND bare < @nameTo AND bot = 0)';
+const NAMED = 'm.id IN (SELECT matchId FROM play_players WHERE bare >= @name AND bare < @nameTo)';
 export const SQL = {
   chars: 'SELECT slot, name, look FROM play_characters WHERE keyHash = ? ORDER BY slot',
   putChar: `INSERT INTO play_characters (keyHash, slot, name, look, createdAt, updatedAt) VALUES (@key, @slot, @name, @look, @at, @at)
@@ -104,10 +106,10 @@ export const SQL = {
   load: 'SELECT day, hour, live, people, load, late99, longest, rate, memory FROM play_load WHERE day BETWEEN ? AND ? ORDER BY day, hour',
   hours: 'SELECT hour, SUM(matches) AS matches FROM play_hours WHERE day BETWEEN ? AND ? GROUP BY hour',
 
-  whereName: 'SELECT matchId, name FROM play_players WHERE bare = ? AND bot = 0',
-  // Our sentences begin with the name: "Ada gave up."
-  noteOfName: "UPDATE play_matches SET note = 'Player' || substr(note, length(@name) + 1) WHERE id = @matchId AND substr(note, 1, length(@name) + 1) = @name || ' '",
-  renamePlayers: "UPDATE play_players SET name = 'Player', bare = 'player' WHERE bare = ? AND bot = 0",
+  someOfName: `SELECT matchId, seat FROM play_players WHERE bare = ? LIMIT ${AT_ONCE}`,
+  note: 'SELECT note FROM play_matches WHERE id = ?',
+  setNote: 'UPDATE play_matches SET note = ? WHERE id = ?',
+  takeName: "UPDATE play_players SET name = 'Player', bare = '' WHERE matchId = ? AND seat = ?",
 };
 
 const refused = (why) => Object.assign(new Error(why), { name: 'Refused' });
@@ -136,9 +138,20 @@ export function playTables(db, most = MOST) {
   const saveMatch = db.transaction(({ game, options, isOpen, startedAt, seconds, players, winner, note }) => {
     const at = now(), people = players.filter((p) => !p.bot).length;
     const matchId = Number(q.addMatch.run({ game, options: JSON.stringify(options), isOpen: isOpen ? 1 : 0, startedAt: new Date(startedAt).toISOString(), seconds, seats: players.length, people, winner, note: note.slice(0, 200), at }).lastInsertRowid);
-    for (const p of players) q.addPlayer.run({ matchId, seat: p.seat, name: p.name, bare: bare(p.name), bot: p.bot, place: p.place, score: Math.round(p.score) || 0 });
+    for (const p of players) q.addPlayer.run({ matchId, seat: p.seat, name: p.name, bare: p.bot ? '' : bare(p.name), bot: p.bot, place: p.place, score: Math.round(p.score) || 0 });
     q.addHour.run({ day: at.slice(0, 10), hour: Number(at.slice(11, 13)), game, people, seconds });
     q.oldMatches.run(matchId - most.matches);
+  });
+
+  /** The names of these seats are gone, also from the sentence about the match. It begins with a name, the longest that fits: "Ada gave up." */
+  const takeNames = db.transaction((seats) => {
+    for (const { matchId, seat } of seats) {
+      const note = q.note.pluck().get(matchId);
+      const [said] = q.players.all(matchId).filter((p) => note.startsWith(`${p.name} `)).sort((a, b) => b.name.length - a.name.length);
+      if (said?.seat === seat) q.setNote.run(`Player${note.slice(said.name.length)}`, matchId);
+      q.takeName.run(matchId, seat);
+    }
+    return seats.length;
   });
 
   return {
@@ -185,12 +198,12 @@ export function playTables(db, most = MOST) {
       const hard = q.load.all(from, to).map(({ day, hour, ...load }) => ({ hour: `${day}T${String(hour).padStart(2, '0')}:00:00Z`, ...load }));
       return { days: q.days.all(from, to), hours, hard };
     },
-    /** The name is gone from every match, also from the sentences about them. */
-    removeName: db.transaction((name) => {
+    /** The name is gone from every match. In pieces, because the site has to answer others in between. */
+    async removeName(name) {
       const wanted = bare(name);
-      if (wanted === 'player') return 0;
-      for (const one of q.whereName.all(wanted)) q.noteOfName.run(one);
-      return q.renamePlayers.run(wanted).changes;
-    }),
+      let removed = 0;
+      for (let seats; wanted && (seats = q.someOfName.all(wanted)).length; await setImmediate()) removed += takeNames.immediate(seats);
+      return removed;
+    },
   };
 }

@@ -17,6 +17,7 @@ import logger from '../../helpers/logger.js';
 import { error, success } from '../../helpers/res_helper.js';
 import { db } from '../../services/aiVideo/db.js';
 import { askRooms, roomsFigures } from '../../services/rooms/handover.js';
+import { bare } from '../../services/rooms/shared/names.js';
 import { playTables } from '../../services/rooms/tables.js';
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -43,9 +44,11 @@ export const getRooms = answer(async () => {
   return { on: !!now, tick: now?.tick ?? null, limits: now?.limits ?? null, connections, addresses, memory, rooms: now?.rooms ?? [] };
 });
 
-export const getRoomMatches = answer((req) => tables().matches({
-  game: text(req.query.game), day: day(req.query.day, ''), name: text(req.query.q), offset: Math.min(Math.max(Math.trunc(Number(req.query.offset)) || 0, 0), 1e6),
-}));
+export const getRoomMatches = answer((req) => {
+  const name = text(req.query.q);
+  if (name && bare(name).length < 2) throw wrong('At least two letters of a name.');
+  return tables().matches({ game: text(req.query.game), day: day(req.query.day, ''), name, offset: Math.min(Math.max(Math.trunc(Number(req.query.offset)) || 0, 0), 1e6) });
+});
 
 export const getRoomDays = answer((req) => {
   const to = day(req.query.to, daysAgo(0)), from = day(req.query.from, daysAgo(29));
@@ -63,7 +66,7 @@ export const deleteRoom = answer(async (req) => {
 export const postRemoveName = answer(async (req) => {
   const name = text(req.body?.name);
   if (!name) throw wrong('Which name?');
-  const inMatches = tables().removeName(name);
+  // The rooms first: a match that ends now is written without it.
   const { removed = 0 } = await askRooms('name', { name }).catch(() => ({}));
-  return { removed: inMatches + removed };
+  return { removed: removed + await tables().removeName(name) };
 });
