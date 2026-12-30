@@ -23,7 +23,7 @@ export const SPLASH = 1;                    // the button
 
 const square = (x, y) => x * x + y * y;
 
-/** Cells across and along for so many places. */
+/** Cells across and along for so many places. Eight have 36 m: write() has steps for just that much. */
 const sizeOf = (seats) => [40 + 4 * seats, 26 + 2 * seats];
 /** The radius a tin paints that is so full, thrown by a player of a team that needs so much help. */
 const bigOf = (tin, help) => BIG * Math.sqrt(tin * help);
@@ -228,8 +228,8 @@ export default {
   write(s, w) {
     w.u16(s.n).u16(s.end).u8(s.people.length).u8(s.walls.length).u16(s.free).u16(s.have[0]).u16(s.have[1]);
     for (const p of s.people) {
-      w.u8(p.on | (p.team << 1)).fix(p.x, 1200).fix(p.y, 1200).fix(p.vx, 2000).fix(p.vy, 2000).turn(p.a).i8(p.wx).i8(p.wy);
-      w.u16(Math.round(p.tin * 65535)).u8(p.slip).u8(p.safe).u16(p.painted).u8(p.pushed).u8(p.fly).fix(p.fx, 1200).fix(p.fy, 1200).u8(Math.round(p.fr * 50));
+      w.u8(p.on | (p.team << 1)).fix(p.x, 900).fix(p.y, 900).fix(p.vx, 2000).fix(p.vy, 2000).turn(p.a).i8(p.wx).i8(p.wy);
+      w.u16(Math.round(p.tin * 65535)).u8(p.slip).u8(p.safe).u16(p.painted).u8(p.pushed).u8(p.fly).fix(p.fx, 900).fix(p.fy, 900).u8(Math.round(p.fr * 50));
     }
     for (let k = 0; k < s.walls.length; k += 2) for (const v of s.walls[k]) w.u8(v);
     w.put(s.cells);
@@ -238,8 +238,8 @@ export default {
     const n = r.u16(), end = r.u16(), seats = r.u8(), many = r.u8(), free = r.u16(), have = [r.u16(), r.u16()], [w, h] = sizeOf(seats);
     const people = Array.from({ length: seats }, () => {
       const f = r.u8();
-      const p = { on: f & 1, team: f >> 1, x: r.fix(1200), y: r.fix(1200), vx: r.fix(2000), vy: r.fix(2000), a: wrap(r.turn()), wx: r.i8(), wy: r.i8(), tin: r.u16() / 65535, slip: r.u8(), safe: r.u8(), painted: r.u16() };
-      return Object.assign(p, { pushed: r.u8(), fly: r.u8(), fx: r.fix(1200), fy: r.fix(1200), fr: r.u8() / 50 });
+      const p = { on: f & 1, team: f >> 1, x: r.fix(900), y: r.fix(900), vx: r.fix(2000), vy: r.fix(2000), a: wrap(r.turn()), wx: r.i8(), wy: r.i8(), tin: r.u16() / 65535, slip: r.u8(), safe: r.u8(), painted: r.u16() };
+      return Object.assign(p, { pushed: r.u8(), fly: r.u8(), fx: r.fix(900), fy: r.fix(900), fr: r.u8() / 50 });
     });
     const walls = [];
     for (let k = 0; k < many; k += 2) { const [x0, y0, x1, y1] = [r.u8(), r.u8(), r.u8(), r.u8()]; walls.push([x0, y0, x1, y1], [w - x1, h - y1, w - x0, h - y0]); }
