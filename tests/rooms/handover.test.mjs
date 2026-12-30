@@ -237,6 +237,8 @@ test('the own port: the same doors there, and rooms that do without it while som
   try {
     await S.until('it says so', () => S.log.includes(`port ${port}: EADDRINUSE`));
     assert.equal(await statusOf(S), 101);
+    await sleep(6000);
+    assert.equal(S.log.split(`port ${port}: EADDRINUSE`).length, 2, 'once, not with every try');
     other.close();
     const { connect } = await import('./client.mjs');
     const direct = (o) => connect(`ws://127.0.0.1:${port}`, o).then((p) => { p.kill(); return p.welcome.t; }, (err) => err.status || err.code);
