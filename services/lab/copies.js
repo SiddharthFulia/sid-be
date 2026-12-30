@@ -12,6 +12,7 @@ export const DEMOS = new Set([
   'solar', 'gameoflife', 'gravity',
   'sorting', 'pathfinding', 'bst', 'graph', 'rbtree', 'heap', 'dp',
   'tictactoe', 'code',
+  'liquid-glass', 'scroll-reveal', 'flashlight', 'shatter', 'silk', 'photo-spiral',
 ]);
 export const FRAMEWORKS = new Set(['react', 'tailwind', 'next', 'vue', 'svelte', 'angular', 'html', 'javascript', 'typescript', 'python', 'java', 'cpp']);
 
