@@ -451,7 +451,7 @@ function rust(lines, { place, out, problem }) {
 function native(lines, { place, out, problem }) {
   let found = false, thrown = null;
   for (const l of lines) {
-    const m = /^a\.out: ([^\s:]+):(\d+): (.*: Assertion `.*' failed\.)$/.exec(l), spot = m && place(m[1], m[2]);
+    const m = l.endsWith("' failed.") && l.includes(': Assertion `') && /^a\.out: ([^\s:]+):(\d+): (.*)$/.exec(l), spot = m && place(m[1], m[2]);
     const what = thrown && /^ {2}what\(\): {2}(.*)$/.exec(l);
     if (what) { problem({}, 'error', `${thrown[1]}: ${what[1]}`); thrown = null; }
     if (thrown) { problem({}, 'error', thrown[0]); thrown = null; }

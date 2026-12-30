@@ -187,7 +187,7 @@ test('hostile text costs no time', () => {
   const long = [
     'a'.repeat(200_000), ' '.repeat(200_000), `${' '.repeat(100_000)}^`, `File "${'/'.repeat(100_000)}`, `  at ${'a('.repeat(60_000)}`, `  at ${'a.b '.repeat(50_000)}(x:1:1)`, 'x\n'.repeat(100_000), 'file0.code.c:1:1: error: x\n'.repeat(7_000),
     `thread 'main' panicked at '${"', ".repeat(60_000)}`, `/piston/packages/${'a/run: line '.repeat(18_000)}`, `/usr/bin/ld: /${'a.o: '.repeat(40_000)}`, `Exception in thread "${'"'.repeat(100_000)}`, '\n'.repeat(200_000), `/box/submission/${'node:a:'.repeat(28_000)}1`,
-    `a.out: ${'x:1: '.repeat(40_000)}`, `In file included from ${':1'.repeat(90_000)}`, `(.${'a'.repeat(100_000)}`, '^'.repeat(100_000), `  | ${'- '.repeat(90_000)}`, `(node:1) ${'[a] '.repeat(50_000)}`, 'Sandbox keeper received fatal signal 6\n'.repeat(5_000),
+    `a.out: ${'x:1: '.repeat(40_000)}`, 'a.out: f:1: x: Assertion `'.repeat(7_700), `In file included from ${':1'.repeat(90_000)}`, `(.${'a'.repeat(100_000)}`, '^'.repeat(100_000), `  | ${'- '.repeat(90_000)}`, `(node:1) ${'[a] '.repeat(50_000)}`, 'Sandbox keeper received fatal signal 6\n'.repeat(5_000),
   ];
   for (const language of ['c', 'rust', 'java', 'go', 'python', 'javascript', 'typescript', 'csharp', 'bash']) for (const [i, text] of long.entries()) for (const ran of [true, false]) {
     const from = performance.now();

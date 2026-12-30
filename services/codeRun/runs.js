@@ -34,7 +34,7 @@ function lookUp(key) {
   return row?.answer ?? null;
 }
 
-const MOST_READ = 200_000;     // letters of stderr, more than ever comes from a compiler
+const MOST_READ = 20_000;      // letters of stderr, more than ever comes from a compiler
 
 // The sandbox gives no exit code. A program that ran and wrote to stderr may have
 // failed or only warned, so nothing is claimed about it.
