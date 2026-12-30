@@ -10,6 +10,8 @@
 
 import { performance } from 'perf_hooks';
 import { STEP_MS } from './shared/protocol.js';
+import { thinking } from './thinker.js';
+import { worked } from './worked.js';
 
 const CATCH_UP = 32;
 const REST = 50;                 // ms between two looks when no live match runs
@@ -40,11 +42,12 @@ function came(late) {
 }
 const newest = (many) => Float32Array.from({ length: Math.min(many, seen, lateness.length) }, (_, i) => lateness[(seen - 1 - i) % lateness.length]).sort();
 const tenths = (n) => Math.round(n * 10) / 10;
+const thousandths = (n) => Math.round(n * 1000) / 1000;
 const at = (list, part) => (list.length ? tenths(list[Math.floor((list.length - 1) * part)]) : null);
 /** null: no live match ran so far; for `longest`: in the last ten minutes. */
 export function lateStats() {
   const list = newest(lateness.length), longest = Math.max(...worst);
-  return { late50: at(list, 0.5), late99: at(list, 0.99), longest: longest < 0 ? null : tenths(longest), load: Math.round(clock.load * 1000) / 1000, rate: clock.rate };
+  return { late50: at(list, 0.5), late99: at(list, 0.99), longest: longest < 0 ? null : tenths(longest), load: thousandths(clock.load), thinking: thousandths(thinking()), rate: clock.rate };
 }
 export const measured = () => seen;
 /** The same since measured() said `from`; null when no live match ran. */
@@ -52,12 +55,6 @@ export function lateSince(from) {
   const list = newest(seen - from);
   return list.length ? { late99: at(list, 0.99), longest: at(list, 1) } : null;
 }
-
-// ms this thread has worked so far. A Node without threadCpuUsage says how long the loop did
-// not rest: that counts waiting for the processor too, so it errs on the careful side.
-const worked = process.threadCpuUsage
-  ? () => { const { user, system } = process.threadCpuUsage(); return (user + system) / 1000; }
-  : () => performance.eventLoopUtilization().active;
 
 let level = 0, hot = 0, cool = 0, heavy = 0;
 /** Once a second: the part of a core that was used, the part of the steps that came late, and what follows. */

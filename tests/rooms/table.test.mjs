@@ -114,19 +114,19 @@ test('a computer player answers, but not at once', async () => {
 });
 
 test('a computer that makes a wrong move or never comes back gives up, and the clock of the others runs on', async () => {
-  const live = await (await twoIn(S)).begun();
-  const wrong = await withComputer({ trouble: 'wrong' }), endless = await withComputer({ trouble: 'endless' });
+  const live = await (await twoIn(S)).begun(), fine = await withComputer();
+  const wrong = await withComputer({ trouble: 'wrong' }), endless = await withComputer({ trouble: 'endless' }), from = live.a.tick;
   if (wrong.table.turn === 0) await take(wrong, 1);
   if (endless.table.turn === 0) await take(endless, 1);
   await wrong.until(() => wrong.result);
   assert.equal(wrong.result.note, 'Computer gave up.');
-  const from = live.a.tick;
   await endless.until(() => endless.result, 12_000);
   assert.equal(endless.result.note, 'Computer gave up.');
   assert.ok(live.a.tick - from > 256);
-  // The next one gets a new thread.
-  const fine = await withComputer();
-  if (fine.table.turn === 0) await take(fine, 1);
-  await fine.until(() => fine.table.n >= 1 && fine.table.turn === 0, 12_000);
+  // The others play on, in a new thread.
+  await fine.until(() => fine.table.turn === 0, 12_000);
+  const { n } = fine.table;
+  await take(fine, 1);
+  await fine.until(() => fine.table.n === n + 2, 12_000);
   for (const p of [live.a, live.b, wrong, endless, fine]) p.kill();
 });

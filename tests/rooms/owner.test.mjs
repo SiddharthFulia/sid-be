@@ -21,7 +21,7 @@ test('running rooms without their keys, ending one, matches, days, and a name th
   const { a, b } = await (await twoIn(S, 'test-live', { options: { seconds: 1 }, isOpen: false })).begun();
   const { data } = await ask('');
   assert.deepEqual(Object.keys(data), ['on', 'tick', 'limits', 'connections', 'addresses', 'memory', 'rooms']);
-  assert.deepEqual(Object.keys(data.tick), ['late50', 'late99', 'longest', 'load', 'rate']);
+  assert.deepEqual(Object.keys(data.tick), ['late50', 'late99', 'longest', 'load', 'thinking', 'rate']);
   assert.deepEqual(data.limits, { live: 60, people: 600 });
   assert.deepEqual([data.on, data.rooms.length, data.rooms[0].people, data.rooms[0].isOpen, data.rooms[0].status, data.rooms[0].seats[0].name], [true, 1, 2, false, 'playing', 'Ada']);
   const text = JSON.stringify(data);

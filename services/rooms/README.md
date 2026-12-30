@@ -18,9 +18,15 @@ What the server and the page agree on. The shared code is in `shared/`; the webs
 - `data/rooms.pid`: a new process waits up to 3 s for the one before it. One that still runs then hangs and is
   killed, on Linux, where `/proc` says that it is ours. Neither file is needed: a full disk costs the restart, not the rooms.
 - SQLite is only touched by a thread of its own (`storeThread.js`), the computer players of table games think in
-  another (`thinkThread.js`). When nothing can be saved, everything else works.
+  another (`thinkThread.js`, on Linux behind everything else on the machine: priority 19). When nothing can be
+  saved, everything else works.
+- Thinking is work too, though the loop doesn't see it. Computers think one after the other, 320 ms at most; from
+  four in line on each gets less, 60 ms at least. A table gets its first computer player only while there are less than
+  12 such tables, two for an address, and the thinking took no more than 0.3 of a core over the last ten seconds.
+  A table among people always opens.
 - `/api/stats` has `rooms`: rooms, players, live (rooms of live games with somebody in them), inLive (people there),
-  connections, memory, full, late50, late99 (ms, the last 8192 steps), longest (ms, the last ten minutes), load (the part of a core the loop uses), rate.
+  connections, memory, full, late50, late99 (ms, the last 8192 steps), longest (ms, the last ten minutes), load (the part of a core the loop uses),
+  thinking (the part of a core the computers of the table games used over the last ten seconds, in a thread of their own), rate.
 
 | File | |
 |---|---|
@@ -158,7 +164,7 @@ A table game (`kind: 'turns'`):
     create({ options, seats, seed, first })   turn(s) -> seat or -1   move(s, seat, m) -> null or a sentence why not
     over(s)   view(s, seat)   flag(s, seat) -> result          that seat's time is up, at a table of two
     out(s, seat)               with more than two: that seat plays no more (time, gave up, left), the others go on
-    bot(s, seat, level) -> m                                   in a thread; after 5 s it has given up
+    bot(s, seat, level, ms) -> m                               in a thread, `ms` to think; after 5 s it has given up
 
 Clocks ("5+3": minutes, and seconds for every move), offering a draw and giving up belong to the room.
 
