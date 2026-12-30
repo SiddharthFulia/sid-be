@@ -54,7 +54,7 @@ test('an older database keeps every table and every row, and a second start chan
   const after = look(file);
   const others = ({ objects, rows }) => [objects.filter((o) => !OURS.test(o.tbl_name)), Object.entries(rows).filter(([name]) => !OURS.test(name))];
   assert.deepEqual(others(after), others(before));
-  assert.deepEqual(after.objects.filter((o) => OURS.test(o.tbl_name) && o.sql).map((o) => o.name).sort(), ['idx_play_characters_old', 'idx_play_characters_one', 'idx_play_matches_game', 'idx_play_matches_new', 'idx_play_players_name', 'play_characters', 'play_hours', 'play_load', 'play_matches', 'play_players']);
+  assert.deepEqual(after.objects.filter((o) => OURS.test(o.tbl_name) && o.sql).map((o) => o.name).sort(), ['idx_play_characters_old', 'idx_play_characters_one', 'idx_play_matches_game', 'idx_play_matches_new', 'idx_play_players_bare', 'play_characters', 'play_hours', 'play_load', 'play_matches', 'play_players']);
   start();
   assert.deepEqual(look(file), after);
 });
@@ -135,6 +135,14 @@ test('matches: newest first, by game, day and name; a name can be taken out; the
   assert.ok(t.removeName('ben') >= 59);
   assert.equal(t.matches({ name: 'ben' }).matches.length, 0);
   assert.ok(!t.matches({}).matches.some((m) => /Ben/.test(m.note)));
+  // The owner types what they read: other letters big, a joiner missing, something invisible copied along.
+  for (const [name, typed] of [['Иван', 'ИВАН'], ['علی\u200cرضا', 'علیرضا'], ['Élodie', 'e\u0301lodie '], ['Zed', 'Ze\ufe0fd']]) {
+    const d = memory(), one = playTables(d);
+    one.saveMatch(match({ players: [{ seat: 0, name, bot: 0, place: 1, score: 1 }, { seat: 1, name: 'Ben', bot: 0, place: 2, score: 0 }], note: `${name} gave up.` }));
+    assert.equal(one.matches({ name: typed.trim() }).matches.length, 1, typed);
+    assert.equal(one.removeName(typed), 1, typed);
+    assert.deepEqual([one.matches({}).matches[0].players[0].name, one.matches({}).matches[0].note, one.removeName('player'), one.removeName('')], ['Player', 'Player gave up.', 0, 0]);
+  }
   const { days, hours } = t.days(today, today);
   assert.deepEqual(days.find((d) => d.game === 'chess'), { day: today, game: 'chess', matches: 36, people: 71, seconds: Array.from({ length: 35 }, (_, i) => 2 * i + 1).reduce((a, b) => a + b) + 60 });
   assert.equal(hours.reduce((a, b) => a + b), 71);
@@ -144,18 +152,18 @@ test('with 200,000 matches no question reads a whole table', () => {
   const db = memory(), t = playTables(db);
   db.transaction(() => {
     const m = db.prepare("INSERT INTO play_matches (game, options, isOpen, startedAt, seconds, seats, people, winner, note, createdAt) VALUES (?, '{}', 1, ?, 60, 2, 2, 0, '', ?)");
-    const p = db.prepare('INSERT INTO play_players (matchId, seat, name, bot, place, score) VALUES (?, ?, ?, 0, 1, 0)');
+    const p = db.prepare('INSERT INTO play_players (matchId, seat, name, bare, bot, place, score) VALUES (?, ?, ?, ?, 0, 1, 0)');
     const h = db.prepare('INSERT OR IGNORE INTO play_hours VALUES (?, ?, ?, 1, 2, 60)'), c = db.prepare("INSERT INTO play_characters (keyHash, slot, name, look, createdAt, updatedAt) VALUES (?, 0, 'Ada', '{}', ?, ?)");
     for (let i = 0; i < 200_000; i++) {
       const at = new Date(1.75e12 + i * 100_000).toISOString(), game = ['chess', 'reversi', 'thin-floor', 'glass-hockey'][i % 4];
       m.run(game, at, at);
-      for (const seat of [0, 1]) p.run(i + 1, seat, `Name ${(i * 7 + seat) % 5000}`);
+      for (const seat of [0, 1]) { const name = `Name ${(i * 7 + seat) % 5000}`; p.run(i + 1, seat, name, name.toLowerCase()); }
       h.run(at.slice(0, 10), Number(at.slice(11, 13)), game);
       if (i % 5 === 0) c.run(key(i), at, at);
     }
   })();
   db.exec('ANALYZE');
-  const words = { from: '2025-07-01', to: '2025-07-01~', game: 'chess', name: 'Name 12%', limit: 51, offset: 0, matchId: 5, key: key(1), slot: 1, look: '{}', at: '2026-01-01', day: '2026-01-01', hour: 5, people: 2, seconds: 1, options: '{}', isOpen: 1, startedAt: '2026', seats: 2, winner: 0, note: '', seat: 5, bot: 0, place: 1, score: 1 };
+  const words = { from: '2025-07-01', to: '2025-07-01~', game: 'chess', name: 'name 12', nameTo: 'name 12~', bare: 'name 12', limit: 51, offset: 0, matchId: 5, key: key(1), slot: 1, look: '{}', at: '2026-01-01', day: '2026-01-01', hour: 5, people: 2, seconds: 1, options: '{}', isOpen: 1, startedAt: '2026', seats: 2, winner: 0, note: '', seat: 5, bot: 0, place: 1, score: 1 };
   for (const [name, sql] of Object.entries(SQL)) {
     const named = [...new Set([...sql.matchAll(/@(\w+)/g)].map((x) => x[1]))], marks = (sql.match(/\?/g) || []).length;
     const plan = db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...(marks ? Array(marks).fill(1) : [Object.fromEntries(named.map((k) => [k, words[k]]))])).map((r) => r.detail);

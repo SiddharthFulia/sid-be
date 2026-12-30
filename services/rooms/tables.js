@@ -3,6 +3,7 @@
 // a browser is known by the hash of the random key it made itself.
 
 import { assertRoom } from '../diskRoom.js';
+import { bare } from './shared/names.js';
 
 // `ofOne`, `ofAll`: new characters in an hour from one address, and from everybody together.
 export const MOST = { characters: 50_000, ofOne: 40, ofAll: 1000, matches: 200_000, loadDays: 731 };
@@ -41,13 +42,14 @@ const SCHEMA = `
   CREATE TABLE IF NOT EXISTS play_players (
     matchId    INTEGER NOT NULL REFERENCES play_matches(id) ON DELETE CASCADE,
     seat       INTEGER NOT NULL,
-    name       TEXT    NOT NULL COLLATE NOCASE,
+    name       TEXT    NOT NULL,
+    bare       TEXT    NOT NULL,
     bot        INTEGER NOT NULL DEFAULT 0,
     place      INTEGER NOT NULL,
     score      INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (matchId, seat)
   ) WITHOUT ROWID;
-  CREATE INDEX IF NOT EXISTS idx_play_players_name ON play_players(name);
+  CREATE INDEX IF NOT EXISTS idx_play_players_bare ON play_players(bare);
 
   CREATE TABLE IF NOT EXISTS play_hours (
     day        TEXT    NOT NULL CHECK (length(day) = 10),
@@ -75,7 +77,7 @@ const SCHEMA = `
 `;
 
 const BETWEEN = 'm.createdAt >= @from AND m.createdAt < @to';
-const NAMED = "m.id IN (SELECT matchId FROM play_players WHERE name LIKE @name ESCAPE '\\' AND bot = 0)";
+const NAMED = 'm.id IN (SELECT matchId FROM play_players WHERE bare >= @name AND bare < @nameTo AND bot = 0)';
 export const SQL = {
   chars: 'SELECT slot, name, look FROM play_characters WHERE keyHash = ? ORDER BY slot',
   putChar: `INSERT INTO play_characters (keyHash, slot, name, look, createdAt, updatedAt) VALUES (@key, @slot, @name, @look, @at, @at)
@@ -86,7 +88,7 @@ export const SQL = {
   oldChars: 'DELETE FROM play_characters WHERE updatedAt < ?',
 
   addMatch: 'INSERT INTO play_matches (game, options, isOpen, startedAt, seconds, seats, people, winner, note, createdAt) VALUES (@game, @options, @isOpen, @startedAt, @seconds, @seats, @people, @winner, @note, @at)',
-  addPlayer: 'INSERT INTO play_players (matchId, seat, name, bot, place, score) VALUES (@matchId, @seat, @name, @bot, @place, @score)',
+  addPlayer: 'INSERT INTO play_players (matchId, seat, name, bare, bot, place, score) VALUES (@matchId, @seat, @name, @bare, @bot, @place, @score)',
   addHour: `INSERT INTO play_hours (day, hour, game, matches, people, seconds) VALUES (@day, @hour, @game, 1, @people, @seconds)
     ON CONFLICT(day, hour, game) DO UPDATE SET matches = matches + 1, people = people + @people, seconds = seconds + @seconds`,
   oldMatches: 'DELETE FROM play_matches WHERE id <= ?',
@@ -102,10 +104,10 @@ export const SQL = {
   load: 'SELECT day, hour, live, people, load, late99, longest, rate, memory FROM play_load WHERE day BETWEEN ? AND ? ORDER BY day, hour',
   hours: 'SELECT hour, SUM(matches) AS matches FROM play_hours WHERE day BETWEEN ? AND ? GROUP BY hour',
 
-  whereName: 'SELECT matchId, name FROM play_players WHERE name = ? AND bot = 0',
+  whereName: 'SELECT matchId, name FROM play_players WHERE bare = ? AND bot = 0',
   // Our sentences begin with the name: "Ada gave up."
   noteOfName: "UPDATE play_matches SET note = 'Player' || substr(note, length(@name) + 1) WHERE id = @matchId AND substr(note, 1, length(@name) + 1) = @name || ' '",
-  renamePlayers: "UPDATE play_players SET name = 'Player' WHERE name = ? AND bot = 0",
+  renamePlayers: "UPDATE play_players SET name = 'Player', bare = 'player' WHERE bare = ? AND bot = 0",
 };
 
 const refused = (why) => Object.assign(new Error(why), { name: 'Refused' });
@@ -134,7 +136,7 @@ export function playTables(db, most = MOST) {
   const saveMatch = db.transaction(({ game, options, isOpen, startedAt, seconds, players, winner, note }) => {
     const at = now(), people = players.filter((p) => !p.bot).length;
     const matchId = Number(q.addMatch.run({ game, options: JSON.stringify(options), isOpen: isOpen ? 1 : 0, startedAt: new Date(startedAt).toISOString(), seconds, seats: players.length, people, winner, note: note.slice(0, 200), at }).lastInsertRowid);
-    for (const p of players) q.addPlayer.run({ matchId, seat: p.seat, name: p.name, bot: p.bot, place: p.place, score: Math.round(p.score) || 0 });
+    for (const p of players) q.addPlayer.run({ matchId, seat: p.seat, name: p.name, bare: bare(p.name), bot: p.bot, place: p.place, score: Math.round(p.score) || 0 });
     q.addHour.run({ day: at.slice(0, 10), hour: Number(at.slice(11, 13)), game, people, seconds });
     q.oldMatches.run(matchId - most.matches);
   });
@@ -169,7 +171,7 @@ export function playTables(db, most = MOST) {
     // ── For the owner ──
     /** The newest first. `day`: when they ended (UTC). `name`: the beginning of a player's name. */
     matches({ game = '', day = '', name = '', offset = 0 }) {
-      const words = { game, from: day, to: day ? `${day}~` : '~', name: `${name.replace(/[\\%_]/g, '\\$&')}%`, limit: PAGE + 1, offset };
+      const words = { game, from: day, to: day ? `${day}~` : '~', name: bare(name), nameTo: `${bare(name)}\u{10ffff}`, limit: PAGE + 1, offset };
       const list = q[name ? 'matchesOfName' : game ? 'matchesOfGame' : 'matches'].all(words);
       return {
         more: list.length > PAGE,
@@ -184,6 +186,11 @@ export function playTables(db, most = MOST) {
       return { days: q.days.all(from, to), hours, hard };
     },
     /** The name is gone from every match, also from the sentences about them. */
-    removeName: db.transaction((name) => { for (const one of q.whereName.all(name)) q.noteOfName.run(one); return q.renamePlayers.run(name).changes; }),
+    removeName: db.transaction((name) => {
+      const wanted = bare(name);
+      if (wanted === 'player') return 0;
+      for (const one of q.whereName.all(wanted)) q.noteOfName.run(one);
+      return q.renamePlayers.run(wanted).changes;
+    }),
   };
 }

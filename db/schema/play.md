@@ -44,7 +44,8 @@ At most 200,000; the oldest go, and their players with them.
 |---|---|---|
 | `matchId` | INTEGER NOT NULL FK CASCADE | ref `play_matches.id` |
 | `seat` | INTEGER NOT NULL | PK together with `matchId` |
-| `name` | TEXT NOT NULL NOCASE | |
+| `name` | TEXT NOT NULL | as it was shown |
+| `bare` | TEXT NOT NULL | the same in small letters, without joiners (`bare()` in `shared/names.js`): for the search and for taking a name out |
 | `bot` | INTEGER NOT NULL | 0 a person, 1 to 3 how strong the computer was |
 | `place`, `score` | INTEGER NOT NULL | place 1 won |
 
@@ -78,4 +79,4 @@ The hardest ten seconds of every hour in which a live match ran, for two years
 | `idx_play_characters_old` | `(updatedAt)` | those nobody used for half a year |
 | `idx_play_matches_new` | `(createdAt)` | newest matches, a day |
 | `idx_play_matches_game` | `(game, createdAt)` | the same for one game |
-| `idx_play_players_name` | `(name)` | search by name, taking a name out |
+| `idx_play_players_bare` | `(bare)` | search by name, taking a name out |
