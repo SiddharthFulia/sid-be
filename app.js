@@ -8,6 +8,7 @@ import { apiMetricsMiddleware } from './services/metrics/apiMetrics.js';
 import { notFound, errorHandler } from './middlewares/errorHandler.js';
 import { readBody as editorBody } from './controllers/editor/index.js';
 import { readBody as toolboxBody } from './controllers/toolbox/index.js';
+import { readBody as codeBody } from './controllers/codeRun/index.js';
 
 const app = express();
 
@@ -66,10 +67,11 @@ app.use(compression({
   },
 }));
 
-// Body parsing. The video editor and the tools are open to everybody, so they
-// have lower limits.
+// Body parsing. The video editor, the tools and the code of the lessons are open to
+// everybody, so they have lower limits.
 app.use('/api/editor', editorBody);
 app.use('/api/toolbox', toolboxBody);
+app.use('/api/code/run', codeBody);
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
