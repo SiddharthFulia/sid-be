@@ -67,18 +67,27 @@ async function make() {
   clearUnfinished();
   const from = new Database(DB, { readonly: true, fileMustExist: true });
   const started = Date.now(), name = nameFor(started, why), part = path.join(FOLDER, `${name}.part`);
-  let room = null;
+  let room = null, log = null;
+  // While the copy is written, the write-ahead log can only grow. Whoever writes next would then carry all of it into
+  // the database in one piece, and a request would wait for that: a second for 100 MB. So this process does it, at once.
+  const letGo = () => {
+    if (!from.open) return;
+    from.close();
+    try { log?.pragma('wal_checkpoint(PASSIVE)'); log?.close(); } catch { /* then somebody else does it */ }
+  };
   try {
     // One look at the database from here to the end of the copy. Without it SQLite would begin again
     // from the first page whenever another process writes, and never end. Nobody has to wait for it.
     from.exec('BEGIN');
     const bytes = from.pragma('page_count', { simple: true }) * from.pragma('page_size', { simple: true });
     const tables = objects(from), [last] = copies();
+    log = new Database(DB, { fileMustExist: true, timeout: 0 });
+    log.pragma('page_count');                  // opened now, so that nobody is quicker later
     // The file was lost and the server began a new one, for instance. Three nights later all good copies would be gone.
     if (last && bytes < last.bytes / 2 && last.bytes - bytes > SMALLER) throw new Refused('much smaller', 'the database is less than half as large as its last copy. To have copies again, move the old ones out of the folder');
     room = holdRoom(bytes, { message: `the copy needs ${Math.ceil(bytes / MB)} MB, and ${Math.round(FLOOR / MB)} MB have to stay free besides` });
     await write(from, part, bytes, room);
-    from.close();                              // the write-ahead log can be used from its beginning again
+    letGo();
     const written = Date.now();
     check(part, tables);
     onDisk(part, 'r+');
@@ -88,7 +97,7 @@ async function make() {
     noteError();
     return { copy: { name: `${name}.db`, bytes, count: copies().length, writeMs: written - started, checkMs: Date.now() - written } };
   } catch (err) {
-    if (from.open) from.close();
+    letGo();
     try { clearUnfinished(); } catch { /* the next copy does it */ }
     throw err;
   } finally { room?.release(); }

@@ -36,6 +36,19 @@ test('others write all the time: the copy is of one moment, and it ends', async 
   assert.ok(counts.a > 100 && counts.a < now.a, `${counts.a} of ${now.a}`);
 });
 
+test('what was written meanwhile is carried from the log into the database by the copying process, not by a request', async () => {
+  const F = newFolder('log', 40), db = F.open(), inFile = (words) => fs.readFileSync(F.db).includes(words);
+  const add = (words) => { db.prepare('INSERT INTO a (x) VALUES (?)').run(words); assert.ok(!inFile(words)); };
+  const copying = F.copy(); await until('it writes', () => F.names(true).some((n) => n.endsWith('.part')));
+  add('written meanwhile'); assert.equal(F.names().length, 0, 'the copy was not finished by then');
+  const { copy } = await copying.ended;
+  assert.ok(inFile('written meanwhile')); assert.ok(!contents(F.file(copy.name)).rows.a.some((r) => r.x === 'written meanwhile'));
+  // Also when nothing comes of the copy.
+  add('before one that fails');
+  assert.equal((await F.copy('night', { COPIES_MAX_MINUTES: '0' }).ended).error, 'too slow'); assert.ok(inFile('before one that fails'));
+  db.close();
+});
+
 test('a damaged database: no copy, and the good ones stay', async () => {
   const F = newFolder('damaged', 4), first = (await F.copy().ended).copy.name;
   F.old(days(1)); F.old(days(2)); const before = F.names();
