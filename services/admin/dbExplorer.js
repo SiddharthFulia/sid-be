@@ -141,6 +141,8 @@ export function listTables({ force = false } = {}) {
 // index can be sorted by, and only its first lines are looked at: the last ones are the
 // first the other way round. SQLite itself is asked which columns those are.
 const LARGE = 100_000;
+// Here a few thousand rows are a gigabyte, so this one always counts as large.
+const HEAVY = ['player_saves'];
 const sortable = (ro, { name, columns }) => columns.map((c) => c.name).filter((column) => !ro.prepare(
   `EXPLAIN QUERY PLAN SELECT * FROM ${quoteIdent(name)} ORDER BY ${quoteIdent(column)} DESC LIMIT 1`,
 ).all().some((step) => step.detail.includes('TEMP B-TREE')));
@@ -162,8 +164,8 @@ export function browseTable(name, { limit = 50, offset = 0, orderBy = '', order 
   const ord = String(order || 'desc').toLowerCase() === 'asc' ? 'ASC' : 'DESC';
 
   const ro = readonlyDb();
-  const total = countRows(ro, name), large = total > LARGE;
-  const can = { sortable: large ? sortable(ro, meta) : meta.columns.map((c) => c.name), reach: large ? LARGE : total };
+  const total = countRows(ro, name), large = total > LARGE || HEAVY.includes(name);
+  const can = { sortable: large ? sortable(ro, meta) : meta.columns.map((c) => c.name), reach: large ? Math.min(total, LARGE) : total };
 
   let orderClause = '';
   if (orderBy) {

@@ -84,6 +84,21 @@ test('a table of more than 100,000 rows is only sorted along an index, and only 
   const { sortable: all, reach: far } = browseTable('short_one', { orderBy: 'note' }); assert.deepEqual([all, far], [['a', 'note'], 1]);
 });
 
+test('the progress of the players can be a gigabyte in a few thousand rows, so nothing reads it from end to end', async (t) => {
+  const { sortable, reach, total } = browseTable('player_saves', { orderBy: 'playerId' });
+  assert.deepEqual([sortable, reach], [['playerId'], total]);
+  for (const orderBy of ['updatedAt', 'rev', 'value']) assert.throws(() => browseTable('player_saves', { orderBy }), { status: 400 });
+  // The overview for the owner's assistant asks each table for its last change.
+  const asked = [], prepare = db.prepare; db.prepare = function (sql) { asked.push(sql); return prepare.call(this, sql); }; 
+  const { PATH } = process.env; process.env.PATH = '';     // it would also look for the running programs of this computer
+  t.after(() => { delete db.prepare; process.env.PATH = PATH; });
+  const { buildSystemContext } = await import('../../services/agents/tools/systemContext.js');
+  const { tables: { tables } } = await buildSystemContext();
+  assert.ok(asked.some((sql) => /MAX\(.*player_accounts/.test(sql)), 'others are asked');
+  assert.deepEqual(asked.filter((sql) => sql.includes('player_saves')), []);
+  const saves = tables.find((one) => one.name === 'player_saves'); assert.deepEqual([saves.rowCount, saves.lastActivity], [total, null]);
+});
+
 test('over HTTP too, and when the model itself asks for them', async () => {
   const server = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
   const ask = async (method, path, body) => { const res = await fetch(`http://127.0.0.1:${server.address().port}/api/admin/db${path}`, { method, headers: { authorization: `Bearer ${signVaultToken()}`, 'content-type': 'application/json' }, body: body && JSON.stringify(body) }); return { http: res.status, text: await res.text() }; };

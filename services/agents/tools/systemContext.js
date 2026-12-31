@@ -167,8 +167,9 @@ async function collectTables() {
         }
       }
       // Without an index this reads the whole table, and nobody else is answered
-      // meanwhile, so the large ones go without.
-      if (updatedCol && t.rowCount <= 100_000) {
+      // meanwhile, so the large ones go without. The progress of the players can be a
+      // gigabyte in a few thousand rows.
+      if (updatedCol && t.rowCount <= 100_000 && t.name !== 'player_saves') {
         try {
           const row = db.prepare(
             `SELECT MAX(${quoteIdent(updatedCol)}) AS lastAt FROM ${quoteIdent(t.name)}`,
