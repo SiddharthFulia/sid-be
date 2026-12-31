@@ -233,9 +233,9 @@ function shells(s, f, guess) {
 // aim ahead, calm: thoughts before they fire at somebody they have just seen, banks: rays they
 // try for a shot over the walls in one thought.
 const LEVELS = [null,
-  { eyes: 0.35, wrong: 0.24, lead: 0.2, calm: 13, banks: 0, go: 0.75 },
-  { eyes: 0.7, wrong: 0.12, lead: 0.6, calm: 8, banks: 3, go: 0.92 },
-  { eyes: 0.95, wrong: 0.045, lead: 0.95, calm: 4, banks: 8, go: 1 },
+  { eyes: 0.22, wrong: 0.38, lead: 0, calm: 18, banks: 0, go: 0.62 },
+  { eyes: 0.4, wrong: 0.22, lead: 0.25, calm: 12, banks: 1, go: 0.8 },
+  { eyes: 0.65, wrong: 0.13, lead: 0.6, calm: 8, banks: 3, go: 0.92 },
 ];
 
 // Where a shell fired like this goes: 1 it reaches the target, -1 it comes back first, 0 neither.
