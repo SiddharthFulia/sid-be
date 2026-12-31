@@ -10,6 +10,7 @@ import { startSwarm, stopSwarm } from './services/swarm/queue.js';
 import { closeStreams } from './controllers/swarm/index.js';
 import { startEditor, stopEditor } from './services/editor/devWorker.js';
 import { initRooms, startRooms, stopRooms } from './services/rooms/handover.js';
+import { startCopies, stopCopies } from './services/dbCopies/index.js';
 
 const server = http.createServer(app);
 initSentinelRelay(server);
@@ -30,6 +31,8 @@ server.listen(PORT, () => {
   startEditor();
   // The rooms of /play run in a process of their own.
   startRooms();
+  // Copies of the database, made by a process of their own.
+  startCopies();
   // Keep-alive consumer lives in its own PM2 process now — see
   // consumers/index.js + ecosystem.config.cjs. Nothing to start here.
 });
@@ -58,6 +61,7 @@ async function shutdown(signal) {
   forceExitTimer.unref();
   stopSwarm();       // hand any run this process was doing back to the queue
   stopEditor();
+  stopCopies();
   closeStreams();    // open event streams would keep server.close() waiting
   closeRelay();      // and so would the live video sockets
   const roomsEnded = stopRooms();

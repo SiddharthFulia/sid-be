@@ -1,0 +1,117 @@
+// The server keeps copies of its own database: data/copies, beside data/sid.db.
+//
+//   sid-2026-12-31T22-35-00-000Z-night.db     every night (crons/databaseCopy.js)
+//   sid-2027-01-02T09-12-40-511Z-deploy.db    before a version with new tables starts, or any version when
+//                                             there is none from the last day: npm runs
+//                                             scripts/copy-before-deploy.mjs after `npm install`, and at
+//                                             that time the version before still runs
+//   sid-2027-01-02T09-15-00-020Z-start.db     a minute after a start that found none from the last day
+//
+// The time is UTC. At most three, and the oldest goes only when the new one has passed its check.
+// workers/databaseCopy.js makes them, one at a time, for this process and for the deploy.
+//
+// They help against a mistake and against a damaged file. They do NOT help when the disk or the
+// whole server is lost: they lie on the same disk. And what is deleted on the site stays in them
+// until they have gone, usually three days.
+//
+// ── Going back to a copy ──
+//
+// Everything written since the copy is lost, so look first whether a few rows out of it will do:
+//   sqlite3 data/copies/<copy>.db "SELECT …"
+// Else, on the server, and while nobody deploys:
+//
+//   pm2 stop sid-be sid-be-consumer sid-be-editor     all three have the database open. The rooms of
+//                                                     /play belong to sid-be. face-service may run on
+//   cd /home/ubuntu/sid-be/data
+//   mkdir set-aside
+//   mv sid.db sid.db-wal sid.db-shm set-aside/        all that there are of the three. An old -wal beside
+//                                                     another sid.db would be written into it and ruin it
+//   cp copies/<copy>.db sid.db                        copied, not moved. There is no -wal or -shm to it
+//   pm2 restart sid-be sid-be-consumer sid-be-editor
+//
+// What was set aside can go when all is well. tests/dbCopies/back.test.mjs does exactly this.
+//
+// ── A new part of the server with tables of its own ──
+//
+//   its tables are there      → it runs, whatever the copies are doing
+//   they are not              → it asks mayAddTables(). Yes: it makes them. No: it stays off, makes nothing,
+//                               and asks again with the next request
+//
+// Usually the deploy has made the copy already. If it couldn't, there is one soon after the start,
+// unless there is no room on the disk. COPIES=off in .env: no copies at all, and nothing waits for one.
+
+import { fork } from 'child_process';
+import { fileURLToPath } from 'url';
+import logger from '../../helpers/logger.js';
+import { db } from '../aiVideo/db.js';
+import { int } from '../editor/config.js';
+import { freeBytes } from '../editor/storage.js';
+import { diskLeft } from '../diskRoom.js';
+import { LONGEST, copies, isFresh, lastError, noteError } from './files.js';
+
+const WORKER = fileURLToPath(new URL('../../workers/databaseCopy.js', import.meta.url));
+// Only where the site runs, not on a developer's machine. COPIES=on or off decides otherwise.
+const ON = process.env.COPIES ? process.env.COPIES === 'on' : process.env.NODE_ENV === 'production';
+const SOON = int('COPIES_SOON_SECONDS', 60) * 1000;
+const KNOWN = 5000;                       // ms a look into the folder counts
+const MB = 1024 * 1024;
+
+let child = null, soon = null, stopping = false;
+let seen = { list: [], until: 0 };
+const now = () => { if (Date.now() > seen.until) seen = { list: copies(), until: Date.now() + KNOWN }; return seen.list; };
+const mb = (bytes) => Math.round((bytes / MB) * 10) / 10;
+/** null when the database can't even say that: /api/stats has to answer all the same. */
+const databaseMb = () => { try { return mb(db.pragma('page_count', { simple: true }) * db.pragma('page_size', { simple: true })); } catch { return null; } };
+
+/** May a new version add tables? Yes with a good copy from the last 24 hours. Where no copies are made, there is nothing to wait for. */
+export const mayAddTables = () => !ON || isFresh(now()[0]);
+
+/** For /api/stats, open to everybody. */
+export function publicFigures() {
+  const [last] = now();
+  return { copies: now().length, lastCopyAt: last?.at ?? null, databaseMb: databaseMb() };
+}
+/** For the owner. `lastError`: one of WORDS in files.js, null when the last one went well. */
+export const ownerFigures = () => ({ ...publicFigures(), lastCopyWhy: now()[0]?.why ?? null, lastError: lastError(), running: child !== null });
+
+/** Starts a copy and doesn't wait for it. The promise is for those who want to know: true when it is good. */
+export function makeCopy(why) {
+  if (!ON || stopping || child) return Promise.resolve(false);
+  return new Promise((done) => {
+    let said = null, late = false;
+    const over = (words) => {
+      child = null; seen.until = 0;
+      if (said?.copy) logger.info(`database copied: ${mb(said.copy.bytes)} MB, written in ${said.copy.writeMs} ms, checked in ${said.copy.checkMs} ms, ${said.copy.count} copies`);
+      else if (said?.busy) logger.info('database not copied: another process is at it');
+      else if (!stopping) {
+        if (!said) noteError(late ? 'too slow' : 'interrupted');
+        logger.error(`database NOT copied: ${said ? `${said.error}, ${said.detail}` : late ? 'too slow' : `interrupted, ${words}`}. The copies before it stay.`);
+      }
+      done(!!said?.copy);
+    };
+    let mine;
+    try { mine = fork(WORKER, [why, String(freeBytes() - diskLeft())], { execArgv: process.execArgv.filter((a) => !a.startsWith('--inspect')), stdio: ['ignore', 'ignore', 'ignore', 'ipc'], windowsHide: true }); } catch (err) { over(err.message); return; }
+    const timer = setTimeout(() => { late = true; mine.kill('SIGKILL'); }, 2 * LONGEST).unref();       // it stops writing by itself after LONGEST
+    child = mine;
+    mine.on('message', (m) => { said = m; });
+    mine.once('error', (err) => { if (!mine.pid) over(err.message); });
+    // Not `exit`: that can come before the last message has been read.
+    mine.once('close', (code, signal) => { clearTimeout(timer); over(signal || `code ${code}`); });
+  });
+}
+
+/** Once the server listens. */
+export function startCopies() {
+  const [last] = copies();
+  logger.info(`database: ${databaseMb()} MB, ${copies().length} good copies, the last from ${last?.at ?? 'never'}${ON ? '' : ' (none are made here)'}`);
+  if (!ON) return;
+  soon = setTimeout(() => { if (!mayAddTables()) makeCopy('start'); }, SOON);
+  soon.unref();
+}
+
+/** What is unfinished stays unfinished: the next copy clears it away. Nobody waits for it. */
+export function stopCopies() {
+  stopping = true;
+  clearTimeout(soon);
+  child?.kill('SIGKILL');
+}
