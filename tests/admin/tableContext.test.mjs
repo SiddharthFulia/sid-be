@@ -10,6 +10,7 @@ import '../../services/lab/copies.js';
 import '../../services/games/boardStore.js';
 import '../../services/auth/madeBy.js';
 import '../../services/games/likes.js';
+import '../../services/player/store.js';
 import { playTables } from '../../services/rooms/tables.js';
 
 playTables(db);

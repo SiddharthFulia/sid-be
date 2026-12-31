@@ -1,0 +1,41 @@
+# Schema: accounts of players
+
+Source: `services/player/store.js` (`services/player/owner.js` for Settings).
+Somebody who plays can make an account with an ID and a password, so that their
+progress is there on another device too. Nobody has to. There is no mail address,
+no telephone number and no network address in these tables.
+
+| Table | One row per | Notes |
+|---|---|---|
+| `player_accounts` | account | `handle` is the ID they log in with, in small letters. `name` is what is shown, `bare` the same name folded for the search in Settings. `games`, `results`, `bytes` and `seconds` are counted when something is saved. `playedDay` and `playedToday` hold `seconds` to 24 hours a day. An `id` is never used again |
+| `player_secrets` | account | hashes only: password (scrypt, the cost stands in `passCost`) and restore code (sha256 of 99 random bits) |
+| `player_sessions` | browser that is logged in | `tokenHash` is the sha256 of the key in the cookie `sid_player`. At most 10 per account, 180 days from the last visit |
+| `player_saves` | key of the browser | what a game keeps in the browser, as text. `rev` is the time of saving in ms: a browser that sends an older one gets the newer value back. Which keys: `services/player/keys.json`, made by the website |
+| `player_results` | best result per game, difficulty, level and kind | `kind` points, time (ms), moves, strokes, stars, streak. `plays` counts all that were sent |
+| `player_totals` | one row | accounts, bytes of all saves, lines of all results. Mended at the start if it doesn't agree with the accounts |
+| `player_days` | day (UTC) | accounts made on it. Stays when an account is deleted |
+
+Everything that belongs to an account goes with it (`ON DELETE CASCADE`). What is
+deleted is overwritten in the file (`secure_delete`), and the write-ahead log is
+emptied after an account was deleted. Copies of the database keep it as long as
+they are kept.
+
+`player_secrets` and `player_sessions` can't be opened in Settings, Database, and
+their names are not told to the model that writes SQL there.
+
+Ceilings are in `services/player/rules.js`: 50,000 accounts, 1 GB of saves and
+5,000,000 results for everybody together; 400 keys, 512 KB and 3,000 results for
+one account. When one is reached, only what is new is refused. The counters for
+wrong passwords and new accounts are in `swarm_rate`, with names that begin with
+`player:` and hold no ID and no address.
+
+## Hot queries
+
+| Query | Index |
+|---|---|
+| Who is this (every request) | primary key of `player_sessions`, then of `player_accounts` |
+| Login | `handle` is unique |
+| Saves and results of one player | primary keys, which begin with `playerId` |
+| Settings: newest, last seen, most time | id, `idx_player_accounts_seen`, `idx_player_accounts_time`; a page goes on after the last line of the one before |
+| Settings: search by the beginning of an ID or a name | unique `handle`, `idx_player_accounts_bare` |
+| Sessions of an account, sessions that have ended | `idx_player_sessions_player`, `idx_player_sessions_end` |

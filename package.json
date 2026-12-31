@@ -11,6 +11,7 @@
     "test:swarm": "node --test \"tests/swarm/*.test.mjs\"",
     "test:editor": "node --test \"tests/editor/*.test.mjs\"",
     "test:rooms": "node --test --test-concurrency=1 \"tests/rooms/*.test.mjs\"",
+    "test:player": "node --test \"tests/player/*.test.mjs\"",
     "test:toolbox": "node --test \"tests/toolbox/*.test.mjs\"",
     "test:code": "node --test \"tests/codeRun/*.test.mjs\"",
     "test:copies": "node --test \"tests/dbCopies/*.test.mjs\""

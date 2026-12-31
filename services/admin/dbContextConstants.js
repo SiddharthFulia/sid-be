@@ -158,6 +158,21 @@ export const TABLE_CONTEXT = {
     purpose: 'Likes, plays and time of every game for each day (UTC).',
     notes: ['likes = given on that day and not taken back; games as in game_counts'],
   },
+  player_accounts: {
+    purpose: 'Accounts of players of the games. Joining is optional.',
+    notes: ['handle is the ID they log in with, name is what is shown; bare is the name for searching', 'seconds = time played, at most 24 hours a day; bytes and results = what is in player_saves and player_results', 'seenAt is a day, YYYY-MM-DD in UTC'],
+  },
+  player_results: {
+    purpose: 'Best results of the accounts: one line per player, game, difficulty, level and kind.',
+    notes: ['kind ∈ {points, time, moves, strokes, stars, streak}; time is in ms', 'JOIN player_accounts on playerId = player_accounts.id'],
+  },
+  player_saves: {
+    purpose: 'Progress in the games that an account keeps, one row per key of the browser.',
+    notes: ['value is what the browser stored, often JSON', 'JOIN player_accounts on playerId = player_accounts.id'],
+  },
+  player_days: {
+    purpose: 'How many accounts were made on each day (UTC). Counted when they were made, also when they were deleted later.',
+  },
   room_jobs: {
     purpose: 'AI Room Designer jobs (sweep video → render).',
     notes: ['status ∈ {queued, analyzing, ready, rendering, completed, failed}'],
