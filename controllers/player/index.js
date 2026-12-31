@@ -6,20 +6,14 @@ import { success } from '../../helpers/res_helper.js';
 import { refuse } from '../../helpers/refuse.js';
 import { jsonBody } from '../../helpers/jsonBody.js';
 import { NoRoom } from '../../services/diskRoom.js';
-import { ipHash } from '../../services/swarm/workspace.js';
+import { fewBrackets } from '../../services/limits/bodies.js';
 import * as accounts from '../../services/player/accounts.js';
 import * as store from '../../services/player/store.js';
-import { anyCall, writes } from '../../services/player/limits.js';
+import { anyCall, visitor, writes } from '../../services/player/limits.js';
 import { clearCookie, readCookie, setCookie } from '../../services/player/door.js';
 import { tokenHash } from '../../services/player/passwords.js';
 import { LIMITS, checkChanges, checkResults } from '../../services/player/rules.js';
 import { PlayerError } from '../../services/player/errors.js';
-
-const TOO_MUCH = 'That is too much at once.';
-export const readBody = jsonBody('4kb', TOO_MUCH);
-// All saves of an account at once: a text inside JSON is longer than the text.
-export const readSaves = jsonBody('1500kb', TOO_MUCH);
-export const readResults = jsonBody('200kb', TOO_MUCH);
 
 const { shown } = accounts;
 const say = (res, status, code, message, more = {}) => refuse(res, status, code, message, { ...more, error: { code, ...(more.field ? { field: more.field } : {}) } });
@@ -34,14 +28,11 @@ function whoIs(req, res) {
   return account;
 }
 
-const answer = (what) => async (req, res) => {
+const safely = (what) => async (req, res, next) => {
   try {
     // Without the door in front (app.js) anybody's page could ask: then nothing works.
     if (!res.locals.playerDoor) throw new Error('the door is missing');
-    store.need();
-    const ip = ipHash(req);
-    anyCall(ip);
-    return await what(req, res, ip);
+    return await what(req, res, next);
   } catch (err) {
     if (err instanceof PlayerError) return say(res, err.status, err.code, err.message, err.more);
     if (err instanceof NoRoom) return say(res, err.status, err.code, err.message);
@@ -49,11 +40,37 @@ const answer = (what) => async (req, res) => {
     return say(res, 500, 'FAILED', 'That did not work. Try again in a minute.');
   }
 };
-const loggedIn = (what) => answer((req, res, ip) => {
-  const player = whoIs(req, res);
-  if (!player) throw new PlayerError(401, 'LOGGED_OUT', 'You are not logged in any more.');
-  return what(req, res, { player, ip });
+const mustBe = (req, res) => { const player = whoIs(req, res); if (!player) throw new PlayerError(401, 'LOGGED_OUT', 'You are not logged in any more.'); return player; };
+
+// ── Before anything is read ─────────────────────────────────────
+// Reading a large body takes a while, so whoever asks too often or isn't logged in gets
+// the answer without it. What is asked of everybody fits into 2 KB.
+
+const TOO_MUCH = 'That is too much at once.';
+const lookFirst = safely((req, res, next) => {
+  store.need();
+  res.locals.who = visitor(req);
+  anyCall(res.locals.who.ip);
+  next();
 });
+const onlyLoggedIn = safely((req, res, next) => {
+  const player = mustBe(req, res);
+  if (req.method === 'PUT') writes(player.id);
+  next();
+});
+/** For app.js, in this order. All saves of an account may come at once, and a text inside JSON is longer than the text. */
+export const readers = [
+  ['/api/player', [lookFirst]],
+  ['/api/player/saves', [onlyLoggedIn, ...jsonBody('1500kb', TOO_MUCH, undefined, fewBrackets)]],
+  ['/api/player/results', [onlyLoggedIn, ...jsonBody('200kb', TOO_MUCH, undefined, fewBrackets)]],
+  ['/api/player', jsonBody('2kb', TOO_MUCH)],
+];
+
+// ── The answers ─────────────────────────────────────────────────
+
+const answer = (what) => safely((req, res) => what(req, res, res.locals.who.ip));
+// Asked again here: while a slow body came in, the session may have ended.
+const loggedIn = (what) => answer((req, res, ip) => what(req, res, { player: mustBe(req, res), ip }));
 const enter = (res, { account, token, code }, status = 200) => {
   setCookie(res, token, LIMITS.sessionDays);
   return success(res, { player: shown(account), ...(code ? { code } : {}) }, 'OK', status);
@@ -90,6 +107,6 @@ export const getExport = loggedIn((_req, res, { player }) => {
 const partly = (res, { why, ...rest }) => success(res, rest, why ?? 'OK');
 
 export const getSaves = loggedIn((_req, res, { player }) => success(res, { saves: store.savesOf(player.id) }));
-export const putSaves = loggedIn((req, res, { player }) => { writes(player.id); return partly(res, store.putSaves(player.id, checkChanges(req.body?.changes))); });
+export const putSaves = loggedIn((req, res, { player }) => partly(res, store.putSaves(player.id, checkChanges(req.body?.changes))));
 export const getResults = loggedIn((_req, res, { player }) => success(res, { results: store.resultsOf(player.id) }));
-export const putResults = loggedIn((req, res, { player }) => { writes(player.id); return partly(res, store.putResults(player.id, checkResults(req.body?.results))); });
+export const putResults = loggedIn((req, res, { player }) => partly(res, store.putResults(player.id, checkResults(req.body?.results))));

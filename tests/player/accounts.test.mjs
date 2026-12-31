@@ -49,7 +49,7 @@ test('logging in: capitals don\'t matter, and one sentence for every kind of wro
   const ada = await player();
   assert.equal((await browser().login(ada.id.toUpperCase())).data.player.id, ada.id);
   const answers = [];
-  for (const [id, password] of [[ada.id, 'not this one'], ['nobody.here', PASS], ['!!', PASS], [undefined, undefined], [{ $ne: '' }, ['x']], [ada.id, 'x'.repeat(3000)], [ada.id, { length: 9 }], ['__proto__', PASS]]) {
+  for (const [id, password] of [[ada.id, 'not this one'], ['nobody.here', PASS], ['!!', PASS], [undefined, undefined], [{ $ne: '' }, ['x']], [ada.id, 'x'.repeat(1500)], [ada.id, { length: 9 }], ['__proto__', PASS]]) {
     const b = browser(), a = await b.login(id, password);
     answers.push(JSON.stringify([a.http, a.code, a.message, a.field]));
     assert.equal(b.cookie, null);

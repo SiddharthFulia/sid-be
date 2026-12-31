@@ -2,6 +2,7 @@
 // send, and nothing broken or huge gets further than the door.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import http from 'node:http';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -74,6 +75,42 @@ test('broken, empty and huge requests', async () => {
     assert.deepEqual([a.http, a.code, a.headers.get('access-control-allow-origin')], [413, 'TOO_LARGE', PAGE], `${method} ${path}`);
   }
   assert.equal((await ada.get('/nothing')).http, 404);
+});
+
+test('nothing large is read for somebody who isn\'t logged in, and nothing at all for an address that asks too often', async () => {
+  // Broken JSON: an answer of 400 would mean that it was read.
+  const guest = browser(), brackets = '['.repeat(1_400_000);
+  for (const cookie of [undefined, 'x'.repeat(43)]) for (const path of ['/saves', '/results']) {
+    assert.equal((await guest.ask('PUT', `/player${path}`, undefined, { raw: brackets, cookie })).http, 401, path);
+  }
+  for (const path of ['/login', '/join', '/recover', '/logout']) {
+    assert.deepEqual([(await guest.ask('POST', `/player${path}`, undefined, { raw: '['.repeat(2100) })).http, (await guest.ask('POST', `/player${path}`, undefined, { raw: '['.repeat(2000) })).http], [413, 400], path);
+  }
+  while ((await guest.get('/me')).http === 200) { /* until it was too often */ }
+  assert.equal((await guest.ask('POST', '/player/login', undefined, { raw: '[' })).http, 429);
+});
+
+test('a body of thousands of brackets isn\'t taken apart, one with long texts is', async () => {
+  const ada = await player(), put = (raw, headers) => ada.ask('PUT', '/player/saves', undefined, { raw, headers }), NOT_READ = 'That request could not be read.';
+  const nested = `${'['.repeat(6000)}${']'.repeat(6000)}`, value = JSON.stringify({ text: '[{,"\\'.repeat(4000) });
+  for (const body of [nested, `{"changes":[${'[],'.repeat(6000)}[]]}`, `{"changes":[${'{},'.repeat(6000)}{}]}`, `{${Array.from({ length: 6000 }, (_, i) => `"k${i}":1`).join()}}`, `{"\\"":"\\\\","changes":${nested}}`]) {
+    const a = await put(body); assert.deepEqual([a.http, a.message], [400, NOT_READ], body.slice(0, 40));
+  }
+  const wide = await put(Buffer.from(JSON.stringify({ changes: [{ key: 'codex.tetris.best', value: '1', rev: 0 }] }), 'utf16le'), { 'content-type': 'application/json; charset=utf-16le' });
+  assert.deepEqual([wide.http, wide.message], [400, NOT_READ], 'in another encoding the brackets would look different');
+  const fine = await put(JSON.stringify({ changes: [{ key: 'codex.tetris.game', value, rev: 0 }] }));
+  assert.equal(fine.http, 200); assert.equal((await ada.get('/saves')).data.saves['codex.tetris.game'].value, value);
+});
+
+test('whoever logs out while their progress is still on its way saves nothing any more', async () => {
+  const ada = await player(), body = JSON.stringify({ changes: [{ key: 'codex.tetris.best', value: '99', rev: 0 }] }), { port, hostname } = new URL(base);
+  const answered = new Promise((done, fail) => {
+    const req = http.request({ hostname, port, method: 'PUT', path: '/api/player/saves', headers: { origin: PAGE, 'x-real-ip': ada.from, 'content-type': 'application/json', 'x-player': '1', 'content-length': body.length, cookie: `sid_player=${ada.cookie}` } }, (res) => { res.resume(); done(res.statusCode); });
+    req.on('error', fail); req.write(body.slice(0, 20));
+    setTimeout(async () => { await ada.post('/logout'); req.end(body.slice(20)); }, 80);
+  });
+  assert.equal(await answered, 401);
+  await ada.login(ada.id); assert.deepEqual((await ada.get('/saves')).data.saves, {});
 });
 
 // As on the real server. Its own process, since what is allowed is decided when it starts.

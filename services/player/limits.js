@@ -6,6 +6,7 @@
 
 import crypto from 'crypto';
 import { take } from '../swarm/rateLimit.js';
+import { ipHash } from '../swarm/workspace.js';
 import { PlayerError, busy } from './errors.js';
 
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
@@ -13,6 +14,9 @@ const QUARTER = 15 * MINUTE;
 const SALT = process.env.VAULT_JWT_SECRET || 'dev-only-salt';
 // Also for an ID that nobody has: the answer must not tell the two apart.
 const idHash = (id) => crypto.createHmac('sha256', SALT).update(`player:${id}`).digest('hex').slice(0, 24);
+
+/** Who is asking, as far as the limits need it. */
+export const visitor = (req) => ({ ip: ipHash(req) });
 
 const waitWords = (ms) => { const n = Math.ceil(ms / MINUTE); return n < 2 ? 'in a minute' : n < 90 ? `in ${n} minutes` : `in ${Math.ceil(n / 60)} hours`; };
 const open = new Map();     // attempts that are being looked at, by rule

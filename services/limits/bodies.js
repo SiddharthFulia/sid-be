@@ -58,7 +58,9 @@ const tangled = (shape) => (_req, _res, buf, encoding) => {
   throw Object.assign(new Error('not a body any page sends'), { status: 400, type: 'entity.parse.failed' });
 };
 const SHAPE = { deep: 100, parts: 50_000 };
-const [readSmall, sayTooMuch] = jsonBody(SMALL, TOO_MUCH, undefined, tangled(SHAPE));
+/** The same look at the brackets for a parser that stands before this one in app.js. */
+export const fewBrackets = tangled(SHAPE);
+const [readSmall, sayTooMuch] = jsonBody(SMALL, TOO_MUCH, undefined, fewBrackets);
 const readForm = express.urlencoded({ extended: true, limit: SMALL });
 
 const plain = (path) => path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/:\w+/g, '[^/]+');
@@ -72,7 +74,7 @@ export const smallBodies = [(req, res, next) => (readsItself(req) ? next() : rea
 /** The steps of a route in LARGE. `at` is the route as it stands there. */
 export function largeBody(at) {
   const { limit, says, trusted } = LARGE[at];
-  const [read, refuse] = jsonBody(limit, says, undefined, trusted ? undefined : tangled(SHAPE));
+  const [read, refuse] = jsonBody(limit, says, undefined, trusted ? undefined : fewBrackets);
   const own = Object.assign((req, res, next) => read(req, res, next), { body: at });
   return trusted ? [own, refuse] : [holdMemory(limit), own, refuse];
 }

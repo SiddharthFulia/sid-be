@@ -11,7 +11,7 @@ import { readBody as toolboxBody } from './controllers/toolbox/index.js';
 import { readBody as codeBody } from './controllers/codeRun/index.js';
 import { readBody as boardBody } from './controllers/games/board.js';
 import { readLike, readPlayed } from './controllers/games/counts.js';
-import { readBody as playerBody, readResults, readSaves } from './controllers/player/index.js';
+import { readers as playerReaders } from './controllers/player/index.js';
 import { smallBodies } from './services/limits/bodies.js';
 import { playerDoor } from './services/player/door.js';
 
@@ -84,9 +84,7 @@ app.use('/api/code/run', codeBody);
 app.use('/api/games/board', boardBody);
 app.use('/api/games/like', readLike);
 app.use('/api/games/played', readPlayed);
-app.use('/api/player/saves', readSaves);
-app.use('/api/player/results', readResults);
-app.use('/api/player', playerBody);
+for (const [where, readers] of playerReaders) app.use(where, readers);
 app.use(smallBodies);
 
 // Static — generated AI videos (supports byte-range for <video> tag)
