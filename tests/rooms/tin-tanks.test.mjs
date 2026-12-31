@@ -40,6 +40,24 @@ test('every yard is the same turned by half, has no dead end, everything in it c
   }
 });
 
+// Whatever searches the yard has to look at its walls, so that is what is counted. A look costs
+// some ten nanoseconds; the yard of the first round is made by the same code.
+test('no step is long, not even the one that makes a new yard: all other rooms wait for it', () => {
+  for (const seats of [2, 4, 6]) {
+    let looks = 0, yards = 0, play = 0;
+    const step = (s, inputs) => { looks = 0; game.step(s, inputs); return looks; };
+    for (let seed = 1; seed <= 40; seed++) {
+      const s = create(seats, seed * 7), minds = s.tanks.map((_, i) => ({ level: 3, rand: seed * 31 + i }));
+      let { rows } = s;
+      Object.defineProperty(s, 'rows', { get() { looks++; return rows; }, set(v) { rows = v; } });
+      if (seed < 4) for (let k = 0; k < 1500 && !s.end; k++) play = Math.max(play, step(s, minds.map((m, i) => { const b = game.bot(s, i, m); return { ...b, hit: b.b }; })));
+      for (let n = 0; n < 25; n++) { s.end = 1; yards = Math.max(yards, step(s, idle(s))); }
+    }
+    assert.ok(play < 200, `${play} looks at the walls in one step of play with ${seats}`);
+    assert.ok(yards > 100 && yards < 18000, `${yards} looks at the walls for one yard with ${seats}`);
+  }
+});
+
 test('a shell comes back twice, and also hits whoever fired it', () => {
   const s = yard([2, 5.5, 0], [7, 2]);
   s.tanks[0].lid = 0;
