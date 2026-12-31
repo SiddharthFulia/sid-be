@@ -3,7 +3,8 @@
 // Vault gating policy:
 //   - /analyze       open (anyone can try the analyzer)
 //   - /render        requireVault (Cloudinary cost + GPU minutes)
-//   - /status        open (polled by FE, doesn't mutate)
+//   - /status        open by its id, but the film that was sent in only goes to the
+//                    browser it came from, to the vault and to the worker
 //   - DELETE         requireVault
 
 import { Router } from 'express';
@@ -21,7 +22,7 @@ const router = Router();
 
 router.post(  '/room/analyze',       maybeVault, roomUploadMiddleware, postAnalyzeRoom);
 router.post(  '/room/render',        requireVault, postRenderRoom);
-router.get(   '/room/status/:jobId', getRoomStatus);
+router.get(   '/room/status/:jobId', maybeVault, getRoomStatus);
 router.delete('/room/:jobId',        requireVault, deleteRoom);
 
 // Splat-viewer sample-scene cache. Lazy-downloads from Hugging Face

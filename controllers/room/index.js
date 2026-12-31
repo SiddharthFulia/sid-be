@@ -25,6 +25,8 @@ import {
 import { listRecentLogs, appendLog as appendJobLog } from '../../services/aiVideo/logStore.js';
 import { uploadVideoBuffer } from '../../services/aiVideo/cloudinaryStore.js';
 import { publishRoomJob } from '../../services/aiVideo/messageQueue.js';
+import { noteMaker, seesAll } from '../../services/auth/madeBy.js';
+import { openRow } from '../../helpers/withoutPaths.js';
 
 const ROOT = process.cwd();
 const ROOM_UPLOADS_DIR = path.join(ROOT, 'data', 'room-uploads');
@@ -65,6 +67,7 @@ export const postAnalyzeRoom = async (req, res) => {
   // progress visibility from /status/:jobId.
   try {
     createRoomJob({ jobId, sourceVideoUrl: null, sourcePublicId: null });
+    noteMaker(req, 'room', jobId);
     appendJobLog(jobId, 'room', 'Upload received · starting pipeline…');
     updateProgress(jobId, 'Upload received · starting pipeline…');
   } catch (e) {
@@ -170,15 +173,17 @@ export const getRoomStatus = (req, res) => {
   const row = getRoomJobParsed(req.params.jobId);
   if (!row) return error(res, 'Not found', 404);
   const logs = listRecentLogs(req.params.jobId, 'room') || [];
+  // The film of somebody's home is for the browser it came from, the owner and the PC.
+  const whole = seesAll(req, 'room', row.jobId);
   return success(res, {
     jobId:           row.jobId,
     status:          row.status,
     analysis:        row.analysis,
     pickedItems:     row.pickedItems,
     mp4Url:          row.mp4Url || null,
-    sourceVideoUrl:  row.sourceVideoUrl || null,
+    sourceVideoUrl:  (whole && row.sourceVideoUrl) || null,
     progressMessage: row.progressMessage || null,
-    error:           row.error || null,
+    error:           (whole ? row : openRow(row)).error || null,
     createdAt:       row.createdAt,
     analyzedAt:      row.analyzedAt,
     renderCompletedAt: row.renderCompletedAt,

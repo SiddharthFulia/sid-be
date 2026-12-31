@@ -2,7 +2,7 @@
 // browser it came from, to the owner and to the PC that works with it. A link shows what
 // became of it.
 
-import { PHOTO, SOUND, ask, get, vault, worker } from './stand.mjs';
+import { PHOTO, SOUND, ask, get, root, vault, worker } from './stand.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -51,4 +51,19 @@ test('with the job its line in the table goes', async () => {
   const [a, b] = [await order('/audio', { kind: 'stt', audioDataUrl: SOUND }), await order('/audio', { kind: 'stt', audioDataUrl: SOUND })];
   const count = db.prepare("SELECT COUNT(*) FROM made_by WHERE lane = 'audio' AND id IN (?, ?)").pluck(); assert.equal(count.get(a, b), 2);
   await ask('DELETE', `/audio/${a}`, vault); await ask('POST', '/audio/bulk', vault, { action: 'delete', ids: [b] }); assert.equal(count.get(a, b), 0);
+});
+
+test('the film of a room: what was found in it opens by its id, the film itself does not', async () => {
+  const { createRoomJob, deleteRoomJob, markAnalyzed } = await import('../../services/aiVideo/roomStore.js'); const { noteMaker } = await import('../../services/auth/madeBy.js');
+  createRoomJob({ jobId: 'room_test_1', sourceVideoUrl: 'https://res.cloudinary.com/test/photo-of-my-home.mp4' }); noteMaker({ headers: ann }, 'room', 'room_test_1');
+  markAnalyzed('room_test_1', { analysisJson: { mood: 'calm' } });
+  await holds('/room/status/room_test_1', ['sourceVideoUrl']);
+  for (const who of OTHERS) assert.deepEqual((await get('/room/status/room_test_1', who)).analysis, { mood: 'calm' });
+  deleteRoomJob('room_test_1'); assert.equal(db.prepare("SELECT COUNT(*) FROM made_by WHERE lane = 'room'").pluck().get(), 0);
+});
+
+test('a room that is sent in belongs to the browser it came from', async () => {
+  const film = new FormData(); film.append('jobId', 'room_test_2'); film.append('video', new Blob([new Uint8Array(400)], { type: 'video/mp4' }), 'room.mp4');
+  const r = await fetch(`${root()}/room/analyze`, { method: 'POST', headers: ann, body: film }); assert.equal(r.status, 200);
+  assert.deepEqual(db.prepare("SELECT id FROM made_by WHERE lane = 'room'").pluck().all(), ['room_test_2']);
 });

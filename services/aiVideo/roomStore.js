@@ -8,6 +8,7 @@
 import { db } from './db.js';
 import logger from '../../helpers/logger.js';
 import { emitJobUpdate } from '../events/jobEvents.js';
+import { forgetMaker } from '../auth/madeBy.js';
 
 export function createRoomJob({
   jobId,
@@ -101,6 +102,7 @@ export function updateProgress(jobId, message, workerId = null) {
 }
 
 export function deleteRoomJob(jobId) {
+  forgetMaker('room', jobId);
   db.prepare('DELETE FROM room_jobs WHERE jobId = ?').run(jobId);
 }
 

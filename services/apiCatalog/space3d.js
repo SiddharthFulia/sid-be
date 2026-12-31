@@ -1,5 +1,5 @@
 // 3D models from words or a picture, a furnished room, and scenes to walk around in.
-import { ASSIST, GROQ, PC_AND_STORE } from './said.js';
+import { ASSIST, GROQ, PC_AND_STORE, UPLOADS } from './said.js';
 import { PROMPT_CHARS } from '../scene3d.js';
 import { entry } from './entry.js';
 
@@ -18,7 +18,7 @@ export default [
 
   { at: 'POST /api/room/analyze', kind: 'room/analyze', page: ROOM, service: 'ffmpeg and the Python service on this server, a language model (Groq), the picture store (Cloudinary)', limit: '120 MB', body: ['video!:file'], what: 'Looks at a short video of a room, finds the furniture in it and proposes how to furnish the room anew.' },
   { at: 'POST /api/room/render', kind: 'room/render', page: ROOM, who: 'vault', service: PC_AND_STORE, body: ['jobId!', 'pickedItems!:array'], what: 'Orders a video of a room with the furniture that was picked for it.' },
-  { at: 'GET /api/room/status/:jobId', kind: 'room/status', page: ROOM, what: 'Says how far the new furnishing of a room is, with what was found in the room and the finished video. The PC with the graphics card reads its orders here too.' },
+  { at: 'GET /api/room/status/:jobId', kind: 'room/status', page: ROOM, what: `Says how far the new furnishing of a room is, with what was found in the room and the finished video. ${UPLOADS} The PC with the graphics card reads its orders here too.` },
   { at: 'DELETE /api/room/:jobId', kind: 'room/library', who: 'vault', what: 'Deletes a room that was to be furnished anew, with its files. No page calls it.' },
 
   { at: 'GET /api/splat-sample/:slug', kind: 'room/splat', page: '/ai/3d/splat', example: '/api/splat-sample/bonsai.ksplat', what: 'Sends one of the three sample scenes to walk around in: a bonsai, a truck, a garden.' },
