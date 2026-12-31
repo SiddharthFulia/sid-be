@@ -27,7 +27,7 @@ export const FLOW = [
   },
   {
     id: 'pictures', title: 'Pictures back to each player', number: most, unit: 'pictures a second, at most',
-    text: `Each player gets the state of the match and draws it, and only what has changed since the last time is sent. Some games need no more than ${busy}. When the server is busy everybody gets ${busy} or ${busiest}, but the steps never become fewer.`,
+    text: `Each player gets the state of the match and draws it, and only what has changed since the last time is sent. Some games need no more than ${busy} a second. When the server is busy, everybody gets ${busy} or ${busiest} a second, but the steps never become fewer.`,
   },
   {
     id: 'saved', title: 'The end is saved', number: 1, unit: 'entry for a finished match',

@@ -7,5 +7,5 @@ export default [
     what: 'Gives a page the ticket it needs to connect to the rooms: good for a minute, a new one for every connection.' },
   { at: 'SOCKET /ws/rooms', kind: 'rooms/line', who: 'player', page: ['/play', '/play/:code', '/codex'], header: ['Sec-WebSocket-Protocol!'],
     limit: `${MOST.ofAddress} lines for one address, ${MOST.all} for everybody together`,
-    what: 'The open line of a player: the lobby, the rooms and the whole match go through it. /codex only looks for a moment whether somebody waits at a table.' },
+    what: 'The open line of a player, which carries the lobby, the rooms and the whole match. The page /codex opens it for a moment to see whether somebody waits at a table.' },
 ].map(entry('people'));
