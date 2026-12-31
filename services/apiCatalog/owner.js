@@ -1,0 +1,57 @@
+// Everything behind Settings, and the agents that only the owner may ask.
+import { GROQ } from './said.js';
+import { entry } from './entry.js';
+
+const PAGE = '/settings', CLOUD = 'Cloudinary', QUEUE = 'RabbitMQ at CloudAMQP';
+
+const settings = [
+  { at: 'GET /api/admin/server-stats', part: 'stats', what: 'Says how busy the server is: memory, load and how long it has been running.' },
+  { at: 'GET /api/admin/db-stats', part: 'stats', what: 'Says how large the database is and how many rows each table has.' },
+  { at: 'GET /api/admin/disk-stats', part: 'stats', what: 'Says how much room is left on the disk, what our own data takes, and what the last measurement found.' },
+  { at: 'POST /api/admin/disk-stats/measure', part: 'stats', limit: 'a new one after 15 minutes, or when it is asked for on purpose', body: ['again:boolean'], what: 'Starts to measure the whole disk, which can take minutes.' },
+  { at: 'GET /api/admin/mesh-stats', part: 'stats', what: 'Counts the 3D models by state and kind, and shows the last ten.' },
+  { at: 'GET /api/admin/activity', part: 'stats', query: ['days:number=14'], what: 'Counts day by day what was made: videos, pictures, matches, messages and more.' },
+  { at: 'GET /api/admin/lab-copies', part: 'lab', query: ['weeks:number=12'], limit: '104 weeks', what: 'Shows week by week which code of the Lab was copied.' },
+
+  { at: 'GET /api/admin/queues', part: 'queues', service: QUEUE, keep: 5, query: ['page:number=1', 'pageSize:number=20', 'q', 'sort=messages'], what: 'Lists the queues and how many orders wait in each.' },
+  { at: 'POST /api/admin/queues/purge', part: 'queues', service: QUEUE, body: ['queue!'], what: 'Empties one queue. The orders in it are lost.' },
+  { at: 'GET /api/admin/workers', part: 'workers', what: 'Lists the programs on the PC with the graphics card and when each was last there.' },
+
+  { at: 'GET /api/admin/cloudinary/usage', part: 'cloud', service: CLOUD, keep: 60, what: 'Says how much of the storage for pictures and videos is used.' },
+  { at: 'GET /api/admin/cloudinary/resources', part: 'cloud', service: CLOUD, limit: '100 in one answer', query: ['type=video', 'prefix=ai-videos', 'max:number=30', 'next'], what: 'Lists the files that lie there.' },
+  { at: 'POST /api/admin/cloudinary/delete', part: 'cloud', service: CLOUD, limit: '50 at once', body: ['publicIds!:array', 'resourceType=video'], what: 'Deletes the picked files there.' },
+
+  { at: 'GET /api/admin/db/tables', part: 'db', keep: 30, query: ['refresh'], what: 'Lists the tables of the database with their columns.' },
+  { at: 'GET /api/admin/db/tables/:name', part: 'db', limit: '500 rows in one answer', query: ['limit:number=50', 'offset:number=0', 'orderBy', 'order=desc'], example: '/api/admin/db/tables/jobs', what: 'Shows the rows of one table.' },
+  { at: 'POST /api/admin/db/query', part: 'db', limit: 'only reading; 200 rows if the question names no number', body: ['sql!=SELECT 1'], what: 'Runs a question to the database that the owner wrote.' },
+  { at: 'POST /api/admin/db/ask', part: 'db', service: GROQ, limit: 'only reading', body: ['question!', 'table'], what: 'Turns a question in plain words into one for the database and runs it. Names of players are never sent along.' },
+
+  { at: 'POST /api/admin/keep-alive/trigger', part: 'crons', service: QUEUE, what: 'Sends a sign of life through the queue right now. Else this happens by itself every night.' },
+  { at: 'GET /api/admin/keep-alive/status', part: 'crons', service: QUEUE, what: 'Shows the last twenty signs of life and whether somebody listens to the queue.' },
+  { at: 'POST /api/admin/city-graphs/cron/trigger', part: 'crons', service: 'OpenStreetMap, through Overpass', what: 'Starts to fetch the maps of all cities anew, which takes tens of minutes. Else this happens by itself on the first of every month.' },
+  { at: 'GET /api/admin/city-graphs/cron/status', part: 'crons', what: 'Says how far that is.' },
+
+  { at: 'GET /api/admin/api-usage', part: 'metrics', query: ['hours:number=24', 'buckets:number=24', 'category', 'minCalls:number'], limit: '30 days', what: 'Shows how often each address was called in the last hours and days, with times and errors.' },
+  { at: 'GET /api/admin/api-guide', part: 'metrics', what: 'Gives this guide.' },
+  { at: 'GET /api/admin/api-live', part: 'metrics', what: 'Shows how much of the server was used in the last 60 minutes, and the rooms right now.' },
+
+  { at: 'GET /api/admin/rooms', part: 'rooms', what: 'Shows the rooms of /play that are open right now, and how well the server keeps up.' },
+  { at: 'GET /api/admin/rooms/matches', part: 'rooms', query: ['game', 'day', 'q', 'offset:number'], what: 'Lists the finished matches, also by game, day or the beginning of a name.' },
+  { at: 'GET /api/admin/rooms/days', part: 'rooms', query: ['from', 'to'], limit: '366 days', what: 'Counts matches and people day by day, and names the hardest hours for the server.' },
+  { at: 'POST /api/admin/rooms/names', part: 'rooms', body: ['name!'], what: 'Takes a name out of all matches and rooms. There it says Player from then on.' },
+  { at: 'DELETE /api/admin/rooms/:id', part: 'rooms', what: 'Ends a room.' },
+
+  { at: 'GET /api/admin/scoreboards', part: 'scoreboards', what: 'Lists the scoreboards of the games with their size and the best line of each.' },
+  { at: 'GET /api/admin/scoreboards/lines', part: 'scoreboards', query: ['game', 'difficulty', 'level', 'offset:number'], limit: '50 in one answer', what: 'Shows the lines of one scoreboard, or the newest of all.' },
+  { at: 'DELETE /api/admin/scoreboards/lines/:id', part: 'scoreboards', what: 'Takes one line off a scoreboard.' },
+].map(({ part, ...e }) => ({ kind: `admin/${part}`, page: PAGE, who: 'vault', ...e }));
+
+const agents = [
+  { at: 'GET /api/agents', part: 'meta', what: 'Lists the agents of this server and what each one takes. No page calls it.' },
+  { at: 'GET /api/agents/system/context', part: 'oracle', page: PAGE, who: 'vault', what: 'Shows what the agent for questions about the server would get to read. No language model is asked.' },
+  { at: 'POST /api/agents/system/stream', part: 'oracle', page: PAGE, who: 'vault', service: GROQ, body: ['message!', 'history:array', 'model'], what: 'Answers a question about the server, word by word as it is written.' },
+  { at: 'POST /api/agents/system', part: 'oracle', who: 'vault', service: GROQ, body: ['question!', 'model'], what: 'Answers a question about the server in one piece. No page calls it.' },
+  { at: 'POST /api/agents/:id', part: 'run', who: 'vault', service: GROQ, example: '/api/agents/db-query', what: 'Asks one agent by its name: the one for the server or the one for the database. No page calls it.' },
+].map(({ part, ...e }) => ({ kind: `agents/${part}`, ...e }));
+
+export default [...settings, ...agents].map(entry('owner'));
