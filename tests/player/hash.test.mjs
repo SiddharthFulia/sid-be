@@ -22,10 +22,10 @@ test('a hash is slow on purpose, has a salt of its own, and the cost stands besi
 test('the time of an answer doesn\'t tell whether an ID exists', async () => {
   const ada = await player(), there = [], nobody = [];
   for (let i = 0; i < 9; i++) for (const [id, list] of [[ada.id, there], ['nobody.here', nobody]]) { const from = performance.now(); assert.equal((await browser().login(id, `not this one ${i}`)).http, 401); list.push(performance.now() - from); }
-  const middle = (l) => l.sort((a, b) => a - b)[4];
-  assert.ok(Math.min(middle(there), middle(nobody)) > 40);
-  // Wide enough for a busy computer; without the second hash the two would be a hundredfold apart.
-  assert.ok(middle(there) / middle(nobody) < 1.6 && middle(nobody) / middle(there) < 1.6, `${middle(there)} and ${middle(nobody)} ms`);
+  // The fastest of nine: on a busy computer all others say more about the computer.
+  // Without the second hash the two would be a hundredfold apart.
+  const [one, other] = [Math.min(...there), Math.min(...nobody)];
+  assert.ok(Math.min(one, other) > 40 && one / other < 1.6 && other / one < 1.6, `${one} and ${other} ms`);
 });
 
 test('codes: no two alike, letters that can\'t be mixed up, and only a hash in the table', async () => {
