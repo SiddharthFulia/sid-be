@@ -75,6 +75,17 @@ for (const [lane, { most, all: together, perDay, minutes, what }] of Object.entr
   }
 });
 
+test('the work of this server has no limit for everybody together: many who use up their share leave the next one theirs', async () => {
+  for (const lane of ['joinUpload', 'join', 'editUpload', 'edit', 'keep']) {
+    assert.equal(LANES[lane].all, undefined, lane);
+    const step = limitLane(lane), { most } = LANES[lane];
+    for (let person = 1; person <= 12; person += 1) { for (let i = 0; i < most; i += 1) assert.equal(await knock(step, `198.18.210.${person}`), 'in', lane); assert.equal((await knock(step, `198.18.210.${person}`)).http, 429); }
+    assert.equal(await knock(step, '198.18.210.99'), 'in', lane);
+  }
+  const PC_AND_OTHERS = ['video', 'picture', 'lipsync', 'audio', 'model', 'room', 'film', 'download', 'camera', 'cameraStart', 'listen', 'music', 'startPicture', 'tattoo', 'faces', 'things'];
+  for (const lane of PC_AND_OTHERS) assert.ok(LANES[lane].all > LANES[lane].most, lane);
+});
+
 test('over HTTP: the twenty-first video of an hour is not written down and wakes nobody', async () => {
   const from = { 'x-real-ip': '198.18.201.1' }, order = { prompt: 'a cat walks', provider: 'local', silentWake: true }, jobs = () => db.prepare('SELECT COUNT(*) FROM jobs').pluck().get();
   for (let i = 0; i < 20; i += 1) await make('/ai-video/generate', order, from);

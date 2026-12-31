@@ -1,6 +1,7 @@
 // What a visitor orders here costs somebody something: time on the PC with the graphics card,
 // a free allowance of another service, work or room of this server. So each address may order
-// so many in a while, and `all` is for everybody together. The owner has no limit.
+// so many in a while. `all` is for everybody together, and only for what the PC and other services
+// do: somebody with many addresses could shut the others out with it. The owner has no limit.
 //
 // The numbers are far above what one person does on the pages. They are for whoever sends
 // orders without a page. What the AI helpers and the hosted pictures share: rateLimit.js in services/swarm.
@@ -28,12 +29,12 @@ export const LANES = {
   music:        { most: 10, all: 60,  minutes: HOUR, what: 'pieces of music can be made' },
   startPicture: { most: 40, all: 300, minutes: HOUR, what: 'pictures can be sent in' },
 
-  // Work and room of this server.
-  joinUpload:   { most: 40, all: 200, minutes: HOUR, what: 'videos can be sent in' },
-  join:         { most: 20, all: 120, minutes: HOUR, what: 'films can be joined' },
-  editUpload:   { most: 20, all: 120, minutes: HOUR, what: 'videos can be added to the library' },
-  edit:         { most: 20, all: 120, minutes: HOUR, what: 'videos can be cut' },
-  keep:         { most: 20, all: 120, minutes: HOUR, what: 'videos can be added to the library' },
+  // Work and room of this server: the free disk and one job at a time protect it (services/diskRoom.js), so there is no `all`.
+  joinUpload:   { most: 40, minutes: HOUR, what: 'videos can be sent in' },
+  join:         { most: 20, minutes: HOUR, what: 'films can be joined' },
+  editUpload:   { most: 20, minutes: HOUR, what: 'videos can be added to the library' },
+  edit:         { most: 20, minutes: HOUR, what: 'videos can be cut' },
+  keep:         { most: 20, minutes: HOUR, what: 'videos can be added to the library' },
   tattoo:       { most: 5,  all: 12,  minutes: 1,    what: 'pictures can be read' },
   // The camera on /ai/vision sends up to ten pictures a second to find faces, and 150 a minute to name things.
   faces:        { most: 1200, all: 3000, minutes: 1, what: 'pictures can be read' },
