@@ -17,8 +17,8 @@
 // `used_web_search` always false. Optional `?model=` query overrides the
 // primary model against a small allowlist.
 //
-// Cache: (city, query) → { recommendations, model }, 6h TTL. Rate limit:
-// 5 req/min/IP. Both 429 responses set a Retry-After header.
+// Cache: (city, query) → { recommendations, model }, 6h TTL. How often one visitor may
+// ask is counted by limitAssist, together with the site's other small AI helpers.
 
 import { GROQ_API_KEY } from '../../helpers/constants.js';
 import { success, error } from '../../helpers/res_helper.js';
@@ -54,37 +54,6 @@ function cacheSet(key, data) {
   }
   CACHE.set(key, { data, expiresAt: Date.now() + CACHE_TTL_MS });
 }
-
-// ── Rate limiter (naive per-IP, 5 req/min) ──
-// Keeps one visitor from using up the daily Groq allowance.
-// Map<ip, number[]> = timestamps of recent hits within the window.
-const RATE_LIMIT_MAX = 5;
-const RATE_LIMIT_WINDOW_MS = 60 * 1000;
-const RATE_LIMIT = new Map();
-
-function checkRateLimit(ip) {
-  const now = Date.now();
-  const cutoff = now - RATE_LIMIT_WINDOW_MS;
-  const arr = (RATE_LIMIT.get(ip) || []).filter((t) => t >= cutoff);
-  if (arr.length >= RATE_LIMIT_MAX) {
-    const retryAfter = Math.max(1, Math.ceil((arr[0] + RATE_LIMIT_WINDOW_MS - now) / 1000));
-    return { allowed: false, retryAfter };
-  }
-  arr.push(now);
-  RATE_LIMIT.set(ip, arr);
-  return { allowed: true };
-}
-
-// Periodic janitor — drop empty IP entries so the Map doesn't grow
-// unbounded on a long-lived process. Runs every 5 minutes.
-setInterval(() => {
-  const cutoff = Date.now() - RATE_LIMIT_WINDOW_MS;
-  for (const [ip, arr] of RATE_LIMIT.entries()) {
-    const filtered = arr.filter((t) => t >= cutoff);
-    if (!filtered.length) RATE_LIMIT.delete(ip);
-    else RATE_LIMIT.set(ip, filtered);
-  }
-}, 5 * 60 * 1000).unref?.();
 
 // ── Prompts ──
 // Explicit "well-known" language nudges the model to recall famous venues
@@ -296,13 +265,6 @@ const payload = (data, cached) => ({
 
 export const postRecommend = async (req, res) => {
   try {
-    const ip = req.ip || req.headers['x-forwarded-for'] || 'unknown';
-    const rl = checkRateLimit(ip);
-    if (!rl.allowed) {
-      res.setHeader('Retry-After', String(rl.retryAfter));
-      return error(res, `Too many requests — try again in ${rl.retryAfter}s`, 429);
-    }
-
     const rawCity = String(req.body?.city || '').trim();
     const rawQuery = String(req.body?.query || '').trim();
     if (!rawCity) return error(res, 'city is required', 400);

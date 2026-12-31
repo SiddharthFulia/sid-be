@@ -9,23 +9,26 @@
 //                                    Pure OpenCV — fast, no model weights.
 // GET  /api/vision/health          Python service + cache + rate-limit diagnostics
 //
-// See controllers/vision/index.js for the per-endpoint rate limits
-// (deep 3/min, extract-subject 5/min).
+// The limits stand in controllers/vision/index.js (PER_MINUTE) and are checked before the
+// picture is read.
 // Underlying compute runs in the Python face-service (FACE_SERVICE_URL,
 // port 5000 locally, same host on Oracle).
 
 import { Router } from 'express';
+import { perVisitor } from '../../services/limits/perVisitor.js';
 import {
   postVisionDeepAnalyze,
   postExtractSubject,
   getVisionHealth,
   visionUploadMiddleware,
+  PER_MINUTE,
 } from '../../controllers/vision/index.js';
 
 const router = Router();
+const limit = (name, { most, all }) => perVisitor({ name: `vision-${name}`, most, all, minutes: 1, what: `At most ${most} pictures can be read` });
 
-router.post('/vision/deep-analyze',    visionUploadMiddleware, postVisionDeepAnalyze);
-router.post('/vision/extract-subject', visionUploadMiddleware, postExtractSubject);
+router.post('/vision/deep-analyze',    limit('deep', PER_MINUTE.deep),       visionUploadMiddleware, postVisionDeepAnalyze);
+router.post('/vision/extract-subject', limit('extract', PER_MINUTE.extract), visionUploadMiddleware, postExtractSubject);
 router.get( '/vision/health',          getVisionHealth);
 
 export default router;

@@ -37,32 +37,8 @@ const ALLOWED_MIME = new Set(['image/jpeg', 'image/png', 'image/webp']);
 // so users always see the latest models + processing. Prior SHA-256
 // hash-based memoisation was removed per product ask.
 
-// ─── Per-IP rate limits (independent buckets per endpoint) ────────
-const RATE_WINDOW_MS = 60 * 1000;
-const RATE_LIMITS = {
-  deep: 3,
-  extract: 5,
-};
-const rateBuckets = {
-  deep: new Map(),
-  extract: new Map(),
-};
-
-function checkRate(bucket, ip) {
-  const store = rateBuckets[bucket];
-  const max = RATE_LIMITS[bucket];
-  const now = Date.now();
-  const arr = store.get(ip) || [];
-  const pruned = arr.filter((t) => now - t < RATE_WINDOW_MS);
-  if (pruned.length >= max) {
-    store.set(ip, pruned);
-    const retryAfterMs = Math.max(0, RATE_WINDOW_MS - (now - pruned[0]));
-    return { ok: false, retryAfterMs, max };
-  }
-  pruned.push(now);
-  store.set(ip, pruned);
-  return { ok: true, max };
-}
+/** How many pictures a minute: from one visitor, and from everybody together, because reading them keeps the whole machine busy. */
+export const PER_MINUTE = { deep: { most: 3, all: 6 }, extract: { most: 5, all: 12 } };
 
 // ─── Multer memory storage (shared middleware for all image uploads) ──
 const upload = multer({
@@ -315,24 +291,11 @@ function readUploadedImage(req, res) {
   return { buffer, mimetype, size, originalname };
 }
 
-function clientIp(req) {
-  return req.ip
-    || req.headers['x-forwarded-for']?.toString().split(',')[0].trim()
-    || 'unknown';
-}
-
 // ─── POST /api/vision/deep-analyze ───────────────────────────────
 // Forces the deep pipeline. If any deep lane fails, the response body still
 // carries the results of the lanes that succeeded — we never hard-fail on a
 // single missing model.
 export const postVisionDeepAnalyze = async (req, res) => {
-  const ip = clientIp(req);
-  const rate = checkRate('deep', ip);
-  if (!rate.ok) {
-    res.setHeader('Retry-After', Math.ceil(rate.retryAfterMs / 1000));
-    return error(res, `Rate limit exceeded — ${rate.max} deep requests per minute. Retry in ${Math.ceil(rate.retryAfterMs / 1000)}s.`, 429);
-  }
-
   const upload = readUploadedImage(req, res);
   if (!upload) return;
   const { buffer, mimetype, size, originalname } = upload;
@@ -372,13 +335,6 @@ export const postVisionDeepAnalyze = async (req, res) => {
 //
 // Query / body param: `mode` — 'auto' (default) | 'dark' | 'depth'
 export const postExtractSubject = async (req, res) => {
-  const ip = clientIp(req);
-  const rate = checkRate('extract', ip);
-  if (!rate.ok) {
-    res.setHeader('Retry-After', Math.ceil(rate.retryAfterMs / 1000));
-    return error(res, `Rate limit exceeded — ${rate.max} extract requests per minute. Retry in ${Math.ceil(rate.retryAfterMs / 1000)}s.`, 429);
-  }
-
   const upload = readUploadedImage(req, res);
   if (!upload) return;
   const { buffer, mimetype, size, originalname } = upload;
@@ -438,9 +394,9 @@ export const getVisionHealth = async (req, res) => {
       maxBytes: MAX_BYTES,
       allowedMime: [...ALLOWED_MIME],
       rateLimit: {
-        window_ms: RATE_WINDOW_MS,
-        deep_analyze_per_min: RATE_LIMITS.deep,
-        extract_subject_per_min: RATE_LIMITS.extract,
+        window_ms: 60_000,
+        deep_analyze_per_min: PER_MINUTE.deep.most,
+        extract_subject_per_min: PER_MINUTE.extract.most,
       },
       pythonService: detail,
     });
