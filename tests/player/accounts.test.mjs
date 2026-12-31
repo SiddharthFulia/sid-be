@@ -63,13 +63,25 @@ test('an ID that nobody has costs as many hashes as a wrong password', async () 
   assert.deepEqual([await cost(ada.id), await cost('nobody.here'), await cost('?')], [1, 1, 1]);
 });
 
+test('a second tab that still asks with the old cookie doesn\'t wipe the new one', async () => {
+  const ada = await player(), old = ada.cookie;
+  assert.equal((await ada.post('/password', { old: PASS, password: 'calm otters float' })).http, 200);
+  // Both answers come to the same browser, this one later.
+  for (const [method, path] of [['GET', '/me'], ['GET', '/saves'], ['PUT', '/saves'], ['PATCH', '/me'], ['GET', '/export'], ['POST', '/code']]) {
+    const a = await ada.ask(method, `/player${path}`, method === 'GET' ? undefined : {}, { cookie: old });
+    assert.deepEqual([a.http, ada.set], [path === '/me' && method === 'GET' ? 200 : 401, null], `${method} ${path}`);
+  }
+  assert.equal(await ada.who(), ada.id);
+  await ada.ask('POST', '/player/logout', {}, { cookie: old }); assert.match(ada.set, /Max-Age=0/, 'only logging out clears it');
+});
+
 test('a cookie that was copied is worth nothing after logging out', async () => {
   const ada = await player(), copied = ada.cookie;
   assert.equal((await ada.post('/logout')).http, 200);
   assert.equal(ada.cookie, null);
   const thief = browser({ cookie: copied });
   assert.equal(await thief.who(), null);
-  assert.equal(thief.cookie, null, 'and it is taken away');
+  assert.equal(thief.set, null);
   for (const [method, path] of [['GET', '/saves'], ['GET', '/results'], ['GET', '/export'], ['PATCH', '/me'], ['DELETE', '/me'], ['PUT', '/saves'], ['PUT', '/results'], ['POST', '/password'], ['POST', '/code']]) {
     const a = await thief.ask(method, `/player${path}`, method === 'GET' ? undefined : {}, { cookie: copied });
     assert.deepEqual([a.http, a.code], [401, 'LOGGED_OUT'], `${method} ${path}`);
