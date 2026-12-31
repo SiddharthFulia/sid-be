@@ -52,6 +52,8 @@ test('what the model is told', async (t) => {
   t.mock.method(globalThis, 'fetch', async (_url, { body }) => { told.push(body); return Response.json({ choices: [{ message: { content: '{"sql":"SELECT 1","explanation":"x"}' } }] }); });
   for (const focusTable of [null, ...TABLES]) await askGroqForSql('How many games?', { focusTable });
   assert.equal(told.length, 5);
-  assert.ok(told[0].includes('A game'));
+  // The table with its columns, and no row of it: only the few tables in SAMPLED show one.
+  assert.ok(told[0].includes('chess_games') && told[0].includes('moveCount'));
+  assert.ok(!told.join().includes('A game') && !told.join().includes('Anna'));
   clean(told, 'the prompt');
 });
