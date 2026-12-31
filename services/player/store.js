@@ -116,7 +116,7 @@ export const SQL = {
   resultsSize: 'SELECT COUNT(*) AS results, COUNT(DISTINCT game) AS games FROM player_results WHERE playerId = ?',
   totals: 'SELECT accounts, bytes, results FROM player_totals WHERE id = 1',
 };
-const CHANGES = {
+export const CHANGES = {
   // Only while the password is still the one that was checked: checking takes a while.
   samePassword: 'SELECT 1 FROM player_secrets WHERE playerId = @id AND passHash = @passHash',
   addAccount: `INSERT INTO player_accounts (handle, name, bare, figure, createdAt, updatedAt, seenAt)
