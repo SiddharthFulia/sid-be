@@ -17,6 +17,7 @@ import fs from 'fs';
 import { success, error } from '../../helpers/res_helper.js';
 import logger from '../../helpers/logger.js';
 import { ownerHash } from '../../services/auth/clientKey.js';
+import { openRow } from '../../helpers/withoutPaths.js';
 import {
   createJob, getJob, listJobs, updateJob, deleteJob,
 } from '../../services/ytdl/store.js';
@@ -36,7 +37,7 @@ const findJob = (req) => {
   const owner = ownerOf(req);
   return owner && row.ownerHash === owner ? row : null;
 };
-const publicRow = ({ filePath, pid, ownerHash, ...safe }) => ({ ...safe, hasFile: !!filePath });
+const publicRow = (req, { filePath, pid, ownerHash, ...safe }) => ({ ...(req.vault ? safe : openRow(safe)), hasFile: !!filePath });
 
 export const postCreate = async (req, res) => {
   try {
@@ -79,7 +80,7 @@ export const postCreate = async (req, res) => {
 export const getStatus = (req, res) => {
   const row = findJob(req);
   if (!row) return error(res, 'job not found', 404);
-  return success(res, publicRow(row));
+  return success(res, publicRow(req, row));
 };
 
 // GET /api/yt-dl/list?status=&page=&pageSize=
@@ -95,7 +96,7 @@ export const getList = (req, res) => {
   const result = listJobs({ status, page, pageSize, ownerHash });
   return success(res, {
     ...result,
-    items: result.items.map(publicRow),
+    items: result.items.map((row) => publicRow(req, row)),
   });
 };
 

@@ -20,6 +20,7 @@ import { MB, int } from '../../services/editor/config.js';
 import { size } from '../../services/editor/limits.js';
 import logger from '../../helpers/logger.js';
 import { browserOf, needVault, notYours } from '../../services/auth/madeBy.js';
+import { openRow } from '../../helpers/withoutPaths.js';
 import { isWorkerOnline, sendToWorker } from '../../services/sentinel/relay.js';
 import {
   createSession, getSession, updateSession, deleteSession, isNobodys, madeSession,
@@ -314,7 +315,7 @@ export const getSessionById = (req, res) => {
   if (!sid) return error(res, 'Bad session id', 400);
   const session = getSession(sid);
   if (!session) return error(res, 'Session not found', 404);
-  res.json(sessionJson(session));
+  res.json(sessionJson(req.vault ? session : openRow(session)));
 };
 
 export const deleteSessionById = async (req, res) => {

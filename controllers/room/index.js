@@ -27,6 +27,7 @@ import { uploadVideoBuffer } from '../../services/aiVideo/cloudinaryStore.js';
 import { publishRoomJob } from '../../services/aiVideo/messageQueue.js';
 import { noteMaker, seesAll } from '../../services/auth/madeBy.js';
 import { openRow } from '../../helpers/withoutPaths.js';
+import { isWorker } from '../../services/auth/workerKey.js';
 
 const ROOT = process.cwd();
 const ROOM_UPLOADS_DIR = path.join(ROOT, 'data', 'room-uploads');
@@ -183,7 +184,7 @@ export const getRoomStatus = (req, res) => {
     mp4Url:          row.mp4Url || null,
     sourceVideoUrl:  (whole && row.sourceVideoUrl) || null,
     progressMessage: row.progressMessage || null,
-    error:           (whole ? row : openRow(row)).error || null,
+    error:           (req.vault || isWorker(req) ? row : openRow(row)).error || null,
     createdAt:       row.createdAt,
     analyzedAt:      row.analyzedAt,
     renderCompletedAt: row.renderCompletedAt,

@@ -39,7 +39,7 @@ router.post(  '/sentinel/sessions/:id/upload-chunk', maybeVault, postUploadChunk
 router.get(   '/sentinel/sessions/:id/video',        getSessionVideo);
 router.post(  '/sentinel/sessions/:id/start',        maybeVault, limitLane('cameraStart'), postStart);
 router.post(  '/sentinel/sessions/:id/stop',         maybeVault, postStop);
-router.get(   '/sentinel/sessions/:id',              getSessionById);
+router.get(   '/sentinel/sessions/:id',              maybeVault, getSessionById);
 router.delete('/sentinel/sessions/:id',              maybeVault, deleteSessionById);
 
 router.get(   '/sentinel/recordings',     maybeVault, getRecordings);

@@ -1,4 +1,4 @@
-import { get, vault } from './stand.mjs';
+import { ask, get, vault } from './stand.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import os from 'node:os';
@@ -22,4 +22,20 @@ test('a joined film does not say where its parts lie on the server', async () =>
     assert.deepEqual(logs.map((l) => l.msg).sort(), ['Downloading [2/2] https://res.cloudinary.com/tmp/v.mp4…', 'Failed: a clip: Invalid data, a clip']);
     assert.ok(!JSON.stringify([row, logs]).includes('upl_1'));
   }
+});
+
+test('what went wrong shows no place on a disk, not even to the browser that asked for it', async () => {
+  const { createRoomJob, markFailed } = await import('../../services/aiVideo/roomStore.js');
+  const { createJob, updateJob } = await import('../../services/ytdl/store.js');
+  const { createSession, updateSession } = await import('../../services/sentinel/store.js');
+  const { setMaker, browserOf } = await import('../../services/auth/madeBy.js');
+  const { ownerHash } = await import('../../services/auth/clientKey.js');
+  const key = 'm'.repeat(48), mine = { 'x-client-key': key }, raw = 'Can not open C:\\Users\\Owner\\work\\in.mp4', open = 'Can not open a file';
+  const roomId = 'room-with-a-path'; createRoomJob({ jobId: roomId, sourceVideoUrl: 'https://res.cloudinary.com/test/home.mp4' }); setMaker('room', roomId, browserOf({ headers: mine }, 'room')); markFailed(roomId, raw);
+  const load = createJob({ url: 'https://youtu.be/abc', format: 'mp4', quality: '720', ownerHash: ownerHash('ytdl', key) }); updateJob(load.id, { status: 'failed', error: raw });
+  const session = createSession({ mode: 'upload', maker: browserOf({ headers: mine }, 'sentinel') }); updateSession(session.id, { status: 'error', error: raw });
+  const read = async (headers) => [(await get(`/room/status/${roomId}`, headers)).error, (await get(`/yt-dl/status/${load.id}`, headers)).error, (await get('/yt-dl/list', headers)).items[0].error, (await ask('GET', `/sentinel/sessions/${session.id}`, headers)).error];
+  assert.deepEqual(await read(mine), Array(4).fill(open));
+  assert.deepEqual(await read(vault), Array(4).fill(raw));
+  assert.equal((await get(`/room/status/${roomId}`, mine)).sourceVideoUrl, 'https://res.cloudinary.com/test/home.mp4');
 });
