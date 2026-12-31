@@ -6,7 +6,7 @@ const PAGE = '/settings', CLOUD = STORE, QUEUE = 'The queue for orders (RabbitMQ
 
 const settings = [
   { at: 'GET /api/admin/server-stats', part: 'stats', what: 'Says how busy the server is: memory, load and how long it has been running.' },
-  { at: 'GET /api/admin/db-stats', part: 'stats', what: 'Says how large the database is and how many rows each table has.' },
+  { at: 'GET /api/admin/db-stats', part: 'stats', what: 'Says how large the database is, how many rows each table has, and how its copies are doing: when each one was made, whether it was checked and what went wrong last.' },
   { at: 'GET /api/admin/disk-stats', part: 'stats', what: 'Says how much room is left on the disk, what our own data takes, and what the last measurement found.' },
   { at: 'POST /api/admin/disk-stats/measure', part: 'stats', limit: 'a new one after 15 minutes, or when it is asked for on purpose', body: ['again:boolean'], what: 'Starts to measure the whole disk, which can take minutes.' },
   { at: 'GET /api/admin/mesh-stats', part: 'stats', what: 'Counts the 3D models by state and kind, and shows the last ten.' },
