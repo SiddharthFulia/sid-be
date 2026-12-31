@@ -477,6 +477,16 @@ const GPU_WORKER = [
   { endpoint: '/api/gpu-worker/room-failed',        method: 'POST', category: 'gpuWorker', subcategory: 'room',      description: 'Room render failed.',                                  upstream: null, auth_required: 'worker-token', rate_limit: null, cache_ttl_sec: 0, params: [], example_url: '/api/gpu-worker/room-failed', tags: ['worker','room'] },
 ];
 
+// ── Likes, plays and time of the games ────────────────────────────
+// `page`: address on the site. `who`: everyone | vault | worker | player.
+const GAME_COUNTS = [
+  { endpoint: '/api/games/counts',            method: 'GET',  category: 'games', subcategory: 'counts', page: '/codex',    who: 'everyone', description: 'Says how often every game was liked and played and for how long, and which ones this visitor likes.', upstream: null, auth_required: false, rate_limit: null, cache_ttl_sec: 0, params: [], example_url: '/api/games/counts', tags: ['games','likes','plays'] },
+  { endpoint: '/api/games/like',              method: 'POST', category: 'games', subcategory: 'counts', page: '/codex',    who: 'everyone', description: 'Keeps the heart of a visitor on a game, or takes it back. One visitor counts once per game.', upstream: null, auth_required: false, rate_limit: '60 in 10 minutes, and 10 new hearts per game and day, from one address', cache_ttl_sec: 0, params: [{ name:'game',type:'text',required:true,source:'body' },{ name:'on',type:'boolean',required:true,source:'body' }], example_url: '/api/games/like', tags: ['games','likes'] },
+  { endpoint: '/api/games/played',            method: 'POST', category: 'games', subcategory: 'counts', page: '/codex',    who: 'everyone', description: 'Counts a round of a game and how long it was played. Keeps nothing about the person.', upstream: null, auth_required: false, rate_limit: '120 an hour, and 6 hours of playing counted per hour, from one address', cache_ttl_sec: 0, params: [{ name:'game',type:'text',required:true,source:'body' },{ name:'seconds',type:'number',required:true,source:'body' },{ name:'round',type:'text',required:true,source:'body' }], example_url: '/api/games/played', tags: ['games','plays'] },
+  { endpoint: '/api/admin/play-counts',       method: 'GET',  category: 'admin', subcategory: 'games',  page: '/settings', who: 'vault',    description: 'Shows you likes, plays and time of every game, in all and for the last days.', upstream: null, auth_required: 'vault', rate_limit: null, cache_ttl_sec: 0, params: [{ name:'days',type:'number',required:false,source:'query' }], example_url: '/api/admin/play-counts?days=30', tags: ['admin','games','plays'] },
+  { endpoint: '/api/admin/play-counts/:game', method: 'GET',  category: 'admin', subcategory: 'games',  page: '/settings', who: 'vault',    description: 'Shows you one game day by day: likes, plays and time.', upstream: null, auth_required: 'vault', rate_limit: null, cache_ttl_sec: 0, params: [{ name:'game',type:'text',required:true,source:'path' },{ name:'days',type:'number',required:false,source:'query' }], example_url: '/api/admin/play-counts/tetris?days=30', tags: ['admin','games','plays'] },
+];
+
 // ── Assemble ──────────────────────────────────────────────────────
 // Order: OSINT tools first (heaviest slice, ~30 entries), then REST
 // aliases, then everything else. Preserved as insertion order in the
@@ -504,6 +514,7 @@ function getCatalog() {
     ...CHESS,
     ...OPERATIONS,
     ...GPU_WORKER,
+    ...GAME_COUNTS,
   ];
   // Normalize: strip any accidentally-set env values that made it through
   // and never surface non-serialisable fields.
