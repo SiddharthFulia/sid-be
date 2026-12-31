@@ -87,6 +87,27 @@ test('a name that has to go while a match runs does not come back with its end',
   for (const p of [a, b, table.a, table.b]) p.kill();
 });
 
+// The name somebody played under is the one in the row of the match, and only that one can be found and taken out.
+test('a new name in the middle of a match does not get into its last sentence', async () => {
+  for (const [what, note] of [['resign', 'Ada gave up.'], ['leave', 'Ada left the table.']]) {
+    const { a, b } = await (await twoIn(S, 'test-table')).begun(), seats = [a, b];
+    for (let n = 0; n < 2; n++) {
+      await b.until(() => b.table?.n === n);
+      seats[b.table.turn].send('move', { n, m: { take: 1 } });
+    }
+    await b.until(() => b.table.n === 2);
+    a.send('me', { name: 'Dora' });
+    await b.until(() => b.room.seats[0].name === 'Dora');
+    a.send(what);
+    await b.until(() => b.result);
+    assert.equal(b.result.note, note);
+    await S.until('it is written down', async () => (await ask('/matches?q=ada')).data.matches[0]?.note === note);
+    await ask('/names', { method: 'POST', body: { name: 'Ada' } });
+    assert.match((await ask('/matches')).data.matches[0].note, /^Player /);
+    for (const p of seats) p.kill();
+  }
+});
+
 test('while the rooms are being started the page still opens', async () => {
   process.kill(S.pid(), 'SIGKILL');
   await S.until('the API knows', () => /next one starts/.test(S.log));

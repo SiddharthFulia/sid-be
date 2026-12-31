@@ -38,8 +38,9 @@ function quit(room, seat, two) {
   if (turnOf(room) !== turn) match.since = Math.max(clock.tick, room.at);
   return play.over(match.state);
 }
-export const resigned = (room, seat) => quit(room, seat, lost(seat, `${room.seats[seat]?.name || 'The other player'} gave up.`));
-export const wentAway = (room, seat, name) => quit(room, seat, lost(seat, `${name} left the table.`));
+// The name is the one in the row of the match, not a new one chosen since: only that one is found when it has to go.
+export const resigned = (room, seat) => quit(room, seat, lost(seat, `${room.players[seat].name} gave up.`));
+export const wentAway = (room, seat) => quit(room, seat, lost(seat, `${room.players[seat].name} left the table.`));
 /** The computer has no move to offer. */
 const helpless = (room, seat) => { const end = resigned(room, seat); if (!end) sendTables(room); return end; };
 

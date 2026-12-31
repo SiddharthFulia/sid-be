@@ -285,11 +285,11 @@ export function standUp(room, member) {
   }
   const left = seated(room), somebody = left.some((m) => !m.bot);
   if (room.status !== PLAYING && !room.played) { if (!somebody || !room.info.late || !enough(room, left.length)) callOff(room); return; }
-  const result = attempt(room, () => (isLive(room) ? room.play.over(room.match.state) : wentAway(room, seat, member.name)));
+  const result = attempt(room, () => (isLive(room) ? room.play.over(room.match.state) : wentAway(room, seat)));
   if (room.closed) return;
   if (!somebody || (left.length < 2 && !underWay(room))) callOff(room);
   else if (result) finish(room, result);
-  else if (left.length < 2) finish(room, { places: room.players.map((_, s) => ({ seat: s, place: room.seats[s] ? 1 : 2, score: 0 })), note: left.length ? `${left[0].name} is the last one here.` : '' });
+  else if (left.length < 2) finish(room, { places: room.players.map((_, s) => ({ seat: s, place: room.seats[s] ? 1 : 2, score: 0 })), note: left.length ? `${room.players[left[0].seat].name} is the last one here.` : '' });
   else if (!isLive(room)) sendTables(room);
 }
 /** Steps of this match so far. */

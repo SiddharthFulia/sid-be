@@ -96,6 +96,7 @@ test('a line that breaks: the seat stays, stands still, and the token brings it 
 test('after 30 seconds the seat is given up, and the one who is left has won', async () => {
   const { a, b } = await (await twoIn(S)).begun();
   a.kill();
+  b.send('me', { name: 'Cleo' });          // the match goes on under the name it began with, its last sentence too
   const end = await b.until(() => b.result, 40_000);
   assert.deepEqual(end, { places: [{ seat: 0, place: 2, score: 0, name: 'Ada', bot: 0 }, { seat: 1, place: 1, score: 0, name: 'Ben', bot: 0 }], note: 'Ben is the last one here.' });
   await b.until(() => b.room.host === b.room.you, 2000, 'and is the host now');
