@@ -33,7 +33,9 @@ function start(code, ...args) {
 const SERVER = `
   const { default: app } = await import(${mod('app.js')});
   const s = app.listen(0, '127.0.0.1', () => console.log('\\n@' + s.address().port));`;
-const ports = await Promise.all(Array.from({ length: PROCESSES }, () => start(SERVER).next()));
+// The first one alone, for it makes the tables. Several that make them at the same moment get in each other's way, and one may not start.
+const ports = [await start(SERVER).next()];
+ports.push(...await Promise.all(Array.from({ length: PROCESSES - 1 }, () => start(SERVER).next())));
 
 let address = 0;
 const send = async (port, what, body, key) => {
