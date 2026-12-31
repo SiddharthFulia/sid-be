@@ -3,7 +3,7 @@
 
 export const SECTIONS = [
   { id: 'people', title: 'With other people', about: 'The games of /play, where several people are in one room. The server works out every match itself, 128 steps a second, and sends each player the pictures.' },
-  { id: 'games', title: 'Chess, scoreboards and likes', about: 'The chess page with its engine, openings, puzzles and saved games, the lists of best scores of the other games, and what is liked and played.' },
+  { id: 'games', title: 'Chess, scoreboards and accounts', about: 'The chess page with its engine, openings, puzzles and saved games, the lists of best scores of the other games, what is liked and played, and the accounts of players.' },
   { id: 'chat', title: 'Agent chat', about: 'The chat with the lead agent and its specialists: messages, saved chats, memory and documents. Everything belongs to the browser that made it.' },
   { id: 'words', title: 'Texts, voices and music', about: 'Short questions to a language model, summaries, speaking and listening, and music.' },
   { id: 'pictures', title: 'Pictures', about: 'Making pictures from a description, changing them, and making them larger or sharper.' },
