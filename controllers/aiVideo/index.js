@@ -280,6 +280,10 @@ async function handleAsyncWorker(req, res, opts, role, originalProvider) {
   });
 }
 
+// An order for a video as everybody sees it: without the picture it starts from. No page
+// shows that, and the ids of all orders stand in the open list.
+const openOrder = ({ imageUrl: _own, ...job }) => openRow(job);
+
 // ─── Status ─────────────────────────────────────────────────
 // Check in-flight first (queued/processing); fall through to Cloudinary (completed).
 // Logs come from the shared job_logs table (logStore), not the legacy
@@ -296,7 +300,7 @@ export const getJobStatus = async (req, res) => {
       if (logs.length === 0 && Array.isArray(inflight.logs)) {
         logs = inflight.logs;
       }
-      return success(res, { ...(whole ? inflight : openRow(inflight)), logs });
+      return success(res, { ...(whole ? inflight : openOrder(inflight)), logs });
     }
     const completed = await getVideo(id);
     if (completed) {
@@ -339,7 +343,7 @@ export const getVideoList = async (req, res) => {
       // Vault filter: hide vault items unless caller is authenticated (req.vault).
       // This applies to in-flight AND failed jobs — vault content stays vault.
       if (!req.vault) {
-        inflight = inflight.filter(j => !j.vault && !isLeftover(j)).map(openRow);
+        inflight = inflight.filter(j => !j.vault && !isLeftover(j)).map(openOrder);
       }
       if (inflight.length) {
         // They come on top of a full first page. Cutting it to `limit` would drop

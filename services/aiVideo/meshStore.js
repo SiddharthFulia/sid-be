@@ -8,6 +8,7 @@ import { randomUUID } from 'crypto';
 import { db } from './db.js';
 import { noLeftovers } from './leftovers.js';
 import { emitJobUpdate } from '../events/jobEvents.js';
+import { forgetMaker } from '../auth/madeBy.js';
 
 function newMeshJobId() {
   return `mesh_${Date.now()}_${randomUUID().slice(0, 8)}`;
@@ -125,6 +126,7 @@ export function updateMeshJob(jobId, patch) {
 }
 
 export function deleteMeshJob(jobId) {
+  forgetMaker('mesh', jobId);
   return deleteStmt.run(jobId).changes > 0;
 }
 

@@ -11,8 +11,8 @@ export default [
   { at: 'POST /api/mesh/generate', kind: 'mesh/generate', page: MODELS, service: PC_AND_STORE, limit: '600 letters',
     body: ['prompt!=a wooden chair', 'model=shap-e', 'steps:number=32', 'seed:number', 'guidance:number', 'negativePrompt', 'meshQuality', 'textureQuality', 'textureResolution:number', 'polygonTarget:number', 'imageUrl'],
     what: 'Orders a 3D model from a description, or from a picture where the kind of model can do that.' },
-  { at: 'GET /api/mesh/status/:jobId', kind: 'mesh/status', page: MODELS, what: 'Says how far a 3D model is, and where to find the finished one.' },
-  { at: 'GET /api/mesh/list', kind: 'mesh/list', page: MODELS, query: ['status', 'page:number=1', 'pageSize:number=24'], example: '/api/mesh/list?pageSize=24', what: 'Lists the 3D models of all visitors, the newest first.' },
+  { at: 'GET /api/mesh/status/:jobId', kind: 'mesh/status', page: MODELS, what: `Says how far a 3D model is, and where to find the finished one. ${UPLOADS}` },
+  { at: 'GET /api/mesh/list', kind: 'mesh/list', page: MODELS, query: ['status', 'page:number=1', 'pageSize:number=24'], example: '/api/mesh/list?pageSize=24', what: 'Lists the 3D models of all visitors, the newest first. The pictures they were made from are only shown to the browser they came from and to the owner.' },
   { at: 'GET /api/mesh/file/:jobId', kind: 'mesh/stream', page: MODELS, keep: 3600, what: 'Sends a 3D model that is kept in the database. Newer models are in the picture store and come from there.' },
   { at: 'DELETE /api/mesh/:jobId', kind: 'mesh/library', page: MODELS, who: 'vault', what: 'Deletes one 3D model.' },
 

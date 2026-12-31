@@ -14,7 +14,7 @@ import {
 } from '../../services/aiVideo/meshStore.js';
 import { publishMeshJob } from '../../services/aiVideo/messageQueue.js';
 import { checkOutside } from '../../services/swarm/safeFetch.js';
-import { isWorker } from '../../services/auth/workerKey.js';
+import { noteMaker, seesAll } from '../../services/auth/madeBy.js';
 import { openRow } from '../../helpers/withoutPaths.js';
 
 // Whitelist of accepted text-to-3D models. Locked down here so the FE
@@ -169,6 +169,7 @@ export const postCreateMeshJob = async (req, res) => {
       polygonTarget: safePolygonTarget,
       imageUrl: safeImageUrl,
     });
+    noteMaker(req, 'mesh', job.jobId);
     publishMeshJob({ jobId: job.jobId, model }).catch(e =>
       logger.warn(`Mesh publish skipped: ${e.message}`));
 
@@ -190,11 +191,18 @@ export const postCreateMeshJob = async (req, res) => {
 };
 
 // GET /api/mesh/status/:jobId — full row minus logs (those come via job-logs).
+// The models are open. The picture one was made from is for the browser it came from, for
+// the owner and for the PC.
+const shown = (req, { logs: _logs, ...row }) => {
+  if (seesAll(req, 'mesh', row.jobId)) return req.vault ? row : openRow(row);
+  const { imageUrl: _own, ...rest } = row;
+  return openRow(rest);
+};
+
 export const getMeshStatus = (req, res) => {
   const row = getMeshJob(req.params.jobId);
   if (!row) return error(res, 'Mesh job not found', 404);
-  const { logs: _logs, ...rest } = row;
-  return success(res, req.vault || isWorker(req) ? rest : openRow(rest));
+  return success(res, shown(req, row));
 };
 
 // GET /api/mesh/list?status=...&page=...&pageSize=...
@@ -208,8 +216,7 @@ export const listMeshJobsCtrl = (req, res) => {
     const page = parseInt(req.query.page, 10) || 1;
     const pageSize = parseInt(req.query.pageSize, 10) || parseInt(req.query.limit, 10) || 24;
     const result = listMeshJobs({ status, page, pageSize, leftovers: false });
-    const slim = result.items.map(({ logs: _logs, ...rest }) => (req.vault ? rest : openRow(rest)));
-    return success(res, { ...result, items: slim });
+    return success(res, { ...result, items: result.items.map((row) => shown(req, row)) });
   } catch (err) {
     logger.error('Mesh list failed', err.message);
     return error(res, 'Something went wrong on our side — please try again.', 500);

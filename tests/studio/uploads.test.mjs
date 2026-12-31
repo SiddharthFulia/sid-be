@@ -1,10 +1,16 @@
-// What somebody sent in, a photo, a voice, a song or a film of their room, goes to the
+// What somebody sent in, a photo, a picture, a voice, a song or a film of their room, goes to the
 // browser it came from, to the owner and to the PC that works with it. A link shows what
 // became of it.
 
 import { PHOTO, SOUND, ask, get, root, vault, worker } from './stand.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { v2 as cloudinary } from 'cloudinary';
+
+// No finished video at Cloudinary.
+const chain = { execute: async () => ({ resources: [] }) };
+for (const step of ['expression', 'sort_by', 'max_results', 'with_field']) chain[step] = () => chain;
+Object.defineProperty(cloudinary, 'search', { value: chain, configurable: true });
 
 const { db } = await import('../../services/aiVideo/db.js');
 
@@ -66,4 +72,20 @@ test('a room that is sent in belongs to the browser it came from', async () => {
   const film = new FormData(); film.append('jobId', 'room_test_2'); film.append('video', new Blob([new Uint8Array(400)], { type: 'video/mp4' }), 'room.mp4');
   const r = await fetch(`${root()}/room/analyze`, { method: 'POST', headers: ann, body: film }); assert.equal(r.status, 200);
   assert.deepEqual(db.prepare("SELECT id FROM made_by WHERE lane = 'room'").pluck().all(), ['room_test_2']);
+});
+
+test('the picture a 3D model or a video starts from: not in the open lists, and not by the ids that stand there', async () => {
+  const START = 'https://res.cloudinary.com/test/photo-of-me.jpg';
+  const mesh = await order('/mesh/generate', { prompt: 'a cat', model: 'trellis', imageUrl: START });
+  await holds(`/mesh/status/${mesh}`, ['imageUrl']);
+  const row = async (list, who, name, id) => (await get(list, who)).items.find((one) => one[name] === id);
+  for (const who of [ann, vault]) assert.equal((await row('/mesh/list', who, 'jobId', mesh)).imageUrl, START);
+  for (const who of OTHERS) { const seen = await row('/mesh/list', who, 'jobId', mesh); assert.deepEqual(['imageUrl' in seen, seen.prompt], [false, 'a cat']); }
+  await ask('DELETE', `/mesh/${mesh}`, vault); assert.equal(db.prepare("SELECT COUNT(*) FROM made_by WHERE lane = 'mesh'").pluck().get(), 0);
+
+  const film = await order('/ai-video/generate', { prompt: 'a boat at night', provider: 'local', silentWake: true, imageUrl: START });
+  for (const who of [vault, worker]) assert.equal((await get(`/ai-video/status/${film}`, who)).imageUrl, START);
+  for (const who of OTHERS) for (const url of [`/ai-video/status/${film}`, '/ai-video/jobs']) assert.ok(!JSON.stringify(await get(url, who)).includes(START), url);
+  assert.equal((await row('/ai-video/list', vault, 'videoId', film)).imageUrl, START);
+  assert.deepEqual([(await row('/ai-video/list', {}, 'videoId', film)).prompt, 'imageUrl' in await row('/ai-video/list', {}, 'videoId', film)], ['a boat at night', false]);
 });

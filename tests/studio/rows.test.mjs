@@ -44,6 +44,6 @@ test('what failed is shown without the PC and without places on a disk, in lists
     assert.equal((await get(one, vault)).error, OLD.error, one);
   }
   // The PC asks with its key and gets its order whole.
-  assert.equal((await get(`/mesh/status/${mesh.jobId}`, worker)).workerId, OLD.workerId);
+  assert.equal((await get(`/ai-video/status/${videoId}`, worker)).workerId, OLD.workerId);
   assert.equal((await ask('GET', '/mesh/status/none')).http, 404);
 });
