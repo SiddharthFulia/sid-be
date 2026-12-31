@@ -54,7 +54,7 @@ const jobIdToRenderId = new Map();
 export function tagJobsToRender(renderId, jobIds = []) {
   if (!renderId || !Array.isArray(jobIds)) return;
   for (const jobId of jobIds) {
-    if (jobId) jobIdToRenderId.set(jobId, renderId);
+    if (jobId) jobIdToRenderId.set(String(jobId), renderId);
   }
 }
 
@@ -71,15 +71,21 @@ export function appendLog(jobId, lane, msg, explicitRenderId = null) {
   if (!jobId || !VALID_LANES.has(lane)) return null;
   const line = String(msg || '').slice(0, 300);
   if (!line) return null;
-  const cinemaRenderId = explicitRenderId || jobIdToRenderId.get(jobId) || null;
+  const cinemaRenderId = explicitRenderId || jobIdToRenderId.get(String(jobId)) || null;
   const info = insertStmt.run({
-    jobId, lane, ts: Date.now(), msg: line, cinemaRenderId,
+    jobId: String(jobId), lane, ts: Date.now(), msg: line, cinemaRenderId,
   });
   return info.lastInsertRowid;
 }
 
 // Lines from before these things were taken out where they are written are still kept.
 const shown = (rows) => rows.map((row) => ({ ...row, msg: openLine(row.msg) }));
+
+// The lines of joined films were kept under "14.0" for a while, because a number went
+// into a column of text.
+const read = (stmt, { jobId, ...more }) => (more.lane === 'combine' ? [`${jobId}`, `${jobId}.0`] : [String(jobId)])
+  .flatMap((id) => stmt.all({ jobId: id, ...more }));
+const oldestFirst = (rows) => rows.sort((a, b) => a.ts - b.ts);
 
 /**
  * List logs for a job. Two modes:
@@ -90,10 +96,10 @@ export function listLogs({ jobId, lane, sinceTs = 0, limit = 80 } = {}) {
   if (!jobId || !VALID_LANES.has(lane)) return [];
   const safeLimit = Math.min(Math.max(limit, 1), 500);
   if (sinceTs > 0) {
-    return shown(listSinceStmt.all({ jobId, lane, since: sinceTs, limit: safeLimit }));
+    return shown(oldestFirst(read(listSinceStmt, { jobId, lane, since: sinceTs, limit: safeLimit })).slice(0, safeLimit));
   }
-  // Initial load — grab last N descending, then flip to chronological order
-  return shown(listAllStmt.all({ jobId, lane, limit: safeLimit }).reverse());
+  // Initial load — the last N, in chronological order
+  return shown(oldestFirst(read(listAllStmt, { jobId, lane, limit: safeLimit }).reverse()).slice(-safeLimit));
 }
 
 // Stream of every log written under a cinema renderId, across every
