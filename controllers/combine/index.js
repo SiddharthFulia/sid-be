@@ -16,6 +16,7 @@ import crypto from 'crypto';
 import multer from 'multer';
 import { success, error } from '../../helpers/res_helper.js';
 import { refuse } from '../../helpers/refuse.js';
+import { withoutPaths } from '../../helpers/withoutPaths.js';
 import { roomStorage, withRoom } from '../../middlewares/uploads.js';
 import { assertRoom } from '../../services/diskRoom.js';
 import { sizeOf } from '../../services/editor/storage.js';
@@ -88,7 +89,7 @@ async function resolveSource(spec) {
     }
     return {
       url: localPath,        // local path — bypass HTTP fetch
-      title: spec.title || path.basename(localPath),
+      title: spec.title || null,   // its name on the disk is its key
       vault: 0,
     };
   }
@@ -140,12 +141,13 @@ export const postCreate = async (req, res) => {
         appendJobLog(job.id, 'combine', `Combine ${job.id} complete (${(result.sizeBytes / 1024 / 1024).toFixed(1)} MB, ${result.strategy})`);
         logger.info(`combine done jobId=${job.id} size=${result.sizeBytes} strategy=${result.strategy}`);
       } catch (err) {
+        const why = withoutPaths(err?.message || err);
         updateCombine(job.id, {
           status:      'failed',
-          error:       String(err?.message || err).slice(0, 800),
+          error:       why.slice(0, 800),
           completedAt: new Date().toISOString(),
         });
-        appendJobLog(job.id, 'combine', `Failed: ${err?.message || err}`);
+        appendJobLog(job.id, 'combine', `Failed: ${why}`);
         logger.warn(`combine failed jobId=${job.id}: ${err?.message || err}`);
       }
     })();
@@ -164,8 +166,10 @@ export const getStatus = (req, res) => {
   // Vault-private rows are 404 to anonymous viewers — same shape as a
   // genuinely missing id so we don't leak existence.
   if (row.vault && !req.vault) return error(res, 'combine job not found', 404);
-  // Don't leak the absolute disk path.
+  // Where the film and its parts lie on the disk stays here.
   const { outputPath: _op, ...safe } = row;
+  safe.sources = row.sources.map(({ url, ...source }) => (/^https?:/i.test(url) ? { ...source, url } : source));
+  if (row.error) safe.error = withoutPaths(row.error);
   return success(res, safe);
 };
 

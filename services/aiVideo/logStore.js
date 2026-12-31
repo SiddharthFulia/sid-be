@@ -14,6 +14,7 @@
 // history. The FE keeps the running list locally and appends.
 
 import { db } from './db.js';
+import { withoutPaths } from '../../helpers/withoutPaths.js';
 
 const VALID_LANES = new Set(['video', 'image', 'lipsync', 'audio', 'mesh', 'combine', 'deepfake']);
 
@@ -77,6 +78,9 @@ export function appendLog(jobId, lane, msg, explicitRenderId = null) {
   return info.lastInsertRowid;
 }
 
+// Lines from before the paths were taken out where they are written are still kept.
+const shown = (rows) => rows.map((row) => ({ ...row, msg: withoutPaths(row.msg) }));
+
 /**
  * List logs for a job. Two modes:
  *  • since > 0  → only entries newer than that ms epoch, ASC (cursor poll)
@@ -86,10 +90,10 @@ export function listLogs({ jobId, lane, sinceTs = 0, limit = 80 } = {}) {
   if (!jobId || !VALID_LANES.has(lane)) return [];
   const safeLimit = Math.min(Math.max(limit, 1), 500);
   if (sinceTs > 0) {
-    return listSinceStmt.all({ jobId, lane, since: sinceTs, limit: safeLimit });
+    return shown(listSinceStmt.all({ jobId, lane, since: sinceTs, limit: safeLimit }));
   }
   // Initial load — grab last N descending, then flip to chronological order
-  return listAllStmt.all({ jobId, lane, limit: safeLimit }).reverse();
+  return shown(listAllStmt.all({ jobId, lane, limit: safeLimit }).reverse());
 }
 
 // Stream of every log written under a cinema renderId, across every
@@ -98,7 +102,7 @@ export function listLogs({ jobId, lane, sinceTs = 0, limit = 80 } = {}) {
 export function listLogsByRender({ renderId, sinceTs = 0, limit = 500 } = {}) {
   if (!renderId) return [];
   const safeLimit = Math.min(Math.max(limit, 1), 2000);
-  return listByRenderStmt.all({ renderId, since: sinceTs, limit: safeLimit });
+  return shown(listByRenderStmt.all({ renderId, since: sinceTs, limit: safeLimit }));
 }
 
 /** Convenience for status endpoints — returns the last 80 entries. */
