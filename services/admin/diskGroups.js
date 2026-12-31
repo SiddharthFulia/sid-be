@@ -17,6 +17,7 @@ export function diskGroups({ app, home }) {
   const inHome = (...p) => path.posix.join(home, ...p);
   return [
     { id: 'database', kind: 'data', label: 'Database', paths: ['sid.db', 'sid.db-wal', 'sid.db-shm'].map((f) => inApp('data', f)), note: 'Stays. Chats, games, jobs and 3D models are saved in it.' },
+    { id: 'copies', kind: 'data', label: 'Copies of the database', paths: [inApp('data/copies')], note: 'Stays. The server makes one every night, keeps three and removes the oldest itself.' },
     { id: 'editor', kind: 'data', label: 'Video editor', paths: [EDITOR], note: `Stays. Exports go by themselves after ${LIMITS.renderKeepDays} days, projects nobody opens after ${LIMITS.keepDays}.` },
     { id: 'saved-videos', kind: 'data', label: 'Saved videos', paths: [inApp('data/edit-library'), inApp('data/realism-library')], note: 'Stays. Each one goes when it is deleted in its library.' },
     { id: 'combined', kind: 'data', label: 'Joined videos', paths: [inApp('data/combined-videos')], note: 'Stays. Each one goes when it is deleted on the site.' },

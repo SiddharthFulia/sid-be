@@ -3,7 +3,7 @@
 // server stats, db stats, queue depths, or worker heartbeats.
 //
 //   GET  /api/admin/server-stats   — CPU / RAM / load / uptime
-//   GET  /api/admin/db-stats       — sqlite file size + per-table row counts
+//   GET  /api/admin/db-stats       — sqlite file size + per-table row counts + the copies of it
 //   GET  /api/admin/disk-stats     — room on the disk, our own data, last measurement of the rest
 //   POST /api/admin/disk-stats/measure — measures the rest of the disk
 //   GET  /api/admin/queues         — RabbitMQ queue depths via channel.checkQueue
@@ -26,6 +26,7 @@ import { getAllWorkerStatuses, isWorkerOnline } from '../../services/aiVideo/job
 import { listTables } from '../../services/admin/dbExplorer.js';
 import { listAllQueues } from '../../services/rabbitmq/managementApi.js';
 import { diskUsage, room } from '../../services/admin/diskUsage.js';
+import { ownerFigures } from '../../services/dbCopies/index.js';
 
 // Whitelist of purgeable queues. Discovery for /admin/queues is dynamic
 // via the management API — this list only bounds the /queues/purge action
@@ -81,6 +82,7 @@ export const getServerStats = async (_req, res) => {
 // ─── DB stats ───────────────────────────────────────────────────
 // PRAGMA page_count * page_size = total sqlite file size on disk. Row counts
 // come from the live schema (cached 30s), so new tables show up by themselves.
+// `copies` says how the server's own copies are doing (services/dbCopies).
 export const getDbStats = async (_req, res) => {
   try {
     let sizeBytes = 0;
@@ -93,7 +95,7 @@ export const getDbStats = async (_req, res) => {
     }
 
     const tables = listTables().map(({ name, rowCount }) => ({ name, rows: rowCount }));
-    return success(res, { sizeBytes, tables });
+    return success(res, { sizeBytes, tables, copies: ownerFigures() });
   } catch (err) {
     logger.error('admin getDbStats failed', err.message);
     return error(res, err.message, 500);
@@ -248,6 +250,7 @@ export const getActivityTimeseries = async (req, res) => {
 //        • sqlite     : data/sid.db (+ -wal / -shm)
 //        • combined   : data/combined-videos/  (ffmpeg-concat outputs)
 //        • ytdl       : data/yt-downloads/     (yt-dlp / Cobalt downloads)
+//        • copies     : data/copies/           (the server's own copies of the database)
 //        • workersJSON: small status JSONs (tokens, gpu-worker-status)
 //   3) Aggregate row counts that map to "what's in the DB" — chess games,
 //      meshes, videos, audio, lipsync, deepfake, cinema projects.
@@ -260,6 +263,7 @@ export const getActivityTimeseries = async (req, res) => {
 const BUCKET_DEFS = [
   { id: 'combined',    label: 'Combined videos',  rel: 'data/combined-videos',  emoji: '🎬' },
   { id: 'ytdl',        label: 'YouTube downloads', rel: 'data/yt-downloads',    emoji: '📼' },
+  { id: 'copies',      label: 'Copies of the database', rel: 'data/copies' },
 ];
 
 async function walkSize(dirPath) {
@@ -325,7 +329,7 @@ export const getDiskStats = async (_req, res) => {
     let other = 0, otherCount = 0;
     try {
       const entries = await fsp.readdir(DATA_DIR, { withFileTypes: true });
-      const known = new Set(['sid.db', 'sid.db-wal', 'sid.db-shm', 'combined-videos', 'yt-downloads']);
+      const known = new Set(['sid.db', 'sid.db-wal', 'sid.db-shm', 'combined-videos', 'yt-downloads', 'copies']);
       for (const ent of entries) {
         if (known.has(ent.name)) continue
         const full = path.join(DATA_DIR, ent.name);
