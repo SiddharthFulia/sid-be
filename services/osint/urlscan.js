@@ -7,7 +7,7 @@ export default {
   description: 'urlscan.io search index (submitted URL scans).',
   paramSchema: [
     { key: 'query', label: 'Query', type: 'text', placeholder: 'domain:google.com', helper: 'Lucene query (domain:x, ip:x, filename:x)', required: true, source: 'path' },
-    { key: 'size',  label: 'Size',  type: 'number', placeholder: '5', helper: 'Max results (1–100)', required: false, source: 'query' },
+    { key: 'size',  label: 'Size',  type: 'number', placeholder: '5', helper: 'At most 100 results', required: false, source: 'query' },
   ],
   needsKey: null,
   async run({ query }, { size } = {}) {

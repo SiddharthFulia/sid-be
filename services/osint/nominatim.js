@@ -6,7 +6,7 @@ export default {
   description: 'OpenStreetMap geocoding (place → lat/lng). Keyless.',
   paramSchema: [
     { key: 'query', label: 'Place', type: 'text', placeholder: 'Eiffel Tower', helper: 'Free-form place name', required: true, source: 'path' },
-    { key: 'limit', label: 'Limit', type: 'number', placeholder: '5', helper: 'Max results (1–20)', required: false, source: 'query' },
+    { key: 'limit', label: 'Limit', type: 'number', placeholder: '5', helper: 'At most 20 results', required: false, source: 'query' },
   ],
   needsKey: null,
   async run({ query }, { limit } = {}) {

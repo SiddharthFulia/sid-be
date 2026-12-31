@@ -5,7 +5,7 @@ export default {
   name: 'randomuser',
   description: 'Generate a random synthetic user profile. Keyless.',
   paramSchema: [
-    { key: 'results', label: 'Count',    type: 'number', placeholder: '1',  helper: 'Number of users (1–20)', required: false, source: 'query' },
+    { key: 'results', label: 'Count',    type: 'number', placeholder: '1',  helper: 'At most 20 people', required: false, source: 'query' },
     { key: 'nat',     label: 'Nation',   type: 'text',   placeholder: 'us', helper: '2-letter country hint (us, gb, in…)', required: false, source: 'query' },
     { key: 'gender',  label: 'Gender',   type: 'text',   placeholder: '',   helper: 'male, female, or blank', required: false, source: 'query' },
   ],

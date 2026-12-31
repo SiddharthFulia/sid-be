@@ -137,6 +137,14 @@ test('every sentence can be understood alone', () => {
   assert.deepEqual(wrong, []);
 });
 
+// Also what comes from elsewhere, as the hints of the lookups do: this looks at whole answers.
+test('no text of the guide holds a long dash', async () => {
+  for (const address of ['/api/admin/api-guide', '/api/api-catalog']) {
+    const text = await (await fetch(at + address, owner)).text();
+    assert.deepEqual(text.match(/"[^"]*[\u2012-\u2015][^"]*"/g) || [], [], address);
+  }
+});
+
 test('the sections and the way of a match', () => {
   assert.ok(sections.length >= 12 && sections.length <= 16, `${sections.length} sections`);
   assert.equal(new Set(sections.map((s) => s.id)).size, sections.length);

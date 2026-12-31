@@ -7,7 +7,7 @@ export default {
   paramSchema: [
     { key: 'state', label: 'State', type: 'text', placeholder: 'CALIFORNIA', helper: 'Full state name (uppercase), optional', required: false, source: 'query' },
     { key: 'name',  label: 'Name',  type: 'text', placeholder: 'Chase',      helper: 'Bank name fragment, optional',            required: false, source: 'query' },
-    { key: 'limit', label: 'Limit', type: 'number', placeholder: '10',       helper: 'Max results (1–50)',                     required: false, source: 'query' },
+    { key: 'limit', label: 'Limit', type: 'number', placeholder: '10',       helper: 'At most 50 results',                     required: false, source: 'query' },
   ],
   needsKey: null,
   async run(_p, { state, name, limit } = {}) {
