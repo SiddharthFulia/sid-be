@@ -142,6 +142,18 @@ export const TABLE_CONTEXT = {
       'JOIN scoreboard_players on playerId = scoreboard_players.id',
     ],
   },
+  game_likes: {
+    purpose: 'Who likes which game: one line per person and game.',
+    notes: ['whoHash is a hash of a random key of a browser or of an account number, no person; createdAt is a day'],
+  },
+  game_counts: {
+    purpose: 'Likes, plays and time of every game, in all.',
+    notes: ["likes = the lines in game_likes; one play = one person's round; game = 'play-<id>' is a game with other people"],
+  },
+  game_days: {
+    purpose: 'Likes, plays and time of every game for each day (UTC).',
+    notes: ['likes = given on that day and not taken back; games as in game_counts'],
+  },
   room_jobs: {
     purpose: 'AI Room Designer jobs (sweep video → render).',
     notes: ['status ∈ {queued, analyzing, ready, rendering, completed, failed}'],
