@@ -130,7 +130,8 @@ most. Five wrong ones in a minute close the connection (1008), as does no `hello
 gather, countdown (COUNTDOWN), playing, result, and again when all are ready.
 
 - Whose line is gone keeps the seat for BACK_WITHIN (`here: false`). Who comes back or watches gets begin and FULL.
-- Idle: no input that changed for `idle` seconds of the game's entry; the seat is given up.
+- Idle: no input that changed for `idle` seconds of the game's entry; the seat is given up. Not while the game says
+  that the seat is out (`isOut`): who is out may look on to the end.
 - The host is gone: the next one who came. No people for 60 s, or nothing happened for 30 min: the room ends.
 - The lobby's whole list goes to a line every 3 s at most. Who asks for it again sooner waits for it; who has it gets none.
 - An address opens 6 rooms, 2 of them for live games. It makes 24 connections at once and then 2 a second.
@@ -159,6 +160,7 @@ state is plain JSON and goes on the same after a round trip. `tests/rooms/live-r
     step(s, inputs)             inputs[seat]: the input, `hit` (buttons that went down) and `seen`; on the server
                                 never null, a free seat has `neutral`. null: a page is guessing, go on as before
     over(s) -> null | { places: [{ seat, place, score }], note }        place 1 may be shared
+    isOut(s, seat)                                                      optional: out of the match, and only looks on
     write(s, w)   read(r) -> state
     input: { neutral, write(input, w), read(r) -> input or null }
     bot(s, seat, mind) -> input                                         16 times a second; mind.level 1 to 3

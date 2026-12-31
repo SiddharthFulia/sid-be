@@ -201,6 +201,16 @@ test('a game that lets people in late, and one that sends away who does nothing'
   for (const p of [a, b, c]) p.kill();
 });
 
+test('who is out may look on to the end, whoever still plays has to do something', async () => {
+  const { a, b } = await (await twoIn(S, 'test-late', { seats: 4, options: { trouble: 'out' } })).begun();
+  const moving = setInterval(() => a.input(live, { dir: Math.floor(performance.now() / 300) % 2 ? 1 : -1 }), 250);
+  await sleep(4500);                                                           // half as long again as the game allows
+  assert.deepEqual([a.state(live).here, b.last('left')], [[true, true, false, false], undefined]);
+  clearInterval(moving);
+  await a.until(() => a.last('left')?.why === 'idle', 8000);
+  for (const p of [a, b]) p.kill();
+});
+
 test('one room breaks, the others play on', async () => {
   const good = await (await twoIn(S)).begun();
   for (const trouble of ['step', 'write', 'bot']) {

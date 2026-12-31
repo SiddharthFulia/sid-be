@@ -126,6 +126,8 @@ test('out is who has no room left; the others go on, and practice changes nothin
   game.leave(s, 1);
   const { places } = game.over(s);
   assert.deepEqual(places.map((p) => p.place), [3, 2, 1]);
+  assert.deepEqual([places[0].score, w.rows], [0, 4]);                         // rows of the practice don't count
+  assert.deepEqual([0, 1, 2].map((i) => game.isOut(s, i)), [true, true, false]);
 });
 
 test('the page works out its own well exactly, 50 steps ahead', () => {

@@ -18,12 +18,14 @@ export default {
       if (!input || !s.here[i]) return;
       s.x[i] = clamp(s.x[i] + input.dir * 10 * DT, -100, 100);
       if (input.hit & 1) { s.points[i]++; s.seen[i] = input.seen; }
+      if (s.trouble === 'out' && i === 1) s.points[i] = 100;
     });
   },
   over(s) {
     if (s.n < s.end && Math.max(...s.points) < s.goal) return null;
     return { places: s.points.map((score, seat) => ({ seat, score, place: 1 + s.points.filter((p) => p > score).length })), note: 'Counted.' };
   },
+  isOut: (s, seat) => s.points[seat] === 100,
   write(s, w) { trip(s, 'write'); w.u16(s.n & 0xffff).u8(s.x.length); s.x.forEach((x, i) => w.fix(x, 300).u8(s.points[i]).u8(s.seen[i]).u8(s.here[i] ? 1 : 0)); },
   read(r) {
     const s = { n: r.u16(), x: [], points: [], seen: [], here: [] };

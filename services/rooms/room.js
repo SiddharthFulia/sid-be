@@ -417,7 +417,9 @@ export function lookAfter(room, tick) {
   for (const m of people(room)) {
     if (room.closed) return;
     if (!m.conn) { if (tick - m.goneAt > BACK_WITHIN && !room.waits) leave(room, m); continue; }
-    if (room.status === PLAYING && isLive(room) && m.seat >= 0 && tick - m.active > ticks(room.info.idle)) leave(room, m, 'idle');
+    if (room.status !== PLAYING || !isLive(room) || m.seat < 0) continue;
+    if (room.play.isOut?.(room.match.state, m.seat)) m.active = tick;       // who is out may look on to the end
+    else if (tick - m.active > ticks(room.info.idle)) leave(room, m, 'idle');
   }
   if (room.closed) return;
   if (room.aloneSince && tick - room.aloneSince > EMPTY) close(room, 'closed');
