@@ -2,7 +2,7 @@
 //
 // Endpoints
 //   POST   /api/edit/upload                multipart 'video' → { id, url, bytes, vault }
-//   GET    /api/edit/list?vaultOnly=…      list of saved edits (vault items hidden if not logged in)
+//   GET    /api/edit/list                  vault: list of saved edits (empty for everybody else)
 //   GET    /api/edit/file/:id.mp4          stream the MP4 with Range support
 //   GET    /api/edit/poster/:id.jpg        first-frame thumbnail (ffmpeg-extracted lazily on first request)
 //   DELETE /api/edit/:id                   vault-required
@@ -13,9 +13,9 @@
 // request to keep upload fast.
 //
 // Vault model:
-//   - Anonymous uploads land with vault=0 (public).
+//   - Anonymous uploads land with vault=0: whoever has the link can play them.
 //   - Vault-token uploads land with vault=1 (private).
-//   - GET /list with no vault token hides vault rows entirely.
+//   - GET /list with no vault token is empty: nobody browses what others saved.
 //   - DELETE / bulk-delete always require the vault token.
 
 import fs from "fs";
@@ -30,6 +30,7 @@ import { refuse } from "../../helpers/refuse.js";
 import { roomStorage, withRoom } from "../../middlewares/uploads.js";
 import { NoRoom } from "../../services/diskRoom.js";
 import { mayReadFile, signFileLink } from "../../services/auth/vault.js";
+import { listFor } from "../../services/auth/vaultOnly.js";
 import { probeClip } from "../../services/ffmpeg/probe.js";
 
 const ROOT      = process.cwd();
@@ -110,20 +111,19 @@ export const postEditUpload = (req, res) => {
 };
 
 // ─── GET /api/edit/list ──────────────────────────────────────
-// Vault-aware: anonymous callers never see vault=1 rows.
-export const getEditList = (_req, res) => {
-  const isVault = !!_req.vault;
+// For the vault. Whoever saved something has its link.
+export const getEditList = (req, res) => {
   const entries = fs.readdirSync(LIB_DIR)
     .filter((n) => n.endsWith(".json"))
     .map((n) => {
       const id = path.parse(n).name;
       return readSidecar(id);
     })
-    .filter((m) => !!m && (isVault || !m.vault))
+    .filter(Boolean)
     .sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""));
 
   const items = entries.map((m) => ({ ...m, ...links(m) }));
-  return success(res, { items, count: items.length, vaultUnlocked: isVault });
+  return success(res, listFor(req, { items, count: items.length, vaultUnlocked: !!req.vault }));
 };
 
 // ─── GET /api/edit/file/:id.<ext> ─────────────────────────────

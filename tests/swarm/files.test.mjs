@@ -29,7 +29,7 @@ test('a video saved with the vault open stays private and still plays for its ow
   const mine = await upload(vault); const other = await upload(vault); const open = await upload({});
   assert.equal(mine.vault, 1); assert.equal(open.vault, 0);
   const list = async (headers) => (await (await fetch(`${api}/edit/list`, { headers })).json()).data.items.map((i) => i.id).sort();
-  assert.deepEqual(await list({}), [open.id]);
+  assert.deepEqual(await list({}), [], 'nobody browses what others saved');
   assert.deepEqual(await list(vault), [mine.id, other.id, open.id].sort());
 
   assert.equal(await status(open.url, {}), 200);
@@ -38,7 +38,7 @@ test('a video saved with the vault open stays private and still plays for its ow
   const token = mine.url.split('t=')[1];
   assert.equal(await status(`${plain(other.url)}?t=${token}`, {}), 401, 'a link opens one file only');
   assert.equal(await status('/api/edit/list', { authorization: `Bearer ${token}` }), 200);
-  assert.deepEqual(await list({ authorization: `Bearer ${token}` }), [open.id], 'a link is not a login');
+  assert.deepEqual(await list({ authorization: `Bearer ${token}` }), [], 'a link is not a login');
   assert.equal(await status(`${plain(mine.url)}?t=${jwt.sign({ scope: 'file', file: `edit:${mine.id}` }, 'test-secret', { expiresIn: -5 })}`, {}), 401, 'old links stop working');
   assert.equal(await status(plain(mine.poster), {}), 401);
 });
@@ -51,7 +51,7 @@ test('the server refuses to download from itself, private networks and file path
   for (const bad of ['/etc/passwd', 'C:/x/data/sid.db', 'data/sid.db', 'file:///etc/passwd', 'http://169.254.169.254/x']) {
     assert.equal((await post('/combine', { sources: [{ url: bad }, { url: good }] })).status, 400, bad);
   }
-  assert.equal((await (await fetch(`${api}/realism/list`)).json()).data.count, 0);
+  assert.equal((await (await fetch(`${api}/realism/list`, { headers: vault })).json()).data.count, 0);
 });
 
 const clip = (name, args) => { const f = path.join(dir, name); const r = spawnSync('ffmpeg', ['-y', ...args, f]); assert.equal(r.status, 0, String(r.stderr).slice(-400)); return f; };

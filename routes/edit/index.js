@@ -1,7 +1,7 @@
 // /api/edit/* — Video editor library routes.
 //
-// Upload is open (anonymous saves land as public); delete is
-// vault-required (cost protection + private item visibility).
+// Upload is open, and whoever saved something plays it by its link. The list
+// and deleting are for the vault.
 
 import { Router } from "express";
 import { maybeVault, requireVault } from "../../services/auth/vault.js";

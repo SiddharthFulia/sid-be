@@ -17,6 +17,7 @@ import multer from 'multer';
 import { success, error } from '../../helpers/res_helper.js';
 import { refuse } from '../../helpers/refuse.js';
 import { withoutPaths } from '../../helpers/withoutPaths.js';
+import { listFor } from '../../services/auth/vaultOnly.js';
 import { roomStorage, withRoom } from '../../middlewares/uploads.js';
 import { assertRoom } from '../../services/diskRoom.js';
 import { sizeOf } from '../../services/editor/storage.js';
@@ -175,9 +176,8 @@ export const getStatus = (req, res) => {
 
 // Paginated list. Query: ?visibility=public|vault&status=&page=&pageSize=
 // pageSize is clamped server-side to [1, 1000]; default 20.
-// visibility=vault only succeeds when req.vault is true; otherwise we
-// silently coerce to 'public' so unauthenticated callers can't enumerate
-// vaulted rows.
+// The list is for the vault: without it the answer is empty, whatever was asked
+// for. The page follows the films of a browser by their ids (/combine/status).
 export const getList = (req, res) => {
   const visibility = (req.query.visibility || 'public').toLowerCase();
   const wantsVault = visibility === 'vault' && req.vault;
@@ -187,7 +187,7 @@ export const getList = (req, res) => {
   const page     = parseInt(req.query.page, 10)     || 1;
   const pageSize = parseInt(req.query.pageSize, 10) || 20;
   const result = listCombines({ vault: wantsVault ? 1 : 0, status, page, pageSize });
-  return success(res, { ...result, visibility: wantsVault ? 'vault' : 'public' });
+  return success(res, listFor(req, { ...result, visibility: wantsVault ? 'vault' : 'public' }));
 };
 
 // Auto-delete-on-first-download was REMOVED (2026-05-25) — it was a

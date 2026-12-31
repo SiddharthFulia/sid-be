@@ -35,8 +35,9 @@ before(async () => {
 });
 after(() => server.close());
 
+export const root = () => `http://127.0.0.1:${server.address().port}/api`;
 export const ask = async (method, url, headers = {}, body) => {
-  const res = await fetch(`http://127.0.0.1:${server.address().port}/api${url}`, { method, headers: { ...headers, ...(body && { 'content-type': 'application/json' }) }, body: body && JSON.stringify(body) });
+  const res = await fetch(`${root()}${url}`, { method, headers: { ...headers, ...(body && { 'content-type': 'application/json' }) }, body: body && JSON.stringify(body) });
   return { http: res.status, ...await res.json() };
 };
 export const get = async (url, headers) => (await ask('GET', url, headers)).data;

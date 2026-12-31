@@ -24,6 +24,7 @@ import { success, error } from '../../helpers/res_helper.js';
 import logger from '../../helpers/logger.js';
 import { chatGroq } from '../../services/groq.js';
 import { mayReadFile, signFileLink } from '../../services/auth/vault.js';
+import { listFor } from '../../services/auth/vaultOnly.js';
 import { downloadPublic } from '../../services/swarm/safeFetch.js';
 import { refuse } from '../../helpers/refuse.js';
 import { NoRoom } from '../../services/diskRoom.js';
@@ -268,16 +269,15 @@ export const postSaveFromUrl = async (req, res) => {
   }
 };
 
-// GET /api/realism/list  — vault-aware
+// GET /api/realism/list: for the vault. Whoever made one has its link.
 export const getRealismList = (req, res) => {
-  const isVault = !!req.vault;
   const items = fs.readdirSync(LIB_DIR)
     .filter((n) => n.endsWith('.json'))
     .map((n) => readSidecar(path.parse(n).name))
-    .filter((m) => !!m && (isVault || !m.vault))
+    .filter(Boolean)
     .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
     .map((m) => ({ ...m, ...links(m) }));
-  return success(res, { items, count: items.length, vaultUnlocked: isVault });
+  return success(res, listFor(req, { items, count: items.length, vaultUnlocked: !!req.vault }));
 };
 
 // GET /api/realism/file/:name      Range streaming + vault check
