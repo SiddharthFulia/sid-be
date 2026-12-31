@@ -17,7 +17,7 @@ import { sleep, startServer, twoIn } from './server.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const mod = (file) => JSON.stringify(pathToFileURL(path.join(root, file)).href);
-const OURS = /^(play_|idx_play_)/;
+const OURS = /^(play_|idx_play_|(idx_)?game_(likes|counts|days))/; // the second ones count what is played, see services/games/countTables.js
 const memory = () => { const db = new Database(':memory:'); db.pragma('foreign_keys = ON'); return db; };
 const key = (n) => { const b = Buffer.alloc(32); b.writeUInt32BE(n); return b; };
 const match = (more = {}) => ({ game: 'chess', options: { clock: '5+3' }, isOpen: true, startedAt: Date.now() - 60_000, seconds: 60, winner: 0, note: 'Ben gave up.',
@@ -55,7 +55,7 @@ test('an older database keeps every table and every row, and a second start chan
   const after = look(file);
   const others = ({ objects, rows }) => [objects.filter((o) => !OURS.test(o.tbl_name)), Object.entries(rows).filter(([name]) => !OURS.test(name))];
   assert.deepEqual(others(after), others(before));
-  assert.deepEqual(after.objects.filter((o) => OURS.test(o.tbl_name) && o.sql).map((o) => o.name).sort(), ['idx_play_characters_old', 'idx_play_characters_one', 'idx_play_matches_game', 'idx_play_matches_new', 'idx_play_players_bare', 'idx_play_players_named', 'play_characters', 'play_hours', 'play_load', 'play_matches', 'play_players']);
+  assert.deepEqual(after.objects.filter((o) => OURS.test(o.tbl_name) && o.sql).map((o) => o.name).sort(), ['game_counts', 'game_days', 'game_likes', 'idx_game_likes_who', 'idx_play_characters_old', 'idx_play_characters_one', 'idx_play_matches_game', 'idx_play_matches_new', 'idx_play_players_bare', 'idx_play_players_named', 'play_characters', 'play_hours', 'play_load', 'play_matches', 'play_players']);
   start();
   assert.deepEqual(look(file), after);
 });

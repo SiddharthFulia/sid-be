@@ -14,7 +14,7 @@ import { playTables } from '../../services/rooms/tables.js';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const mod = (file) => JSON.stringify(pathToFileURL(path.join(root, file)).href);
-const OURS = /^(game_|idx_game_)/;
+const OURS = /^(idx_)?game_(likes|counts|days)/;
 
 /** Runs a piece of the server in a folder of its own and gives back what it prints last. */
 function run(folder, code) {
