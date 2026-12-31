@@ -4,7 +4,8 @@
 //
 //   /ws/live-worker?token=<SENTINEL_WS_TOKEN>  — single GPU worker,
 //       outbound-only connection, new socket replaces the old one.
-//   /ws/live-client/:sessionId                 — browser viewers (Set per sid)
+//   /ws/live-client/:sessionId                 — browser viewers (Set per sid);
+//       with ?k=<key of the browser that made it> or ?vault=<jwt> also commands
 //   /ws/live-camera/:sessionId?vault=<jwt>     — browser camera upstream,
 //       vault JWT verified at upgrade time, one per session.
 //
@@ -12,14 +13,16 @@
 //   camera binary  → worker, sid injected into the header (re-framed)
 //   worker binary  → every client on header.sid
 //   worker text    → every client on msg.sid
-//   client text    → worker, sid forced; "start" passes vault gating first
+//   client text    → worker, sid forced, if it may give commands (whoever has
+//                    the id may watch); "start" passes vault gating first
 // Backpressure: any destination with bufferedAmount > 4MB drops the frame
 // (never queue unbounded). 30s ping heartbeat terminates dead sockets.
 
 import { WebSocketServer, WebSocket } from 'ws';
 import { SENTINEL_WS_TOKEN } from '../../helpers/constants.js';
 import { verifyVaultToken } from '../auth/vault.js';
-import { getSession, updateSession } from './store.js';
+import { browserOf } from '../auth/madeBy.js';
+import { getSession, madeSession, updateSession } from './store.js';
 import { isRooms } from '../rooms/doors.js';
 import logger from '../../helpers/logger.js';
 
@@ -127,7 +130,15 @@ function forwardTextToWorker(ws, data, sid) {
   }
 }
 
-function attachClient(ws, sid) {
+/** Watching needs only the id. Starting and stopping is for the owner and for the browser that made it. */
+function mayCommand(req, url, sid) {
+  if (verifyVaultToken(url.searchParams.get('vault') || '')) return true;
+  const session = getSession(sid);
+  const asked = { headers: req.headers, query: { k: url.searchParams.get('k') } };   // a browser can't send a header here
+  return !!session && !session.vault && session.mode === 'upload' && madeSession(sid, browserOf(asked, 'sentinel', { link: true }));
+}
+
+function attachClient(ws, sid, commands) {
   ws.isAlive = true;
   ws.on('pong', () => { ws.isAlive = true; });
 
@@ -140,6 +151,7 @@ function attachClient(ws, sid) {
 
   ws.on('message', (data, isBinary) => {
     if (isBinary) return;              // viewers send text control only
+    if (!commands) return sendJson(ws, { t: 'error', sid, message: 'Only the browser that made this session can control it.' });
     forwardTextToWorker(ws, data, sid);
   });
 
@@ -260,7 +272,8 @@ export function initSentinelRelay(server) {
     if (clientMatch) {
       const sid = clientMatch[1];
       if (!SID_RX.test(sid)) return rejectUpgrade(socket, 400, 'Bad Request');
-      wss.handleUpgrade(req, socket, head, (ws) => attachClient(ws, sid));
+      const commands = mayCommand(req, url, sid);
+      wss.handleUpgrade(req, socket, head, (ws) => attachClient(ws, sid, commands));
       return;
     }
 
