@@ -14,6 +14,7 @@ import { forgetPid, readRooms, saveRooms, waitForThePrevious } from '../services
 import { liveNow, rooms } from '../services/rooms/room.js';
 import { closeStore, openStore } from '../services/rooms/store.js';
 import { takeSecret } from '../services/rooms/tickets.js';
+import { warmUp } from '../services/rooms/warm.js';
 
 const MOST_MEMORY = 400 * 1024 ** 2;
 const PORT = Number(process.env.ROOMS_PORT ?? 4005);
@@ -81,6 +82,7 @@ try { os.setPriority(10); } catch { /* not allowed here */ }
 // just being opened would hold up the end.
 if (!closing) await waitForThePrevious();
 const games = closing ? [] : await loadGames();
+await warmUp(games, () => closing);
 if (!closing) {
   openStore();
   const kept = readRooms();

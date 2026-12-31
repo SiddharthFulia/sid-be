@@ -16,6 +16,8 @@ What the server and the page agree on. The shared code is in `shared/`; the webs
 - SIGTERM, SIGINT, or the API is gone: running rooms go to `data/rooms-running.json`, connections close with
   1012, the process ends. The next one reads the file if it is younger than two minutes, and deletes it.
   A match that was running waits up to 15 s for its players and starts with a new countdown.
+- Before it is ready it lets every live game play by itself for a moment, 0.4 s for all together (`warm.js`): the first
+  steps of a process are many times slower than later ones, and every room would wait for them.
 - `data/rooms.pid`: a new process waits up to 3 s for the one before it. One that still runs then hangs and is
   killed, on Linux, where `/proc` says that it is ours. Neither file is needed: a full disk costs the restart, not the rooms.
 - SQLite is only touched by a thread of its own (`storeThread.js`), the computer players of table games think in
@@ -35,7 +37,7 @@ What the server and the page agree on. The shared code is in `shared/`; the webs
 | `connections.js`, `wire.js` | connections and what each may send; frames |
 | `hall.js` | every JSON message, the lobby, limits |
 | `room.js` | a room from gathering to the rematch |
-| `loop.js`, `live.js`, `turns.js` | the clock; matches of live games; matches of table games |
+| `loop.js`, `live.js`, `turns.js`, `warm.js` | the clock; matches of live games; matches of table games; the moment before the first match |
 | `restart.js`, `store.js`, `tables.js`, `owner.js`, `hardest.js` | the file for a restart; saving; the tables; the owner's questions; the hardest seconds of an hour |
 
 ## 2. Clock
