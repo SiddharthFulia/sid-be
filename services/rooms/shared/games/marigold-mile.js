@@ -161,9 +161,9 @@ function run(s, seat, input, { rows, gusts }) {
 // How many rows ahead they look, how often they miss something, how much they like gusts,
 // and how evenly they press at the right moment.
 const LEVELS = [null,
-  { ahead: 1, miss: 0.17, likes: 0, uneven: 0.12 },
-  { ahead: 2, miss: 0.075, likes: 0.45, uneven: 0.07 },
-  { ahead: 3, miss: 0.022, likes: 1, uneven: 0.03 },
+  { ahead: 1, miss: 0.28, likes: 0, uneven: 0.12 },
+  { ahead: 2, miss: 0.15, likes: 0.1, uneven: 0.07 },
+  { ahead: 3, miss: 0.07, likes: 1, uneven: 0.03 },
 ];
 /** What the best way from this lane through the next rows costs, and the lane it begins with. */
 function way({ rows, gusts }, at, lane, k, deep) {
@@ -214,6 +214,9 @@ export default {
     const { seat } = places.find((p) => p.place === 1);
     return { places, note: s.runners[seat].time ? `{${seat}} was in after ${said(s.runners[seat])}` : '' };
   },
+
+  soft: (s, seat) => [s.runners[seat].d, s.runners[seat].x, s.runners[seat].y],
+  softMost: 3,
 
   bot(s, seat, mind) {
     const k = LEVELS[mind.level], r = s.runners[seat], course = courseOf(s.seed), row = course.rows[r.at];
