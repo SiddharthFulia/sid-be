@@ -68,7 +68,9 @@ test('an ID that somebody has and one that nobody has take the same: one hash, o
     }
     later(16 * MINUTE);
   }
-  for (const password of ['', null, 7, 'x'.repeat(5000)]) for (const id of [ada.id, 'nobody.here']) assert.deepEqual(await taken((b) => b.login(id, password)), [401, [one]], `${id}, ${String(password).slice(0, 9)}`);
+  // 1,500 letters are more than a password may have and still fit into a request. 5,000 don't, and that is said before anybody is looked for.
+  for (const password of ['', null, 7, 'x'.repeat(1500)]) for (const id of [ada.id, 'nobody.here']) assert.deepEqual(await taken((b) => b.login(id, password)), [401, [one]], `${id}, ${String(password).slice(0, 9)}`);
+  for (const id of [ada.id, 'nobody.here']) assert.deepEqual(await taken((b) => b.login(id, 'x'.repeat(5000))), [413, []], id);
   assert.deepEqual(await taken((b) => b.login(ada.id)), [200, [one]], 'the right one takes no longer');
   // A wrong code takes none, for whomever.
   for (const id of [ada.id, 'nobody.here']) assert.deepEqual(await taken((b) => b.post('/recover', { id, code: 'ABCD-EFGH-JKMN-PQRS-TUVW', password: 'calm otters float' })), [401, []]);
