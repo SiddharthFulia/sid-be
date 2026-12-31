@@ -3,6 +3,7 @@
 Source: `services/sentinel/store.js` (self-owned tables on the shared
 `data/sid.db` connection). Names are contract-locked
 (`portfolio/sentinel/CONTRACT.md` §7): `sessions`, `faces`, `recordings`.
+Which browser made a session stands in `made_by` (cinema.md), lane `sentinel`.
 
 ## `sessions` — one live/upload analysis session
 

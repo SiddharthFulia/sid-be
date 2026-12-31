@@ -94,3 +94,20 @@ lean (a Cinema shot can produce ~25 KB of log JSON otherwise).
 | `idx_job_logs_job` | `(jobId, lane, ts DESC)` | per-job tail |
 | `idx_job_logs_ts` | `(ts DESC)` | global tail (admin) |
 | **NEW** `idx_job_logs_render` | `(cinemaRenderId, ts ASC)` | `/api/cinema/render/:renderId/logs` (chronological across all shots) |
+
+## `made_by` — which browser made what, for every lane
+
+Source: `services/auth/madeBy.js`. For the lanes whose own tables don't say it: `cinema`
+(plans), `sentinel` (sessions), `image`, `mesh`, `lipsync`, `audio`, `room`. An id without
+a line here was made before the table, or without a key: it is the owner's. The line goes
+with the row it names.
+
+| Column | Type | Purpose |
+|---|---|---|
+| `lane` `id` | TEXT, together the PK | the lane, and the id in that lane's table |
+| `keyHash` | TEXT NOT NULL | hash of the key the browser sent in `X-Client-Key`, another one in each lane; the key itself is not kept |
+| `createdAt` | TEXT NOT NULL | ISO timestamp |
+
+| Index | Columns | Query |
+|---|---|---|
+| `idx_made_by_key` | `(lane, keyHash, createdAt DESC)` | what one browser made in a lane, newest first |
