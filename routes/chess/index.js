@@ -17,6 +17,7 @@ import {
   getPuzzleUsersList, postPuzzleUser, removePuzzleUser,
   getNextPuzzle, postAttempt, getStats, getGlobalStats,
 } from '../../controllers/chess/puzzles.js';
+import { hasOwners } from '../../services/chess/owners.js';
 
 const router = Router();
 
@@ -68,14 +69,19 @@ router.post(  '/chess/matches/:id/takeback/decline', postTakebackDecline);
 router.get(   '/chess/matches/lobby/live',  listLiveMatches);
 
 // ── Puzzles lane (lichess-imported puzzle trainer) ─────────────────
-// Open routes for anyone to play; DELETE-user sits behind the vault so
-// random visitors can't nuke other people's progress.
+// Open routes for anyone to play. A player belongs to the browser that made it
+// (X-Client-Key); the rating of somebody else's stays as it is. DELETE-user sits
+// behind the vault so random visitors can't nuke other people's progress.
 router.get(   '/chess/puzzles/users',         getPuzzleUsersList);
 router.post(  '/chess/puzzles/users',         postPuzzleUser);
 router.delete('/chess/puzzles/users/:id',     requireVault, removePuzzleUser);
 router.get(   '/chess/puzzles/next',          getNextPuzzle);
-router.post(  '/chess/puzzles/attempt',       postAttempt);
+router.post(  '/chess/puzzles/attempt',       maybeVault, postAttempt);
 router.get(   '/chess/puzzles/stats/global',  getGlobalStats);
-router.get(   '/chess/puzzles/stats',         getStats);
+router.get(   '/chess/puzzles/stats',         maybeVault, getStats);
+
+// At the start, if there is a copy of the database already. Else a request does it.
+hasOwners('games');
+hasOwners('puzzles');
 
 export default router;

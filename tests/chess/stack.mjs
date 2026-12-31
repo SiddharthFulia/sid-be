@@ -4,9 +4,10 @@ import { randomBytes } from 'node:crypto';
 import express from 'express';
 import routes from '../../routes/chess/index.js';
 import { errorHandler } from '../../middlewares/errorHandler.js';
+import { db } from '../../services/aiVideo/db.js';
 import { signVaultToken } from '../../services/auth/vault.js';
 
-export { db } from '../../services/aiVideo/db.js';
+export { db };
 
 // Everything the server writes to its log, to look for keys in it.
 export const logged = [];
@@ -24,6 +25,10 @@ export const close = () => server.close();
 
 const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 export const aGame = (more) => ({ name: 'A game', pgn: '1. e4 e5 *', fen: START, moveCount: 2, ...more });
+
+/** A puzzle that can be tried, and a player as they were made before there were owners. */
+export const aPuzzle = (id = 'P0001', rating = 1100) => db.prepare('INSERT INTO chess_puzzles (puzzle_id, fen, moves, rating) VALUES (?, ?, ?, ?)').run(id, START, 'e2e4', rating) && id;
+export const anOldPlayer = (name) => db.prepare('INSERT INTO chess_puzzle_users (name, rating, solved_count, created_at, last_active_at) VALUES (?, 1234, 7, 1, 1)').run(name).lastInsertRowid;
 
 /** Somebody with these headers: ask('GET', '/games') → { status, data, message, code, text }. */
 const caller = (headers) => async (method, path, body) => {

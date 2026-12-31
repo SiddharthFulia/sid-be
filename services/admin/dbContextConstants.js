@@ -35,7 +35,7 @@ export const TABLE_CONTEXT = {
     ],
   },
   chess_puzzle_users: {
-    purpose: 'Puzzle-trainer profiles (anyone can create).',
+    purpose: 'Puzzle-trainer profiles (anyone can create). Only the browser that made one changes its rating.',
     notes: ['rating starts at 1000; solved_count is cumulative'],
   },
   chess_puzzle_attempts: {

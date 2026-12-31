@@ -1,10 +1,12 @@
 // /api/chess/puzzles/* — controllers for the Chess Puzzles lane.
 //
 // Public:
-//   GET    /chess/puzzles/users
-//   POST   /chess/puzzles/users               { name }
+//   GET    /chess/puzzles/users               every player; `mine` for those of this browser
+//   POST   /chess/puzzles/users               { name }, needs X-Client-Key: the player belongs to that browser
 //   GET    /chess/puzzles/next?userId=&difficulty=
 //   POST   /chess/puzzles/attempt             { userId, puzzleId, success, attemptsUsed, viewedSolution, difficulty }
+//                                             counted: false when the player isn't this browser's (or the vault's):
+//                                             the answer says how it went, and nothing is written down
 //   GET    /chess/puzzles/stats?userId=
 //
 // Vault-gated:
@@ -12,8 +14,10 @@
 
 import { success, error } from '../../helpers/res_helper.js';
 import logger from '../../helpers/logger.js';
+import { GameRefused } from '../../services/chess/gameInput.js';
+import { whoAsks } from '../../services/chess/owners.js';
 import {
-  listPuzzleUsers, getPuzzleUser, getPuzzleUserByName,
+  listPuzzleUsers, getPuzzleUser, getPuzzleUserByName, playsFor,
   createPuzzleUser, deletePuzzleUser,
   pickNextPuzzle, getPuzzleById,
   recordAttempt, getPuzzleStats, getGlobalPuzzleStats,
@@ -42,9 +46,9 @@ const LOSS_MESSAGES = [
 function pick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
 
 // ── Users ─────────────────────────────────────────────────────────
-export const getPuzzleUsersList = (_req, res) => {
+export const getPuzzleUsersList = (req, res) => {
   try {
-    return success(res, { items: listPuzzleUsers() });
+    return success(res, { items: listPuzzleUsers(whoAsks(req)) });
   } catch (err) {
     logger.error('chess puzzle users list failed', err.message);
     return error(res, err.message);
@@ -62,12 +66,16 @@ export const postPuzzleUser = (req, res) => {
     if (!NAME_RE.test(name)) {
       return error(res, 'name can use letters, numbers, _ - . and spaces', 400);
     }
+    // Without a key nobody could ever play with this player.
+    const { ownerHash } = whoAsks(req);
+    if (!ownerHash) return error(res, 'This page is from before an update. Please load it again, then make a player.', 400);
     if (getPuzzleUserByName(name)) {
       return error(res, 'name already taken', 409);
     }
-    const user = createPuzzleUser(name);
-    return success(res, user);
+    const user = createPuzzleUser(name, ownerHash);
+    return success(res, { ...user, mine: true });
   } catch (err) {
+    if (err instanceof GameRefused) return error(res, err.message, err.status);
     logger.error('chess puzzle user create failed', err.message);
     return error(res, err.message);
   }
@@ -154,7 +162,9 @@ export const postAttempt = (req, res) => {
     const puzzle = getPuzzleById(puzzleId);
     if (!puzzle) return error(res, 'puzzle not found', 404);
 
-    const { user: updated, ratingDelta } = recordAttempt({
+    // Somebody else's player: the puzzle can be played, and the rating stays.
+    const counted = playsFor(uid, whoAsks(req));
+    const { user: updated, ratingDelta } = !counted ? { user, ratingDelta: 0 } : recordAttempt({
       userId: uid, puzzleId,
       success: succ,
       attemptsUsed: tries,
@@ -167,11 +177,13 @@ export const postAttempt = (req, res) => {
     if (succ && tries === 1) message = pick(WIN_MESSAGES_FIRST_TRY);
     else if (succ && tries > 1) message = pick(WIN_MESSAGES_RETRY);
     else message = pick(LOSS_MESSAGES);
+    if (!counted) message += ' This player does not belong to this browser, so the rating stays as it is.';
 
     return success(res, {
       newRating: updated.rating,
       ratingDelta,
       solvedCount: updated.solved_count,
+      counted,
       message,
       // Echo the points table so the FE can render "Easy: +15 / -10" tips
       // without duplicating the table in JS.
@@ -188,7 +200,7 @@ export const getStats = (req, res) => {
   try {
     const userId = parseInt(req.query.userId, 10);
     if (!Number.isFinite(userId)) return error(res, 'userId required', 400);
-    const stats = getPuzzleStats(userId);
+    const stats = getPuzzleStats(userId, whoAsks(req));
     if (!stats) return error(res, 'user not found', 404);
     return success(res, stats);
   } catch (err) {

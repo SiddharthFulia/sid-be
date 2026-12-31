@@ -8,8 +8,14 @@
 // Rating brackets per difficulty are computed off the user's current rating
 // at fetch time — fixing a bracket once at puzzle-creation would defeat the
 // "always tougher than what you're rated" promise.
+//
+// Everybody sees every player, but a player belongs to the browser that made it:
+// only that browser, and the vault, changes its rating (see owners.js). `who` is
+// { ownerHash, vault }, as in gameStore.js. No player leaves this file with its owner.
 
 import { db } from '../aiVideo/db.js';
+import { GameRefused } from './gameInput.js';
+import { NOT_NOW, hasOwners, isTheirs } from './owners.js';
 
 // ── Schema ─────────────────────────────────────────────────────────
 db.exec(`
@@ -90,28 +96,38 @@ export function puzzlesCount() {
 }
 
 // ── User management ────────────────────────────────────────────────
-export function listPuzzleUsers() {
+// `mine`: made by the browser that asks. The vault doesn't make them one's own.
+export function listPuzzleUsers(who) {
+  const owner = hasOwners('puzzles') ? 'ownerHash' : 'NULL AS ownerHash';
   return db.prepare(`
-    SELECT id, name, rating, solved_count, created_at, last_active_at
+    SELECT id, name, rating, solved_count, created_at, last_active_at, ${owner}
     FROM chess_puzzle_users
     ORDER BY last_active_at DESC NULLS LAST, created_at DESC
-  `).all();
+  `).all().map(({ ownerHash, ...user }) => ({ ...user, mine: isTheirs(ownerHash, { ownerHash: who?.ownerHash }) }));
 }
 
+const rowOf = (id) => db.prepare('SELECT * FROM chess_puzzle_users WHERE id = ?').get(id);
+const withoutOwner = ({ ownerHash, ...user }) => user;
+
 export function getPuzzleUser(id) {
-  return db.prepare('SELECT * FROM chess_puzzle_users WHERE id = ?').get(id) || null;
+  const user = rowOf(id);
+  return user ? withoutOwner(user) : null;
 }
+
+/** Does the rating of this player change when this browser plays? */
+export const playsFor = (id, who) => isTheirs(rowOf(id)?.ownerHash, who);
 
 export function getPuzzleUserByName(name) {
   return db.prepare('SELECT * FROM chess_puzzle_users WHERE name = ?').get(name) || null;
 }
 
-export function createPuzzleUser(name) {
+export function createPuzzleUser(name, ownerHash) {
+  if (!hasOwners('puzzles')) throw new GameRefused(NOT_NOW, 503);
   const now = Date.now();
   const info = db.prepare(`
-    INSERT INTO chess_puzzle_users (name, rating, solved_count, created_at, last_active_at)
-    VALUES (?, 1000, 0, ?, ?)
-  `).run(name, now, now);
+    INSERT INTO chess_puzzle_users (name, rating, solved_count, created_at, last_active_at, ownerHash)
+    VALUES (?, 1000, 0, ?, ?, ?)
+  `).run(name, now, now, ownerHash);
   return getPuzzleUser(info.lastInsertRowid);
 }
 
@@ -237,13 +253,13 @@ function listRecentAttempts(userId, limit = 10) {
   `).all(userId, Math.min(Math.max(parseInt(limit, 10) || 10, 1), 100));
 }
 
-export function getPuzzleStats(userId) {
+export function getPuzzleStats(userId, who) {
   const user = getPuzzleUser(userId);
   if (!user) return null;
   const totalAvailable = puzzlesCount();
   const recent = listRecentAttempts(userId, 10);
-  // Mark last_active for the dropdown's "active recently" sort.
-  bumpLastActive(userId);
+  // Mark last_active for the dropdown's "active recently" sort. Others only look.
+  if (playsFor(userId, who)) bumpLastActive(userId);
   return {
     userId: user.id,
     name: user.name,

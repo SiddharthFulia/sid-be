@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 const { ownerHash } = await import('../../services/auth/clientKey.js');
 const { createGame } = await import('../../services/chess/gameStore.js');
 const { createMatch, joinMatch } = await import('../../services/chess/matchStore.js');
+const { createPuzzleUser } = await import('../../services/chess/puzzleStore.js');
 const { createJob } = await import('../../services/ytdl/store.js');
 const { HIDDEN_COLUMNS } = await import('../../services/admin/dbContextConstants.js');
 const { askGroqForSql, browseTable, listTables, runSelect, vetSql } = await import('../../services/admin/dbExplorer.js');
@@ -16,7 +17,8 @@ const hash = ownerHash('chess', 'a-key-of-some-browser-0001');
 createGame({ name: 'A game' }, hash);
 joinMatch(createMatch({ whiteOwnerHash: hash }).id, 'Friend', hash);
 createJob({ url: 'https://youtu.be/dQw4w9WgXcQ', format: 'mp3', quality: '192', ownerHash: hash });
-const TABLES = ['chess_games', 'chess_matches', 'yt_jobs'];
+createPuzzleUser('Anna', hash);
+const TABLES = ['chess_games', 'chess_matches', 'chess_puzzle_users', 'yt_jobs'];
 const clean = (value, where) => { const text = JSON.stringify(value); for (const secret of [hash, ...HIDDEN_COLUMNS]) assert.ok(!text.includes(secret), `${where}: ${secret}`); };
 
 test('the hidden columns exist', () => {
@@ -49,7 +51,7 @@ test('what the model is told', async (t) => {
   const told = [];
   t.mock.method(globalThis, 'fetch', async (_url, { body }) => { told.push(body); return Response.json({ choices: [{ message: { content: '{"sql":"SELECT 1","explanation":"x"}' } }] }); });
   for (const focusTable of [null, ...TABLES]) await askGroqForSql('How many games?', { focusTable });
-  assert.equal(told.length, 4);
+  assert.equal(told.length, 5);
   assert.ok(told[0].includes('A game'));
   clean(told, 'the prompt');
 });
