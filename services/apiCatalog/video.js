@@ -52,9 +52,9 @@ const films = [
 ].map((e) => ({ kind: 'studio/cinema', ...e }));
 
 const joined = [
-  { at: 'POST /api/combine', kind: 'combine/concat', page: VIDEO, service: FFMPEG, limit: '2 to 12 videos', body: ['sources!:array', 'title'], what: 'Joins several videos into one.' },
+  { at: 'POST /api/combine', kind: 'combine/concat', page: VIDEO, service: FFMPEG, limit: '2 to 12 videos', body: ['sources!:array', 'title'], what: 'Joins several videos into one. The answer gives the ID that opens it.' },
   { at: 'POST /api/combine/upload', kind: 'combine/upload', page: VIDEO, limit: '500 MB', body: ['file!:file'], what: 'Takes a video of your own that will be joined with others.' },
-  { at: 'GET /api/combine/list', kind: 'combine/list', page: VIDEO, query: ['visibility', 'status', 'page:number=1', 'pageSize:number=20'], what: `Lists the joined videos. ${PRIVATE}` },
+  { at: 'GET /api/combine/list', kind: 'combine/list', page: VIDEO, query: ['visibility', 'status', 'page:number=1', 'pageSize:number=20'], what: `Lists the joined videos. ${LIST_OF_OWNER}` },
   { at: 'GET /api/combine/status/:id', kind: 'combine/status', page: RENDER, what: `Says how far the joining of several videos is. ${PRIVATE_ONE}` },
   { at: 'GET /api/combine/file/:id', kind: 'combine/stream', page: [VIDEO, RENDER], what: `Sends a joined video, for playing and for saving. ${PRIVATE_ONE}` },
   { at: 'DELETE /api/combine/:id', kind: 'combine/library', ...lib, what: 'Deletes a joined video.' },
@@ -74,7 +74,7 @@ const jobs = [
 const library = [
   { at: 'POST /api/edit/upload', kind: 'edit/upload', limit: '500 MB; MP4, WebM, MOV or MKV', body: ['video!:file', 'title'], what: 'Puts a video of your own into the video library. It is private if the owner sends it.' },
   { at: 'POST /api/edit/process', kind: 'edit/process', page: null, service: FFMPEG, limit: '20 clips', body: ['clips!:file', 'music:file', 'segments:json', 'title', 'aspectRatio', 'quality', 'fps', 'musicVolume:number'], what: 'Cuts, crops and mixes clips and music into one video. No page calls it any more, because the video editor has its own way.' },
-  { at: 'GET /api/edit/list', kind: 'edit/list', what: `Lists the videos of the video library. ${PRIVATE}` },
+  { at: 'GET /api/edit/list', kind: 'edit/list', what: `Lists the videos of the video library. ${LIST_OF_OWNER}` },
   { at: 'GET /api/edit/file/:name', kind: 'edit/stream', what: `Sends one video of the video library. ${PRIVATE_ONE}` },
   { at: 'GET /api/edit/poster/:name', kind: 'edit/stream', service: FFMPEG, what: `Gives a still picture of a video in the video library, made when somebody asks for it the first time. ${PRIVATE_ONE}` },
   { at: 'DELETE /api/edit/:id', kind: 'edit/library', who: 'vault', what: 'Deletes one video of the video library.' },
@@ -85,7 +85,7 @@ const real = [
   { at: 'POST /api/realism/enrich-prompt', kind: 'realism/enrich', page: REAL, service: GROQ, limit: `${ASSIST}; the first 5,000 characters count`, body: ['base!', 'lens', 'lighting', 'grain', 'tone', 'motion'], what: 'Adds lens, light and movement to a description, so that the video looks filmed. If the language model is away, the server puts the words together itself.' },
   { at: 'GET /api/realism/presets', kind: 'realism/meta', page: REAL, what: 'Gives the lists of lenses, lights and looks to choose from.' },
   { at: 'POST /api/realism/save-from-url', kind: 'realism/save', page: REAL, limit: '300 MB', body: ['url!', 'title', 'model'], what: 'Fetches a finished realistic video onto this server, so that it stays.' },
-  { at: 'GET /api/realism/list', kind: 'realism/list', page: REAL_LIB, what: `Lists the saved realistic videos. ${PRIVATE}` },
+  { at: 'GET /api/realism/list', kind: 'realism/list', page: REAL_LIB, what: `Lists the saved realistic videos. ${LIST_OF_OWNER}` },
   { at: 'GET /api/realism/file/:name', kind: 'realism/stream', page: REAL_LIB, what: `Sends one saved realistic video. ${PRIVATE_ONE}` },
   { at: 'GET /api/realism/poster/:name', kind: 'realism/stream', page: REAL_LIB, service: FFMPEG, what: `Gives a still picture of a saved realistic video, made when somebody asks for it the first time. ${PRIVATE_ONE}` },
   { at: 'DELETE /api/realism/:id', kind: 'realism/library', page: REAL_LIB, who: 'vault', what: 'Deletes one saved realistic video.' },
