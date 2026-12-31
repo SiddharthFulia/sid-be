@@ -1,7 +1,9 @@
 // The chess page and the lists of best scores.
 import { entry } from './entry.js';
 import { MOST } from '../games/fair.js';
-import { LIMITS } from '../chess/gameInput.js';
+import { LIMITS, OFTEN } from '../chess/gameInput.js';
+import { MOST as ALL_GAMES } from '../chess/gameSpace.js';
+import { FLOOR } from '../diskRoom.js';
 
 const ENGINE = 'Stockfish, on this server';
 const THINKS = 'thinks 5 seconds at most';
@@ -9,6 +11,7 @@ const MATCH = '/chess/m/:matchId';
 // Whose it is, the server knows by the key of the browser: services/chess/owners.js.
 const KEY = ['X-Client-Key!'], MAY_KEY = ['X-Client-Key'];
 const NAME = `a name of ${LIMITS.name} letters at most`, PGN = `${LIMITS.pgn.toLocaleString('en-US')} letters of moves`;
+const TIME = `in ${OFTEN.minutes} minutes`, ROOM = `none once all saved games take ${ALL_GAMES / 1024 ** 2} MB, or while less than ${FLOOR / 1024 ** 3} GB of the disk is free`;
 const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 
 const chess = [
@@ -25,13 +28,13 @@ const chess = [
 
   { at: 'GET /api/chess/games', kind: 'chess/games', page: '/chess', header: KEY, limit: '200 games in one answer', query: ['limit:number=50', 'offset:number', 'result', 'variant'], example: '/api/chess/games?limit=20',
     what: 'Lists the chess games that this browser has saved, the last changed first. The owner sees those of everybody. It also says whether games can be saved right now.' },
-  { at: 'POST /api/chess/games', kind: 'chess/games', page: '/chess', header: MAY_KEY, limit: `${NAME}, ${PGN}`, body: ['pgn!', 'fen!', 'name', 'side', 'mode', 'result', 'moveCount:number', 'timeControl', 'variant', 'startFen', 'movesUci'],
+  { at: 'POST /api/chess/games', kind: 'chess/games', page: '/chess', header: MAY_KEY, limit: `${OFTEN.games} games ${TIME} for one address; ${NAME}, ${PGN}; ${ROOM}`, body: ['pgn!', 'fen!', 'name', 'side', 'mode', 'result', 'moveCount:number', 'timeControl', 'variant', 'startFen', 'movesUci'],
     what: 'Saves a chess game for this browser. Without the key of a browser the game is saved too, but only the owner can open it.' },
-  { at: 'POST /api/chess/games/bulk', kind: 'chess/games', page: '/chess', header: MAY_KEY, limit: `${LIMITS.games} games at once, ${LIMITS.upload.toLocaleString('en-US')} letters of moves together`, body: ['games!:array', 'collection!'],
+  { at: 'POST /api/chess/games/bulk', kind: 'chess/games', page: '/chess', header: MAY_KEY, limit: `${OFTEN.files} files ${TIME} for one address, ${OFTEN.allFiles} for everybody together; ${LIMITS.games} games in one file, ${LIMITS.upload.toLocaleString('en-US')} letters of moves; ${ROOM}`, body: ['games!:array', 'collection!'],
     what: 'Saves many chess games at once under one name, for a file with a whole tournament. They belong to the browser that sends them.' },
   { at: 'GET /api/chess/games/:id', kind: 'chess/games', header: KEY, example: '/api/chess/games/1',
     what: 'Gives one saved chess game to the browser that saved it, or to the owner. No page calls it, because the list already brings the whole games.' },
-  { at: 'PATCH /api/chess/games/:id', kind: 'chess/games', page: '/chess', header: KEY, limit: `${NAME}, ${PGN}`, body: ['name'], example: '/api/chess/games/1',
+  { at: 'PATCH /api/chess/games/:id', kind: 'chess/games', page: '/chess', header: KEY, limit: `${OFTEN.changes} changes ${TIME} for one address; ${NAME}, ${PGN}`, body: ['name'], example: '/api/chess/games/1',
     what: 'Changes a saved chess game. Only the browser that saved it can do that, or the owner. The page uses it to give a game another name.' },
   { at: 'DELETE /api/chess/games/:id', kind: 'chess/games', page: '/chess', header: KEY, example: '/api/chess/games/1',
     what: 'Deletes a saved chess game. Only the browser that saved it can do that, or the owner.' },
@@ -69,7 +72,7 @@ const chess = [
 
   { at: 'GET /api/chess/puzzles/users', kind: 'chess/puzzles', page: '/chess', header: MAY_KEY,
     what: 'Lists all players of the chess puzzles with their ratings, to pick one from, and says which ones this browser has made.' },
-  { at: 'POST /api/chess/puzzles/users', kind: 'chess/puzzles', page: '/chess', header: KEY, limit: 'a name of 2 to 24 letters, each only once', body: ['name!'],
+  { at: 'POST /api/chess/puzzles/users', kind: 'chess/puzzles', page: '/chess', header: KEY, limit: `${OFTEN.players} tries ${TIME} for one address; a name of 2 to 24 letters, each only once`, body: ['name!'],
     what: 'Makes a new player for the chess puzzles. The player belongs to the browser that made it.' },
   { at: 'DELETE /api/chess/puzzles/users/:id', kind: 'chess/puzzles', page: '/chess', who: 'vault', example: '/api/chess/puzzles/users/1',
     what: 'Removes a player of the chess puzzles.' },
