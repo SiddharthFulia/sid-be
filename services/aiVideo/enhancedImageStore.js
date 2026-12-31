@@ -5,6 +5,7 @@
 import { randomUUID } from 'crypto';
 import { db } from './db.js';
 import { emitJobUpdate } from '../events/jobEvents.js';
+import { forgetMaker } from '../auth/madeBy.js';
 
 function newImageId() {
   return `img_${Date.now()}_${randomUUID().slice(0, 8)}`;
@@ -109,6 +110,7 @@ export function updateImage(imageId, patch) {
 }
 
 export function deleteImage(imageId) {
+  forgetMaker('image', imageId);
   return deleteStmt.run(imageId).changes > 0;
 }
 
@@ -139,6 +141,7 @@ export function deleteImages(ids) {
   const tx = db.transaction((batch) => {
     let n = 0;
     for (const id of batch) n += stmt.run(id).changes;
+    forgetMaker('image', ...batch);
     return n;
   });
   return tx(ids);

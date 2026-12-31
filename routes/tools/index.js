@@ -42,7 +42,7 @@ router.get('/job-logs/:lane/:jobId', maybeVault, (req, res) => {
   }
   const sinceTs = parseInt(req.query.since, 10) || 0;
   const limit = Math.min(parseInt(req.query.limit, 10) || 80, 500);
-  const logs = jobId === null || (!req.vault && !linesAreOpen(lane, jobId)) ? [] : listLogs({ jobId, lane, sinceTs, limit });
+  const logs = jobId === null || !linesAreOpen(req, lane, jobId) ? [] : listLogs({ jobId, lane, sinceTs, limit });
   return success(res, { logs, nextSince: logs.length ? logs[logs.length - 1].ts : sinceTs });
 });
 

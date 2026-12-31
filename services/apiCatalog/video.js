@@ -69,7 +69,7 @@ const faces = [
 
 const jobs = [
   { at: 'GET /api/job-logs/:lane/:jobId', kind: 'tools/logs', page: [VIDEO, RENDER, '/ai/image', '/ai/3d', FAKE], limit: '500 lines in one answer', query: ['since:number', 'limit:number=80'], example: '/api/job-logs/video/abc',
-    what: 'Gives the notes a job writes while it works, for videos, pictures, lip sync, audio, 3D models and joined videos. Notes on a picture are open for an hour, then only for the owner, as are those of private things and of swapped faces and voices.' },
+    what: 'Gives the notes a job writes while it works, for videos, pictures, lip sync, audio, 3D models and joined videos. Notes on a picture are only for the browser that ordered it and for the owner; those of private things and of swapped faces and voices only for the owner.' },
 ];
 
 const library = [

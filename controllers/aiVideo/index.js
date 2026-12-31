@@ -33,7 +33,8 @@ import {
   deleteImageByUrl as cdnDeleteImage,
 } from '../../services/aiVideo/cloudinaryStore.js';
 import { classifyPrompt as classifyNsfw } from '../../services/auth/nsfwFilter.js';
-import { isFresh, liesInVault } from '../../services/auth/vaultOnly.js';
+import { liesInVault } from '../../services/auth/vaultOnly.js';
+import { noteMaker, seesAll } from '../../services/auth/madeBy.js';
 import { openRow } from '../../helpers/withoutPaths.js';
 import { isWorker } from '../../services/auth/workerKey.js';
 
@@ -670,6 +671,7 @@ export const postImageEnhance = async (req, res) => {
       vault: vaultFlag ? 1 : 0,
       startedAt: eng === 'cloud' ? new Date().toISOString() : null,
     });
+    noteMaker(req, 'image', job.imageId);
 
     if (eng === 'cloud') {
       // Fire-and-forget; FE polls /status. Errors recorded into the SQLite row.
@@ -741,9 +743,9 @@ async function runCloudEnhance(job) {
 }
 
 // The library is open for the finished pictures. The photo somebody uploaded and the
-// words they wrote are not part of that: they are for the vault. The ids stand in the
-// open list, so asking for one picture gives them only for an hour, for the page that
-// waits for it. The PC gets them whenever it is switched on: the picture is made from them.
+// words they wrote are not part of that. The ids stand in the open list, so asking for one
+// picture by its id gives them only to the browser that ordered it, to the owner, and to
+// the PC, whenever that is switched on: the picture is made from them.
 const OWN = ['sourceUrl', 'prompt', 'negativePrompt', 'logs'];
 const withoutOwn = (row) => Object.fromEntries(Object.entries(openRow(row)).filter(([name]) => !OWN.includes(name)));
 
@@ -751,9 +753,8 @@ const withoutOwn = (row) => Object.fromEntries(Object.entries(openRow(row)).filt
 export const getImageStatus = (req, res) => {
   try {
     const row = getImage(req.params.imageId);
-    const whole = req.vault || isWorker(req);
-    if (!row || (row.vault && !whole)) return error(res, 'Not found', 404);
-    if (!whole && !isFresh(row)) return success(res, { ...withoutOwn(row), logs: [] });
+    if (!row || (row.vault && !req.vault && !isWorker(req))) return error(res, 'Not found', 404);
+    if (!seesAll(req, 'image', row.imageId)) return success(res, { ...withoutOwn(row), logs: [] });
     // New jobs: logs are in the shared job_logs table.
     // Old jobs: logs were stored as a JSON string in the row's `logs` column —
     // fall back to that for back-compat so the gallery still shows history.
@@ -761,7 +762,7 @@ export const getImageStatus = (req, res) => {
     if (logs.length === 0 && row.logs) {
       try { const p = JSON.parse(row.logs); if (Array.isArray(p)) logs = p; } catch {}
     }
-    return success(res, { ...(whole ? row : openRow(row)), logs });
+    return success(res, { ...(req.vault || isWorker(req) ? row : openRow(row)), logs });
   } catch (err) {
     return error(res, 'Something went wrong on our side — please try again.', 500);
   }

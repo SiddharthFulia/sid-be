@@ -41,9 +41,9 @@ export const ask = async (method, url, headers = {}, body) => {
   return { http: res.status, ...await res.json() };
 };
 export const get = async (url, headers) => (await ask('GET', url, headers)).data;
-/** What a visitor asks for, without any login. */
-export const make = async (url, body) => { const r = await ask('POST', url, {}, body); assert.equal(r.http, 200, r.message); return r.data; };
-export const picture = () => make('/image-enhance', { dataUrl: PHOTO, prompt: 'my own words', negativePrompt: 'no hats', engine: 'atelier', workflow: 'sdxl-polish' });
+/** What a visitor asks for, without any login. `who`: the key their browser sends. */
+export const make = async (url, body, who = {}) => { const r = await ask('POST', url, who, body); assert.equal(r.http, 200, r.message); return r.data; };
+export const picture = (who) => make('/image-enhance', { dataUrl: PHOTO, prompt: 'my own words', negativePrompt: 'no hats', engine: 'atelier', workflow: 'sdxl-polish' }, who);
 
 /** All of it with the vault, and for everybody else the same answer with nothing in it. */
 export async function forTheVault(url, sums) {
