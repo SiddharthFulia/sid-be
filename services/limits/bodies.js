@@ -11,6 +11,7 @@ import { isTangled } from '../../helpers/jsonShape.js';
 import { isWorker } from '../auth/workerKey.js';
 import { LIMITS as CHESS } from '../chess/gameInput.js';
 import { LIMITS as CHAT } from '../swarm/config.js';
+import { holdMemory } from './atOnce.js';
 
 const KB = 1024, MB = 1024 * KB;
 /** A file of so many bytes as a data address (base64), and the words that go with it. */
@@ -68,11 +69,12 @@ const readsItself = (req) => FROM_WORKER.test(req.path) || OWN.some(([method, pa
 /** For app.js: every body that no route reads for itself. A route that is missed here only gets the small limit. */
 export const smallBodies = [(req, res, next) => (readsItself(req) ? next() : readSmall(req, res, next)), readForm, sayTooMuch];
 
-/** The step of a route in LARGE. `at` is the route as it stands there. */
+/** The steps of a route in LARGE. `at` is the route as it stands there. */
 export function largeBody(at) {
   const { limit, says, trusted } = LARGE[at];
   const [read, refuse] = jsonBody(limit, says, undefined, trusted ? undefined : tangled(SHAPE));
-  return [Object.assign((req, res, next) => read(req, res, next), { body: at }), refuse];
+  const own = Object.assign((req, res, next) => read(req, res, next), { body: at });
+  return trusted ? [own, refuse] : [holdMemory(limit), own, refuse];
 }
 
 // The PC signs each request in its header, so that is known before the body is read.

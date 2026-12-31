@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import http from 'node:http';
 import routes from '../../routes/index.js';
+import { AT_ONCE, heldNow } from '../../services/limits/atOnce.js';
 import { LARGE, SMALL, smallBodies, workerBody } from '../../services/limits/bodies.js';
 
 const MB = 1024 * 1024;
@@ -120,6 +121,41 @@ test('a request that stops in the middle keeps nothing waiting', async () => {
   await new Promise((done) => { const req = http.request({ port, path: '/api/tts', method: 'POST', headers: { 'content-type': 'application/json', 'content-length': 1000 } }); req.on('error', done); req.on('close', done); req.write('{"te'); setTimeout(() => req.destroy(), 50); });
   assert.equal((await ask('GET', '/health')).http, 200);
   assert.ok(smallBodies.length === 3 && workerBody.length === 2 && await get('/image-tools'));
+});
+
+/** Starts a request and leaves its last byte out, so that the server keeps waiting for it. */
+const begin = (at, bytes, headers) => {
+  const { port } = new URL(root()), body = Buffer.from(filled(bytes));
+  const req = http.request({ port, path: `/api${at}`, method: 'POST', headers: { 'content-type': 'application/json', 'content-length': bytes, ...headers } });
+  const answer = new Promise((done, fail) => { req.on('error', fail); req.on('response', (res) => { res.resume(); res.on('end', () => done(res.statusCode)); }); });
+  req.write(body.subarray(0, -1));
+  return { end: () => { req.end(body.subarray(-1)); return answer; }, stop: () => { answer.catch(() => {}); req.destroy(); } };
+};
+const until = async (is) => { for (let i = 0; i < 200 && !is(); i += 1) await new Promise((r) => { setTimeout(r, 20); }); assert.ok(is(), `${heldNow() / MB} MB are held`); };
+
+test('one visitor has 100 MB on the way at most, everybody together 200 MB, and small things never wait', async () => {
+  const [ada, ben, cy, dee] = Array.from({ length: 4 }, () => ({ 'x-real-ip': address() })), big = 45 * MB;
+  const first = [ada, ada, ben, ben].map((who) => begin('/audio', big, who));
+  await until(() => heldNow() === 4 * big);
+  const again = await send('POST', '/audio', ada, filled(big)), other = await send('POST', '/audio', cy, filled(big));
+  assert.deepEqual([again.http, again.code, again.message], [429, 'BUSY', 'Too many large files at the same time. Try again in a minute.']);
+  assert.deepEqual([other.http, other.code, other.message], [429, 'BUSY', 'Many large files are arriving right now. Try again in a minute.']);
+  assert.notEqual((await send('POST', '/audio', dee, filled(AT_ONCE.uncounted))).http, 429, 'a short recording');
+  assert.notEqual((await send('POST', '/gpu-worker/audio-progress', worker, filled(big))).http, 429, 'the PC');
+  first[3].stop();
+  await until(() => heldNow() === 3 * big);
+  assert.notEqual((await send('POST', '/audio', cy, filled(big))).http, 429, 'there is room again');
+  for (const one of first.slice(0, 3)) assert.equal(await one.end(), 400);
+  await until(() => heldNow() === 0);
+});
+
+test('a length that nobody announced counts in full', async () => {
+  const { port } = new URL(root()), who = { 'x-real-ip': address(), 'content-type': 'application/json' }, all = [];
+  for (let i = 0; i < 2; i += 1) { const req = http.request({ port, path: '/api/audio', method: 'POST', headers: { ...who, 'transfer-encoding': 'chunked' } }); req.on('error', () => {}); req.write('{'); all.push(req); }
+  await until(() => heldNow() === 100 * MB);
+  assert.equal((await send('POST', '/audio', who, filled(MB))).code, 'BUSY');
+  for (const req of all) req.destroy();
+  await until(() => heldNow() === 0);
 });
 
 test('whatever is wrong with a body, the answer is a sentence', async () => {
