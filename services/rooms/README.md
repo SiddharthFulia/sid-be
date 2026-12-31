@@ -193,11 +193,12 @@ late99 against 25 ms. Before raising it:
   process as well (`top`) while somebody plays chess against the strongest computer.
 - Load figures measured on Windows prove little: it only looks 64 times a second who is at work, and the loop wakes
   twice as often. A true 13 % showed as anything from 0 to 13 %. Linux counts exactly.
-- Measured on the real server on 2026-12-31: eight live rooms with 46 people, all of them steering, for 25 s took 0.136
+- Measured on the real server on 2026-12-31: 16 live rooms with 97 people, all that the limits allow, took 0.18 to 0.27
+  of a core, and 99 of 100 steps were less than 2.7 ms late. Eight rooms with 46 people, all of them steering, took 0.136
   to 0.150 of a core. 99 of 100 steps were less than 1.9 ms late, everybody got 64 pictures a second, the process had
   106 MB, and the API answered as fast as before. That is 0.003 for a person. A person is what costs: the same rooms
-  with computer players and one person each took 0.04 to 0.05. With 100 people it comes to 0.30, where the pictures
-  begin to get fewer. More than that has not been tried.
+  with computer players and one person each took 0.04 to 0.05. At 0.30 the pictures begin to get fewer. More than 16
+  rooms has not been tried.
 
 `addresses` is false when nginx did not say who asked for the last ticket: then there are none, and all visitors share
 the limits of one address. `/api/stats` doesn't say it.

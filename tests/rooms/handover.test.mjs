@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import live from './games/test-live.js';
-import { newKey } from './client.mjs';
+import { newKey, ticketFrom } from './client.mjs';
 import { freePort, sleep, startServer, twoIn } from './server.mjs';
 
 const lives = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
@@ -178,7 +178,8 @@ test('at the door: origin, size, ways that are not ours, and a first message in 
     assert.match(said, /"t":"welcome".*"name":"Early"/);
 
     // More than the ceiling at once: some have to wait, nobody hangs, the API stays quick.
-    const many = await Promise.all(Array.from({ length: 700 }, () => statusOf(S, { origin: 'https://example.org' })));
+    const tickets = []; for (let i = 0; i < 700; i++) tickets.push(await ticketFrom(S.ws, `198.18.${i >> 8}.${i & 255}`));
+    const many = await Promise.all(tickets.map((ticket) => statusOf(S, { origin: 'https://example.org', ticket })));
     const count = Object.groupBy(many, String);
     assert.ok(count['503']?.length > 100 && count['101']?.length > 100, JSON.stringify(Object.fromEntries(Object.entries(count).map(([k, v]) => [k, v.length]))));
     await health(S);
