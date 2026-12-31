@@ -5,7 +5,7 @@ import { Reader, Writer } from '../../services/rooms/shared/codec.js';
 import game from '../../services/rooms/shared/games/tin-tanks.js';
 
 const { TANK, SHELL, SHOT, SHOTS, HOPS, RELOAD, SAFE, READY, FULL, CLOSED, LONGEST } = game.look;
-const create = (seats, seed, rounds = 3) => game.create({ options: { rounds }, seats, seed });
+const create = (seats, seed, wins = 3) => game.create({ options: { wins }, seats, seed });
 const copy = (s) => { const w = new Writer(); game.write(s, w); return game.read(new Reader(w.bytes().slice())); };
 const quiet = { x: 0, y: 0, a: 0, b: 0, hit: 0 };
 const press = (a) => ({ ...quiet, a, b: 1, hit: 1 });

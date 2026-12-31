@@ -352,7 +352,7 @@ export default {
   yard: { ways, sees, startsOf },
 
   create({ options, seats, seed }) {
-    const s = { rand: seed | 0, asked: options.rounds, goal: 0, round: 0, k: 0, go: 0, end: 0, won: -1, many: seats, W: 0, H: 0, rows: [], tanks: [], shells: [] };
+    const s = { rand: seed | 0, asked: options.wins, goal: 0, round: 0, k: 0, go: 0, end: 0, won: -1, many: seats, W: 0, H: 0, rows: [], tanks: [], shells: [] };
     for (let i = 0; i < seats; i++) s.tanks.push({ on: 1, wins: 0, hits: 0, shots: 0 });
     for (let i = 0; i < seats * SHOTS; i++) s.shells.push({ on: 0, free: 0, hops: 0, x: 0, y: 0, vx: 0, vy: 0 });
     newRound(s);
