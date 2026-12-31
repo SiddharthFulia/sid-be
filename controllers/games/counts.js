@@ -24,10 +24,9 @@ export const readLike = jsonBody('1kb', tooLarge);
 export const readPlayed = jsonBody('1kb', tooLarge, ['application/json', 'text/plain']);
 
 /**
- * Who presses the heart. Today it is the browser, by the hash of its random key.
- * With accounts: whoHash({ account: player.id }) when somebody is logged in, and nothing
- * else here changes. Logging in and joining then call moveLikes(), deleting an account
- * calls forgetLikes(), both in services/games/likes.js.
+ * Who presses the heart: here a browser, by the hash of its random key. Whoever is logged
+ * in does it at /player/like, as whoHash({ account }): no cookie comes to /games. Both
+ * share press() and countsFor(), and with them the limits of an address.
  */
 export function whoOf(req) {
   const key = keyOf(req);
@@ -56,13 +55,12 @@ const gameOf = (body, known) => {
   return game;
 };
 
-export const getCounts = answer((req) => {
-  const who = whoOf(req);
-  return { games: counts(), mine: who ? likedBy(who) : [] };
-});
+export const countsFor = (who) => ({ games: counts(), mine: who ? likedBy(who) : [] });
+export const getCounts = answer((req) => countsFor(whoOf(req)));
 
-export const postLike = answer((req) => {
-  const game = gameOf(req.body, PLAYABLE), { on } = req.body, who = whoOf(req), from = ipHash(req);
+/** The heart of `who` on a game, or taken back. */
+export function press(req, who) {
+  const game = gameOf(req.body, PLAYABLE), { on } = req.body, from = ipHash(req);
   if (typeof on !== 'boolean') throw new BoardError(400, 'ON', 'Like it or not?');
   if (!who) throw new BoardError(400, 'CLIENT_KEY', 'This browser sent no key. Reload the page to get one.');
   hold('like', req, 60, 10 * MINUTE, 'That were many likes in a short time.');
@@ -71,7 +69,8 @@ export const postLike = answer((req) => {
   const said = setLike(game, who, true);
   hasLiked(from, game, who);
   return said;
-});
+}
+export const postLike = answer((req) => press(req, whoOf(req)));
 
 export const postPlayed = answer((req) => {
   const game = gameOf(req.body, ON_THE_PAGE), { seconds, round } = req.body, from = ipHash(req);

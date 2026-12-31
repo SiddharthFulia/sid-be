@@ -30,7 +30,7 @@ export function playerDoor(req, res, next) {
   res.set({ Vary: 'Origin', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Cross-Origin-Resource-Policy': 'same-site' });
   if (ours) res.set({ 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Credentials': 'true' });
   if (req.method === 'OPTIONS') {
-    if (ours) res.set({ 'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE', 'Access-Control-Allow-Headers': 'Content-Type, X-Player', 'Access-Control-Max-Age': '600' });
+    if (ours) res.set({ 'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE', 'Access-Control-Allow-Headers': 'Content-Type, X-Player, X-Client-Key', 'Access-Control-Max-Age': '600' });
     return res.status(204).end();
   }
   const reads = req.method === 'GET' || req.method === 'HEAD';

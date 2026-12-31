@@ -17,7 +17,7 @@
 //   POST   /player/password  { old, password }                -> { player }             all others are logged out
 //   POST   /player/code      { password }                     -> { code }               a new restore code, the old one is no longer valid
 //   DELETE /player/me        { password }                     -> {}
-//   GET    /player/export    -> the file itself: { madeAt, player, loggedIn, saves: { [key]: { value, rev, changedAt } }, results }
+//   GET    /player/export    -> the file itself: { madeAt, player, loggedIn, saves: { [key]: { value, rev, changedAt } }, results, likes: [game] }
 //   GET    /player/saves     -> { saves: { [key]: { value, rev } } }
 //   PUT    /player/saves     { changes: [{ key, value, rev }] } -> { saved: { [key]: rev }, conflicts: { [key]: { value, rev } }, refused: { [key]: why } }
 //          value is a text, or null to delete the key. rev is the one last seen, 0 for a key the account doesn't have.
@@ -28,6 +28,15 @@
 //   GET    /player/results   -> { results: [Result] }, the last changed first
 //   PUT    /player/results   { results: [{ game, difficulty, level, kind, value, seconds }] } -> { results: [Result], refused: { [index]: why } }
 //          the lines as they are now; refused by the place in what was sent: GAME (no such game), FULL. kind points, time (ms), moves, strokes, stars, streak; each one sent counts as one play.
+//
+//   GET    /player/counts    -> { games: { [game]: { likes, plays, seconds } }, mine: [game] }, as GET /games/counts
+//          mine: what the account likes, or what this browser likes when nobody is logged in
+//   POST   /player/like      { game, on: true | false } -> { likes, mine }              400 GAME, ON   429 RATE_LIMIT, MANY_LIKES   409 FULL
+//
+//   Likes: an account likes a game once, on every device. A guest's likes stand under the key of the browser. Send that key as
+//   X-Client-Key with join, login, recover, password, like and counts, the same as at /games: what the browser liked goes to the
+//   account then, and a game that both like counts once. After logging out the browser likes nothing. Without the header all is the same,
+//   only the likes of the browser stay with it. Whoever isn't logged in likes at /games/like; here they get 401 LOGGED_OUT.
 //
 //   Bodies: 2 KB, for saves 1500 KB and for results 200 KB. Whoever isn't logged in gets 401 for those two before anything is read.
 //
@@ -41,7 +50,7 @@
 
 import { Router } from 'express';
 import {
-  deleteMe, getExport, getMe, getResults, getSaves, patchMe, postCode, postJoin, postLogin, postLogout, postPassword, postRecover, putResults, putSaves,
+  deleteMe, getCounts, getExport, getMe, getResults, getSaves, patchMe, postCode, postJoin, postLike, postLogin, postLogout, postPassword, postRecover, putResults, putSaves,
 } from '../../controllers/player/index.js';
 
 const router = Router();
@@ -60,5 +69,7 @@ router.get(   '/player/saves',    getSaves);
 router.put(   '/player/saves',    putSaves);
 router.get(   '/player/results',  getResults);
 router.put(   '/player/results',  putResults);
+router.get(   '/player/counts',   getCounts);
+router.post(  '/player/like',     postLike);
 
 export default router;

@@ -33,11 +33,11 @@ export const PAGE = 'http://localhost:3170';
 let people = 0;
 export const address = () => { people += 1; return `10.${people >> 16}.${(people >> 8) & 255}.${people & 255}`; };
 
-/** Somebody at a browser of their own. It keeps the cookie as a browser does. */
+/** Somebody at a browser of their own. It keeps the cookie as a browser does, and with `key` it sends the one its likes stand under. */
 export function browser(more = {}) {
-  const me = { cookie: null, from: address(), set: null, ...more };
+  const me = { cookie: null, key: null, from: address(), set: null, ...more };
   me.ask = async (method, path, body, { headers = {}, raw, origin = PAGE, cookie = me.cookie, signal } = {}) => {
-    const all = { origin, 'x-real-ip': me.from, ...(method === 'GET' ? {} : { 'content-type': 'application/json', 'x-player': '1' }), ...(cookie ? { cookie: `other=1; sid_player=${cookie}` } : {}), ...headers };
+    const all = { origin, 'x-real-ip': me.from, ...(method === 'GET' ? {} : { 'content-type': 'application/json', 'x-player': '1' }), ...(cookie ? { cookie: `other=1; sid_player=${cookie}` } : {}), 'x-client-key': me.key, ...headers };
     for (const name of Object.keys(all)) if (all[name] === null) delete all[name];
     const res = await fetch(base + path, { method, headers: all, body: raw ?? (body === undefined ? undefined : JSON.stringify(body)), signal });
     me.set = res.headers.get('set-cookie');

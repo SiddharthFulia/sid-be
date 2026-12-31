@@ -14,6 +14,10 @@ import { clearCookie, readCookie, setCookie } from '../../services/player/door.j
 import { tokenHash } from '../../services/player/passwords.js';
 import { LIMITS, checkChanges, checkResults } from '../../services/player/rules.js';
 import { PlayerError } from '../../services/player/errors.js';
+import { BoardError } from '../../services/games/boardStore.js';
+import { likedBy, moveLikes, whoHash } from '../../services/games/likes.js';
+import { keyOf } from '../games/board.js';
+import { countsFor, press } from '../games/counts.js';
 
 const { shown } = accounts;
 const say = (res, status, code, message, more = {}) => refuse(res, status, code, message, { ...more, error: { code, ...(more.field ? { field: more.field } : {}) } });
@@ -37,7 +41,7 @@ const safely = (what) => async (req, res, next) => {
     if (!res.locals.playerDoor) throw new Error('the door is missing');
     return await what(req, res, next);
   } catch (err) {
-    if (err instanceof PlayerError) return say(res, err.status, err.code, err.message, err.more);
+    if (err instanceof PlayerError || err instanceof BoardError) return say(res, err.status, err.code, err.message, err.more);
     if (err instanceof NoRoom) return say(res, err.status, err.code, err.message);
     logger.error('player', err.message);
     return say(res, 500, 'FAILED', 'That did not work. Try again in a minute.');
@@ -74,15 +78,30 @@ export const readers = [
 const answer = (what) => safely((req, res) => what(req, res, res.locals.who));
 // Asked again here: while a slow body came in, the session may have ended.
 const loggedIn = (what) => answer((req, res, who) => what(req, res, { player: mustBe(req, res), who }));
-const enter = (res, { account, token, code }, status = 200) => {
+
+/**
+ * What this browser liked as a guest belongs to the account from now on, and a game that
+ * both like counts once. Asked for whenever somebody comes in, and again with their likes:
+ * another tab may not know yet that they are logged in. Nobody is kept out if it fails.
+ */
+function bringLikes(req, id) {
+  const key = keyOf(req);
+  if (!key) return;
+  try {
+    const browser = whoHash({ key });
+    if (likedBy(browser).length) moveLikes(browser, whoHash({ account: id }));
+  } catch (err) { logger.warn('Likes of a browser could not go to its account', err.message); }
+}
+const enter = (req, res, { account, token, code }, status = 200) => {
+  bringLikes(req, account.id);
   setCookie(res, token, LIMITS.sessionDays);
   return success(res, { player: shown(account), ...(code ? { code } : {}) }, 'OK', status);
 };
 
 const oldOf = (req) => { const token = readCookie(req); return token && tokenHash(token); };
-export const postJoin = answer(async (req, res, who) => enter(res, await accounts.join(req.body ?? {}, who, oldOf(req)), 201));
-export const postLogin = answer(async (req, res, who) => enter(res, await accounts.login(req.body ?? {}, who, oldOf(req))));
-export const postRecover = answer(async (req, res, who) => enter(res, await accounts.recover(req.body ?? {}, who, oldOf(req))));
+export const postJoin = answer(async (req, res, who) => enter(req, res, await accounts.join(req.body ?? {}, who, oldOf(req)), 201));
+export const postLogin = answer(async (req, res, who) => enter(req, res, await accounts.login(req.body ?? {}, who, oldOf(req))));
+export const postRecover = answer(async (req, res, who) => enter(req, res, await accounts.recover(req.body ?? {}, who, oldOf(req))));
 export const postLogout = answer((req, res) => {
   const token = readCookie(req);
   if (token) store.logOut(tokenHash(token));
@@ -92,7 +111,7 @@ export const postLogout = answer((req, res) => {
 
 export const getMe = answer((req, res) => { const player = whoIs(req, res); return success(res, { player: player ? shown(player) : null }); });
 export const patchMe = loggedIn((req, res, { player }) => { writes(player.id); return success(res, { player: shown(accounts.changeProfile(player, req.body ?? {})) }); });
-export const postPassword = loggedIn(async (req, res, { player, who }) => enter(res, await accounts.changePassword(player, req.body ?? {}, who)));
+export const postPassword = loggedIn(async (req, res, { player, who }) => enter(req, res, await accounts.changePassword(player, req.body ?? {}, who)));
 export const postCode = loggedIn(async (req, res, { player, who }) => success(res, await accounts.changeCode(player, req.body ?? {}, who)));
 export const deleteMe = loggedIn(async (req, res, { player, who }) => {
   await accounts.remove(player, req.body ?? {}, who);
@@ -115,3 +134,15 @@ export const getSaves = loggedIn((_req, res, { player }) => success(res, { saves
 export const putSaves = keep('bytes', store.putSaves, ({ changes }) => checkChanges(changes));
 export const getResults = loggedIn((_req, res, { player }) => success(res, { results: store.resultsOf(player.id) }));
 export const putResults = keep('results', store.putResults, ({ results }) => checkResults(results));
+
+// The likes. Whoever isn't logged in sees those of the browser, as at /games/counts.
+export const getCounts = answer((req, res) => {
+  const player = whoIs(req, res);
+  if (player) bringLikes(req, player.id);
+  const key = keyOf(req);
+  return success(res, countsFor(player ? whoHash({ account: player.id }) : key && whoHash({ key })));
+});
+export const postLike = loggedIn((req, res, { player }) => {
+  bringLikes(req, player.id);
+  return success(res, press(req, whoHash({ account: player.id })));
+});

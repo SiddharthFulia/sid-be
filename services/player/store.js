@@ -13,6 +13,7 @@
 import { db } from '../aiVideo/db.js';
 import logger from '../../helpers/logger.js';
 import { assertRoom } from '../diskRoom.js';
+import { forgetPlayer, likedBy, whoHash } from '../games/likes.js';
 import { PlayerError } from './errors.js';
 import { LIMITS, isBetter, taken } from './rules.js';
 
@@ -134,6 +135,7 @@ export const CHANGES = {
   setBoth: 'UPDATE player_secrets SET passHash = @passHash, passSalt = @passSalt, passCost = @passCost, codeHash = @codeHash WHERE playerId = @id AND codeHash = @was',
   setCode: 'UPDATE player_secrets SET codeHash = @codeHash WHERE playerId = @id AND codeHash = @was AND passHash = @passHash',
   seen: 'UPDATE player_accounts SET seenAt = @day WHERE id = @id AND seenAt <> @day',
+  used: 'UPDATE player_accounts SET updatedAt = @at WHERE id = @id',
   setBytes: 'UPDATE player_accounts SET bytes = @bytes WHERE id = @id',
   setResults: 'UPDATE player_accounts SET games = @games, results = @results WHERE id = @id',
   addSeconds: 'UPDATE player_accounts SET seconds = seconds + @seconds, playedDay = @day, playedToday = @today WHERE id = @id',
@@ -250,7 +252,8 @@ export const setCode = change(({ id, passHash, codeHash: was }, codeHash) => q.s
 
 export const setProfile = change((id, { name, bare, figure }, now) => { q.setProfile.run({ id, name, bare, figure, at: times(now).at }); return q.account.get(id); });
 
-const drop = ({ id, bytes, results }) => { q.dropAccount.run(id); q.addTotals.run({ accounts: -1, bytes: -bytes, results: -results }); };
+// Its likes go in the same transaction, so either all of an account is gone or nothing.
+const drop = ({ id, bytes, results }) => { q.dropAccount.run(id); q.addTotals.run({ accounts: -1, bytes: -bytes, results: -results }); forgetPlayer(id); };
 const dropChecked = change(({ id, passHash }) => {
   if (!q.samePassword.get({ id, passHash })) return false;
   drop(q.account.get(id));
@@ -275,16 +278,28 @@ export const removeAccount = (account) => { const gone = dropChecked(account); i
 export const removeByOwner = (id) => { const gone = dropAny(id); if (gone) setImmediate(emptyLog); return gone; };
 
 const before = (now) => new Date(now - LIMITS.unusedDays * DAY).toISOString();
-const dropUnused = change((now) => { const ids = q.unused.pluck().all(before(now)); for (const id of ids) drop({ id, bytes: 0, results: 0 }); return ids.length; });
+// A like stands under a hash of the number, which SQL can't work out, so each one is asked
+// for. Whoever likes something has used the account: that is noted, and the next search
+// doesn't come across it again. Without the tables of the likes nobody can tell, and nobody goes.
+const dropUnused = change((now) => {
+  let gone = 0;
+  for (let round = 0; round < 10 && !gone; round++) {
+    const ids = q.unused.pluck().all(before(now));
+    for (const id of ids) if (likedBy(whoHash({ account: id })).length) q.used.run({ id, at: times(now).at }); else { drop({ id, bytes: 0, results: 0 }); gone += 1; }
+    if (!ids.length) break;
+  }
+  return gone;
+});
 /**
  * The third: when every place is taken, those that were never used are given to others,
  * 200 at a time. Not earlier, so that nobody loses an ID that is in nobody's way.
- * What another part of the server keeps for an account by its id has to be asked in `unused` too.
+ * What another part of the server keeps for an account by its id has to be asked in dropUnused too.
  */
 export function makePlace(now = Date.now()) {
   if (!q || !isFull() || !q.unused.pluck().get(before(now))) return;
   try {
     const many = dropUnused(now);
+    if (!many) return;
     setImmediate(emptyLog);
     logger.info(`Players: every place was taken, ${many} accounts that were never used gave up theirs`);
   } catch (err) { logger.warn('Players: no place could be made', err.message); }

@@ -10,6 +10,7 @@ import * as limits from './limits.js';
 import { checkPassword, hashPassword, isCode, isPassword, newCode, newToken, tokenHash } from './passwords.js';
 import { foldHandle, newFigure, newHandle, newName } from './rules.js';
 import { PlayerError } from './errors.js';
+import { likedBy, whoHash } from '../games/likes.js';
 
 // One sentence for a wrong password, a wrong code and an ID that nobody has.
 const wrong = (field) => new PlayerError(401, 'WRONG', field === 'code' ? 'This ID and this code don\'t belong together.' : field === 'old' ? 'That is not your password.' : 'This ID and this password don\'t belong together.', { field });
@@ -95,6 +96,9 @@ export function changeProfile(player, { name, figure }) {
   return store.setProfile(player.id, { ...called, figure: figure === undefined ? player.figure : newFigure(figure) }, Date.now());
 }
 
+/** The games an account likes, or null while nobody can say. */
+const likesOf = (id) => { try { return likedBy(whoHash({ account: id })); } catch { return null; } };
+
 /** Everything we keep about a player, except the hashes: nobody can read anything in those. */
 export const everything = (player) => ({
   madeAt: new Date().toISOString(),
@@ -102,4 +106,5 @@ export const everything = (player) => ({
   loggedIn: store.sessionsOf(player.id),
   saves: store.datedSavesOf(player.id),
   results: store.resultsOf(player.id),
+  likes: likesOf(player.id),
 });

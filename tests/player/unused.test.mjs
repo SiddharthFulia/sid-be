@@ -4,7 +4,8 @@ process.env.PLAYER_MOST_ACCOUNTS = '9';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 const { DAY, browser, close, counted, db, later, log, player, rowOf } = await import('./stand.mjs');
-const { makePlace } = await import('../../services/player/store.js');
+const { SQL, makePlace } = await import('../../services/player/store.js');
+const { setLike, whoHash } = await import('../../services/games/likes.js');
 test.after(close);
 
 const ids = () => db.prepare('SELECT handle FROM player_accounts ORDER BY id').pluck().all();
@@ -41,4 +42,34 @@ test('when nobody can go, it says that there is no place', async () => {
   makePlace(); assert.equal(ids().length, 9);
   later(91 * DAY); assert.equal((await browser().join('eleven')).http, 201);
   assert.ok(!ids().includes('nine') && ids().includes('player3') && ids().includes('eleven'));
+});
+
+test('who only liked a game has used the account, and stays', async () => {
+  db.exec('DELETE FROM player_accounts; UPDATE player_totals SET accounts = 0, bytes = 0, results = 0; DELETE FROM swarm_rate');
+  const liker = await player(), took = await player(), nobody = await player();
+  await liker.post('/like', { game: 'golf', on: true }); await took.post('/like', { game: 'golf', on: true }); await took.post('/like', { game: 'golf', on: false });
+  for (let i = 0; i < 6; i++) await player();
+  later(91 * DAY); const { id } = rowOf(liker.id);
+  assert.equal((await browser().join('newcomer')).http, 201);
+  assert.ok(rowOf(liker.id) && !rowOf(took.id) && !rowOf(nobody.id));
+  assert.deepEqual(db.prepare('SELECT whoHash FROM game_likes').pluck().all(), [whoHash({ account: id })]);
+  assert.deepEqual(counted().totals, counted().real);
+});
+
+test('hundreds who only liked something are not in the way of finding one who did nothing, and are asked for once', async () => {
+  const old = '2026-01-01T00:00:00.000Z', make = db.prepare("INSERT INTO player_accounts (handle, name, bare, figure, createdAt, updatedAt, seenAt) VALUES (?, 'Ada', 'ada', '', ?, ?, ?)");
+  const ids = Array.from({ length: 450 }, (_, i) => Number(make.run(`liker${i}`, old, old, old.slice(0, 10)).lastInsertRowid));
+  for (const id of ids) setLike('tetris', whoHash({ account: id }), true);
+  make.run('did.nothing', '2026-01-02T00:00:00.000Z', '2026-01-02T00:00:00.000Z', '2026-01-02');
+  db.exec('UPDATE player_totals SET accounts = (SELECT COUNT(*) FROM player_accounts)');
+  makePlace();
+  assert.equal(rowOf('did.nothing'), undefined); assert.equal(db.prepare("SELECT COUNT(*) FROM player_accounts WHERE handle LIKE 'liker%'").pluck().get(), 450);
+  assert.equal(db.prepare(SQL.unused).all(new Date().toISOString()).filter(({ id }) => ids.includes(id)).length, 0);
+});
+
+test('while nobody can say who likes what, nobody has to go', async () => {
+  const old = '2026-01-03T00:00:00.000Z';
+  db.prepare("INSERT INTO player_accounts (handle, name, bare, figure, createdAt, updatedAt, seenAt) VALUES ('perhaps', 'Ada', 'ada', '', ?, ?, ?)").run(old, old, old.slice(0, 10));
+  db.exec('ALTER TABLE game_likes RENAME TO set_aside'); makePlace(); assert.ok(rowOf('perhaps'));
+  db.exec('ALTER TABLE set_aside RENAME TO game_likes'); makePlace(); assert.equal(rowOf('perhaps'), undefined);
 });

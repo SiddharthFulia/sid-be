@@ -15,7 +15,12 @@ no telephone number and no network address in these tables.
 | `player_totals` | one row | accounts, bytes of all saves, lines of all results. Mended at the start if it doesn't agree with the accounts |
 | `player_days` | day (UTC) | accounts made on it. Stays when an account is deleted |
 
-Everything that belongs to an account goes with it (`ON DELETE CASCADE`). What is
+The games an account likes stand in `game_likes` under a hash of its `id`, beside those of
+the guests (`services/games/likes.js`). What a browser liked as a guest goes to the account
+when it logs in, and a game that both like counts once.
+
+Everything that belongs to an account goes with it (`ON DELETE CASCADE`), its likes in the
+same transaction. What is
 deleted is overwritten in the file (`secure_delete`), and the write-ahead log is
 emptied after an account was deleted. Copies of the database keep it as long as
 they are kept.
@@ -31,7 +36,7 @@ So the page may say "deleted from the site", and not more.
 `player_secrets` and `player_sessions` can't be opened in Settings, Database, and
 their names are not told to the model that writes SQL there.
 
-When all places are taken, accounts that keep nothing (no save, no result, no other
+When all places are taken, accounts that keep nothing (no save, no result, no like, no other
 name) and that nobody came back to after the day they were made on give up theirs
 after 90 days, 200 at a time. Before that they stay.
 
@@ -55,5 +60,5 @@ and those for wrong passwords are in `swarm_rate`, with names that begin with
 | Saves and results of one player | primary keys, which begin with `playerId` |
 | Settings: newest, last seen, most time | id, `idx_player_accounts_seen`, `idx_player_accounts_time`; a page goes on after the last line of the one before |
 | Settings: search by the beginning of an ID or a name | unique `handle`, `idx_player_accounts_bare` |
-| Accounts that were never used | `idx_player_accounts_unused`, which holds only those |
+| Accounts that were never used | `idx_player_accounts_unused`, which holds only those; then `game_likes` by its hash, for 200 at a time |
 | Sessions of an account, sessions that have ended | `idx_player_sessions_player`, `idx_player_sessions_end` |

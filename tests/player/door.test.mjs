@@ -10,7 +10,7 @@ const { PAGE, PASS, base, browser, close, player } = await import('./stand.mjs')
 test.after(close);
 
 const FOREIGN = ['https://evil.example', 'null', 'http://localhost.evil.example', 'https://www.siddharthfulia.com.evil.example', 'http://www.siddharthfulia.com', 'https://siddharthfulia.com.evil', 'http://localhost:3170.evil.example', 'http://localhost:3170/x', 'file://', ''];
-const ROUTES = [['GET', '/me'], ['GET', '/saves'], ['GET', '/results'], ['GET', '/export'], ['POST', '/login'], ['POST', '/join'], ['POST', '/recover'], ['POST', '/logout'], ['POST', '/password'], ['POST', '/code'], ['PATCH', '/me'], ['DELETE', '/me'], ['PUT', '/saves'], ['PUT', '/results']];
+const ROUTES = [['GET', '/counts'], ['POST', '/like'], ['GET', '/me'], ['GET', '/saves'], ['GET', '/results'], ['GET', '/export'], ['POST', '/login'], ['POST', '/join'], ['POST', '/recover'], ['POST', '/logout'], ['POST', '/password'], ['POST', '/code'], ['PATCH', '/me'], ['DELETE', '/me'], ['PUT', '/saves'], ['PUT', '/results']];
 
 test('a foreign page gets nothing, whatever it asks for', async () => {
   const ada = await player();
