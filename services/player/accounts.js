@@ -40,7 +40,7 @@ export async function join({ id, name, password, figure = '' }, who) {
 export async function login({ id, password }, who, old) {
   // An ID that can't exist goes the same way as one that nobody has.
   const handle = foldHandle(id);
-  return guessed(limits.guessLogin(who, handle ?? 'none'), async () => {
+  return guessed(limits.guessLogin(who, handle), async () => {
     const secrets = store.secretsOf(store.byHandle(handle));
     if (!await isPassword(password, secrets, who)) throw wrong('password');
     const token = newToken();
@@ -53,20 +53,18 @@ export async function login({ id, password }, who, old) {
 export async function recover({ id, code, password }, who) {
   const handle = foldHandle(id);
   checkPassword(password, { handle });
-  return guessed(limits.guessCode(who), async () => {
-    const found = store.byHandle(handle), secrets = store.secretsOf(found);
-    if (!isCode(code, secrets)) throw wrong('code');
-    checkPassword(password, found);
-    const next = newCode(), token = newToken();
-    const account = store.restore(secrets, await hashPassword(password, who), next.codeHash, tokenHash(token), Date.now());
-    if (!account) throw wrong('code');
-    return { account, code: next.code, token };
-  });
+  const found = store.byHandle(handle), secrets = store.secretsOf(found);
+  if (!isCode(code, secrets)) { limits.wrongCode(who); throw wrong('code'); }
+  checkPassword(password, found);
+  const next = newCode(), token = newToken();
+  const account = store.restore(secrets, await hashPassword(password, who), next.codeHash, tokenHash(token), Date.now());
+  if (!account) throw wrong('code');
+  return { account, code: next.code, token };
 }
 
 export async function changePassword(player, { old, password }, who) {
   checkPassword(password, player);
-  return guessed(limits.guessOwn(who, player.id), async () => {
+  return guessed(limits.guessOwn(player.id), async () => {
     const secrets = store.secretsOf(player);
     if (!await isPassword(old, secrets, who)) throw wrong('old');
     const token = newToken();
@@ -77,7 +75,7 @@ export async function changePassword(player, { old, password }, who) {
 }
 
 /** A new restore code, for somebody who has lost the old one but not the password. */
-export const changeCode = (player, { password }, who) => guessed(limits.guessOwn(who, player.id), async () => {
+export const changeCode = (player, { password }, who) => guessed(limits.guessOwn(player.id), async () => {
   const secrets = store.secretsOf(player);
   if (!await isPassword(password, secrets, who)) throw wrong('password');
   const { code, codeHash } = newCode();
@@ -85,7 +83,7 @@ export const changeCode = (player, { password }, who) => guessed(limits.guessOwn
   return { code };
 });
 
-export const remove = (player, { password }, who) => guessed(limits.guessOwn(who, player.id), async () => {
+export const remove = (player, { password }, who) => guessed(limits.guessOwn(player.id), async () => {
   const secrets = store.secretsOf(player);
   if (!await isPassword(password, secrets, who) || !store.removeAccount(secrets)) throw wrong('password');
 });

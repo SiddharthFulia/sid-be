@@ -37,6 +37,13 @@ test('a whole class logs in at the same moment from one address: nobody is told 
   const b = browser({ from }); assert.deepEqual(count(await inTurn(11, (i) => b.login('nobody.here', `guess ${i}`))), { 401: 10, 429: 1 }, 'and they have left nothing behind');
 });
 
+test('IDs that can\'t exist don\'t close each other', async () => {
+  const all = await inTurn(30, (i) => browser().login(['', '?', 'x', null, '1abc', 'a b c'][i % 6], `guess ${i}`));
+  assert.deepEqual(count(all), { 401: 30 });
+  const ada = await player(), text = (a) => [a.http, a.code, a.message];
+  assert.deepEqual(text(all[0]), text(await browser().login(ada.id, 'not this one')), 'and the answer is the usual one');
+});
+
 test('an ID that nobody has is closed the same way', async () => {
   const at = (id) => inTurn(22, (i) => browser().login(id, `guess ${i}`)), ada = await player();
   assert.deepEqual((await at('nobody.here')).map((a) => [a.http, a.message.split('. ')[0]]), (await at(ada.id)).map((a) => [a.http, a.message.split('. ')[0]]));
@@ -55,11 +62,22 @@ test('right logins are not counted as wrong, but sixty hashes in a quarter of an
   assert.match(all.at(-1).message, /^There were many logins from here\./);
 });
 
-test('codes and own passwords are guesses too, and count together', async () => {
-  const ada = await player(), b = browser();
-  assert.deepEqual(count(await times(12, (i) => b.post('/recover', { id: ada.id, code: `ABCD-EFGH-JKMN-PQRS-TU${i}`, password: 'mine now, all of it' }))), { 401: 10, 429: 2 });
-  assert.equal((await b.login(ada.id)).http, 429);
-  const thief = browser({ cookie: ada.cookie });
+test('wrong codes and wrong own passwords have counts of their own, and close nothing for others at the same address', async () => {
+  const ada = await player(), from = address(), b = browser({ from }), wrongCode = (i) => b.post('/recover', { id: ada.id, code: `ABCD-EFGH-JKMN-PQRS-TU${i}`, password: 'mine now, all of it' });
+  assert.deepEqual(count(await times(12, wrongCode)), { 401: 10, 429: 2 });
+  const sister = await player(), here = (id) => browser({ from }).login(id); sister.from = from;
+  assert.equal((await here(sister.id)).http, 200, 'logging in');
+  assert.equal((await sister.post('/code', { password: PASS })).http, 200, 'and an own password');
+  assert.deepEqual(count(await inTurn(12, (i) => b.login('nobody.here', `guess ${i}`))), { 401: 10, 429: 2 });
+  assert.equal((await here(sister.id)).http, 429);
+  assert.equal((await sister.post('/password', { old: PASS, password: 'calm otters float' })).http, 200, 'wrong logins close nothing for who is logged in');
+  assert.equal((await wrongCode(3)).http, 429);
+  const back = await b.post('/recover', { id: ada.id, code: ada.code, password: 'calm otters float' });
+  assert.equal(back.http, 200, 'and a right code always works'); ada.cookie = b.cookie;
+});
+
+test('an own password can be guessed ten times, wherever that is tried from', async () => {
+  const ada = await player(), thief = browser({ cookie: ada.cookie });
   const all = await inTurn(12, (i) => (i % 3 === 0 ? thief.post('/password', { old: `guess ${i}`, password: 'mine now, all of it' }) : i % 3 === 1 ? thief.ask('DELETE', '/player/me', { password: `guess ${i}` }) : thief.post('/code', { password: `guess ${i}` })));
   assert.deepEqual(count(all), { 401: 10, 429: 2 });
   const moved = await inTurn(2, () => { thief.from = address(); return thief.post('/code', { password: PASS }); });

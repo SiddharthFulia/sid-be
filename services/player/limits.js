@@ -40,15 +40,17 @@ function count(rules, now = Date.now()) {
 const WRONG = 'That was wrong many times.';
 /** Each password that is computed, right or wrong. */
 export const oneHash = ({ ip }) => count([[`hash:ip:${ip}`, 60, QUARTER, 'There were many logins from here.']]);
-const wrongHere = (ip) => [`wrong:ip:${ip}`, 10, QUARTER, WRONG, true];
-
-/** A password for an ID, from somebody who is not logged in. */
-export const guessLogin = ({ ip }, handle) => count([wrongHere(ip), [`wrong:id:${idHash(handle)}`, 20, QUARTER, `${WRONG} A restore code still works.`, true]]);
-// A code can't be guessed, so there is no count for the ID here: it would only let
-// strangers lock somebody out of the one way back that is left.
-export const guessCode = ({ ip }) => count([wrongHere(ip)]);
-/** The own password again, from somebody who is logged in. Wrong logins of strangers don't count here. */
-export const guessOwn = ({ ip }, playerId) => count([wrongHere(ip), [`wrong:own:${playerId}`, 10, QUARTER, WRONG, true]]);
+// Each kind has a count of its own: whoever gets one wrong all the time must not keep
+// others at the same address from the rest.
+/** A password for an ID, from somebody who is not logged in. No handle: an ID that can't exist. All of those would share one count, and close it for each other. */
+export const guessLogin = ({ ip }, handle) => count([
+  [`wrong:ip:${ip}`, 10, QUARTER, WRONG, true],
+  ...(handle ? [[`wrong:id:${idHash(handle)}`, 20, QUARTER, `${WRONG} A restore code still works.`, true]] : []),
+]);
+/** A restore code that was wrong. Nobody can guess one, so a right one is never refused: it may be the only way back that is left. */
+export const wrongCode = ({ ip }) => count([[`code:ip:${ip}`, 10, QUARTER, WRONG]]);
+/** The own password again, from somebody who is logged in. */
+export const guessOwn = (playerId) => count([[`wrong:own:${playerId}`, 10, QUARTER, WRONG, true]]);
 
 /** A try to join, then the account itself, which is given back when none was made. A school or the phones of one provider share an address. */
 export const tryJoin = ({ ip }) => count([[`try:ip:${ip}`, 120, HOUR, 'That was asked very often from here.']]);
