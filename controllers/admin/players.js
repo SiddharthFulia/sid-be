@@ -3,10 +3,10 @@
 //   GET    /admin/players?q=&sort=new|seen|time&after= -> { players: [Player], next, total }
 //          q: the beginning of an ID or a name. after: `next` of the page before. total: null when a search fits thousands.
 //   GET    /admin/players/summary -> { accounts, new7, seen7, saves: { bytes, ceiling }, days: [{ day, joined }] }     90 days, today last
-//   GET    /admin/players/:id     -> { player: Player and sessions, results: [{ game, difficulty, level, kind, best, seconds, plays, bestAt }], saves: [{ key, bytes, updatedAt }] }
-//   DELETE /admin/players/:id     -> {}
+//   GET    /admin/players/:no     -> { player: Player and sessions, results: [{ game, difficulty, level, kind, best, seconds, plays, bestAt }], saves: [{ key, bytes, updatedAt }] }
+//   DELETE /admin/players/:no     -> {}
 //
-//   Player { id, name, figure, createdAt, seenAt, games, results, bytes, seconds }     seenAt is a day, seconds what they have played
+//   Player { no, id, name, figure, createdAt, seenAt, games, results, bytes, seconds }     no: the number of the account, which is in the addresses above, so that no ID gets into a log. seenAt is a day, seconds what they have played
 
 import logger from '../../helpers/logger.js';
 import { success } from '../../helpers/res_helper.js';
@@ -25,9 +25,9 @@ const answer = (what) => (req, res) => {
 
 export const getPlayers = answer((req) => listPlayers(req.query));
 export const getPlayersSummary = answer(() => summary());
-export const getPlayer = answer((req) => onePlayer(req.params.id));
+export const getPlayer = answer((req) => onePlayer(req.params.no));
 export const deletePlayer = answer((req) => {
-  removePlayer(req.params.id);
+  removePlayer(req.params.no);
   logger.info('PLAYERS | an account was deleted by the owner');
   return {};
 });

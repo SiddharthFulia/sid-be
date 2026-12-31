@@ -26,7 +26,6 @@ test('what an ID, a name, a figure and a password may be', async () => {
     assert.deepEqual([a.http, a.code, a.field, a.error], [400, 'VALIDATION', field, { code: 'VALIDATION', field }], `${field} ${JSON.stringify(value)}: ${a.text}`);
   }
   assert.equal(rowOf('otherid1'), undefined);
-  assert.equal((await browser().join('summary')).code, 'TAKEN', 'the owner\'s page has that address');
   for (const password of ['пароль с пробелом', '🦦🐟🦦🐟🌊🌊🦦🦦', 'x y z ä ö ü'.repeat(11).slice(0, 128)]) {
     const p = await player({ password });
     assert.equal((await browser().login(p.id, password)).http, 200);

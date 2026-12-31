@@ -87,7 +87,7 @@ router.get(   '/admin/play-counts/:game', requireVault, getPlayCountsOf);
 // and deleting one. Nobody can have the ID "summary".
 router.get(   '/admin/players',         requireVault, getPlayers);
 router.get(   '/admin/players/summary', requireVault, getPlayersSummary);
-router.get(   '/admin/players/:id',     requireVault, getPlayer);
-router.delete('/admin/players/:id',     requireVault, deletePlayer);
+router.get(   '/admin/players/:no',     requireVault, getPlayer);
+router.delete('/admin/players/:no',     requireVault, deletePlayer);
 
 export default router;

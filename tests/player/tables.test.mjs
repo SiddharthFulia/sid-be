@@ -80,7 +80,7 @@ test('when the tables cannot be made, the server starts and only the accounts ar
     const ask = async (method, p, body) => { const res = await fetch('http://127.0.0.1:' + server.address().port + '/api' + p, { method, headers, body: body && JSON.stringify(body) }); const b = await res.json(); return [res.status, b.message]; };
     const out = [
       await ask('GET', '/player/me'), await ask('POST', '/player/join', { id: 'adaada', name: 'Ada', password: 'quiet otters swim' }), await ask('POST', '/player/login', { id: 'adaada', password: 'quiet otters swim' }), await ask('POST', '/player/logout', {}),
-      await ask('GET', '/admin/players'), await ask('GET', '/admin/players/summary'), await ask('GET', '/admin/players/ada'), await ask('DELETE', '/admin/players/ada'),
+      await ask('GET', '/admin/players'), await ask('GET', '/admin/players/summary'), await ask('GET', '/admin/players/1'), await ask('DELETE', '/admin/players/1'),
       (await ask('GET', '/games/scores'))[0], (await ask('GET', '/health'))[0], (await ask('GET', '/admin/db/tables'))[0],
     ];
     process.stdout.write('\\n' + JSON.stringify(out) + '\\n', () => process.exit(0));`, { VAULT_PASSWORD: 'a test password', VAULT_JWT_SECRET: 'a test session secret' });
@@ -128,7 +128,7 @@ test('what was deleted is not in the files any more, also when somebody was just
 
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const reader = new Database('data/sid.db', { readonly: true }); reader.exec('BEGIN'); reader.prepare('SELECT COUNT(*) FROM player_accounts').get();
-  assert.equal(store.removeByOwner(two.account.handle), true);
+  assert.equal(store.removeByOwner(two.account.id), true);
   await new Promise((r) => { setImmediate(() => setImmediate(r)); });
   assert.ok(two.marks.some(holds), 'the reader still needs the old pages');
   reader.exec('COMMIT'); reader.close();

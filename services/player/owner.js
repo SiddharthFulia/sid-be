@@ -4,7 +4,7 @@
 import { db } from '../aiVideo/db.js';
 import { bare } from '../rooms/shared/names.js';
 import { LIMITS } from './rules.js';
-import { byHandle, need, removeByOwner } from './store.js';
+import { byNumber, need, removeByOwner } from './store.js';
 import { PlayerError, invalid } from './errors.js';
 
 const DAY = 86_400_000, PAGE = 50, SHOWN_DAYS = 90;
@@ -62,7 +62,7 @@ export function listPlayers({ q, sort: order, after = '' } = {}) {
   const rows = ask(`${text ? (many ? 'many' : 'few') : 'all'}:${sort}`).all({ ...words, ...from });
   const players = rows.slice(0, PAGE), last = players.at(-1);
   return {
-    players: players.map(({ no, ...player }) => player),
+    players,
     next: rows.length > PAGE ? `${by.value(last)}_${last.no}` : null,
     total: !text ? ask('totals').get().accounts : many ? null : ask('countFound').get(words),
   };
@@ -76,14 +76,16 @@ export function summary(now = Date.now()) {
   return { accounts, new7: days.slice(-7).reduce((sum, d) => sum + d.joined, 0), seen7: ask('seenSince').get(dayOf(6)), saves: { bytes, ceiling: LIMITS.allBytes }, days };
 }
 
-const nobody = () => new PlayerError(404, 'NOT_FOUND', 'There is no player of this ID any more.');
-export function onePlayer(id) {
-  const a = byHandle(String(id).toLowerCase());
+// Asked for by number: Nginx writes every address it is asked for into its log, and no ID belongs there.
+const numberOf = (no) => (/^[1-9]\d{0,14}$/.test(no) ? Number(no) : 0);
+const nobody = () => new PlayerError(404, 'NOT_FOUND', 'This account is not there any more.');
+export function onePlayer(no) {
+  const a = byNumber(numberOf(no));
   if (!a) throw nobody();
   return {
-    player: { id: a.handle, name: a.name, figure: a.figure, createdAt: a.createdAt, seenAt: a.seenAt, seconds: a.seconds, games: a.games, bytes: a.bytes, sessions: ask('sessions').get(a.id) },
+    player: { no: a.id, id: a.handle, name: a.name, figure: a.figure, createdAt: a.createdAt, seenAt: a.seenAt, seconds: a.seconds, games: a.games, bytes: a.bytes, sessions: ask('sessions').get(a.id) },
     results: ask('results').all(a.id),
     saves: ask('saves').all(a.id),
   };
 }
-export function removePlayer(id) { if (!removeByOwner(String(id).toLowerCase())) throw nobody(); }
+export function removePlayer(no) { if (!removeByOwner(numberOf(no))) throw nobody(); }

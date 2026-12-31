@@ -199,6 +199,7 @@ export function assertPlace(handle) {
   if (isFull()) throw new PlayerError(503, 'NO_PLACE', 'No new accounts can be made right now. You can play as a guest.');
 }
 export const byHandle = (handle) => { need(); return handle ? q.byHandle.get(handle) : undefined; };
+export const byNumber = (id) => { need(); return q.account.get(id); };
 /** { id, passHash, passSalt, passCost, codeHash }, only for whoever checks a password or a code. */
 export const secretsOf = (account) => (account ? q.secrets.get(account.id) : undefined);
 
@@ -254,8 +255,8 @@ const dropChecked = change(({ id, passHash }) => {
   drop(q.account.get(id));
   return true;
 });
-const dropAny = change((handle) => {
-  const account = q.byHandle.get(handle);
+const dropAny = change((id) => {
+  const account = q.account.get(id);
   if (account) drop(account);
   return account !== undefined;
 });
@@ -270,7 +271,7 @@ function emptyLog(tries = 10) {
 }
 /** The first two of three places where an account ends: by the player, and by the owner. Everything that belongs to it goes with it. */
 export const removeAccount = (account) => { const gone = dropChecked(account); if (gone) setImmediate(emptyLog); return gone; };
-export const removeByOwner = (handle) => { const gone = dropAny(handle); if (gone) setImmediate(emptyLog); return gone; };
+export const removeByOwner = (id) => { const gone = dropAny(id); if (gone) setImmediate(emptyLog); return gone; };
 
 const before = (now) => new Date(now - LIMITS.unusedDays * DAY).toISOString();
 const dropUnused = change((now) => { const ids = q.unused.pluck().all(before(now)); for (const id of ids) drop({ id, bytes: 0, results: 0 }); return ids.length; });

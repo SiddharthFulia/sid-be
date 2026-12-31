@@ -22,8 +22,6 @@ export const LIMITS = {
 };
 
 const HANDLE = /^[a-z][a-z0-9._-]{2,19}$/;
-// The owner's page has an address of that name, next to those of the players.
-const TAKEN = new Set(['summary']);
 
 /** The ID as it is kept, or null when nobody can have it. */
 export const foldHandle = (id) => {
@@ -33,7 +31,6 @@ export const foldHandle = (id) => {
 export function newHandle(id) {
   const handle = foldHandle(id);
   if (!handle) throw invalid('id', 'An ID has 3 to 20 letters, digits, dots, dashes or underscores, and begins with a letter.');
-  if (TAKEN.has(handle)) throw taken();
   return handle;
 }
 export const taken = () => new PlayerError(409, 'TAKEN', 'This ID is taken. Please choose another one.', { field: 'id' });
