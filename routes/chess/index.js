@@ -59,7 +59,7 @@ router.get(   '/chess/openings/identify',  postIdentifyOpening);
 router.get(   '/chess/openings/:slug',     getOpeningDetail);
 
 // Live online challenge matches
-router.post(  '/chess/matches',             postCreateMatch);
+router.post(  '/chess/matches',             perVisitor({ name: 'chess:match', most: OFTEN.matches, minutes: OFTEN.minutes, what: `At most ${OFTEN.matches} games with a friend can be opened` }), postCreateMatch);
 router.post(  '/chess/matches/:id/join',    postJoinMatch);
 router.get(   '/chess/matches/:id',         getMatchState);
 router.post(  '/chess/matches/:id/move',    postMatchMove);
@@ -79,7 +79,7 @@ router.get(   '/chess/puzzles/users',         getPuzzleUsersList);
 router.post(  '/chess/puzzles/users',         perVisitor({ name: 'chess:player', most: OFTEN.players, minutes: OFTEN.minutes, what: `At most ${OFTEN.players} puzzle players can be made` }), postPuzzleUser);
 router.delete('/chess/puzzles/users/:id',     requireVault, removePuzzleUser);
 router.get(   '/chess/puzzles/next',          getNextPuzzle);
-router.post(  '/chess/puzzles/attempt',       maybeVault, postAttempt);
+router.post(  '/chess/puzzles/attempt',       maybeVault, perVisitor({ name: 'chess:attempt', most: OFTEN.attempts, minutes: OFTEN.minutes, what: `At most ${OFTEN.attempts} puzzles can be played` }), postAttempt);
 router.get(   '/chess/puzzles/stats/global',  getGlobalStats);
 router.get(   '/chess/puzzles/stats',         maybeVault, getStats);
 

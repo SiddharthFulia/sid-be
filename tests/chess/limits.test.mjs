@@ -1,5 +1,5 @@
 // How much one visitor, and everybody together, may save in the chess library.
-import { GB, aGame, browser, caller, close, db, disk } from './stack.mjs';
+import { GB, aGame, aPuzzle, browser, caller, close, db, disk, vault } from './stack.mjs';
 import test, { after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -81,6 +81,27 @@ test('twenty puzzle players in ten minutes, whatever key makes them', async () =
   assert.deepEqual([no.status, no.message.replace(/in (a minute|\d+ minutes)\.$/, '…'), players()], [429, 'At most 20 puzzle players can be made in 10 minutes. Try again …', before]);
   assert.ok(Number(no.headers.get('retry-after')) > 0);
   assert.equal((await make(21, address())).status, 200);
+});
+
+test('sixty matches in ten minutes: the next one is not opened, and the ones that are open go on', async () => {
+  const from = address(), anna = browser(undefined, from), matches = () => db.prepare('SELECT count(*) AS n FROM chess_matches').get().n;
+  const open = (ask = anna) => ask('POST', '/matches', { whiteName: 'Anna' });
+  const first = (await open()).data; for (let i = 2; i <= 60; i++) assert.equal((await open()).status, 200);
+  const before = matches(), no = await open();
+  assert.deepEqual([no.status, no.code, no.message.replace(/in (a minute|\d+ minutes)\.$/, '…'), matches()], [429, 'RATE_LIMIT', 'At most 60 games with a friend can be opened in 10 minutes. Try again …', before]);
+  assert.equal((await anna('POST', `/matches/${first.matchId}/join`, { blackName: 'Ben' })).status, 200);
+  assert.equal((await anna('POST', `/matches/${first.matchId}/move`, { session: first.whiteSession, uci: 'e2e4' })).status, 200);
+  assert.equal((await open(browser(undefined, address()))).status, 200);
+});
+
+test('three hundred puzzles in ten minutes: the next one changes no rating, and the owner has no limit', async () => {
+  const from = address(), anna = browser(undefined, from), puzzleId = aPuzzle('PLIMIT', 1300);
+  const { data: { id: userId } } = await anna('POST', '/puzzles/users', { name: 'Anna the quick' });
+  const solve = (ask = anna) => ask('POST', '/puzzles/attempt', { userId, puzzleId, success: true, difficulty: 'easy' });
+  for (let i = 1; i <= 300; i++) assert.equal((await solve()).status, 200);
+  const rating = () => db.prepare('SELECT rating FROM chess_puzzle_users WHERE id = ?').get(userId).rating, before = rating(), no = await solve();
+  assert.deepEqual([no.status, no.message.replace(/in (a minute|\d+ minutes)\.$/, '…'), rating()], [429, 'At most 300 puzzles can be played in 10 minutes. Try again …', before]);
+  assert.equal((await solve(vault)).status, 200);
 });
 
 test('nothing is saved that would leave less than 3 GB of the disk, and what is there stays in reach', async (t) => {

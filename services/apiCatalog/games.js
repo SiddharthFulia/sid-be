@@ -51,7 +51,7 @@ const chess = [
   { at: 'GET /api/chess/openings/identify', kind: 'chess/openings', limit: 'looks at the first 60 moves', query: ['moves!=e4,c5,Nf3'], example: '/api/chess/openings/identify?moves=e4,c5,Nf3',
     what: 'Names the opening of chess moves that are written into the address itself. No page calls it, it is there for trying out.' },
 
-  { at: 'POST /api/chess/matches', kind: 'chess/live', page: '/chess', header: MAY_KEY, body: ['whiteName', 'timeControlId', 'baseMs:number', 'incMs:number'],
+  { at: 'POST /api/chess/matches', kind: 'chess/live', page: '/chess', header: MAY_KEY, limit: `${OFTEN.matches} ${TIME} for one address`, body: ['whiteName', 'timeControlId', 'baseMs:number', 'incMs:number'],
     what: 'Opens a chess match against another person and gives the link to send to them. The finished game is saved for the browser that opened it.' },
   { at: 'GET /api/chess/matches/lobby/live', kind: 'chess/live', page: '/chess', limit: 'the last 20',
     what: 'Lists the chess matches that wait for a second player. A match is only shown while the person who opened it was there in the last two minutes.' },
@@ -78,7 +78,7 @@ const chess = [
     what: 'Removes a player of the chess puzzles.' },
   { at: 'GET /api/chess/puzzles/next', kind: 'chess/puzzles', page: '/chess', query: ['userId!:number=1', 'difficulty=easy'], example: '/api/chess/puzzles/next?userId=1&difficulty=easy',
     what: 'Picks a chess puzzle that the player has not solved, a little above their rating. The puzzles come from Lichess and are kept on the server.' },
-  { at: 'POST /api/chess/puzzles/attempt', kind: 'chess/puzzles', page: '/chess', header: MAY_KEY, body: ['userId!:number', 'puzzleId!', 'success!:boolean', 'attemptsUsed:number=1', 'viewedSolution:boolean', 'difficulty=easy'],
+  { at: 'POST /api/chess/puzzles/attempt', kind: 'chess/puzzles', page: '/chess', header: MAY_KEY, limit: `${OFTEN.attempts} ${TIME} for one address; no limit for the owner`, body: ['userId!:number', 'puzzleId!', 'success!:boolean', 'attemptsUsed:number=1', 'viewedSolution:boolean', 'difficulty=easy'],
     what: 'Says how a chess puzzle went and changes the rating of the player. It only counts for a player that this browser has made, or for the owner; with the player of somebody else the puzzle can be solved, but nothing is written down.' },
   { at: 'GET /api/chess/puzzles/stats', kind: 'chess/puzzles', page: '/chess', header: MAY_KEY, query: ['userId!:number=1'], example: '/api/chess/puzzles/stats?userId=1',
     what: 'Gives the rating of a puzzle player, how many chess puzzles they solved and their last ten.' },
