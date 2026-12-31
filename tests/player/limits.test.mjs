@@ -1,7 +1,7 @@
 // How often somebody may try: to guess, to join, to save.
 import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-const { DAY, HOUR, MINUTE, PASS, address, browser, close, db, hashing, later, player } = await import('./stand.mjs');
+const { DAY, HOUR, MINUTE, PASS, address, browser, close, db, hashing, later, player, until } = await import('./stand.mjs');
 test.after(close);
 beforeEach(() => { db.prepare('DELETE FROM swarm_rate').run(); });
 const times = (n, f) => Promise.all(Array.from({ length: n }, (_, i) => f(i)));
@@ -156,15 +156,16 @@ test('three hundred requests a minute from one address', async () => {
 test('two hashes at once and twenty waiting; the next one is told to come back, and that costs no guess', async () => {
   let now = 0, most = 0, open; const gate = new Promise((r) => { open = r; });
   hashing.before = async () => { now += 1; most = Math.max(most, now); await gate; now -= 1; };
-  const waiting = times(30, (i) => browser().login(`nobody${i}`, 'not this one')), busy = [];
-  while (busy.length < 1) { const b = browser(), a = await Promise.race([b.login('some.body', 'not this one'), new Promise((r) => { setTimeout(r, 300, null); })]); if (a) busy.push(a); }
-  assert.deepEqual([busy[0].http, busy[0].code], [503, 'BUSY']); assert.ok(busy[0].retryAfterMs > 0);
+  const told = [], waiting = Promise.all(Array.from({ length: 30 }, async (_, i) => { const a = await browser().login(`nobody${i}`, 'not this one'); told.push(a); return a; }));
+  await until('eight find no place', () => told.length === 8);
+  const busy = await browser().login('some.body', 'not this one');
+  assert.deepEqual([busy.http, busy.code], [503, 'BUSY']); assert.ok(busy.retryAfterMs > 0);
   assert.equal((await browser().get('/me')).http, 200, 'everything else goes on');
   open(); hashing.before = null;
   const all = await waiting;
   assert.equal(most, 2);
   assert.ok(all.every((a) => [401, 503].includes(a.http)));
-  assert.ok(all.filter((a) => a.http === 401).length <= 22);
+  assert.equal(all.filter((a) => a.http === 401).length, 22);
   for (const b of [browser({ from: '10.200.0.1' })]) assert.deepEqual(count(await inTurn(11, (i) => b.login('nobody0', `guess ${i}`))), { 401: 10, 429: 1 });
   const ada = browser(); assert.equal((await ada.join('afterwards')).http, 201); assert.equal((await ada.login('afterwards')).http, 200, 'the line is empty again');
 });

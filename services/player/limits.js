@@ -53,11 +53,15 @@ function count(rules, now = Date.now()) {
 }
 
 const WRONG = 'That was wrong many times.';
-/** Each password that is computed, right or wrong. */
-export const oneHash = ({ ip, network, shared }) => count([
-  [`hash:ip:${ip}`, 60, QUARTER, 'There were many logins from here.'],
-  [`hash:net:${network}`, shared ? 1000 : 200, QUARTER, 'There were many logins from here.'],
-]);
+/** Each password that is computed, right or wrong. What it gives back is for one that was counted and then not computed. */
+export function oneHash({ ip, network, shared }, now = Date.now()) {
+  const rules = [
+    [`hash:ip:${ip}`, 60, QUARTER, 'There were many logins from here.'],
+    [`hash:net:${network}`, shared ? 1000 : 200, QUARTER, 'There were many logins from here.'],
+  ];
+  count(rules, now);
+  return () => { take(rules.map(([name, limit, ms]) => ({ name: `player:${name}`, limit, ms, cost: -1 })), now); };
+}
 // Each kind has a count of its own: whoever gets one wrong all the time must not keep
 // others at the same address from the rest.
 /** A password for an ID, from somebody who is not logged in. No handle: an ID that can't exist. All of those would share one count, and close it for each other. */

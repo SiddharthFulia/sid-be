@@ -42,23 +42,49 @@ export function checkPassword(password, { handle, name }, field = 'password') {
 // Each hash keeps a processor busy for a good part of a second and takes 32 MB, so
 // only two run at once. While people play a live game it is one: the server has two
 // processors, and the matches, which come behind the API, need one of them on time.
-// Whoever comes when the line is full is asked to try again. One address gets four of
-// its places, so that nobody can keep it full alone, and who hangs up leaves it.
+// One address gets four places in the line, and the turns go round the addresses, so
+// nobody waits longer because somebody else has asked four times. When all places are
+// taken, an address with fewer of them gets one from the address with the most. So a few
+// addresses can make it slower for the others, but they can't shut them out. Whoever
+// finds no place, or loses it, is asked to try again. Who hangs up leaves the line.
 // `who` is a visitor (limits.js).
 const IN_LINE = 20, OF_ONE = 4;
 const atOnce = () => (roomsFigures()?.live > 0 ? 1 : 2);
 let running = 0;
-const line = [];
-const stand = (who) => new Promise((go, no) => {
-  const one = { of: customerOf(who), go };      // whoever ends lets the next one go
-  line.push(one);
-  who.onGone(() => { if (line.includes(one)) { line.splice(line.indexOf(one), 1); no(hungUp()); } });
+const line = new Map();      // address -> those from there who wait. The addresses stand in the order of their turns
+const inLine = () => [...line.values()].reduce((sum, some) => sum + some.length, 0);
+function leave(one) {
+  const some = line.get(one.of) ?? [], at = some.indexOf(one);
+  if (at < 0) return false;
+  some.splice(at, 1);
+  if (!some.length) line.delete(one.of);
+  return true;
+}
+/** The first one of the address whose turn it is. After that it is the last in the round. */
+function next() {
+  const [of, some] = line.entries().next().value, one = some.shift();
+  line.delete(of);
+  if (some.length) line.set(of, some);
+  return one;
+}
+/** Who has to go for somebody with `mine` others in a full line: the last one of the address with the most. Nobody, unless it is fairer afterwards. */
+function tooMany(mine) {
+  const most = [...line.values()].reduce((a, b) => (b.length >= a.length ? b : a));
+  if (most.length <= mine + 1) throw busy();
+  return most.at(-1);
+}
+const stand = (who, of, giveBack) => new Promise((go, no) => {
+  const one = { of, go, no, giveBack };         // whoever ends lets the next one go
+  if (line.has(of)) line.get(of).push(one); else line.set(of, [one]);
+  who.onGone(() => { if (leave(one)) no(hungUp()); });
 });
 async function inTurn(work, who) {
-  const wait = line.length > 0 || running >= atOnce();
-  if (wait && (line.length >= IN_LINE || line.filter((one) => one.of === customerOf(who)).length >= OF_ONE)) throw busy();
-  oneHash(who);      // after that: to be told to come back costs nothing
-  if (wait) await stand(who); else running += 1;
+  const of = customerOf(who), mine = line.get(of)?.length ?? 0, wait = line.size > 0 || running >= atOnce();
+  if (wait && mine >= OF_ONE) throw busy();
+  const last = wait && inLine() >= IN_LINE ? tooMany(mine) : null;
+  const giveBack = oneHash(who);      // after that: to be told to come back costs nothing
+  if (last) { leave(last); last.giveBack(); last.no(busy()); }
+  if (wait) await stand(who, of, giveBack); else running += 1;
   try {
     const done = await work();
     // Nothing is changed for somebody who will never hear of it: no account whose
@@ -67,7 +93,7 @@ async function inTurn(work, who) {
     return done;
   } finally {
     running -= 1;
-    while (line.length && running < atOnce()) { running += 1; line.shift().go(); }
+    while (line.size && running < atOnce()) { running += 1; next().go(); }
   }
 }
 

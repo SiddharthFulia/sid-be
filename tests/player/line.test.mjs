@@ -52,10 +52,35 @@ for (const [who, from] of [['one address has', () => '10.77.0.1'], ['a customer 
   await until('all twelve have a place or an answer', () => places() - before - 2 + told.length === 12);
   assert.deepEqual([told.length, ...new Set(told.map((a) => a.code))], [8, 'BUSY']);
   const others = Array.from({ length: 16 }, (_, i) => guess(i, browser())); await until('twenty in line', () => places() === before + 22);
-  assert.equal((await guess(99, browser())).code, 'BUSY', 'twenty in line: full for everybody');
+  // Full. Whoever comes from elsewhere takes a place of the four, until everybody has one and nobody has two.
+  for (const [n, left] of [[9, 3], [10, 2], [11, 1]]) { others.push(guess(90 + n, browser())); await until(`${left} are left of the four`, () => told.length === n); }
+  assert.equal(places(), before + 22, 'who has lost a place was not counted'); assert.deepEqual([...new Set(told.map((a) => a.code))], ['BUSY']);
+  assert.equal((await guess(99, browser())).code, 'BUSY', 'twenty in line, each from somewhere else: full for everybody');
+  assert.equal((await guess(98)).code, 'BUSY');
   at.open();
   assert.deepEqual([...new Set((await Promise.all([...running, ...others])).map((a) => a.http))], [401]);
-  assert.equal((await Promise.all(many)).filter((a) => a.http === 401).length, 4);
+  assert.equal((await Promise.all(many)).filter((a) => a.http === 401).length, 1);
+});
+
+test('six addresses that ask for all they can get do not shut out a seventh, and it is not the last one', async (t) => {
+  let shut = []; const before = places(), done = [], wrong = () => db.prepare("SELECT COALESCE(SUM(count), 0) FROM swarm_rate WHERE bucket LIKE '%wrong:ip:%'").pluck().get(), was = wrong();
+  hashing.before = () => new Promise((go) => { shut.push(go); }); t.after(() => { hashing.before = null; for (const go of shut) go(); });
+  playing(1);                                            // one at a time, so that the order is seen
+  const from = Array.from({ length: 6 }, (_, i) => `10.78.0.${i + 1}`), asked = [];
+  const ask = (who, where) => { const a = browser({ from: where }).login(`nobody${asked.length}`, 'not this one').then((r) => { done.push([who, r.code]); }); asked.push(a); return a; };
+  ask('first'); await until('one runs', () => places() === before + 1);
+  for (const where of from.slice(0, 5)) { for (let i = 0; i < 4; i++) ask(where, where); await until('its four stand in line', () => places() + done.length === before + 1 + 4 * (1 + from.indexOf(where))); }
+  // The sixth comes when the line is full, and takes from those with four until it has three itself.
+  for (let i = 0; i < 4; i++) ask(from[5], from[5]); await until('the sixth has asked four times', () => done.length === 4);
+  assert.deepEqual([done.filter(([who]) => who === from[5]).length, new Set(done.map(([who]) => who)).size, ...new Set(done.map(([, code]) => code))], [1, 4, 'BUSY']);
+  const seventh = ask('seventh'); await until('one more had to go', () => done.length === 5);
+  assert.notEqual(done[4][0], 'seventh'); done.length = 0;
+  const endOne = async () => { const n = done.length; shut.shift()(); await until('it is answered', () => done.length > n); };
+  for (let i = 0; i < 8; i++) { await until('the next one runs', () => shut.length === 1); await endOne(); }
+  assert.deepEqual(done.map(([who]) => who), ['first', ...from, 'seventh'], 'one of each address, then the seventh, and only then the rest');
+  await seventh; playing(0); hashing.before = null; for (const go of shut) go(); shut = [];
+  await Promise.all(asked); assert.ok(done.every(([, code]) => code === 'WRONG'));
+  assert.equal(places(), before + 21); assert.equal(wrong(), was + 21, 'who had to go has lost no try');
 });
 
 test('who hangs up leaves the line, and no password is computed for them', async (t) => {
