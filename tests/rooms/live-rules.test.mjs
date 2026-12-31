@@ -29,6 +29,7 @@ const COARSE = {
   'glass-hockey': [[/\.held$/, 4]],
   'ribbon-arena': [[/\.(calm|back)$/, Infinity], [/\.lights\.\d+$/, 0.13]],
   'thin-floor': [[/\.when\.\d+$/, Infinity]],
+  'row-rush': [[/\.(seed|ground)$/, Infinity]],   // a page isn't told which pieces come later
 };
 /** The numbers of a match beside those a page read from its picture. An angle may come back a whole turn away. */
 function same(a, b, at, coarse = []) {
