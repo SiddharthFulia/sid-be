@@ -165,6 +165,10 @@ export const TABLE_CONTEXT = {
   yt_jobs: {
     purpose: 'YouTube downloader jobs (yt-dlp).',
   },
+  made_by: {
+    purpose: 'Which browser made what, for the lanes whose own tables do not say it.',
+    notes: ['lane is the part of the site (image, mesh, cinema, ...); id is the id in the table of that lane', 'keyHash is a hash of a random key, no person', 'no row: made before this table or without a key, and so only for the owner'],
+  },
   lab_copies: {
     purpose: 'How often the code of a Lab demo was copied, per day and framework.',
     notes: ['day is YYYY-MM-DD in UTC; count adds up, one row per day, demo and framework', 'days older than 104 weeks are removed'],

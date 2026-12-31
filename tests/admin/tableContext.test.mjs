@@ -8,6 +8,7 @@ import '../../services/swarm/runs.js';
 import '../../services/chess/puzzleStore.js';
 import '../../services/lab/copies.js';
 import '../../services/games/boardStore.js';
+import '../../services/auth/madeBy.js';
 import '../../services/games/likes.js';
 import { playTables } from '../../services/rooms/tables.js';
 
