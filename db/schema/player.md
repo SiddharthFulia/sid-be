@@ -8,6 +8,8 @@ no telephone number and no network address in these tables.
 The tables are made with the first request after a good copy of the database
 (`mayAddTables()` in `services/dbCopies`), all of them at once or none. Until then
 accounts are off and everything else runs. Once they are there, no copy is asked for.
+When a later version wants one table or index more, only what needs it waits for the
+next good copy; whoever has an account notices nothing.
 
 | Table | One row per | Notes |
 |---|---|---|

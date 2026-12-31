@@ -9,7 +9,8 @@
 //
 // The tables are only made after a good copy of the database (services/dbCopies). Until
 // then, and if they can't be made, the server runs on without accounts: every function
-// here throws PlayerError 503, and the next request asks again.
+// here throws PlayerError 503, and the next request asks again. When they are there and a
+// later version wants one more, or an index, only what needs the new one waits for a copy.
 
 import { db } from '../aiVideo/db.js';
 import logger from '../../helpers/logger.js';
@@ -163,28 +164,40 @@ export const CHANGES = {
 
 const OWN = JSON.stringify([...SCHEMA.matchAll(/CREATE (?:TABLE|INDEX) IF NOT EXISTS (\w+)/g)].map(([, name]) => name));
 const missing = db.prepare('SELECT COUNT(*) FROM json_each(?) WHERE value NOT IN (SELECT name FROM sqlite_master)').pluck();
+// The first version makes all its tables in one step, so where this one is, the others are too.
+const areThere = db.prepare("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'player_accounts'").pluck();
 
-let q = null, failed = null;           // failed: { at, message } of the last error, so that not every request tries and writes it into the log
-/** Are there accounts? Makes the tables as soon as that is allowed. */
+let q = null, whole = false;           // whole: nothing is missing any more
+let failed = null;                     // { at, message } of the last error, so that not every request tries and writes it into the log
+/** Are there accounts? Makes what is missing as soon as that is allowed. */
 export function available() {
-  if (q) return true;
-  if (failed && Math.abs(Date.now() - failed.at) < 60_000) return false;
+  if (whole) return true;
+  if (failed && Math.abs(Date.now() - failed.at) < 60_000) return q !== null;
   try {
+    if (!q && areThere.get()) q = open();
     if (missing.get(OWN)) {
-      if (!mayAddTables()) return false;
+      if (!mayAddTables()) return q !== null;
       db.transaction(() => db.exec(SCHEMA)).immediate();
-      logger.info('Players: the tables are made, there can be accounts now');
+      logger.info(`Players: ${q ? 'what was new' : 'the tables'} could be made after a good copy`);
+      q = open();
     }
-    q = open();
-    return true;
+    whole = true;
   } catch (err) {
-    if (failed?.message !== err.message) logger.error('The tables of the players could not be made or opened, accounts stay off', err.message);
+    if (failed?.message !== err.message) logger.error(`The tables of the players could not be made or opened, ${q ? 'what is new waits' : 'accounts stay off'}`, err.message);
     failed = { at: Date.now(), message: err.message };
-    return false;
   }
+  return q !== null;
 }
+const notYet = () => new PlayerError(503, 'NOT_AVAILABLE', 'This is not available right now. Try again later.');
+/** The questions, ready to be asked. One about something that isn't made yet says so when it is asked. */
 function open() {
-  const all = Object.fromEntries(Object.entries({ ...SQL, ...CHANGES }).map(([name, sql]) => [name, db.prepare(sql)]));
+  const all = {};
+  for (const [name, sql] of Object.entries({ ...SQL, ...CHANGES })) {
+    try { all[name] = db.prepare(sql); } catch (err) {
+      if (!/^no such (table|index|column)/.test(err.message)) throw err;
+      Object.defineProperty(all, name, { get() { throw notYet(); } });
+    }
+  }
   db.prepare('INSERT INTO player_totals (id, accounts, bytes, results) VALUES (1, 0, 0, 0) ON CONFLICT (id) DO NOTHING').run();
   // All are counted in the same transaction as what they count. Should they ever be wrong, this mends them.
   db.prepare(`UPDATE player_totals SET accounts = c.accounts, bytes = c.bytes, results = c.results
@@ -316,8 +329,9 @@ const dropUnused = change((now) => {
  * What another part of the server keeps for an account by its id has to be asked in dropUnused too.
  */
 export function makePlace(now = Date.now()) {
-  if (!q || !isFull() || !q.unused.pluck().get(before(now))) return;
+  if (!q || !isFull()) return;
   try {
+    if (!q.unused.pluck().get(before(now))) return;
     const many = dropUnused(now);
     if (!many) return;
     setImmediate(emptyLog);

@@ -82,3 +82,33 @@ test('once they are there they stay, also when a later copy fails and after a ne
   const again = await import(`${new URL('../../services/player/store.js', import.meta.url).href}?again`);
   assert.equal(again.available(), true); assert.equal(again.byHandle('ada').name, 'Ada');
 });
+
+const newStart = async (n) => import(`${new URL('../../services/player/store.js', import.meta.url).href}?${n}`);
+test('accounts that are there go on while a later version waits with a new index or a new table', async () => {
+  const { mayAddTables } = await import('../../services/dbCopies/index.js'); assert.equal(mayAddTables(), false);
+  // As if this version were the first with the index, and with the table that counts who joined.
+  db.exec('DROP INDEX idx_player_accounts_unused; DROP TABLE player_days');
+  const left = objects(), store = await newStart('later'), hash = (n, l = 32) => Buffer.alloc(l, n);
+  assert.equal(store.available(), true); assert.equal(store.byHandle('ada').name, 'Ada');
+  const ada = store.byHandle('ada'); assert.ok(store.logIn(store.secretsOf(ada), hash(7), null, clock.now)); assert.equal(store.bySession(hash(7), clock.now).id, ada.id);
+  assert.equal(store.putSaves(ada.id, [{ key: 'golf-best', value: '3', rev: 0 }]).saved['golf-best'] > 0, true);
+  // What needs the new table says so, and nothing is left half done.
+  const eve = [{ handle: 'eve', name: 'Eve', bare: 'eve', figure: '' }, { passHash: hash(1), passSalt: hash(2, 16), passCost: 'x', codeHash: hash(3) }, hash(4), null, clock.now];
+  assert.throws(() => store.addAccount(...eve), (err) => err.status === 503 && err.code === 'NOT_AVAILABLE'); assert.equal(store.byHandle('eve'), undefined);
+  assert.doesNotThrow(() => store.makePlace()); assert.deepEqual(objects(), left);
+
+  F.old(stamp(0)); assert.equal(mayAddTables(), true);
+  assert.equal(store.available(), true); assert.deepEqual(changesFor(db, root).filter((what) => /player_/.test(what)), []);
+  assert.equal(store.addAccount(...eve).name, 'Eve');
+});
+
+test('if the new part can not be made, the accounts go on all the same', async () => {
+  later(MINUTE); F.old(stamp(0)); db.exec('DROP INDEX idx_player_sessions_end; DROP INDEX idx_player_accounts_seen');
+  const real = db.exec; let tried = 0; db.exec = function exec(sql) { if (/player_accounts/.test(sql)) { tried += 1; throw new Error('the disk is full'); } return real.call(this, sql); };
+  try {
+    const store = await newStart('failing'); assert.equal(store.available(), true); assert.equal(store.byHandle('ada').name, 'Ada');
+    for (let i = 0; i < 5; i++) store.need(); assert.equal(tried, 1, 'not with every request');
+    assert.equal(log.filter((l) => /what is new waits/.test(l)).length, 1);
+    db.exec = real; later(MINUTE); store.need(); assert.deepEqual(changesFor(db, root).filter((what) => /player_/.test(what)), []);
+  } finally { db.exec = real; }
+});
