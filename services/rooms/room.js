@@ -367,11 +367,14 @@ function callOff(room) {
   tellRoom(room);
 }
 
+/** What the rules say of a place, "63.42 s": plain text, short. Nothing when it isn't. */
+const shortText = (text) => (typeof text === 'string' && /^[\x20-\x7e]{1,16}$/.test(text) ? { text } : {});
+
 export function finish(room, { places, note }) {
   if (isLive(room)) sendPictures(room, clock.tick);        // the last one shows how it ended
-  const list = places.filter((p) => room.players[p.seat]).map(({ seat, place, score }) => ({ seat, place, score, ...room.players[seat] }));
+  const list = places.filter((p) => room.players[p.seat]).map(({ seat, place, score, text }) => ({ seat, place, score, ...shortText(text), ...room.players[seat] }));
   const best = list.filter((p) => p.place === 1), draw = best.length === list.length;
-  room.result = { places: list, note: String(note || '') };
+  room.result = { places: list, note: String(note || '').replace(/\{(\d)\}/g, (_, seat) => room.players[seat]?.name ?? 'Somebody') };
   if (!draw) for (const p of best) if (room.seats[p.seat]) room.seats[p.seat].wins += 1;
   saveMatch({
     game: room.game, options: room.options, isOpen: room.isOpen, startedAt: room.startedAt, seconds: Math.round((elapsed(room) * STEP_MS) / 1000),

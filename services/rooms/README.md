@@ -98,10 +98,11 @@ most. Five wrong ones in a minute close the connection (1008), as does no `hello
     Room { id, key, game, options, isOpen, watch, status, at, host: pid, you: pid, round, result,
            seats: [null | { pid, name, look, ready, here, bot, wins, ms }], watchers: [{ pid, name }],
            asks: [{ pid, name, look, watch }] for the host }
-    result { places: [{ seat, place, score, name, bot }], note }
+    result { places: [{ seat, place, score, text?, name, bot }], note }
 
 - `ms`: the way there and back as the server measured it, to the next ten; null when it is not known yet, not
   there for computers. A new value is only told when it moved by 30, every 10 s at most.
+- `text` ("63.42 s") is shown in place of `score`. It isn't saved; a match in the history has the score and the note.
 - `pid` means nothing outside the room. `id`: six letters, for open rooms. `key`: 128 random bits, the only way
   to a closed room, and there the host is asked too. The one who opened it comes in without asking.
 - `since` of Card and Room is `Date.now()` of the opening. The lobby has open rooms only and never a key.
@@ -159,12 +160,15 @@ state is plain JSON and goes on the same after a round trip. `tests/rooms/live-r
     join(s, seat)   leave(s, seat)
     step(s, inputs)             inputs[seat]: the input, `hit` (buttons that went down) and `seen`; on the server
                                 never null, a free seat has `neutral`. null: a page is guessing, go on as before
-    over(s) -> null | { places: [{ seat, place, score }], note }        place 1 may be shared
+    over(s) -> null | { places: [{ seat, place, score, text }], note }  place 1 may be shared
     isOut(s, seat)                                                      optional: out of the match, and only looks on
     write(s, w)   read(r) -> state
     input: { neutral, write(input, w), read(r) -> input or null }
     bot(s, seat, mind) -> input                                         16 times a second; mind.level 1 to 3
     soft(s, seat) -> [numbers], softMost                                optional: corrections that fade, in the page
+
+`text` is optional: at most 16 plain letters that say more than the number, or the room leaves it out. `{2}` in a note
+becomes the name of seat 2; let it be the first word, then the name goes when somebody has theirs removed.
 
 Without `late` the players close up to the first seats before the start and `seats` is how many they are. With it,
 create() gets all places and leave() is called for the free ones. `secret: true`: a picture for each seat.

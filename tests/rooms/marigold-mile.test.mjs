@@ -166,8 +166,11 @@ test('the first one in ends the race for all soon, also for somebody who does no
   let first = 0;
   while (!game.over(s)) { step(s, perfect(s, 0, hand)); if (!first && s.runners[0].time) first = s.n; }
   assert.ok(s.n - first <= game.look.LAST_CALL);
-  const { places } = game.over(s);
+  const { places, note } = game.over(s);
   assert.equal(places[0].place, 1);
+  assert.match(places[0].text, /^\d\d\.\d\d s$/);
+  assert.match(places[1].text, /^\d{3} m$/);
+  assert.equal(note, `{0} was in after ${places[0].text}`);
   assert.deepEqual(places.slice(1).map((p) => p.place).sort(), [2, 3]);
   const idle = start(2);
   while (!game.over(idle)) step(idle);

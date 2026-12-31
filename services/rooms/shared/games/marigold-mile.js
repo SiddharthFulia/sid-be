@@ -209,11 +209,10 @@ export default {
   over(s) {
     if (s.runners.some((r) => r.on) && (!s.end || s.n < s.end)) return null;
     const before = (a, b) => (a.on !== b.on ? a.on > b.on : a.time && b.time ? a.time < b.time : a.time || b.time ? a.time > 0 : a.d > b.d);
-    const best = Math.min(...s.runners.map((r) => r.time || Infinity));
-    return {
-      places: s.runners.map((r, seat) => ({ seat, place: 1 + s.runners.filter((o) => before(o, r)).length, score: r.time ? Math.round(r.time / 10) / 100 : 0 })),
-      note: best < Infinity ? `The first was there after ${(best / 1000).toFixed(1)} seconds` : '',
-    };
+    const said = (r) => (r.time ? `${(r.time / 1000).toFixed(2)} s` : `${Math.floor(r.d)} m`);
+    const places = s.runners.map((r, seat) => ({ seat, place: 1 + s.runners.filter((o) => before(o, r)).length, score: Math.min(LENGTH, Math.floor(r.d)), text: said(r) }));
+    const { seat } = places.find((p) => p.place === 1);
+    return { places, note: s.runners[seat].time ? `{${seat}} was in after ${said(s.runners[seat])}` : '' };
   },
 
   bot(s, seat, mind) {
