@@ -17,7 +17,7 @@
 //   POST   /player/password  { old, password }                -> { player }             all others are logged out
 //   POST   /player/code      { password }                     -> { code }               a new restore code, the old one is no longer valid
 //   DELETE /player/me        { password }                     -> {}
-//   GET    /player/export    -> the file itself: { madeAt, player, loggedIn, saves, results }
+//   GET    /player/export    -> the file itself: { madeAt, player, loggedIn, saves: { [key]: { value, rev, changedAt } }, results }
 //   GET    /player/saves     -> { saves: { [key]: { value, rev } } }
 //   PUT    /player/saves     { changes: [{ key, value, rev }] } -> { saved: { [key]: rev }, conflicts: { [key]: { value, rev } }, refused: { [key]: why } }
 //          value is a text, or null to delete the key. rev is the one last seen, 0 for a key the account doesn't have.

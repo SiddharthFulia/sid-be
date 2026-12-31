@@ -100,6 +100,6 @@ export const everything = (player) => ({
   madeAt: new Date().toISOString(),
   player: { ...shown(player), changedAt: player.updatedAt, lastDay: player.seenAt, secondsPlayed: player.seconds },
   loggedIn: store.sessionsOf(player.id),
-  saves: store.savesOf(player.id),
+  saves: store.datedSavesOf(player.id),
   results: store.resultsOf(player.id),
 });

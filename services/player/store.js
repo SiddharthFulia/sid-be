@@ -112,7 +112,7 @@ export const SQL = {
   bySession: `SELECT a.*, s.seenAt AS sessionSeenAt FROM player_sessions s JOIN player_accounts a ON a.id = s.playerId WHERE s.tokenHash = @tokenHash AND s.expiresAt > @now`,
   sessions: 'SELECT createdAt, seenAt, expiresAt FROM player_sessions WHERE playerId = ?',
   save: 'SELECT value, rev, octet_length(value) AS bytes FROM player_saves WHERE playerId = ? AND key = ?',
-  saves: 'SELECT key, value, rev FROM player_saves WHERE playerId = ? ORDER BY key',
+  saves: 'SELECT key, value, rev, updatedAt FROM player_saves WHERE playerId = ? ORDER BY key',
   savesSize: 'SELECT COUNT(*) AS saves, COALESCE(SUM(octet_length(value)), 0) AS bytes FROM player_saves WHERE playerId = ?',
   result: `SELECT ${LINE} FROM player_results WHERE ${ONE_LINE}`,
   // The lines of one player lie next to each other, at most 3,000: sorting them is faster than an index of its own.
@@ -305,6 +305,8 @@ export const sessionsOf = (id) => q.sessions.all(id);
 // ── Saves ───────────────────────────────────────────────────────
 
 export const savesOf = (id) => { need(); return Object.fromEntries(q.saves.all(id).map(({ key, value, rev }) => [key, { value, rev }])); };
+/** The same with the time of each, for the export. */
+export const datedSavesOf = (id) => Object.fromEntries(q.saves.all(id).map(({ key, value, rev, updatedAt }) => [key, { value, rev, changedAt: updatedAt }]));
 
 const NO_ROOM = {
   account: 'This account has no more room. What is saved stays.',

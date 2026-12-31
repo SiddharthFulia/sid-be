@@ -237,7 +237,7 @@ test('the file to take along holds everything, and no hash', async () => {
   const a = await ada.get('/export'), file = JSON.parse(a.text);
   assert.match(a.headers.get('content-disposition'), /attachment/);
   assert.deepEqual(Object.keys(file), ['madeAt', 'player', 'loggedIn', 'saves', 'results']);
-  assert.equal(file.player.id, ada.id); assert.equal(file.saves['golf-best'].value, '41'); assert.equal(file.loggedIn.length, 1);
+  assert.equal(file.player.id, ada.id); assert.deepEqual(file.saves, { 'golf-best': { value: '41', rev: clock.now, changedAt: new Date(clock.now).toISOString() } }); assert.equal(file.loggedIn.length, 1);
   assert.doesNotMatch(a.text, /hash|salt|scrypt/i);
 });
 
