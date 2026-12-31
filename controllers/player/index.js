@@ -55,9 +55,9 @@ const mustBe = (req, res) => { const player = whoIs(req, res); if (!player) thro
 
 const TOO_MUCH = 'That is too much at once.';
 const lookFirst = safely((req, res, next) => {
-  store.need();
   res.locals.who = visitor(req, res);
   anyCall(res.locals.who);
+  store.need();
   next();
 });
 const onlyLoggedIn = safely((req, res, next) => {

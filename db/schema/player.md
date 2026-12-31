@@ -5,6 +5,10 @@ Somebody who plays can make an account with an ID and a password, so that their
 progress is there on another device too. Nobody has to. There is no mail address,
 no telephone number and no network address in these tables.
 
+The tables are made with the first request after a good copy of the database
+(`mayAddTables()` in `services/dbCopies`), all of them at once or none. Until then
+accounts are off and everything else runs. Once they are there, no copy is asked for.
+
 | Table | One row per | Notes |
 |---|---|---|
 | `player_accounts` | account | `handle` is the ID they log in with, in small letters. `name` is what is shown, `bare` the same name folded for the search in Settings. `games`, `results`, `bytes` and `seconds` are counted when something is saved. `playedDay` and `playedToday` hold `seconds` to 24 hours a day. An `id` is never used again |

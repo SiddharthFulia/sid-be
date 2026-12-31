@@ -47,6 +47,8 @@
 //   400 VALIDATION with field (id, name, password, figure, key, …); for saves also key, for results index: which one it was
 //   401 WRONG (password or code; field), LOGGED_OUT   403 FORBIDDEN   409 TAKEN, CHANGED   413 TOO_LARGE
 //   429 RATE_LIMIT with retryAfterMs   503 BUSY with retryAfterMs, NOT_AVAILABLE, NO_PLACE   507 DISK_FULL, ALL_FULL
+//   NOT_AVAILABLE comes from every address here while there is no good copy of the database yet and so no tables
+//   (services/player/store.js). Everybody is a guest then, and /games/counts and /games/like do what they always do.
 
 import { Router } from 'express';
 import {

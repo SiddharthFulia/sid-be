@@ -7,11 +7,13 @@
 // nothing else opens: player_secrets and player_sessions. The database view of the
 // owner (services/admin/dbExplorer.js) refuses both.
 //
-// If the tables can't be made, the server runs on without accounts: every function
-// here then throws PlayerError 503.
+// The tables are only made after a good copy of the database (services/dbCopies). Until
+// then, and if they can't be made, the server runs on without accounts: every function
+// here throws PlayerError 503, and the next request asks again.
 
 import { db } from '../aiVideo/db.js';
 import logger from '../../helpers/logger.js';
+import { mayAddTables } from '../dbCopies/index.js';
 import { assertRoom } from '../diskRoom.js';
 import { forgetPlayer, likedBy, whoHash } from '../games/likes.js';
 import { PlayerError } from './errors.js';
@@ -159,22 +161,40 @@ export const CHANGES = {
   addJoined: 'INSERT INTO player_days (day, joined) VALUES (?, 1) ON CONFLICT (day) DO UPDATE SET joined = joined + 1',
 };
 
-let q = null;
-try {
-  db.exec(SCHEMA);
-  q = Object.fromEntries(Object.entries({ ...SQL, ...CHANGES }).map(([name, sql]) => [name, db.prepare(sql)]));
+const OWN = JSON.stringify([...SCHEMA.matchAll(/CREATE (?:TABLE|INDEX) IF NOT EXISTS (\w+)/g)].map(([, name]) => name));
+const missing = db.prepare('SELECT COUNT(*) FROM json_each(?) WHERE value NOT IN (SELECT name FROM sqlite_master)').pluck();
+
+let q = null, failed = null;           // failed: { at, message } of the last error, so that not every request tries and writes it into the log
+/** Are there accounts? Makes the tables as soon as that is allowed. */
+export function available() {
+  if (q) return true;
+  if (failed && Math.abs(Date.now() - failed.at) < 60_000) return false;
+  try {
+    if (missing.get(OWN)) {
+      if (!mayAddTables()) return false;
+      db.transaction(() => db.exec(SCHEMA)).immediate();
+      logger.info('Players: the tables are made, there can be accounts now');
+    }
+    q = open();
+    return true;
+  } catch (err) {
+    if (failed?.message !== err.message) logger.error('The tables of the players could not be made or opened, accounts stay off', err.message);
+    failed = { at: Date.now(), message: err.message };
+    return false;
+  }
+}
+function open() {
+  const all = Object.fromEntries(Object.entries({ ...SQL, ...CHANGES }).map(([name, sql]) => [name, db.prepare(sql)]));
   db.prepare('INSERT INTO player_totals (id, accounts, bytes, results) VALUES (1, 0, 0, 0) ON CONFLICT (id) DO NOTHING').run();
   // All are counted in the same transaction as what they count. Should they ever be wrong, this mends them.
   db.prepare(`UPDATE player_totals SET accounts = c.accounts, bytes = c.bytes, results = c.results
     FROM (SELECT COUNT(*) AS accounts, COALESCE(SUM(bytes), 0) AS bytes, COALESCE(SUM(results), 0) AS results FROM player_accounts) c
     WHERE player_totals.accounts <> c.accounts OR player_totals.bytes <> c.bytes OR player_totals.results <> c.results`).run();
-} catch (err) {
-  q = null;
-  logger.error('The tables of the players could not be made, accounts stay off', err.message);
+  return all;
 }
+available();
 
-export const available = () => q !== null;
-export const need = () => { if (!q) throw new PlayerError(503, 'NOT_AVAILABLE', 'Accounts are not available right now. You can play as a guest.'); };
+export const need = () => { if (!available()) throw new PlayerError(503, 'NOT_AVAILABLE', 'Accounts are not available right now. You can play as a guest.'); };
 
 // One transaction. What it deletes or overwrites is blanked in the file as well:
 // SQLite would only mark the place as free and leave the old text standing there.
