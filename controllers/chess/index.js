@@ -94,7 +94,7 @@ export const postVariantPlay = async (req, res) => {
   try {
     const { variant, fen, options = {} } = req.body || {};
     if (!variant || !SUPPORTED_VARIANTS.has(variant)) {
-      return error(res, `unsupported variant: ${variant}. Allowed: ${[...SUPPORTED_VARIANTS].join(', ')}`, 400);
+      return error(res, 'The engine plays Chess960, King of the Hill and Three-check here. Pick one of them.', 400);
     }
     const verr = validateFen(fen);
     if (verr) return error(res, verr, 400);

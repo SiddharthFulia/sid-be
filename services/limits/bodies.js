@@ -76,6 +76,9 @@ export function largeBody(at) {
 }
 
 // The PC signs each request in its header, so that is known before the body is read.
-const readWorkers = express.json({ limit: MOST });
+const [readWorkers, sayTooLarge] = jsonBody(MOST, LARGE['PATCH /sentinel/worker/sessions/:id'].says);
 const fromWorker = (req) => (GPU_WORKER_TOKEN ? isWorker(req) : NODE_ENV !== 'production');
-export const workerBody = [(req, res, next) => (fromWorker(req) ? readWorkers : readSmall)(req, res, next), sayTooMuch];
+export const workerBody = [
+  (req, res, next) => (fromWorker(req) ? readWorkers(req, res, (err) => (err ? sayTooLarge(err, req, res, next) : next())) : readSmall(req, res, next)),
+  sayTooMuch,
+];

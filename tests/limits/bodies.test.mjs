@@ -72,7 +72,7 @@ test('every other route that takes something in: 200 KB', async () => {
 test('the PC sends 50 MB, by the key in its header; nobody else more than 200 KB', async () => {
   const at = '/gpu-worker/audio-progress', fits = (r) => assert.ok(r.http !== 413 && r.http !== 401, `${r.http} ${r.message}`);
   fits(await send('POST', at, worker, filled(50 * MB)));
-  assert.equal((await send('POST', at, worker, filled(50 * MB + 1))).http, 413);
+  assert.deepEqual([await send('POST', at, worker, filled(50 * MB + 1))].map((r) => [r.http, r.message]), [[413, 'That result is too large. 50 MB is the most.']]);
   for (const headers of [{}, { authorization: 'Bearer nonsense' }, vault]) {
     assert.deepEqual([(await send('POST', at, headers, filled(SMALL + 1))).http, (await send('POST', at, headers, filled(SMALL))).http], [413, 401]);
   }
@@ -120,4 +120,25 @@ test('a request that stops in the middle keeps nothing waiting', async () => {
   await new Promise((done) => { const req = http.request({ port, path: '/api/tts', method: 'POST', headers: { 'content-type': 'application/json', 'content-length': 1000 } }); req.on('error', done); req.on('close', done); req.write('{"te'); setTimeout(() => req.destroy(), 50); });
   assert.equal((await ask('GET', '/health')).http, 200);
   assert.ok(smallBodies.length === 3 && workerBody.length === 2 && await get('/image-tools'));
+});
+
+test('whatever is wrong with a body, the answer is a sentence', async () => {
+  const form = 'application/x-www-form-urlencoded', json = 'application/json';
+  const wrong = [['{"a":', json], ['{}', `${json}; charset=klingon`], ['{}', json, { 'content-encoding': 'zip' }], ['no', json, { 'content-encoding': 'gzip' }], [Array.from({ length: 2000 }, (_, i) => `a${i}=1`).join('&'), form], [`a${'[b]'.repeat(500)}=1`, form]];
+  for (const at of ['/tts', '/lipsync', '/swarm/messages', '/editor/projects', '/toolbox/help', '/code/run', '/games/like', '/gpu-worker/audio-progress']) for (const [body, type, headers] of wrong) {
+    const no = await send('POST', at, { 'x-workspace-key': 'w'.repeat(40), 'x-client-key': 'c'.repeat(48), ...headers }, body, type);
+    assert.ok(no.http >= 400 && no.http < 500, `${at} ${body.slice(0, 20)}: ${no.http}`);
+    assert.doesNotMatch(no.message, /header check|unsupported|parameter|klingon|zip|JSON at|JSON input|depth/i, `${at} ${body.slice(0, 20)}`);
+  }
+});
+
+test('a request that brings nothing gets a sentence from every route too', async () => {
+  const RAW = /destructure|undefined|Cannot read|is not a function|not iterable|fetch failed|ECONN|[A-Z]:\\|\/home\/|SQLITE/i, all = steps.filter((r) => /POST|PUT|PATCH/.test(r.method));
+  assert.ok(all.length > 100, String(all.length));
+  const raw = [];
+  for (const { method, path } of all) {
+    const no = await fetch(`${root()}${path.replace(/:\w+/g, 'x')}`, { method, headers: { 'x-real-ip': address(), 'x-workspace-key': 'w'.repeat(40), 'x-client-key': 'c'.repeat(48) } }).then((r) => r.text());
+    if (RAW.test(no)) raw.push(`${method} ${path}: ${no.slice(0, 200)}`);
+  }
+  assert.deepEqual(raw, []);
 });

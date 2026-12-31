@@ -4,7 +4,10 @@
 
 import express from 'express';
 
+// Everything a parser finds wrong has a type, except what comes from unpacking (zlib).
+const isParsers = (err) => err.status >= 400 && err.status < 500 && !!(err.type || /^(Z_|ERR_)/.test(err.code));
+
 export const jsonBody = (limit, tooLarge, type = 'application/json', verify) => [
   express.json({ limit, type, verify }),
-  (err, _req, res, next) => (err.type === 'entity.too.large' ? res.status(413).json({ status: false, message: tooLarge, code: 'TOO_LARGE' }) : err.type === 'entity.parse.failed' ? res.status(400).json({ status: false, message: 'That request could not be read.', code: 'VALIDATION' }) : next(err)),
+  (err, _req, res, next) => (err.type === 'entity.too.large' ? res.status(413).json({ status: false, message: tooLarge, code: 'TOO_LARGE' }) : isParsers(err) ? res.status(400).json({ status: false, message: 'That request could not be read.', code: 'VALIDATION' }) : next(err)),
 ];

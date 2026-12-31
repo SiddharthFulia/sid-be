@@ -11,7 +11,7 @@ const GEMINI_NATIVE_ENABLED = (process.env.GEMINI_ENABLED || '').trim() === '1';
 
 export const postGroqChat = async (req, res) => {
   try {
-    const { message, history = [], model = 'llama-3.3-70b', system, maxTokens, temperature } = req.body;
+    const { message, history = [], model = 'llama-3.3-70b', system, maxTokens, temperature } = req.body ?? {};
     if (!message) return error(res, 'Message is required', 400);
 
     const start = Date.now();
@@ -211,7 +211,7 @@ export const postPromptCoach = async (req, res) => {
 
 export const postGeminiVision = async (req, res) => {
   try {
-    const { image, prompt, model = 'gemini-flash' } = req.body;
+    const { image, prompt, model = 'gemini-flash' } = req.body ?? {};
     if (!image) return error(res, 'Image is required', 400);
 
     const start = Date.now();
