@@ -31,6 +31,12 @@ db/
     └── optimization.md       ← WAL, pragma choices, why we're on SQLite
 ```
 
+## Copies of the database
+
+The server keeps up to three in `data/copies`: one every night, and one before a
+version with new tables starts. How they are made, what they don't help against,
+and how to go back to one is at the top of `services/dbCopies/index.js`.
+
 ## When to touch what
 
 | Question | File |
@@ -54,6 +60,8 @@ Idempotent — every statement is `CREATE INDEX IF NOT EXISTS`. Safe to re-run.
 
 ## Rules
 
+- A new part of the server whose tables are not there yet asks `mayAddTables()`
+  (`services/dbCopies`) and stays off until it says yes.
 - Tables live in `services/aiVideo/db.js` (main store) and
   `services/chess/puzzleStore.js` (chess puzzles). New tables go in one of
   those two files, then get documented here.
