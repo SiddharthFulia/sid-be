@@ -16,8 +16,9 @@ const wrong = (field) => new PlayerError(401, 'WRONG', field === 'code' ? 'This 
 export const shown = ({ handle, name, figure, createdAt }) => ({ id: handle, name, figure, createdAt });
 
 /** Runs `work` after a guess was counted, and gives the guess back unless it was a wrong one. */
-async function guessed(giveBack, work) {
-  try { const out = await work(); giveBack(); return out; } catch (err) { if (err.code !== 'WRONG') giveBack(); throw err; }
+async function guessed(end, work) {
+  let wasWrong = false;
+  try { return await work(); } catch (err) { wasWrong = err.code === 'WRONG'; throw err; } finally { end(!wasWrong); }
 }
 
 export async function join({ id, name, password, figure = '' }, ip) {
@@ -25,19 +26,20 @@ export async function join({ id, name, password, figure = '' }, ip) {
   checkPassword(password, { handle, name: called.name });
   limits.tryJoin(ip);
   store.assertPlace(handle);
-  const giveBack = limits.joins(ip);
+  const end = limits.joins(ip);
+  let made = false;
   try {
     const { code, codeHash } = newCode(), token = newToken();
     const account = store.addAccount({ handle, ...called, figure: look }, { codeHash, ...await hashPassword(password) }, tokenHash(token), Date.now());
+    made = true;
     return { account, code, token };
-  } catch (err) { giveBack(); throw err; }
+  } finally { end(!made); }
 }
 
 export async function login({ id, password }, ip, old) {
   // An ID that can't exist goes the same way as one that nobody has.
   const handle = foldHandle(id);
-  const giveBack = limits.guessLogin(ip, handle ?? 'none');
-  return guessed(giveBack, async () => {
+  return guessed(limits.guessLogin(ip, handle ?? 'none'), async () => {
     const secrets = store.secretsOf(store.byHandle(handle));
     if (!await isPassword(password, secrets)) throw wrong('password');
     const token = newToken();

@@ -6,4 +6,6 @@ export class PlayerError extends Error {
   }
 }
 /** Something that was typed or sent is not right. `field` says which. */
+/** Too many at the same moment. */
+export const busy = () => new PlayerError(503, 'BUSY', 'Many people are logging in right now. Try again in a moment.', { retryAfterMs: 5000 });
 export const invalid = (field, message, more = {}) => new PlayerError(400, 'VALIDATION', message, { field, ...more });

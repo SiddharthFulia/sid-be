@@ -7,7 +7,7 @@
 import crypto from 'crypto';
 import { promisify } from 'util';
 import { bare } from '../rooms/shared/names.js';
-import { PlayerError, invalid } from './errors.js';
+import { busy, invalid } from './errors.js';
 
 const scrypt = promisify(crypto.scrypt);
 const COST = { N: 2 ** 15, r: 8, p: 3 };
@@ -44,7 +44,7 @@ let running = 0;
 const line = [];
 async function inTurn(work) {
   if (running >= AT_ONCE) {
-    if (line.length >= IN_LINE) throw new PlayerError(503, 'BUSY', 'Many people are logging in right now. Try again in a moment.', { retryAfterMs: 5000 });
+    if (line.length >= IN_LINE) throw busy();
     await new Promise((go) => line.push(go));      // whoever ends hands over the place
   } else running += 1;
   try { return await work(); } finally {

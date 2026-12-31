@@ -13,7 +13,7 @@ test('ten wrong logins from one address, also when all come at once', async () =
   for (const [at, once] of [[address(), true], [address(), false]]) {
     const b = browser({ from: at }), guess = (i) => b.login(ada.id, `a wrong guess ${i}`);
     const all = await (once ? times(20, guess) : inTurn(20, guess));
-    assert.deepEqual(count(all), { 401: 10, 429: 10 }, `${once}`);
+    assert.deepEqual(count(all), once ? { 401: 10, 503: 10 } : { 401: 10, 429: 10 }, 'while the first ones are looked at, the others are only told to come back');
     const no = await b.login(ada.id); assert.equal(no.code, 'RATE_LIMIT', 'then the right one has to wait as well');
     assert.ok(no.retryAfterMs > 0 && no.retryAfterMs <= 15 * MINUTE); assert.match(no.message, /Try again in \d+ minutes\.|Try again in a minute\./);
     assert.equal((await browser({ from: at }).login((await player()).id)).http, 429, 'for whatever ID');
@@ -24,6 +24,17 @@ test('ten wrong logins from one address, also when all come at once', async () =
   assert.equal((await browser().post('/recover', { id: ada.id, code: ada.code, password: 'third otters rest' })).http, 200, 'nor from the way back');
   later(15 * MINUTE + 1000);
   assert.equal((await browser().login(ada.id, 'third otters rest')).http, 200);
+});
+
+test('a whole class logs in at the same moment from one address: nobody is told that something was wrong', async () => {
+  const from = address(), pupils = []; for (let i = 0; i < 25; i++) pupils.push(await player());
+  let left = pupils, rounds = 0;
+  while (left.length) {
+    const now = left, all = await Promise.all(now.map((p) => browser({ from }).login(p.id)));
+    assert.ok(all.every((a) => a.http === 200 || (a.code === 'BUSY' && a.retryAfterMs <= 5000)), JSON.stringify(count(all)));
+    left = now.filter((_, i) => all[i].http !== 200); rounds += 1; assert.ok(rounds <= 3);
+  }
+  const b = browser({ from }); assert.deepEqual(count(await inTurn(11, (i) => b.login('nobody.here', `guess ${i}`))), { 401: 10, 429: 1 }, 'and they have left nothing behind');
 });
 
 test('an ID that nobody has is closed the same way', async () => {
