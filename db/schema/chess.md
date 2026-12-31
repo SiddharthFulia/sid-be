@@ -33,7 +33,7 @@ Every read and write goes through `ownerHash` or the vault (`services/chess/game
 in no answer, not in the admin tables and not in the prompts (`HIDDEN_COLUMNS` in
 `services/admin/dbContextConstants.js`). Sizes are checked in `services/chess/gameInput.js`: 100,000
 characters for a PGN, 500 games and 5,000,000 characters for one upload. In ten minutes one address saves at most 60 games and 5
-files, and everybody together 30 files (`routes/chess/index.js`); 429 above that. Below 3 GB of free disk
+files and changes 120 games, and everybody together saves 30 files (`routes/chess/index.js`); 429 above that. Below 3 GB of free disk
 no game is taken in (507), also not the copies of a finished online match.
 
 ### Indexes

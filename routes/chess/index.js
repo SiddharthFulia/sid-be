@@ -41,7 +41,8 @@ router.use(   '/chess/games',         (_req, res, next) => { res.set('Cache-Cont
 router.post(  '/chess/games',         perVisitor({ name: 'chess:save', most: 60, minutes: 10, what: 'At most 60 games can be saved' }), postSaveGame);
 router.get(   '/chess/games',         maybeVault, getGames);
 router.get(   '/chess/games/:id',     maybeVault, getOneGame);
-router.patch( '/chess/games/:id',     maybeVault, patchGame);
+// A change can make a short game as long as a new one, so it has a limit too.
+router.patch( '/chess/games/:id',     perVisitor({ name: 'chess:change', most: 120, minutes: 10, what: 'At most 120 changes to saved games can be made' }), maybeVault, patchGame);
 router.post(  '/chess/games/bulk',    perVisitor({ name: 'chess:bulk', most: 5, minutes: 10, all: 30, what: 'At most 5 files of games can be saved' }), postBulkSaveGames);
 router.delete('/chess/games/:id',     keyOrVault, removeGame);
 

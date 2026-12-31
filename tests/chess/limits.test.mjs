@@ -40,6 +40,20 @@ test('sixty games in ten minutes, and the next one is not saved', async () => {
   assert.deepEqual([saved(), (await anna('GET', '/games')).data.total], [before, 60]);
 });
 
+test('a hundred and twenty changes in ten minutes, and the next one changes nothing', async () => {
+  const from = address(), anna = browser(undefined, from), { id } = (await save(anna)).data;
+  const change = (name, ask = anna) => ask('PATCH', `/games/${id}`, { name, pgn: `1. d4 {${name}} *` });
+  for (let i = 1; i <= 120; i++) assert.equal((await change(`Name ${i}`)).status, 200);
+  for (const ask of [anna, browser(undefined, from)]) {
+    const no = await change('Too late', ask);
+    assert.deepEqual([no.status, no.message.replace(/in (a minute|\d+ minutes)\.$/, '…')], [429, 'At most 120 changes to saved games can be made in 10 minutes. Try again …']);
+    assert.ok(Number(no.headers.get('retry-after')) > 0);
+  }
+  const { data } = await anna('GET', `/games/${id}`);
+  assert.deepEqual([data.name, data.pgn], ['Name 120', '1. d4 {Name 120} *']);
+  assert.equal((await anna('DELETE', `/games/${id}`)).status, 200, 'deleting has no limit');
+});
+
 test('a new key or a forged header makes nobody a new visitor, and nobody uses up what another one may', async () => {
   const one = address(), other = address();
   assert.deepEqual(await statuses(6, () => upload(browser(undefined, one))), [200, 200, 200, 200, 200, 429]);
