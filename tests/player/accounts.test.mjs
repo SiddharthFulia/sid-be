@@ -75,6 +75,20 @@ test('a second tab that still asks with the old cookie doesn\'t wipe the new one
   await ada.ask('POST', '/player/logout', {}, { cookie: old }); assert.match(ada.set, /Max-Age=0/, 'only logging out clears it');
 });
 
+test('whoever joins, logs in or restores in a browser that is logged in ends the login it had', async () => {
+  const ada = await player(), eve = await player();
+  const still = (cookie) => browser({ cookie }).who();
+  for (const into of [(b) => b.join('second.one'), (b) => b.login(eve.id), (b) => b.post('/recover', { id: eve.id, code: eve.code, password: 'calm otters float' })]) {
+    const b = browser(); await b.login(ada.id); const old = b.cookie;
+    assert.equal(await still(old), ada.id);
+    assert.ok((await into(b)).data.player); assert.notEqual(b.cookie, old);
+    assert.equal(await still(old), null); assert.notEqual(await b.who(), ada.id);
+  }
+  assert.equal(await ada.who(), ada.id, 'the other browsers of that account stay');
+  const b = browser(); await b.login(ada.id); await b.join('second.one'); await b.post('/recover', { id: eve.id, code: 'AAAA', password: 'calm otters float' });
+  assert.equal(await b.who(), ada.id, 'and one that didn\'t work ends nothing');
+});
+
 test('a cookie that was copied is worth nothing after logging out', async () => {
   const ada = await player(), copied = ada.cookie;
   assert.equal((await ada.post('/logout')).http, 200);

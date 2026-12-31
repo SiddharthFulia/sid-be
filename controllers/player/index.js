@@ -79,12 +79,10 @@ const enter = (res, { account, token, code }, status = 200) => {
   return success(res, { player: shown(account), ...(code ? { code } : {}) }, 'OK', status);
 };
 
-export const postJoin = answer(async (req, res, who) => enter(res, await accounts.join(req.body ?? {}, who), 201));
-export const postLogin = answer(async (req, res, who) => {
-  const old = readCookie(req);
-  return enter(res, await accounts.login(req.body ?? {}, who, old && tokenHash(old)));
-});
-export const postRecover = answer(async (req, res, who) => enter(res, await accounts.recover(req.body ?? {}, who)));
+const oldOf = (req) => { const token = readCookie(req); return token && tokenHash(token); };
+export const postJoin = answer(async (req, res, who) => enter(res, await accounts.join(req.body ?? {}, who, oldOf(req)), 201));
+export const postLogin = answer(async (req, res, who) => enter(res, await accounts.login(req.body ?? {}, who, oldOf(req))));
+export const postRecover = answer(async (req, res, who) => enter(res, await accounts.recover(req.body ?? {}, who, oldOf(req))));
 export const postLogout = answer((req, res) => {
   const token = readCookie(req);
   if (token) store.logOut(tokenHash(token));

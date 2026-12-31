@@ -202,8 +202,10 @@ export const byHandle = (handle) => { need(); return handle ? q.byHandle.get(han
 /** { id, passHash, passSalt, passCost, codeHash }, only for whoever checks a password or a code. */
 export const secretsOf = (account) => (account ? q.secrets.get(account.id) : undefined);
 
-function openSession(id, tokenHash, now) {
+/** `old` is the session this browser had until now, of whatever account. Nobody could log it out any more. */
+function openSession(id, tokenHash, now, old) {
   const at = times(now);
+  if (old) q.dropSession.run(old);
   q.dropEnded.run(at.at);
   q.addSession.run({ id, tokenHash, ...at });
   q.dropOldest.run({ id, tokenHash });
@@ -211,7 +213,7 @@ function openSession(id, tokenHash, now) {
   return q.account.get(id);
 }
 
-export const addAccount = change((account, secrets, tokenHash, now) => {
+export const addAccount = change((account, secrets, tokenHash, old, now) => {
   assertPlace(account.handle);
   const at = times(now);
   const { changes, lastInsertRowid } = q.addAccount.run({ ...account, ...at });
@@ -220,14 +222,12 @@ export const addAccount = change((account, secrets, tokenHash, now) => {
   q.addSecrets.run({ id, ...secrets });
   q.addTotals.run({ accounts: 1, bytes: 0, results: 0 });
   q.addJoined.run(at.day);
-  return openSession(id, tokenHash, now);
+  return openSession(id, tokenHash, now, old);
 });
 
-/** `old` is the session this browser had until now, of whatever account. */
 export const logIn = change(({ id, passHash }, tokenHash, old, now) => {
   if (!q.samePassword.get({ id, passHash })) return null;
-  if (old) q.dropSession.run(old);
-  return openSession(id, tokenHash, now);
+  return openSession(id, tokenHash, now, old);
 });
 export const logOut = change((tokenHash) => { q.dropSession.run(tokenHash); });
 
@@ -238,10 +238,10 @@ export const setPassword = change(({ id, passHash: was }, password, tokenHash, n
   return openSession(id, tokenHash, now);
 });
 /** The same with a restore code, which is used up by this. */
-export const restore = change(({ id, codeHash: was }, password, codeHash, tokenHash, now) => {
+export const restore = change(({ id, codeHash: was }, password, codeHash, tokenHash, old, now) => {
   if (!q.setBoth.run({ id, was, codeHash, ...password }).changes) return null;
   q.dropSessions.run(id);
-  return openSession(id, tokenHash, now);
+  return openSession(id, tokenHash, now, old);
 });
 /** A new restore code. False when the password or the code has changed meanwhile. */
 export const setCode = change(({ id, passHash, codeHash: was }, codeHash) => q.setCode.run({ id, passHash, was, codeHash }).changes > 0);

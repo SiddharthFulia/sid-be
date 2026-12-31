@@ -114,7 +114,7 @@ test('what was deleted is not in the files any more, also when somebody was just
   const holds = (word) => files().some((f) => f.includes(word));
   const make = (n) => {
     const words = { handle: `erin.quill${n}`, name: `Erinquill Zed${n}`, save: `markerofsave${n}`.repeat(700), level: `levelmark${n}` };
-    const account = store.addAccount({ handle: words.handle, name: words.name, bare: bare(words.name), figure: '' }, { passHash: Buffer.alloc(32, 60 + n), passSalt: Buffer.alloc(16, 70 + n), passCost: 'scrypt:2:8:1', codeHash: Buffer.alloc(32, 80 + n) }, Buffer.alloc(32, 90 + n), Date.now());
+    const account = store.addAccount({ handle: words.handle, name: words.name, bare: bare(words.name), figure: '' }, { passHash: Buffer.alloc(32, 60 + n), passSalt: Buffer.alloc(16, 70 + n), passCost: 'scrypt:2:8:1', codeHash: Buffer.alloc(32, 80 + n) }, Buffer.alloc(32, 90 + n), null, Date.now());
     store.putSaves(account.id, [{ key: 'golf-best', value: 'a first one', rev: 0 }, { key: 'rope-best', value: words.save, rev: 0 }]);
     store.putResults(account.id, [{ game: 'golf', difficulty: '', level: words.level, kind: 'strokes', value: 4, seconds: 9 }]);
     return { account, marks: [words.handle, words.name, bare(words.name), words.save.slice(0, 60), words.level, ...[60, 70, 80, 90].map((b) => Buffer.alloc(16, b + n))] };
@@ -139,7 +139,7 @@ test('what was deleted is not in the files any more, also when somebody was just
 test('counters that were wrong are mended at the next start', () => {
   const folder = newFolder('counted');
   const make = `const s = await import(${mod('services/player/store.js')}); const b = (n, l = 32) => Buffer.alloc(l, n);`;
-  run(folder, `${make} const a = s.addAccount({ handle: 'ada.l', name: 'Ada', bare: 'ada', figure: '' }, { passHash: b(1), passSalt: b(2, 16), passCost: 'x', codeHash: b(3) }, b(4), Date.now()); s.putSaves(a.id, [{ key: 'golf-best', value: '12345', rev: 0 }]);`);
+  run(folder, `${make} const a = s.addAccount({ handle: 'ada.l', name: 'Ada', bare: 'ada', figure: '' }, { passHash: b(1), passSalt: b(2, 16), passCost: 'x', codeHash: b(3) }, b(4), null, Date.now()); s.putSaves(a.id, [{ key: 'golf-best', value: '12345', rev: 0 }]);`);
   const db = open(folder); db.exec('UPDATE player_totals SET accounts = 7, bytes = 0, results = 99'); db.close();
   run(folder, make);
   const again = open(folder); assert.deepEqual(again.prepare('SELECT accounts, bytes, results FROM player_totals').get(), { accounts: 1, bytes: 5, results: 0 }); again.close();

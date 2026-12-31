@@ -2,6 +2,8 @@
 // Checking a password takes a while. What was true before may be over by then, so
 // the last step of each of these looks again, in one transaction with its change
 // (store.js): two of them at the same moment can't both win.
+//
+// `who` is a visitor (limits.js), `old` the session this browser had until now.
 
 import * as store from './store.js';
 import * as limits from './limits.js';
@@ -21,7 +23,7 @@ async function guessed(end, work) {
   try { return await work(); } catch (err) { wasWrong = err.code === 'WRONG'; throw err; } finally { end(!wasWrong); }
 }
 
-export async function join({ id, name, password, figure = '' }, who) {
+export async function join({ id, name, password, figure = '' }, who, old) {
   const handle = newHandle(id), called = newName(name), look = newFigure(figure);
   checkPassword(password, { handle, name: called.name });
   limits.tryJoin(who);
@@ -31,7 +33,7 @@ export async function join({ id, name, password, figure = '' }, who) {
   let made = false;
   try {
     const { code, codeHash } = newCode(), token = newToken();
-    const account = store.addAccount({ handle, ...called, figure: look }, { codeHash, ...await hashPassword(password, who) }, tokenHash(token), Date.now());
+    const account = store.addAccount({ handle, ...called, figure: look }, { codeHash, ...await hashPassword(password, who) }, tokenHash(token), old, Date.now());
     made = true;
     return { account, code, token };
   } finally { end(!made); }
@@ -50,14 +52,14 @@ export async function login({ id, password }, who, old) {
   });
 }
 
-export async function recover({ id, code, password }, who) {
+export async function recover({ id, code, password }, who, old) {
   const handle = foldHandle(id);
   checkPassword(password, { handle });
   const found = store.byHandle(handle), secrets = store.secretsOf(found);
   if (!isCode(code, secrets)) { limits.wrongCode(who); throw wrong('code'); }
   checkPassword(password, found);
   const next = newCode(), token = newToken();
-  const account = store.restore(secrets, await hashPassword(password, who), next.codeHash, tokenHash(token), Date.now());
+  const account = store.restore(secrets, await hashPassword(password, who), next.codeHash, tokenHash(token), old, Date.now());
   if (!account) throw wrong('code');
   return { account, code: next.code, token };
 }
