@@ -56,7 +56,7 @@ test('an older database keeps every table and every row, and a second start chan
   assert.equal(run(copy, start), 'up');
   const after = look(copy);
   assert.deepEqual(others(after), others(before));
-  assert.deepEqual(after.objects.filter((o) => OURS.test(o.tbl_name) && o.sql).map((o) => o.name).sort(), ['idx_player_accounts_bare', 'idx_player_accounts_seen', 'idx_player_accounts_time', 'idx_player_sessions_end', 'idx_player_sessions_player', 'player_accounts', 'player_days', 'player_results', 'player_saves', 'player_secrets', 'player_sessions', 'player_totals']);
+  assert.deepEqual(after.objects.filter((o) => OURS.test(o.tbl_name) && o.sql).map((o) => o.name).sort(), ['idx_player_accounts_bare', 'idx_player_accounts_seen', 'idx_player_accounts_time', 'idx_player_accounts_unused', 'idx_player_sessions_end', 'idx_player_sessions_player', 'player_accounts', 'player_days', 'player_results', 'player_saves', 'player_secrets', 'player_sessions', 'player_totals']);
   run(copy, start);
   assert.deepEqual(look(copy), after);
 });
@@ -101,6 +101,7 @@ test('no question and no change reads a whole table', async () => {
     assert.ok(!plans[name].some((step) => /^SCAN (?!CONSTANT|\(subquery)/.test(step)), `${name}: ${plans[name].join(' | ')}`);
   }
   assert.ok(Object.keys(plans).length > 45);
+  assert.match(plans.unused[0], /^SEARCH a USING INDEX idx_player_accounts_unused \(createdAt<\?\)$/); assert.ok(!plans.unused.some((s) => /TEMP B-TREE/.test(s)));
   assert.match(plans['owner all:seen'][0], /idx_player_accounts_seen/); assert.match(plans['owner all:time'][0], /idx_player_accounts_time/);
   for (const sort of ['new', 'seen', 'time']) assert.ok(!plans[`owner all:${sort}`].concat(plans[`owner many:${sort}`]).some((s) => /TEMP B-TREE/.test(s)), sort);
   assert.match(plans['owner countHandles'][0], /COVERING INDEX/); assert.match(plans['owner countNames'][0], /COVERING INDEX/);

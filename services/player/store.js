@@ -23,6 +23,9 @@ const DAY = 86_400_000;
 // a day (LIMITS.daySeconds). player_totals and player_days are the same for everybody
 // together. An id is never used a second time, so nothing that is late can reach the
 // next one.
+// An account that nobody came back to after the day it was made on, and that keeps
+// nothing. The words have to be the same in the index and in the question to it.
+const UNUSED = 'results = 0 AND bytes = 0 AND seconds = 0 AND updatedAt = createdAt AND seenAt = substr(createdAt, 1, 10)';
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS player_accounts (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -43,6 +46,7 @@ const SCHEMA = `
   CREATE INDEX IF NOT EXISTS idx_player_accounts_bare ON player_accounts(bare);
   CREATE INDEX IF NOT EXISTS idx_player_accounts_seen ON player_accounts(seenAt);
   CREATE INDEX IF NOT EXISTS idx_player_accounts_time ON player_accounts(seconds);
+  CREATE INDEX IF NOT EXISTS idx_player_accounts_unused ON player_accounts(createdAt) WHERE ${UNUSED};
 
   CREATE TABLE IF NOT EXISTS player_secrets (
     playerId   INTEGER PRIMARY KEY REFERENCES player_accounts(id) ON DELETE CASCADE,
@@ -115,6 +119,9 @@ export const SQL = {
   results: `SELECT ${LINE} FROM player_results WHERE playerId = ? ORDER BY updatedAt DESC`,
   resultsSize: 'SELECT COUNT(*) AS results, COUNT(DISTINCT game) AS games FROM player_results WHERE playerId = ?',
   totals: 'SELECT accounts, bytes, results FROM player_totals WHERE id = 1',
+  // Left to itself SQLite takes the index of the seconds, where most accounts of a quiet site have 0.
+  unused: `SELECT id FROM player_accounts a INDEXED BY idx_player_accounts_unused WHERE ${UNUSED} AND createdAt < ? AND NOT EXISTS (SELECT 1 FROM player_saves WHERE playerId = a.id)
+    AND NOT EXISTS (SELECT 1 FROM player_results WHERE playerId = a.id) ORDER BY createdAt LIMIT 200`,
 };
 export const CHANGES = {
   // Only while the password is still the one that was checked: checking takes a while.
@@ -183,12 +190,13 @@ const hasDisk = () => { try { assertRoom(0); return true; } catch { return false
 
 // ── Accounts ────────────────────────────────────────────────────
 
+const isFull = () => q.totals.get().accounts >= LIMITS.accounts;
 /** Also asks: is there a place at all? Before a password is hashed, and again when the account is made. */
 export function assertPlace(handle) {
   need();
   assertRoom(0, { message: NO_DISK });
   if (q.byHandle.get(handle)) throw taken();
-  if (q.totals.get().accounts >= LIMITS.accounts) throw new PlayerError(503, 'NO_PLACE', 'No new accounts can be made right now. You can play as a guest.');
+  if (isFull()) throw new PlayerError(503, 'NO_PLACE', 'No new accounts can be made right now. You can play as a guest.');
 }
 export const byHandle = (handle) => { need(); return handle ? q.byHandle.get(handle) : undefined; };
 /** { id, passHash, passSalt, passCost, codeHash }, only for whoever checks a password or a code. */
@@ -260,9 +268,25 @@ function emptyLog(tries = 10) {
   try { db.pragma('busy_timeout = 50'); [{ busy }] = db.pragma('wal_checkpoint(TRUNCATE)'); } catch { /* the next checkpoint does it */ } finally { db.pragma(`busy_timeout = ${usual}`); }
   if (busy && tries > 1) setTimeout(emptyLog, 60_000, tries - 1).unref();
 }
-/** The only two places where an account ends: by the player, and by the owner. Everything that belongs to it goes with it. */
+/** The first two of three places where an account ends: by the player, and by the owner. Everything that belongs to it goes with it. */
 export const removeAccount = (account) => { const gone = dropChecked(account); if (gone) setImmediate(emptyLog); return gone; };
 export const removeByOwner = (handle) => { const gone = dropAny(handle); if (gone) setImmediate(emptyLog); return gone; };
+
+const before = (now) => new Date(now - LIMITS.unusedDays * DAY).toISOString();
+const dropUnused = change((now) => { const ids = q.unused.pluck().all(before(now)); for (const id of ids) drop({ id, bytes: 0, results: 0 }); return ids.length; });
+/**
+ * The third: when every place is taken, those that were never used are given to others,
+ * 200 at a time. Not earlier, so that nobody loses an ID that is in nobody's way.
+ * What another part of the server keeps for an account by its id has to be asked in `unused` too.
+ */
+export function makePlace(now = Date.now()) {
+  if (!q || !isFull() || !q.unused.pluck().get(before(now))) return;
+  try {
+    const many = dropUnused(now);
+    setImmediate(emptyLog);
+    logger.info(`Players: every place was taken, ${many} accounts that were never used gave up theirs`);
+  } catch (err) { logger.warn('Players: no place could be made', err.message); }
+}
 
 // ── Sessions ────────────────────────────────────────────────────
 

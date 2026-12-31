@@ -23,6 +23,10 @@ they are kept.
 `player_secrets` and `player_sessions` can't be opened in Settings, Database, and
 their names are not told to the model that writes SQL there.
 
+When all places are taken, accounts that keep nothing (no save, no result, no other
+name) and that nobody came back to after the day they were made on give up theirs
+after 90 days, 200 at a time. Before that they stay.
+
 Ceilings are in `services/player/rules.js`: 50,000 accounts, 1 GB of saves and
 5,000,000 results for everybody together; 400 keys, 512 KB and 3,000 results for
 one account. When one is reached, only what is new is refused. The counters for
@@ -38,4 +42,5 @@ wrong passwords and new accounts are in `swarm_rate`, with names that begin with
 | Saves and results of one player | primary keys, which begin with `playerId` |
 | Settings: newest, last seen, most time | id, `idx_player_accounts_seen`, `idx_player_accounts_time`; a page goes on after the last line of the one before |
 | Settings: search by the beginning of an ID or a name | unique `handle`, `idx_player_accounts_bare` |
+| Accounts that were never used | `idx_player_accounts_unused`, which holds only those |
 | Sessions of an account, sessions that have ended | `idx_player_sessions_player`, `idx_player_sessions_end` |

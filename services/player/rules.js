@@ -13,7 +13,7 @@ export const LIMITS = {
   allResults: Number(process.env.PLAYER_MOST_RESULTS) || 5_000_000,
   saves: 400, saveBytes: 64 * 1024, ownBytes: 512 * 1024,             // of one account
   results: 3000, resultsAtOnce: 500, daySeconds: 86_400,
-  sessions: 10, sessionDays: 180,
+  sessions: 10, sessionDays: 180, unusedDays: 90,
 };
 
 const HANDLE = /^[a-z][a-z0-9._-]{2,19}$/;

@@ -25,6 +25,7 @@ export async function join({ id, name, password, figure = '' }, ip) {
   const handle = newHandle(id), called = newName(name), look = newFigure(figure);
   checkPassword(password, { handle, name: called.name });
   limits.tryJoin(ip);
+  store.makePlace();
   store.assertPlace(handle);
   const end = limits.joins(ip);
   let made = false;
