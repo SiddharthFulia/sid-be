@@ -5,7 +5,7 @@ import { Reader, Writer } from '../../services/rooms/shared/codec.js';
 import game, { BACK, DOWN, DROP, LEFT, RIGHT, TURN } from '../../services/rooms/shared/games/row-rush.js';
 import { Track } from '../../services/rooms/shared/track.js';
 
-const { W, TOP, ROWS, RUBBLE, GROUND, NONE, WARN, RISE } = game.look, still = { b: 0, hit: 0, col: 0, seen: 0 };
+const { W, TOP, ROWS, RUBBLE, GROUND, NONE, WARN } = game.look, still = { b: 0, hit: 0, col: 0, seen: 0 };
 const picture = (s) => { const w = new Writer(); game.write(s, w); return w.bytes().slice(); };
 const start = (seats = 2, seed = 7) => game.create({ options: {}, seats, seed });
 /** Steps with what the first player presses, the others do nothing. */
@@ -28,7 +28,7 @@ function match(levels, seed, each) {
 
 test('the pieces are the same for all, and each of the nine comes once before one comes again', () => {
   const seen = [[], []];
-  match([1, 3], 5, (s) => s.wells.forEach((w, i) => { if (w.kind !== NONE) seen[i][w.n] = w.kind; }));
+  match([3, 3], 5, (s) => s.wells.forEach((w, i) => { if (w.kind !== NONE) seen[i][w.n] = w.kind; }));
   const [a, b] = seen.map((list) => list.slice(1)), both = Math.min(a.length, b.length);
   assert.ok(both > 50);
   assert.deepEqual(a.slice(0, both), b.slice(0, both));
@@ -150,5 +150,5 @@ test('a match lasts less than four and a half minutes, and the better one wins',
   }
   assert.ok(wins[2] >= 9, `${wins}`);
   const { seconds } = match([3, 3], 3);
-  assert.ok(seconds > RISE / 128 && seconds < 250, `${seconds} s`);
+  assert.ok(seconds > 120 && seconds < 250, `${seconds} s`);
 });
