@@ -27,7 +27,7 @@ export const GAMES = {
     seats: [4, 2, 3, 5, 6, 7, 8], hz: 32, options: { seconds: [120, 90, 180] }, late: true, idle: 45,
   },
   'tin-tanks': {
-    name: 'Tin Tanks', kind: 'live', v: 1, goal: 'Shells come back from the walls. Be the last tank in the yard.',
+    name: 'Tin Tanks', kind: 'live', v: 1, goal: 'Marbles come back from the walls. Be the last tank in the sandbox.',
     seats: [4, 2, 3, 5, 6], hz: 64, options: { wins: [3, 5] }, late: true, idle: 45,
   },
   chess: {
