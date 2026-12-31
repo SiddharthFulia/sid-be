@@ -17,7 +17,7 @@ export default [
     what: 'Orders a picture from the picture studio, new or made from one that was sent along.' },
   { at: 'GET /api/image-enhance/status/:imageId', kind: 'imageEnhance/status', page: ['/ai/video', IMAGE, '/ai/image/:id'], what: `Says how far a picture of the picture studio is, and where to find the finished one. The photo and the words it was made from are told for an hour, after that only to the owner. ${PRIVATE_ONE} The PC with the graphics card reads its orders here too.` },
   { at: 'GET /api/image-enhance/list', kind: 'imageEnhance/list', page: ['/ai/video', IMAGE], limit: '100 in one answer', query: ['status', 'type', 'engine', 'visibility', 'page:number=1', 'limit:number=24'], example: '/api/image-enhance/list?limit=24',
-    what: 'Lists the pictures of all visitors, the newest first. The photos and words they were made from are only shown to the owner, and so are private pictures.' },
+    what: 'Lists the pictures of all visitors, the newest first, and only finished ones unless others are asked for. The photos and words they were made from are only shown to the owner, and so are private pictures.' },
   { at: 'DELETE /api/image-enhance/:imageId', kind: 'imageEnhance/library', page: IMAGE, who: 'vault', what: 'Deletes one picture of the picture studio.' },
   { at: 'POST /api/image-enhance/bulk', kind: 'imageEnhance/bulk', page: IMAGE, who: 'vault', limit: '100 at once', body: ['action!=make-public', 'ids!:array'], what: 'Deletes the picked pictures of the picture studio, makes them private or shows them to everybody.' },
 ].map(entry('pictures'));
