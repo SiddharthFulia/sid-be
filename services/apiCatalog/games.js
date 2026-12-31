@@ -1,5 +1,6 @@
 // The chess page and the lists of best scores.
 import { entry } from './entry.js';
+import { MOST } from '../games/fair.js';
 
 const ENGINE = 'Stockfish, on this server';
 const THINKS = 'thinks 5 seconds at most';
@@ -91,4 +92,15 @@ const boards = [
     what: 'Saves a run of the Hand Runner under the name that was typed.' },
 ];
 
-export default [...chess, ...boards].map(entry('games'));
+// Where a game with a heart stands. The rooms of /play count their matches themselves.
+const HEARTS = ['/codex', '/codex/:slug', '/chess', '/runner', '/play/:code'];
+const counted = [
+  { at: 'GET /api/games/counts', kind: 'games/counts', page: HEARTS, header: ['X-Client-Key'], tags: ['games', 'likes', 'plays'],
+    what: 'Says how often every game was liked and played and for how long, and which ones this browser likes.' },
+  { at: 'POST /api/games/like', kind: 'games/counts', page: HEARTS, limit: `60 in ten minutes for one address, and ${MOST.newLikes} new hearts a day for each game`, body: ['game!=tetris', 'on!:boolean'], header: ['X-Client-Key!'], tags: ['games', 'likes'],
+    what: 'Gives a game the heart of this browser, or takes it back. A browser counts once for each game.' },
+  { at: 'POST /api/games/played', kind: 'games/counts', page: ['/codex/:slug', '/chess', '/runner'], limit: `120 an hour for one address, and ${MOST.seconds / 3600} hours of playing in an hour`, body: ['game!=tetris', 'seconds!:number', 'round!'], tags: ['games', 'plays'],
+    what: 'Counts a round of a game and how long it was played. Nothing about the person is kept.' },
+];
+
+export default [...chess, ...boards, ...counted].map(entry('games'));

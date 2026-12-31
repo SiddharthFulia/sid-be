@@ -24,7 +24,7 @@ app.use(cors(corsOptions));
 
 // Gzip / deflate response compression. Browsers send `Accept-Encoding: gzip,
 // deflate, br` automatically and the middleware picks the best one. Heavy
-// JSON endpoints (city graphs at 6 MB, api-catalog with 321 entries, osint
+// JSON endpoints (city graphs at 6 MB, the api-catalog, osint
 // tools manifest, video lists, queue snapshots) shrink ~70-85% on the wire.
 // Tiny responses (<1 KB) stay uncompressed — compression overhead dominates.
 //

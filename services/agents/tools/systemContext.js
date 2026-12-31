@@ -308,7 +308,7 @@ async function collectRoutes() {
 // limit + cache TTL. Fed to the Oracle so it can answer "what's behind
 // /osint/wikipedia" without guessing.
 //
-// SIZE BUDGET: the full catalog (321 entries × ~400B each) blows
+// SIZE BUDGET: the full catalog (almost 400 entries × ~600B each) blows
 // Groq's free-tier 8k TPM input cap. We ship a COMPACT variant:
 //   • drop internal / worker callback entries (auth_required==='worker-token')
 //     — users never ask about those.
@@ -317,10 +317,10 @@ async function collectRoutes() {
 //     endpoint, method, category, upstream/upstream_name, auth, rate_limit,
 //     cache_ttl_sec, tool_name.
 // The full-detail form (with params + tags + example_url + description)
-// is still available via GET /api/api-catalog.
+// is still available via GET /api/admin/api-guide.
 function collectApiCatalog() {
   try {
-    const filtered = API_CATALOG.filter(e => e.auth_required !== 'worker-token');
+    const filtered = API_CATALOG.filter(e => e.auth_required !== 'worker-token' && e.method !== 'SOCKET');
     const compact = filtered.map(e => {
       const row = {
         endpoint: e.endpoint,
@@ -340,7 +340,7 @@ function collectApiCatalog() {
       entries:         compact,
       count:           compact.length,
       countByCategory: countByCategory(),
-      note: 'Compact form. Full catalog with params + tags at GET /api/api-catalog.',
+      note: 'Compact form. Full catalog with params + tags at GET /api/admin/api-guide.',
     };
   } catch (err) {
     return { entries: [], count: 0, error: err.message };
@@ -528,7 +528,7 @@ export function trimForPrompt(bundle, opts = {}) {
       entries,
       filteredFor: words.length ? words : null,
       truncatedAt: MAX_ENTRIES,
-      note: 'Filtered to endpoints matching question keywords. Full catalog at GET /api/api-catalog.',
+      note: 'Filtered to endpoints matching question keywords. Full catalog at GET /api/admin/api-guide.',
     };
   }
   return clone;

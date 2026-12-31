@@ -1,6 +1,7 @@
 // One entry of the catalogue, written short. entry() makes it whole.
 //
 //   at        'GET /api/chess/games/:id', the address as in routes/. A line that stays open: 'SOCKET /ws/rooms'
+//             A route that is open at its end stands with a *: 'GET /api/nasa/*'
 //   what      what it does, one sentence for the owner, not for a machine
 //   page      where the site uses it: '/play', a list of addresses, or null: no page does
 //   who       'everyone' (usual), 'vault' (the owner), 'worker' (the PC with the graphics card, by its secret),
@@ -18,7 +19,7 @@ const field = (source) => (words) => {
   const [, name, must, type = TEXT, example] = /^([\w.-]+)(!?)(?::(\w+))?(?:=(.*))?$/s.exec(words);
   return { name, type, required: must === '!', source, ...(example !== undefined && { example: type === 'number' ? Number(example) : example }) };
 };
-const PLACE = /:(\w+)|\{\*(\w+)\}/g;
+const PLACE = /:(\w+)/g;
 const AUTH = { vault: 'vault', worker: 'worker-token' };
 
 export const entry = (section) => ({ at, what, page = null, who = 'everyone', limit = null, service = null, kind, query = [], body = [], header = [], example, keep = 0, from = null, tags, ...more }) => {
@@ -27,7 +28,7 @@ export const entry = (section) => ({ at, what, page = null, who = 'everyone', li
     endpoint, method, section, what, page, who, limit, service,
     // From before there were sections. Older pages and the System Oracle read these.
     category, subcategory, description: what, upstream: from, upstream_name: service, auth_required: AUTH[who] || false, rate_limit: limit, cache_ttl_sec: keep,
-    params: [...[...endpoint.matchAll(PLACE)].map(([, name, rest]) => field('path')(`${name || rest}!`)), ...query.map(field('query')), ...body.map(field('body')), ...header.map(field('header'))],
+    params: [...[...endpoint.matchAll(PLACE)].map(([, name]) => field('path')(`${name}!`)), ...query.map(field('query')), ...body.map(field('body')), ...header.map(field('header'))],
     example_url: example ?? endpoint, tags: tags || [category, subcategory].filter(Boolean),
     ...more,
   };

@@ -16,7 +16,7 @@ for (const { endpoint } of API_CATALOG) {
   if (whole.has(endpoint)) continue;
   whole.add(endpoint);
   if (!/[:*]/.test(endpoint)) continue;
-  const test = new RegExp(`^${endpoint.replace(/[.]/g, '\\.').replace(/\{\*\w+\}/, '.+').replace(/:\w+/g, '[^/]+')}/?$`, 'i');
+  const test = new RegExp(`^${endpoint.replace(/[.]/g, '\\.').replace(/\*$/, '.+').replace(/:\w+/g, '[^/]+')}/?$`, 'i');
   if (!open.has(start(endpoint))) open.set(start(endpoint), []);
   open.get(start(endpoint)).push({ test, endpoint });
 }

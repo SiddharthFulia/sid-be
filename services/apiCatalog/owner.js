@@ -44,6 +44,8 @@ const settings = [
   { at: 'GET /api/admin/scoreboards', part: 'scoreboards', what: 'Lists the scoreboards of the games with their size and the best line of each.' },
   { at: 'GET /api/admin/scoreboards/lines', part: 'scoreboards', query: ['game', 'difficulty', 'level', 'offset:number'], limit: '50 in one answer', what: 'Shows the lines of one scoreboard, or the newest of all.' },
   { at: 'DELETE /api/admin/scoreboards/lines/:id', part: 'scoreboards', what: 'Takes one line off a scoreboard.' },
+  { at: 'GET /api/admin/play-counts', part: 'games', query: ['days:number=30'], limit: '7, 30 or 90 days', example: '/api/admin/play-counts?days=30', tags: ['admin', 'games', 'plays'], what: 'Shows how often every game was liked and played and for how long, in all and for the last days.' },
+  { at: 'GET /api/admin/play-counts/:game', part: 'games', query: ['days:number=30'], limit: '7, 30 or 90 days', example: '/api/admin/play-counts/tetris?days=30', tags: ['admin', 'games', 'plays'], what: 'Shows the likes, plays and time of one game, day by day.' },
 ].map(({ part, ...e }) => ({ kind: `admin/${part}`, page: PAGE, who: 'vault', ...e }));
 
 const agents = [
