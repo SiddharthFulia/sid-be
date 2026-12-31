@@ -1,9 +1,9 @@
-// The hashes as they really are: what they cost, and that the time of an answer
-// doesn't tell who has an account.
+// The hashes as they really are, and what they cost. That a login takes one of them,
+// whoever asks, is in accounts.test.mjs.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 process.env.REAL_HASHES = 'yes';
-const { PASS, browser, close, db, player, visitor } = await import('./stand.mjs');
+const { PASS, close, db, player, visitor } = await import('./stand.mjs');
 const passwords = await import('../../services/player/passwords.js');
 test.after(close);
 
@@ -17,15 +17,6 @@ test('a hash is slow on purpose, has a salt of its own, and the cost stands besi
   assert.equal(await passwords.isPassword(`${PASS} `, one, visitor), false);
   const cheaper = { ...await passwords.hashPassword(PASS, visitor) };
   assert.equal(await passwords.isPassword(PASS, { ...cheaper, passCost: 'scrypt:16384:8:1' }, visitor), false, 'the cost is part of it');
-});
-
-test('the time of an answer doesn\'t tell whether an ID exists', async () => {
-  const ada = await player(), there = [], nobody = [];
-  for (let i = 0; i < 9; i++) for (const [id, list] of [[ada.id, there], ['nobody.here', nobody]]) { const from = performance.now(); assert.equal((await browser().login(id, `not this one ${i}`)).http, 401); list.push(performance.now() - from); }
-  // The fastest of nine: on a busy computer all others say more about the computer.
-  // Without the second hash the two would be a hundredfold apart.
-  const [one, other] = [Math.min(...there), Math.min(...nobody)];
-  assert.ok(Math.min(one, other) > 40 && one / other < 1.6 && other / one < 1.6, `${one} and ${other} ms`);
 });
 
 test('codes: no two alike, letters that can\'t be mixed up, and only a hash in the table', async () => {

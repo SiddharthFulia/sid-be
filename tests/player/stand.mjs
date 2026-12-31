@@ -13,10 +13,14 @@ Date.now = () => clock.now;
 export const later = (ms) => { clock.now += ms; };
 export const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
 
-// `hashing.before` is waited for before each hash: that is how two requests meet.
-export const hashing = { n: 0, before: null };
-const real = crypto.scrypt;
-if (process.env.REAL_HASHES !== 'yes') crypto.scrypt = (password, salt, length, options, done) => { hashing.n += 1; Promise.resolve(hashing.before?.()).then(() => real(password, salt, length, { ...options, N: 16, p: 1 }, done)); };
+// `hashing.before` is waited for before each hash: that is how two requests meet. `all` is
+// what was asked for each time, the cost and the lengths: that is what a hash takes.
+export const hashing = { n: 0, before: null, all: [] };
+const real = crypto.scrypt, cheap = process.env.REAL_HASHES === 'yes' ? {} : { N: 16, p: 1 };
+crypto.scrypt = (password, salt, length, options, done) => {
+  hashing.n += 1; hashing.all.push({ ...options, salt: salt.length, length });
+  Promise.resolve(hashing.before?.()).then(() => real(password, salt, length, { ...options, ...cheap }, done));
+};
 
 Object.assign(process.env, { NODE_ENV: 'test', CRONS: 'off', ROOMS: 'off', VAULT_PASSWORD: 'a test password', VAULT_JWT_SECRET: 'a test session secret' });
 export const log = [];

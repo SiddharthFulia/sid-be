@@ -2,7 +2,7 @@
 // who has an old cookie, an old code, or is quick.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-const { DAY, PASS, browser, clock, close, counted, db, hashing, later, player, rowOf, log } = await import('./stand.mjs');
+const { DAY, MINUTE, PASS, browser, clock, close, counted, db, hashing, later, player, rowOf, log } = await import('./stand.mjs');
 test.after(close);
 
 test('joining, and everything about the account that the page may know', async () => {
@@ -56,10 +56,22 @@ test('logging in: capitals don\'t matter, and one sentence for every kind of wro
   assert.deepEqual([...new Set(answers)], [JSON.stringify([401, 'WRONG', 'This ID and this password don\'t belong together.', 'password'])]);
 });
 
-test('an ID that nobody has costs as many hashes as a wrong password', async () => {
-  const ada = await player();
-  const cost = async (id) => { const n = hashing.n; await browser().login(id, 'not this one'); return hashing.n - n; };
-  assert.deepEqual([await cost(ada.id), await cost('nobody.here'), await cost('?')], [1, 1, 1]);
+// A hash is all that takes long in a login. So they are counted, and what each costs: the time
+// itself says more about the computer than about the server.
+test('an ID that somebody has and one that nobody has take the same: one hash, of the same cost', async () => {
+  const ada = await player(), one = { N: 32768, r: 8, p: 3, salt: 16, length: 32 };
+  const taken = async (ask) => { const from = hashing.all.length, { http } = await ask(browser()); return [http, hashing.all.slice(from).map(({ maxmem, ...cost }) => cost)]; };
+  // Every kind of ID that somebody might try, and each several times: one that is only slower now and then would tell it too.
+  for (let i = 0; i < 6; i++) {
+    for (const id of [ada.id, ada.id.toUpperCase(), 'nobody.here', `nobody${i}`, 'a', 'x'.repeat(40), '', undefined, 7, 'не то']) {
+      assert.deepEqual(await taken((b) => b.login(id, `not this one ${i}`)), [401, [one]], `${id}, try ${i}`);
+    }
+    later(16 * MINUTE);
+  }
+  for (const password of ['', null, 7, 'x'.repeat(5000)]) for (const id of [ada.id, 'nobody.here']) assert.deepEqual(await taken((b) => b.login(id, password)), [401, [one]], `${id}, ${String(password).slice(0, 9)}`);
+  assert.deepEqual(await taken((b) => b.login(ada.id)), [200, [one]], 'the right one takes no longer');
+  // A wrong code takes none, for whomever.
+  for (const id of [ada.id, 'nobody.here']) assert.deepEqual(await taken((b) => b.post('/recover', { id, code: 'ABCD-EFGH-JKMN-PQRS-TUVW', password: 'calm otters float' })), [401, []]);
 });
 
 test('a second tab that still asks with the old cookie doesn\'t wipe the new one', async () => {
