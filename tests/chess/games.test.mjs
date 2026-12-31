@@ -88,7 +88,7 @@ test('a page that sends no key: saving works, the list is empty, deleting asks f
   const saved = await oldPage('POST', '/games', aGame({ name: 'From an old tab' }));
   assert.deepEqual([saved.status, saved.data.name, saved.data.id > 0], [200, 'From an old tab', true]);
   assert.deepEqual((await oldPage('POST', '/games/bulk', { collection: 'Old', games: [aGame()] })).data, { saved: 1, collection: 'Old' });
-  assert.deepEqual((await oldPage('GET', '/games')).data, { items: [], total: 0, scope: 'browser' });
+  assert.deepEqual((await oldPage('GET', '/games')).data, { items: [], total: 0, scope: 'browser', saving: true });
   const gone = await oldPage('DELETE', `/games/${saved.data.id}`);
   assert.deepEqual([gone.status, gone.code], [401, 'VAULT_REQUIRED']);
   assert.ok(!names(await browser()('GET', '/games')).includes('From an old tab'));

@@ -6,10 +6,17 @@
 // A game belongs to the browser that saved it. Everything that reads or changes
 // one takes `who` = { ownerHash, vault }: the vault reaches every row, a browser
 // its own, and a caller without a key none. No row leaves this file with its owner.
+// The column for that may still be missing: see owners.js.
 
 import { db } from '../aiVideo/db.js';
+import { GameRefused } from './gameInput.js';
+import { NOT_NOW, hasOwners } from './owners.js';
 
-const insertStmt = db.prepare(`INSERT INTO chess_games (
+export const canSave = () => hasOwners('games');
+const needSaving = () => { if (!canSave()) throw new GameRefused(NOT_NOW, 503); };
+
+let insertStmt = null;
+const prepareInsert = () => db.prepare(`INSERT INTO chess_games (
   name, pgn, fen, side, mode, engineName, engineType, engineStrength,
   timeControl, result, moveCount, collection, variant, startFen, movesUci,
   ownerHash, createdAt, updatedAt
@@ -19,11 +26,10 @@ const insertStmt = db.prepare(`INSERT INTO chess_games (
   @ownerHash, @createdAt, @updatedAt
 )`);
 
-// `ownerHash = NULL` is never true, so without a key nothing matches.
-const MINE = '(@vault = 1 OR ownerHash = @ownerHash)';
+// `ownerHash = NULL` is never true, so without a key nothing matches. As long as there
+// is no such column, nothing belongs to a browser.
+const mine = () => (canSave() ? '(@vault = 1 OR ownerHash = @ownerHash)' : '@vault = 1');
 const reach = (who) => ({ vault: who?.vault ? 1 : 0, ownerHash: who?.ownerHash ?? null });
-const selectStmt = db.prepare(`SELECT * FROM chess_games WHERE id = @id AND ${MINE}`);
-const deleteStmt = db.prepare(`DELETE FROM chess_games WHERE id = @id AND ${MINE}`);
 
 const withoutOwner = ({ ownerHash, ...row }) => row;
 
@@ -55,18 +61,23 @@ function insert(data, ownerHash) {
     createdAt: now,
     updatedAt: now,
   };
+  insertStmt ??= prepareInsert();
   const info = insertStmt.run(row);
   return { id: info.lastInsertRowid, ...row };
 }
 
-export const createGame = (data, ownerHash = null) => withoutOwner(insert(data, ownerHash));
+export function createGame(data, ownerHash = null) {
+  needSaving();
+  return withoutOwner(insert(data, ownerHash));
+}
 
 export function getGame(id, who) {
-  const row = selectStmt.get({ id, ...reach(who) });
+  const row = db.prepare(`SELECT * FROM chess_games WHERE id = @id AND ${mine()}`).get({ id, ...reach(who) });
   return row ? withoutOwner(row) : null;
 }
 
 export function updateGame(id, patch, who) {
+  if (!who?.vault) needSaving();
   const existing = getGame(id, who);
   if (!existing) return null;
   const cols = Object.keys(patch).filter(c => UPDATABLE_COLS.has(c));
@@ -76,12 +87,12 @@ export function updateGame(id, patch, who) {
   const params = { id, ...reach(who), updatedAt: new Date().toISOString() };
   for (const c of cols) params[c] = c === 'updatedAt' ? params.updatedAt : patch[c];
   const set = cols.map(c => `${c} = @${c}`).join(', ');
-  db.prepare(`UPDATE chess_games SET ${set} WHERE id = @id AND ${MINE}`).run(params);
+  db.prepare(`UPDATE chess_games SET ${set} WHERE id = @id AND ${mine()}`).run(params);
   return getGame(id, who);
 }
 
 export function deleteGame(id, who) {
-  return deleteStmt.run({ id, ...reach(who) }).changes > 0;
+  return db.prepare(`DELETE FROM chess_games WHERE id = @id AND ${mine()}`).run({ id, ...reach(who) }).changes > 0;
 }
 
 // One page of saved games, newest first, and how many there are in all.
@@ -91,6 +102,7 @@ export function listGames({ limit = 50, offset = 0, result, variant, who } = {})
   const where = [];
   const params = [];
   if (!who?.vault) {
+    if (!canSave()) return { items: [], total: 0 };
     where.push('ownerHash = ?'); params.push(who?.ownerHash ?? null);
   }
   if (result && ['1-0', '0-1', '1/2-1/2', '*'].includes(result)) {
@@ -116,6 +128,10 @@ export function listGames({ limit = 50, offset = 0, result, variant, who } = {})
 // Bulk insert N games under one collection in a single SQLite transaction
 // so a 100-game PGN file saves atomically (no half-saved batches if the
 // connection drops mid-flight). Returns the array of new row ids.
-export const bulkCreateGames = db.transaction((games, collection, ownerHash = null) => (
+const insertAll = db.transaction((games, collection, ownerHash) => (
   games.map((g) => insert({ mode: 'analyze', ...g, collection }, ownerHash).id)
 ));
+export function bulkCreateGames(games, collection, ownerHash = null) {
+  needSaving();
+  return insertAll(games, collection, ownerHash);
+}

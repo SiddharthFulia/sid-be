@@ -4,10 +4,12 @@
 // player B via the same matchId, played out with HTTP polling for
 // opponent moves. When one ends, each player's browser gets a copy in
 // chess_games, so the match remembers the hash of both keys. Like the
-// sessions, those never leave through publicView.
+// sessions, those never leave through publicView. As long as there are no
+// columns for them (owners.js), a match is played without.
 
 import { randomBytes } from 'crypto';
 import { db } from '../aiVideo/db.js';
+import { hasOwners } from './owners.js';
 
 const STARTING_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 
@@ -33,15 +35,19 @@ const insertStmt = db.prepare(`INSERT INTO chess_matches (
   id, status, whiteSession, blackSession, whiteName, blackName,
   fen, pgn, sideToMove, moveCount, result,
   timeControlId, baseMs, incMs, whiteMs, blackMs,
-  whiteOwnerHash, createdAt, updatedAt, lastMoveAt, completedAt
+  createdAt, updatedAt, lastMoveAt, completedAt
 ) VALUES (
   @id, @status, @whiteSession, @blackSession, @whiteName, @blackName,
   @fen, @pgn, @sideToMove, @moveCount, @result,
   @timeControlId, @baseMs, @incMs, @whiteMs, @blackMs,
-  @whiteOwnerHash, @createdAt, @updatedAt, @lastMoveAt, @completedAt
+  @createdAt, @updatedAt, @lastMoveAt, @completedAt
 )`);
 
 const selectStmt = db.prepare('SELECT * FROM chess_matches WHERE id = ?');
+
+function rememberBrowser(id, side, hash) {
+  if (hash && hasOwners('games')) db.prepare(`UPDATE chess_matches SET ${side}OwnerHash = ? WHERE id = ?`).run(hash, id);
+}
 
 const UPDATABLE = new Set([
   'status', 'blackSession', 'whiteName', 'blackName',
@@ -84,13 +90,13 @@ export function createMatch({
     incMs,
     whiteMs: baseMs,
     blackMs: baseMs,
-    whiteOwnerHash,
     createdAt: now,
     updatedAt: now,
     lastMoveAt: null,
     completedAt: null,
   };
   insertStmt.run(row);
+  rememberBrowser(id, 'white', whiteOwnerHash);
   return row;
 }
 
@@ -129,8 +135,9 @@ export function joinMatch(id, blackName = null, blackOwnerHash = null) {
   const blackSession = genSessionToken();
   const now = new Date().toISOString();
   db.prepare(`UPDATE chess_matches
-    SET blackSession = ?, blackName = ?, blackOwnerHash = ?, status = 'active', updatedAt = ?, lastMoveAt = ?
-    WHERE id = ?`).run(blackSession, blackName, blackOwnerHash, now, now, id);
+    SET blackSession = ?, blackName = ?, status = 'active', updatedAt = ?, lastMoveAt = ?
+    WHERE id = ?`).run(blackSession, blackName, now, now, id);
+  rememberBrowser(id, 'black', blackOwnerHash);
   return { row: selectStmt.get(id), blackSession };
 }
 

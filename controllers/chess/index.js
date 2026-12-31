@@ -13,9 +13,9 @@ import { success, error } from '../../helpers/res_helper.js';
 import logger from '../../helpers/logger.js';
 import { Chess } from 'chess.js';
 import { bestMove, analyze, play, engineStatus } from '../../services/chess/engine.js';
-import { ownerHash } from '../../services/auth/clientKey.js';
 import { GameRefused, readGame, readGames } from '../../services/chess/gameInput.js';
-import { createGame, getGame, updateGame, deleteGame, listGames, bulkCreateGames } from '../../services/chess/gameStore.js';
+import { createGame, getGame, updateGame, deleteGame, listGames, bulkCreateGames, canSave } from '../../services/chess/gameStore.js';
+import { whoAsks } from '../../services/chess/owners.js';
 import {
   createMatch, getMatch, publicView, joinMatch, updateMatch, sessionSide, liveClocks,
 } from '../../services/chess/matchStore.js';
@@ -129,8 +129,8 @@ export const postVariantPlay = async (req, res) => {
 // The browser sends its key as X-Client-Key and reaches the games it saved; the
 // vault reaches all of them. Somebody else's game looks exactly like one that
 // doesn't exist. Without a key a game is still saved, and only the vault sees it.
+// `saving` in the list: false as long as nothing can be saved (services/chess/owners.js).
 
-const whoAsks = (req) => ({ vault: !!req.vault, ownerHash: ownerHash('chess', req.get('x-client-key')) });
 const idOf = (req) => (/^[1-9]\d{0,14}$/.test(req.params.id) ? Number(req.params.id) : 0);
 
 const refused = (res, err, what) => {
@@ -160,7 +160,7 @@ export const getGames = (req, res) => {
     const variant = typeof req.query.variant === 'string' ? req.query.variant : undefined;
     const who = whoAsks(req);
     const { items, total } = listGames({ limit, offset: req.query.offset, result, variant, who });
-    return success(res, { items, total, scope: who.vault ? 'everyone' : 'browser' });
+    return success(res, { items, total, scope: who.vault ? 'everyone' : 'browser', saving: canSave() });
   } catch (err) {
     logger.error('chess getGames failed', err.message);
     return error(res, err.message);

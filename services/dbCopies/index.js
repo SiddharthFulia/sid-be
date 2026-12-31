@@ -42,6 +42,7 @@
 // Yes means: the last try to make a copy went well, was checked, and is from the last 24 hours.
 // Usually the deploy has made the copy already. If its copy failed, the answer is no, also with a good
 // one from last night, until the next one is good: a minute after the start, or in the night.
+// services/chess/owners.js does this for new columns.
 // COPIES=off in .env: no copies at all, and nothing waits for one.
 
 import { fork } from 'child_process';

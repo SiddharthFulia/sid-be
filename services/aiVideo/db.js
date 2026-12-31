@@ -674,10 +674,7 @@ addColumnIfMissing('chess_games', 'variant',  "TEXT NOT NULL DEFAULT 'standard'"
 addColumnIfMissing('chess_games', 'startFen', 'TEXT');
 addColumnIfMissing('chess_games', 'movesUci', 'TEXT');
 try { db.exec('CREATE INDEX IF NOT EXISTS idx_chess_games_variant ON chess_games(variant, updatedAt DESC)'); } catch {}
-// Hash of the key of the browser that saved the game (services/auth/clientKey.js).
-// NULL: saved before there were keys, or by a page that sent none. Only the vault sees those.
-addColumnIfMissing('chess_games', 'ownerHash', 'TEXT');
-try { db.exec('CREATE INDEX IF NOT EXISTS idx_chess_games_owner ON chess_games(ownerHash, updatedAt DESC)'); } catch {}
+// ownerHash, the browser that saved the game, comes from services/chess/owners.js.
 
 // ─── QR Compiler saves (public shareable QR library) ────────────
 // Each row is one saved QR from the /qr studio. The owner_key is a
@@ -770,9 +767,7 @@ addColumnIfMissing('chess_matches', 'blackLastSeenAt', 'TEXT');
 // after any new move (in case both sides forgot it was pending). Allows
 // unlimited takebacks throughout a match — there's no counter.
 addColumnIfMissing('chess_matches', 'takebackRequest', 'TEXT');
-// The browser of each player, as in chess_games: the finished game goes to both.
-addColumnIfMissing('chess_matches', 'whiteOwnerHash', 'TEXT');
-addColumnIfMissing('chess_matches', 'blackOwnerHash', 'TEXT');
+// whiteOwnerHash and blackOwnerHash, the browsers of the players, come from services/chess/owners.js.
 
 // `compacted = 1` marks a message in an older conversation that was replaced
 // by a role='system' summary message. It stays in the table but is excluded
