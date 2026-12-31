@@ -20,6 +20,8 @@
 
 import { db } from '../aiVideo/db.js';
 import logger from '../../helpers/logger.js';
+import { UNKNOWN, endpointOf } from '../apiCatalog/names.js';
+import { counted } from './live.js';
 
 // ── Schema (created lazily on first import) ────────────────────────
 // idempotent — safe to re-run every boot. Matches the DDL in the task brief.
@@ -74,25 +76,6 @@ function categoryFromUrl(url) {
   }
 }
 
-// Prefer `req.route.path` (the matched pattern like '/osint/tool/:name')
-// so /api/osint/tool/ipwho/8.8.8.8 and .../1.1.1.1 fold onto ONE row.
-// Fall back to baseUrl+path for handlers that mount via wildcards.
-function endpointFromReq(req) {
-  try {
-    if (req.route?.path) {
-      const base = req.baseUrl || '';
-      // req.route.path can be an array in Express 5 (multiple patterns).
-      const p = Array.isArray(req.route.path) ? req.route.path[0] : req.route.path;
-      return (base + p).replace(/\/+$/, '') || '/';
-    }
-    // Strip query + strip the /api prefix so category-first parsing lines up.
-    const clean = String(req.originalUrl || '').split('?')[0];
-    return clean || '/';
-  } catch {
-    return String(req.originalUrl || '/').split('?')[0];
-  }
-}
-
 /**
  * Express middleware — attaches a `finish` listener to res that records
  * one metrics row per response. Safe to mount before any body parser (it
@@ -105,10 +88,18 @@ export function apiMetricsMiddleware(req, res, next) {
   if (!req.originalUrl?.startsWith('/api/')) return next();
 
   const start = Date.now();
+  // For the last 60 minutes (live.js), also when the visitor left before the end. A stream
+  // stays open as long as somebody listens, so its time says nothing about the server.
+  res.on('close', () => {
+    try {
+      const isStream = String(res.getHeader('Content-Type') || '').startsWith('text/event-stream');
+      counted(req.method, endpointOf(req), res.statusCode, isStream ? null : Date.now() - start);
+    } catch (err) { logger.warn(`live count failed: ${err.message}`); }
+  });
   res.on('finish', () => {
     try {
-      const endpoint = endpointFromReq(req);
-      const category = categoryFromUrl(req.originalUrl);
+      const endpoint = endpointOf(req);
+      const category = endpoint === UNKNOWN ? 'unknown' : categoryFromUrl(req.originalUrl);
       const latency  = Date.now() - start;
       const status   = res.statusCode || 0;
       const cacheHit = res.getHeader?.('X-Cache-Hit');

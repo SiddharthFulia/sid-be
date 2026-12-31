@@ -15,7 +15,7 @@ import { worked } from './worked.js';
 
 const CATCH_UP = 32;
 const REST = 50;                 // ms between two looks when no live match runs
-const RATES = [64, 32, 16];
+export const RATES = [64, 32, 16];
 const LATE = 20;                 // ms. Windows wakes a timer every 15.6 ms at worst, that alone is not late
 // Parts of a core. More than HOT for two seconds: the next lower rate. Less than COOL
 // for ten: the next higher one, which takes about a third more of the loop.

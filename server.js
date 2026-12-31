@@ -11,10 +11,12 @@ import { closeStreams } from './controllers/swarm/index.js';
 import { startEditor, stopEditor } from './services/editor/devWorker.js';
 import { initRooms, startRooms, stopRooms } from './services/rooms/handover.js';
 import { startCopies, stopCopies } from './services/dbCopies/index.js';
+import { countLine } from './services/metrics/lines.js';
 
 const server = http.createServer(app);
 initSentinelRelay(server);
 initRooms(server);
+server.on('upgrade', countLine);
 
 server.listen(PORT, () => {
   logger.info(`Server running on port ${PORT}`);

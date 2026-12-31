@@ -19,6 +19,7 @@ import {
 } from '../../controllers/admin/keepAlive.js';
 import { postTriggerCityGraphsCron, getCityGraphsCronProgress } from '../../controllers/admin/cityGraphsCron.js';
 import { getApiUsage } from '../../controllers/admin/apiUsage.js';
+import { getApiGuide, getApiLive } from '../../controllers/admin/apiGuide.js';
 import { getRooms, getRoomMatches, getRoomDays, deleteRoom, postRemoveName } from '../../controllers/admin/rooms.js';
 import { getBoards, getBoardLines, deleteBoardLine } from '../../controllers/admin/scoreboards.js';
 import { getPlayCounts, getPlayCountsOf } from '../../controllers/admin/playCounts.js';
@@ -62,6 +63,9 @@ router.get( '/admin/city-graphs/cron/status',  requireVault, getCityGraphsCronPr
 // Per-endpoint API metrics — aggregated hourly buckets from api_metrics.
 // Populated by the apiMetrics middleware wired in app.js.
 router.get('/admin/api-usage', requireVault, getApiUsage);
+// The guide of all endpoints, and how much each is used right now.
+router.get('/admin/api-guide', requireVault, getApiGuide);
+router.get('/admin/api-live',  requireVault, getApiLive);
 
 // The rooms of /play: what runs now, finished matches, days and hours, ending a
 // room, and taking a name out of everything.

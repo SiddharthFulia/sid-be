@@ -12,7 +12,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'crypto';
 import { addressGroup, clientIp, isLoopback } from '../swarm/workspace.js';
 
-const GOOD_FOR = 60_000;
+export const GOOD_FOR = 60_000;       // ms
 export const STRANGERS = 'strangers';
 const TICKET = /(?:^|[\s,])(([\w-]{16})\.(\d{13}))\.([\w-]{43})$/;
 

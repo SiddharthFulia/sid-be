@@ -20,6 +20,9 @@
 //   • Unknown-value fields must use null, not a made-up string.
 
 import { tools as OSINT_TOOLS } from '../osint/index.js';
+import { FLOW } from './flow.js';
+import { SECTIONS } from './sections.js';
+import people from './people.js';
 
 // ── OSINT tools ───────────────────────────────────────────────────
 // Auto-derived from the service registry so the catalog stays in sync
@@ -492,61 +495,47 @@ const GAME_COUNTS = [
 // aliases, then everything else. Preserved as insertion order in the
 // public array so callers don't have to sort.
 
-let _catalog = null;
+const OLD = [
+  ...buildOsintCatalog(), ...OSINT_REST, ...NASA, ...PROXY, ...HEALTH_AUTH, ...AI, ...TOOLS, ...CREATION_LANES, ...MISC, ...CHESS, ...OPERATIONS, ...GPU_WORKER, ...GAME_COUNTS,
+];
+const SECTION_OF = {
+  osint: 'lookups', nasa: 'world', proxy: 'world', health: 'site', auth: 'site', events: 'site', meta: 'site', ai: 'words', tools: 'words', aiVideo: 'video', imageEnhance: 'pictures', studio: 'video', combine: 'video',
+  room: 'space3d', mesh: 'space3d', deepfake: 'video', ytdl: 'tools', edit: 'video', realism: 'video', games: 'games', physics: 'lab', chernobyl: 'lab', tattoo: 'vision', face: 'vision', chess: 'games', cityGraphs: 'lab',
+  qrSaves: 'tools', lab: 'lab', admin: 'owner', agents: 'chat', editor: 'editor', toolbox: 'tools', gpuWorker: 'worker',
+};
+const WHO = { vault: 'vault', 'worker-token': 'worker' };
 
-/**
- * Return the fully-assembled catalog (lazy — OSINT tools import happens
- * at first call, which lines up with when the express server has already
- * finished booting).
- */
-function getCatalog() {
-  if (_catalog) return _catalog;
-  const merged = [
-    ...buildOsintCatalog(),
-    ...OSINT_REST,
-    ...NASA,
-    ...PROXY,
-    ...HEALTH_AUTH,
-    ...AI,
-    ...TOOLS,
-    ...CREATION_LANES,
-    ...MISC,
-    ...CHESS,
-    ...OPERATIONS,
-    ...GPU_WORKER,
-    ...GAME_COUNTS,
-  ];
-  // Normalize: strip any accidentally-set env values that made it through
-  // and never surface non-serialisable fields.
-  _catalog = merged.map(e => ({
-    endpoint:       e.endpoint,
-    method:         e.method,
-    category:       e.category,
-    subcategory:    e.subcategory || null,
-    description:    e.description || null,
-    upstream:       e.upstream || null,
-    upstream_name:  e.upstream_name || null,
-    auth_required:  e.auth_required ?? false,
-    rate_limit:     e.rate_limit || null,
-    cache_ttl_sec:  e.cache_ttl_sec ?? null,
-    params:         Array.isArray(e.params) ? e.params : [],
-    example_url:    e.example_url || null,
-    tags:           Array.isArray(e.tags) ? e.tags : [],
-    // OSINT tool-specific extras kept only when populated
-    ...(e.tool_name  ? { tool_name:  e.tool_name }  : {}),
-    ...(e.route_key  ? { route_key:  e.route_key }  : {}),
-    ...(e.needs_key  ? { needs_key:  e.needs_key }  : {}),
-  }));
-  return _catalog;
-}
+const done = [...people];
+const is = new Set(done.map((e) => `${e.method} ${e.endpoint}`));
+export const API_CATALOG = [
+  ...OLD.filter((e) => !is.has(`${e.method} ${e.endpoint}`)).map((e) => ({
+    endpoint: e.endpoint, method: e.method, section: SECTION_OF[e.category], what: e.description, page: null, who: WHO[e.auth_required] || 'everyone', limit: e.rate_limit || null, service: e.upstream_name || null,
+    ...e, subcategory: e.subcategory || null, upstream: e.upstream || null, upstream_name: e.upstream_name || null, cache_ttl_sec: e.cache_ttl_sec ?? null, params: e.params || [], tags: e.tags || [],
+  })),
+  ...done,
+];
 
-// Named export in the same shape the brief specified — resolved once at
-// module load, so `API_CATALOG.length` etc. keep working for existing
-// consumers even without calling getCatalog().
-export const API_CATALOG = getCatalog();
+// ── The two answers ───────────────────────────────────────────────
 
-export function countByCategory() {
+/** For the owner: everything. */
+export const guide = () => ({ sections: SECTIONS, entries: API_CATALOG, flow: FLOW });
+
+// For everybody: what a visitor may call, in the fields it always had. Nothing of the
+// owner, of the PC with the graphics card or of the live camera, and no lines.
+const PUBLIC = API_CATALOG
+  .filter((e) => e.who === 'everyone' && e.method !== 'SOCKET' && e.category !== 'sentinel')
+  .map(({ section, what, page, who, limit, service, ...old }) => old);
+export const publicCatalog = (category = '') => ({
+  entries: category ? PUBLIC.filter((e) => e.category === category) : PUBLIC,
+  countByCategory: countByCategory(PUBLIC),
+});
+
+const sections = new Map(API_CATALOG.map((e) => [`${e.method} ${e.endpoint}`, e.section]));
+/** The section a request is counted in. What isn't there at all belongs to the site itself. */
+export const sectionOf = (endpoint, method) => sections.get(`${method} ${endpoint}`) || (endpoint.startsWith('/api/admin/') ? 'owner' : 'site');
+
+export function countByCategory(entries = API_CATALOG) {
   const out = {};
-  for (const e of API_CATALOG) out[e.category] = (out[e.category] || 0) + 1;
+  for (const e of entries) out[e.category] = (out[e.category] || 0) + 1;
   return out;
 }

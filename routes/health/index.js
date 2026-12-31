@@ -1,10 +1,11 @@
 // /health, /stats — uptime + memory snapshots.
-// /api-catalog — public list of every registered endpoint (no auth). Sits
-// on this router because it's cheap discovery data with no secrets.
+// /api-catalog — public list of what every visitor may call (no auth). Sits
+// on this router because it's cheap discovery data with no secrets. The whole
+// list is behind the vault: /admin/api-guide.
 
 import { Router } from 'express';
 import { getHealth, getStats } from '../../controllers/health/index.js';
-import { API_CATALOG, countByCategory } from '../../services/apiCatalog/index.js';
+import { publicCatalog } from '../../services/apiCatalog/index.js';
 
 const router = Router();
 
@@ -15,15 +16,8 @@ router.get('/stats',  getStats);
 // exposed (URL patterns only, never env values). Optional ?category=osint
 // filter for lightweight client-side rendering.
 router.get('/api-catalog', (req, res) => {
-  const category = String(req.query.category || '').trim().toLowerCase();
-  const entries = category
-    ? API_CATALOG.filter(e => e.category === category)
-    : API_CATALOG;
-  res.json({
-    total: entries.length,
-    countByCategory: countByCategory(),
-    entries,
-  });
+  const { entries, countByCategory } = publicCatalog(String(req.query.category || '').trim().toLowerCase());
+  res.json({ total: entries.length, countByCategory, entries });
 });
 
 export default router;

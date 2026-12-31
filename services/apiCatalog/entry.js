@@ -1,0 +1,34 @@
+// One entry of the catalogue, written short. entry() makes it whole.
+//
+//   at        'GET /api/chess/games/:id', the address as in routes/. A line that stays open: 'SOCKET /ws/rooms'
+//   what      what it does, one sentence for the owner, not for a machine
+//   page      where the site uses it: '/play', a list of addresses, or null: no page does
+//   who       'everyone' (usual), 'vault' (the owner), 'worker' (the PC with the graphics card, by its secret),
+//             'player' (somebody who plays: with a ticket for the rooms, or logged in as a player)
+//   limit     in words, null when there is none of its own
+//   service   who does the work behind it, null when the server does it alone
+//   kind      'category/part', the older grouping: api_metrics and older pages use the category
+//   query, body, header    names of what can be sent, `name!` when it must be, `name:number` when it is no text, `name=example`
+//   example   an address that can be tried as it is
+//   keep      seconds the answer is kept
+//   from      the address the server asks, with {places}; never a key
+
+const TEXT = 'text';
+const field = (source) => (words) => {
+  const [, name, must, type = TEXT, example] = /^([\w.-]+)(!?)(?::(\w+))?(?:=(.*))?$/s.exec(words);
+  return { name, type, required: must === '!', source, ...(example !== undefined && { example: type === 'number' ? Number(example) : example }) };
+};
+const PLACE = /:(\w+)|\{\*(\w+)\}/g;
+const AUTH = { vault: 'vault', worker: 'worker-token' };
+
+export const entry = (section) => ({ at, what, page = null, who = 'everyone', limit = null, service = null, kind, query = [], body = [], header = [], example, keep = 0, from = null, tags, ...more }) => {
+  const [method, endpoint] = at.split(' '), [category, subcategory = null] = kind.split('/');
+  return {
+    endpoint, method, section, what, page, who, limit, service,
+    // From before there were sections. Older pages and the System Oracle read these.
+    category, subcategory, description: what, upstream: from, upstream_name: service, auth_required: AUTH[who] || false, rate_limit: limit, cache_ttl_sec: keep,
+    params: [...[...endpoint.matchAll(PLACE)].map(([, name, rest]) => field('path')(`${name || rest}!`)), ...query.map(field('query')), ...body.map(field('body')), ...header.map(field('header'))],
+    example_url: example ?? endpoint, tags: tags || [category, subcategory].filter(Boolean),
+    ...more,
+  };
+};
