@@ -136,7 +136,8 @@ gather, countdown (COUNTDOWN), playing, result, and again when all are ready.
 - One person is left: they win, if the match was really under way (10 s, or two moves). Else it is called off.
 - A game that throws ends its room and no other.
 - Limits: ROOMS_LIVE (16) rooms for live games with ROOMS_LIVE_PEOPLE (100) people in them, watchers included; who
-  has a seat in such a room can always sit down. 60 rooms in all, 2 of a browser, 6 of an address.
+  has a seat in such a room can always sit down. 60 rooms in all, 2 of a browser, 6 of an address;
+  rooms of that browser that everybody has left make way for its next one.
   ROOMS_CONNECTIONS (200) connections, 12 of an address; each costs nginx two of its worker_connections, which it
   has for all sites together. LIMITS.watchers. The names in CAPITALS are read from `.env`.
 - nginx says who comes in X-Real-IP. Without it the address is unknown and has no limits; the others hold alone.

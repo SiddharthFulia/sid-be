@@ -10,7 +10,7 @@ import { GAMES, loadGames } from '../../services/rooms/games.js';
 import { everySecond, heardText } from '../../services/rooms/hall.js';
 import { clock } from '../../services/rooms/loop.js';
 import { STATUS, ticks } from '../../services/rooms/shared/protocol.js';
-import { MOST_LIVE, enter, liveIsFull, makeWay, newRoom, rooms } from '../../services/rooms/room.js';
+import { MOST_LIVE, enter, lineGone, liveIsFull, makeWay, newRoom, rooms } from '../../services/rooms/room.js';
 
 const S = await startServer();
 after(() => S.stop());
@@ -127,6 +127,35 @@ test('two live rooms for an address, and board games besides; without an address
   assert.equal(opens('Dan', 'one', { game: 'chess', options: {}, seats: 2 }), true);
   assert.equal(opens('Eli', 'another'), true);
   assert.deepEqual(['F', 'G', 'H', 'I', 'J'].map((name) => opens(name, null)), [true, true, true, true, true]);
+  rooms.clear();
+});
+
+test('rooms that somebody has left by closing the tab make way for their next one, the oldest first', async () => {
+  await loadGames();
+  clock.tick = 1000;
+  const opens = (address, game = RIBBON.game) => { clock.tick += 10; const conn = guest('Ada', { address }); tell(conn, { ...RIBBON, game, options: {}, seats: 2 }); return conn; };
+  const [first, second] = [opens('one'), opens('one')], [old, newer] = [first.room, second.room];
+  assert.equal(opens('one').room, null, 'both are in use');
+  clock.tick += 10; lineGone(second);
+  clock.tick += 10; lineGone(first);
+  const third = opens('one');
+  assert.ok(third.room);
+  assert.deepEqual([!!old.closed, !!newer.closed], [false, true]);
+  assert.equal(rooms.size, 2);
+  // Other people's rooms from there count as before, and nothing ends for nothing.
+  rooms.clear();
+  const eve = opens('one');
+  lineGone(eve);
+  const others = ['Ben', 'Cleo'].map((name) => { const conn = guest(name, { address: 'one' }); tell(conn, RIBBON); return conn; });
+  assert.deepEqual(others.map((c) => !!c.room), [true, false]);
+  assert.ok(opens('one').room, 'her own empty one makes way');
+  assert.equal(rooms.size, 2);
+  const [left] = [...rooms.values()].filter((r) => r.opener.key === 'Ada');
+  lineGone(left.members[0].conn);
+  const more = guest('Dan', { address: 'one' });
+  tell(more, { ...RIBBON, game: 'chess', options: {}, seats: 2 });
+  assert.ok(more.room);
+  assert.ok(!left.closed, 'a board game had room beside them');
   rooms.clear();
 });
 

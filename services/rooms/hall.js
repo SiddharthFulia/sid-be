@@ -5,7 +5,7 @@ import { takeInput } from './live.js';
 import { anyLook, cleanLook } from './shared/look.js';
 import { clock, exactTick } from './loop.js';
 import {
-  afterMove, agreeDraw, answer, attempt, change, comeBack, enter, giveUp, inMatch, isAlone, isRefused, knock, leave, lineGone, liveIsFull, lobbyCard,
+  afterMove, agreeDraw, answer, attempt, change, close, comeBack, enter, giveUp, inMatch, isAlone, isRefused, knock, leave, lineGone, liveIsFull, lobbyCard,
   lookAfter, makeWay, maybeStart, newMember, newRoom, news, refuseBack, rooms, sitDown, standUp, stepRoom, tellRoom, withdraw,
 } from './room.js';
 import { Writer } from './shared/codec.js';
@@ -22,6 +22,19 @@ const BOTS = ['', 'Computer', 'Computer', 'Computer'];
 
 const own = (object, name) => (object && typeof object === 'object' && Object.hasOwn(object, name) ? object[name] : undefined);
 const isFull = () => rooms.size >= MOST.rooms;
+
+/** Why they can't open one more, or null; the rooms in `gone` don't count. */
+function tooMany(conn, live, gone) {
+  let mine = 0, near = 0, nearLive = 0;
+  for (const room of rooms.values()) {
+    if (gone.has(room)) continue;
+    if (room.opener.key === conn.key) mine++;
+    if (conn.address && room.opener.address === conn.address) { near++; if (room.info.kind === 'live') nearLive++; }
+  }
+  if (mine >= MOST.ofBrowser || near >= MOST.ofAddress) return ['MANY', 'You have several rooms open already. Close one first.'];
+  if (live && nearLive >= MOST.liveOfAddress) return ['MANY', 'Two rooms for this kind of game are open from your network already. Join one of them, or close one first.'];
+  return null;
+}
 
 // ── The lobby ───────────────────────────────────────────────────
 
@@ -115,16 +128,15 @@ const HEARD = {
     const wrong = wrongGame(conn, m.game);
     if (wrong) return wrong;
     if (!conn.name) return ['NAME', 'Choose a name first.'];
+    const live = GAMES[m.game].kind === 'live', gone = new Set();
     // The room they are in ends with them when nobody else is there.
-    let mine = 0, near = 0, nearLive = 0;
-    for (const room of rooms.values()) {
-      if (room === conn.room && isAlone(room, conn.member)) continue;
-      if (room.opener.key === conn.key) mine++;
-      if (conn.address && room.opener.address === conn.address) { near++; if (room.info.kind === 'live') nearLive++; }
-    }
-    if (mine >= MOST.ofBrowser || near >= MOST.ofAddress) return ['MANY', 'You have several rooms open already. Close one first.'];
-    const live = GAMES[m.game].kind === 'live';
-    if (live && nearLive >= MOST.liveOfAddress) return ['MANY', 'Two rooms for this kind of game are open from your network already. Join one of them, or close one first.'];
+    if (conn.room && isAlone(conn.room, conn.member)) gone.add(conn.room);
+    // A closed tab leaves a room behind that waits for a minute. Theirs make way, the oldest first.
+    const empty = [...rooms.values()].filter((r) => r.aloneSince && r.opener.key === conn.key).sort((a, b) => a.aloneSince - b.aloneSince);
+    let many = tooMany(conn, live, gone);
+    while (many && empty.length) { gone.add(empty.shift()); many = tooMany(conn, live, gone); }
+    if (many) return many;
+    for (const room of gone) if (room !== conn.room) close(room, 'closed');
     if (isFull() || (live && liveIsFull())) makeWay(live);
     if (isFull()) return ['FULL', 'All rooms are taken right now. Please try again in a moment.'];
     // A table game needs next to nothing of the loop.
