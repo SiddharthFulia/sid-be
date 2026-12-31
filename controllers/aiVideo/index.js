@@ -13,7 +13,7 @@ import {
 import { getWorkerStatus, isWorkerOnline } from '../../services/aiVideo/jobStore.js';
 import { tryWakeWorker } from '../../services/aiVideo/wakeWorker.js';
 import { isUsable as zskyUsable, isConfigured as zskyConfigured } from '../../services/aiVideo/zskyAuth.js';
-import { publicImage } from '../../services/swarm/safeFetch.js';
+import { checkOutside, publicImage } from '../../services/swarm/safeFetch.js';
 import logger from '../../helpers/logger.js';
 import { publishJob, publishImageJob } from '../../services/aiVideo/messageQueue.js';
 import { enhanceImageGemini } from '../../services/gemini.js';
@@ -96,6 +96,8 @@ export const postGenerateVideo = async (req, res) => {
     if (!isCloudinaryConfigured()) {
       return error(res, 'Cloudinary not configured on server', 503);
     }
+    let picture = '';
+    if (imageUrl) try { picture = await checkOutside(imageUrl); } catch (e) { return error(res, e.message, 400); }
 
     // Auth model: not logged in → NSFW filter blocks unsafe prompts.
     // Logged in → filter bypassed. All NEW jobs land in the public library
@@ -115,7 +117,7 @@ export const postGenerateVideo = async (req, res) => {
     // the request carries a valid Vault token — anonymous callers can't
     // sneak content into the private library.
     const opts_vault = !!bodyVault && !!req.vault;
-    let opts = { prompt: prompt.trim(), model, duration, resolution, aspectRatio, steps, style, audio, imageUrl, generateCaption, mode, withMusic, musicPrompt, vault: opts_vault, silentWake: !!silentWake, seed, motionStrength, negativePrompt };
+    let opts = { prompt: prompt.trim(), model, duration, resolution, aspectRatio, steps, style, audio, imageUrl: picture, generateCaption, mode, withMusic, musicPrompt, vault: opts_vault, silentWake: !!silentWake, seed, motionStrength, negativePrompt };
 
     // For the 'optimized' provider, mode picks the MODEL + STEPS (the
     // actual "speed" knobs). The user's duration / resolution / aspect
@@ -645,7 +647,8 @@ export const postImageEnhance = async (req, res) => {
     }
 
     // Source upload only when needed (t2i workflow has no source image).
-    let sourceUrl = imageUrl || null;
+    let sourceUrl = null;
+    if (imageUrl) try { sourceUrl = await checkOutside(imageUrl); } catch (e) { return error(res, e.message, 400); }
     if (!isT2I && !sourceUrl && dataUrl) {
       const upload = await cdnUpload(dataUrl);
       sourceUrl = upload.url;

@@ -13,6 +13,7 @@ import {
   createMeshJob, getMeshJob, listMeshJobs, deleteMeshJob, getMeshBlob,
 } from '../../services/aiVideo/meshStore.js';
 import { publishMeshJob } from '../../services/aiVideo/messageQueue.js';
+import { checkOutside } from '../../services/swarm/safeFetch.js';
 
 // Whitelist of accepted text-to-3D models. Locked down here so the FE
 // can't sneak unknown engine slugs through to the worker.
@@ -86,7 +87,7 @@ const clampFloat = (raw, min, max, fallback) => {
 //     textureResolution?: 512 | 1024 | 2048,
 //     polygonTarget?: int (1000..250000),
 //   }
-export const postCreateMeshJob = (req, res) => {
+export const postCreateMeshJob = async (req, res) => {
   try {
     let {
       prompt,
@@ -152,7 +153,7 @@ export const postCreateMeshJob = (req, res) => {
       if (trimmed.length > IMAGE_URL_MAX_CHARS) {
         return error(res, `imageUrl must be ≤ ${IMAGE_URL_MAX_CHARS} characters`, 400);
       }
-      safeImageUrl = trimmed;
+      try { safeImageUrl = await checkOutside(trimmed); } catch (e) { return error(res, e.message, 400); }
     }
 
     const job = createMeshJob({

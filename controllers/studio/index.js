@@ -27,6 +27,7 @@ import { publishLipsyncJob, publishAudioJob } from '../../services/aiVideo/messa
 import { chatGroq } from '../../services/groq.js';
 import { listRecentLogs } from '../../services/aiVideo/logStore.js';
 import { listFor } from '../../services/auth/vaultOnly.js';
+import { checkOutside } from '../../services/swarm/safeFetch.js';
 
 // ─── Lip Sync ─────────────────────────────────────────────────────
 // POST /api/lipsync { audioDataUrl | audioUrl, portraitDataUrl | portraitUrl, model? }
@@ -46,7 +47,11 @@ export const postLipsync = async (req, res) => {
     // Portrait goes through uploadSourceImage (image bucket).
     // The previous version routed audio through uploadSourceImage too, which
     // hardcodes format=jpg → transcode mp3→jpg → "unknown format: mpa".
-    let resolvedAudio = audioUrl, resolvedPortrait = portraitUrl;
+    let resolvedAudio, resolvedPortrait;
+    try {
+      if (!audioDataUrl) resolvedAudio = await checkOutside(audioUrl);
+      if (!portraitDataUrl) resolvedPortrait = await checkOutside(portraitUrl);
+    } catch (e) { return error(res, e.message, 400); }
     if (audioDataUrl) {
       const up = await cdnUploadAudio(audioDataUrl);
       resolvedAudio = up.url;
@@ -661,7 +666,7 @@ export const deleteCinema = async (req, res) => {
 
 // Patch endpoint for the FE to attach the rendered child video IDs after it
 // generates each shot. Updates shotJobIds[] and flips status as appropriate.
-export const patchCinemaShots = (req, res) => {
+export const patchCinemaShots = async (req, res) => {
   const row = getCinemaProject(req.params.projectId);
   if (!row) return error(res, 'Not found', 404);
   if (row.vault && !req.vault) return error(res, 'Not found', 404);
@@ -720,7 +725,8 @@ export const patchCinemaShots = (req, res) => {
   }
   // Hero image URL — string only. Empty string clears it.
   if (typeof heroImageUrl === 'string') {
-    patch.heroImageUrl = heroImageUrl.trim() || null;
+    try { patch.heroImageUrl = heroImageUrl.trim() ? await checkOutside(heroImageUrl) : null; }
+    catch (e) { return error(res, e.message, 400); }
   }
   // Director state — JSON object with the four sub-keys the chain
   // honours. Whitelist to avoid arbitrary blobs.

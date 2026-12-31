@@ -55,6 +55,17 @@ export function checkUrl(raw) {
   return url;
 }
 
+/** For an address that is only written down here and opened later, by the graphics card
+ *  at home: a name like localhost or the one of a router is refused too. */
+export async function checkOutside(raw) {
+  const url = checkUrl(typeof raw === 'string' ? raw.trim() : '');
+  if (url.hostname === 'res.cloudinary.com' || net.isIP(url.hostname.replace(/^\[|\]$/g, ''))) return url.href;
+  await new Promise((done, no) => publicLookup(url.hostname, {}, (err) => {
+    if (!err) done(); else no(err.code ? new Error('That web address was not found') : err);
+  }));
+  return url.href;
+}
+
 function request(url, signal, headers) {
   return new Promise((resolve, reject) => {
     const mod = url.protocol === 'https:' ? https : http;
