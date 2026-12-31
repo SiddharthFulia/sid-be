@@ -1,5 +1,5 @@
 // Videos made by AI, lip sync, short films, joining clips, and the libraries of finished ones.
-import { ASSIST, FFMPEG, GROQ, LIST_OF_OWNER, PAGES_WITH_PC, PC_AND_STORE, PRIVATE, PRIVATE_ONE, STORE } from './said.js';
+import { ASSIST, FFMPEG, GROQ, LIST_OF_OWNER, PAGES_WITH_PC, PC_AND_STORE, PRIVATE, PRIVATE_ONE, STORE, UPLOADS } from './said.js';
 import { entry } from './entry.js';
 
 const VIDEO = '/ai/video', FILM = '/ai/video/cinema/:id', RENDER = '/ai/video/cinema/render/:renderId';
@@ -26,7 +26,7 @@ const videos = [
 
 const lips = [
   { at: 'POST /api/lipsync', page: LIPS, service: PC_AND_STORE, body: ['audioDataUrl', 'audioUrl', 'portraitDataUrl', 'portraitUrl', 'model=latentsync'], what: 'Orders a video in which a face speaks a recording. It needs a recording and a portrait, each sent along or as an address.' },
-  { at: 'GET /api/lipsync/status/:jobId', page: [LIPS, `${LIPS}/:id`], what: 'Says how far a lip sync is, and where to find the finished video. The PC with the graphics card reads its orders here too.' },
+  { at: 'GET /api/lipsync/status/:jobId', page: [LIPS, `${LIPS}/:id`], what: `Says how far a lip sync is, and where to find the finished video. ${UPLOADS} The PC with the graphics card reads its orders here too.` },
   { at: 'GET /api/lipsync/list', page: LIPS, limit: '100 in one answer', query: ['status', 'page:number=1', 'limit:number=24'], example: '/api/lipsync/list?limit=24', what: `Lists the lip syncs of all visitors, the newest first. ${LIST_OF_OWNER}` },
   { at: 'DELETE /api/lipsync/:jobId', who: 'vault', what: 'Deletes one lip sync. No page calls it, because the lip sync page deletes several at once.' },
   { at: 'POST /api/lipsync/bulk', page: LIPS, who: 'vault', limit: '100 at once', body: ['action!=delete', 'ids!:array'], what: 'Deletes the picked lip syncs.' },

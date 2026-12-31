@@ -13,6 +13,7 @@ export const STORE = 'The picture store (Cloudinary)';
 // Who sees what. How it is held: services/auth/vaultOnly.js.
 export const PRIVATE = 'Private ones are only shown to the owner.';
 export const PRIVATE_ONE = 'A private one only opens for the owner.';
+export const UPLOADS = 'Files that were sent in are only shown to the browser they came from and to the owner.';   // services/auth/madeBy.js
 export const LIST_OF_OWNER = 'Only the owner gets the list, for everybody else it is empty.';
 
 // The pages that show whether the PC is there. They all ask through src/lib/workerStatus.js of the site.

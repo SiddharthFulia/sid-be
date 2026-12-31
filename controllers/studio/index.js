@@ -27,9 +27,14 @@ import { publishLipsyncJob, publishAudioJob } from '../../services/aiVideo/messa
 import { chatGroq } from '../../services/groq.js';
 import { listRecentLogs } from '../../services/aiVideo/logStore.js';
 import { liesInVault, listFor } from '../../services/auth/vaultOnly.js';
-import { isMine, makerOf, needVault, noteMaker, notYours } from '../../services/auth/madeBy.js';
+import { isMine, makerOf, needVault, noteMaker, notYours, seesAll } from '../../services/auth/madeBy.js';
 import { openRow } from '../../helpers/withoutPaths.js';
 import { checkOutside } from '../../services/swarm/safeFetch.js';
+
+// What somebody sent in (their photo, their voice, their song) is for the browser it came
+// from, for the owner and for the PC that works with it. A link shows what became of it.
+const withoutUploads = ({ audioUrl: _a, portraitUrl: _p, sourceUrl: _s, ...row }) => ({ ...openRow(row), ...(/melodyUrl/.test(row.voice) && { voice: null }) });
+const asked = (req, lane, row) => (seesAll(req, lane, row.jobId) ? row : withoutUploads(row));
 
 // ─── Lip Sync ─────────────────────────────────────────────────────
 // POST /api/lipsync { audioDataUrl | audioUrl, portraitDataUrl | portraitUrl, model? }
@@ -71,6 +76,7 @@ export const postLipsync = async (req, res) => {
       model,
     });
 
+    noteMaker(req, 'lipsync', job.jobId);
     publishLipsyncJob({ jobId: job.jobId, model }).catch(e =>
       logger.warn(`Lipsync publish skipped: ${e.message}`));
 
@@ -89,7 +95,7 @@ export const getLipsyncStatus = (req, res) => {
   if (logs.length === 0 && row.logs) {
     try { const p = JSON.parse(row.logs); if (Array.isArray(p)) logs = p; } catch {}
   }
-  return success(res, { ...row, logs });
+  return success(res, { ...asked(req, 'lipsync', row), logs });
 };
 
 // Faces and voices of people: the list is for the vault. Whoever made one has its id.
@@ -186,6 +192,7 @@ export const postAudio = async (req, res) => {
       });
       // Persist the source URL so the worker can download the audio bytes.
       updateAudioJob(job.jobId, { sourceUrl: uploadedUrl });
+      noteMaker(req, 'audio', job.jobId);
       publishAudioJob({ jobId: job.jobId, kind: 'stt', model: sttModel }).catch(e =>
         logger.warn(`Audio publish skipped: ${e.message}`));
 
@@ -218,6 +225,7 @@ export const postAudio = async (req, res) => {
         voice: lyricsFlag ? 'with-lyrics' : null,
       });
       updateAudioJob(job.jobId, { sourceUrl: uploadedUrl });
+      noteMaker(req, 'audio', job.jobId);
       publishAudioJob({ jobId: job.jobId, kind: 'separate', model: sepModel }).catch(e =>
         logger.warn(`Audio publish skipped: ${e.message}`));
 
@@ -274,6 +282,7 @@ export const postAudio = async (req, res) => {
         voice: voiceMeta,
       });
       updateAudioJob(job.jobId, { sourceUrl: refUrl });
+      noteMaker(req, 'audio', job.jobId);
       publishAudioJob({ jobId: job.jobId, kind, model: vcModel }).catch(e =>
         logger.warn(`Audio publish skipped: ${e.message}`));
 
@@ -294,6 +303,7 @@ export const postAudio = async (req, res) => {
       duration: Math.round(duration), voice: voice || null,
     });
 
+    noteMaker(req, 'audio', job.jobId);
     publishAudioJob({ jobId: job.jobId, kind, model: resolvedModel }).catch(e =>
       logger.warn(`Audio publish skipped: ${e.message}`));
 
@@ -318,7 +328,7 @@ export const getAudioStatus = (req, res) => {
   if (row.stems) {
     try { stems = JSON.parse(row.stems); } catch {}
   }
-  return success(res, { ...row, logs, stems });
+  return success(res, { ...asked(req, 'audio', row), logs, stems });
 };
 
 // Recordings and what was said in them: for the vault, like the lip sync list.

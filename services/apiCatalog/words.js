@@ -1,5 +1,5 @@
 // Short questions to a language model, voices and music.
-import { ASSIST, GROQ, LIST_OF_OWNER, PC_AND_STORE } from './said.js';
+import { ASSIST, GROQ, LIST_OF_OWNER, PC_AND_STORE, UPLOADS } from './said.js';
 import { entry } from './entry.js';
 
 const AUDIO = '/ai/audio';
@@ -22,7 +22,7 @@ export default [
   { at: 'POST /api/audio', kind: 'studio/audio', page: AUDIO, service: PC_AND_STORE, limit: '2,000 letters for voices, 1 to 60 seconds of music or sound',
     body: ['kind!=music', 'model', 'prompt', 'duration:number', 'voice', 'audioDataUrl', 'referenceAudioDataUrl', 'melodyAudioDataUrl', 'language', 'withLyrics:boolean'],
     what: 'Orders a piece of audio: music, a sound, a voice, a copied or singing voice, a recording written down, or a song taken apart into its voices.' },
-  { at: 'GET /api/audio/status/:jobId', kind: 'studio/audio', page: [AUDIO, '/ai/audio/:id'], what: 'Says how far a piece of audio is, and where to find the finished file. The PC with the graphics card reads its orders here too.' },
+  { at: 'GET /api/audio/status/:jobId', kind: 'studio/audio', page: [AUDIO, '/ai/audio/:id'], what: `Says how far a piece of audio is, and where to find the finished file. ${UPLOADS} The PC with the graphics card reads its orders here too.` },
   { at: 'GET /api/audio/list', kind: 'studio/audio', page: AUDIO, limit: '100 in one answer', query: ['status', 'kind', 'page:number=1', 'limit:number=24'], example: '/api/audio/list?limit=24',
     what: `Lists the pieces of audio of all visitors, the newest first. ${LIST_OF_OWNER}` },
   { at: 'DELETE /api/audio/:jobId', kind: 'studio/audio', who: 'vault', what: 'Deletes one piece of audio. No page calls it, because the audio studio deletes several at once.' },

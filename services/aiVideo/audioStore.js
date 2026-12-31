@@ -5,6 +5,7 @@ import { randomUUID } from 'crypto';
 import { db } from './db.js';
 import { noLeftovers } from './leftovers.js';
 import { emitJobUpdate } from '../events/jobEvents.js';
+import { forgetMaker } from '../auth/madeBy.js';
 
 function newAudioJobId() {
   return `aud_${Date.now()}_${randomUUID().slice(0, 8)}`;
@@ -90,6 +91,7 @@ export function updateAudioJob(jobId, patch) {
 }
 
 export function deleteAudioJob(jobId) {
+  forgetMaker('audio', jobId);
   return deleteStmt.run(jobId).changes > 0;
 }
 
@@ -105,6 +107,7 @@ export function deleteAudioJobs(ids) {
   const tx = db.transaction((batch) => {
     let n = 0;
     for (const id of batch) n += stmt.run(id).changes;
+    forgetMaker('audio', ...batch);
     return n;
   });
   return tx(ids);
