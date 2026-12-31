@@ -57,11 +57,11 @@ test('three orders, page after page, without a gap and without a double', async 
 
 test('when a search fits thousands, the list still comes, only without the number', async () => {
   const make = db.prepare(`INSERT INTO player_accounts (handle, name, bare, figure, createdAt, updatedAt, seenAt, seconds) VALUES (?, 'Mia', 'mia', '', '2026-05-01T00:00:00.000Z', '2026-05-01T00:00:00.000Z', '2026-02-02', ?)`);
-  db.transaction(() => { for (let i = 0; i < 4100; i++) make.run(`mia${i}`, i % 50); db.exec('UPDATE player_totals SET accounts = (SELECT COUNT(*) FROM player_accounts)'); })();
+  db.transaction(() => { for (let i = 0; i < 7600; i++) make.run(`mia${i}`, i % 50); db.exec('UPDATE player_totals SET accounts = (SELECT COUNT(*) FROM player_accounts)'); })();
   for (const sort of ['new', 'seen', 'time']) {
     const first = await ask(`?q=mia&sort=${sort}`);
     assert.deepEqual([first.data.players.length, first.data.total], [50, null]);
-    const { out } = await all({ sort, q: 'mia' }); assert.equal(new Set(out.map((p) => p.id)).size, 4100, sort);
+    const { out } = await all({ sort, q: 'mia' }); assert.equal(new Set(out.map((p) => p.id)).size, 7600, sort);
   }
   db.exec("DELETE FROM player_accounts WHERE handle LIKE 'mia%' OR handle LIKE 'crowd%'; UPDATE player_totals SET accounts = (SELECT COUNT(*) FROM player_accounts)");
 });

@@ -37,7 +37,7 @@ for (const [sort, { after, order }] of Object.entries(SORTS)) {
   // When a search fits thousands it is faster to go down the list and leave out the others. The plus signs keep it on that way.
   SQL[`many:${sort}`] = `SELECT ${COLUMNS} FROM player_accounts a WHERE ${after} AND (+a.handle >= @q AND +a.handle < @qEnd OR +a.bare >= @b AND +a.bare < @bEnd) ${end}`;
 }
-const MANY = 4000;
+const MANY = 15_000;
 
 const prepared = new Map();
 const ask = (name) => {
