@@ -61,5 +61,7 @@ export async function closeStore() {
   clearTimeout(later);
   if (!worker) return;
   await ask('close', null, undefined, 1000).catch(() => {});
+  const mine = worker;
   worker = null;
+  await mine?.terminate();
 }
