@@ -109,6 +109,8 @@ rating (never fixed at insert-time).
 | `created_at` `last_active_at` | INTEGER | epoch |
 | `ownerHash` | TEXT | browser that made the player, as `chess_games.ownerHash`. Only that browser and the vault change `rating`, `solved_count` and `last_active_at`; everybody sees the player. NULL for players from before there were owners: only the vault changes those |
 
+One address makes at most 20 players in ten minutes (`routes/chess/index.js`).
+
 ## `chess_puzzle_attempts`
 
 | Column | Type | Purpose |

@@ -74,7 +74,8 @@ router.get(   '/chess/matches/lobby/live',  listLiveMatches);
 // (X-Client-Key); the rating of somebody else's stays as it is. DELETE-user sits
 // behind the vault so random visitors can't nuke other people's progress.
 router.get(   '/chess/puzzles/users',         getPuzzleUsersList);
-router.post(  '/chess/puzzles/users',         postPuzzleUser);
+// Twenty, not five: a school class can share one address, and a name that is taken counts as a try.
+router.post(  '/chess/puzzles/users',         perVisitor({ name: 'chess:player', most: 20, minutes: 10, what: 'At most 20 puzzle players can be made' }), postPuzzleUser);
 router.delete('/chess/puzzles/users/:id',     requireVault, removePuzzleUser);
 router.get(   '/chess/puzzles/next',          getNextPuzzle);
 router.post(  '/chess/puzzles/attempt',       maybeVault, postAttempt);

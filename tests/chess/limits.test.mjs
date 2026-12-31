@@ -59,6 +59,16 @@ test('everybody together saves thirty files in ten minutes, and it says that oth
   assert.equal((await save(anna)).status, 200, 'a single game still gets in');
 });
 
+test('twenty puzzle players in ten minutes, whatever key makes them', async () => {
+  const from = address(), players = () => db.prepare('SELECT count(*) AS n FROM chess_puzzle_users').get().n;
+  const make = (n, at = from) => browser(undefined, at)('POST', '/puzzles/users', { name: `Player ${n}` });
+  for (let i = 1; i <= 20; i++) assert.equal((await make(i)).status, 200);
+  const before = players(), no = await make(21);
+  assert.deepEqual([no.status, no.message.replace(/in (a minute|\d+ minutes)\.$/, '…'), players()], [429, 'At most 20 puzzle players can be made in 10 minutes. Try again …', before]);
+  assert.ok(Number(no.headers.get('retry-after')) > 0);
+  assert.equal((await make(21, address())).status, 200);
+});
+
 test('nothing is saved that would leave less than 3 GB of the disk, and what is there stays in reach', async (t) => {
   t.after(() => { disk.free = 500 * GB; });
   const anna = browser(undefined, address()), id = (await save(anna)).data.id, long = 'é'.repeat(50_000);
