@@ -31,7 +31,7 @@ export const GAMES = {
     seats: [4, 2, 3, 5, 6], hz: 64, options: { wins: [3, 5] }, late: true, idle: 45,
   },
   'row-rush': {
-    name: 'Row Rush', kind: 'live', v: 1, goal: 'Clear rows, send rubble to the others, and be the last one standing.',
+    name: 'Row Rush', kind: 'live', v: 1, goal: 'Weave whole rows, and two at once send grey wool to somebody else. The last loom wins.',
     seats: [2, 3, 4, 5, 6], hz: 32, options: {}, late: false, idle: 45,
   },
   chess: {
