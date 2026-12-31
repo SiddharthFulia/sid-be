@@ -174,8 +174,8 @@ function land(s, p) {
 // much a throw has to be worth.
 const LEVELS = [null,
   { think: 9, look: 3, wrong: 3.2, go: 0.8, from: 0.95, worth: 0.45 },
-  { think: 5, look: 5, wrong: 1.6, go: 0.93, from: 0.75, worth: 0.7 },
-  { think: 2, look: 7, wrong: 0.5, go: 1, from: 0.55, worth: 0.95 },
+  { think: 7, look: 4, wrong: 2.4, go: 0.87, from: 0.85, worth: 0.6 },
+  { think: 3, look: 6, wrong: 1, go: 0.97, from: 0.6, worth: 0.9 },
 ];
 const DIRS = 16;
 
