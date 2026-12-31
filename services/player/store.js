@@ -305,20 +305,33 @@ export const sessionsOf = (id) => q.sessions.all(id);
 
 export const savesOf = (id) => { need(); return Object.fromEntries(q.saves.all(id).map(({ key, value, rev }) => [key, { value, rev }])); };
 
+const NO_ROOM = {
+  account: 'This account has no more room. What is saved stays.',
+  first: 'A new account has less room on its first day. What is saved stays, and the rest can be saved tomorrow.',
+  here: 'A lot was saved from here today. What is saved stays, and the rest can be saved tomorrow.',
+  all: 'There is no room for anything new right now. What is saved stays.',
+};
+const isYoung = (account, now) => account.createdAt > times(now - DAY).at;
+
 /**
  * Takes what was changed in one browser. What somebody else has changed since
  * (`rev` is not the one that was last seen) is not overwritten, it comes back.
  * What doesn't fit is left out and named in `refused`; the rest is saved.
  * A rev is the time of saving, so it never comes again after a key was deleted.
+ * `room`: how many bytes may be added, and `grown`, how many were.
  */
-const putSavesTx = change((id, changes, now) => {
+const putSavesTx = change((id, changes, room, now) => {
   const saved = {}, conflicts = {}, refused = Object.create(null), at = times(now).at;
-  const was = q.account.get(id).bytes, size = q.savesSize.get(id), others = q.totals.get().bytes - was;
+  const account = q.account.get(id), was = account.bytes, first = isYoung(account, now), size = q.savesSize.get(id), others = q.totals.get().bytes - was;
   let why = null;
   const noRoom = (more, isNew) => {
-    if (size.bytes + more > LIMITS.ownBytes || (isNew && size.saves >= LIMITS.saves)) return 'This account has no more room for progress. What is saved stays.';
-    if (more > 0 && others + size.bytes + more > LIMITS.allBytes) return 'There is no room for new progress right now. What is saved stays.';
-    return more > 0 && !hasDisk() ? NO_DISK : null;
+    if (isNew && size.saves >= LIMITS.saves) return NO_ROOM.account;
+    if (more <= 0) return null;
+    if (size.bytes + more > LIMITS.ownBytes) return NO_ROOM.account;
+    if (first && size.bytes + more > LIMITS.firstBytes) return NO_ROOM.first;
+    if (size.bytes - was + more > room) return NO_ROOM.here;
+    if (others + size.bytes + more > LIMITS.allBytes && size.bytes + more > LIMITS.littleBytes) return NO_ROOM.all;
+    return hasDisk() ? null : NO_DISK;
   };
   // What is deleted makes room for the rest.
   for (const { key, value, rev, no } of [...changes].sort((a, b) => (a.value !== null) - (b.value !== null))) {
@@ -336,25 +349,25 @@ const putSavesTx = change((id, changes, now) => {
     }
   }
   if (size.bytes !== was) { q.setBytes.run({ id, bytes: size.bytes }); q.addTotals.run({ accounts: 0, bytes: size.bytes - was, results: 0 }); }
-  return { saved, conflicts, refused, why };
+  return { saved, conflicts, refused, why, grown: size.bytes - was };
 });
-export const putSaves = (id, changes, now = Date.now()) => putSavesTx(id, changes, now);
+export const putSaves = (id, changes, room = Infinity, now = Date.now()) => putSavesTx(id, changes, room, now);
 
 // ── Results ─────────────────────────────────────────────────────
 
 export const resultsOf = (id) => { need(); return q.results.all(id); };
 
 /** The better one stays, and each counts as a play. New lines that don't fit are left out and named, by their place in the list. */
-const putResultsTx = change((id, results, now) => {
+const putResultsTx = change((id, results, room, now) => {
   const { at, day } = times(now), account = q.account.get(id), all = q.totals.get().results;
-  const lines = new Map(), refused = {};
+  const lines = new Map(), refused = {}, most = isYoung(account, now) ? LIMITS.firstResults : LIMITS.results;
   let added = 0, seconds = 0, why = null;
   results.forEach((result, index) => {
     if (result.no) { refused[index] = result.no; return; }
     const line = { playerId: id, at, ...result }, was = q.result.get(line);
     if (!was) {
-      why ??= account.results + added >= LIMITS.results ? 'This account has no more room for results. What is saved stays.'
-        : all + added >= LIMITS.allResults ? 'There is no room for new results right now. What is saved stays.' : !added && !hasDisk() ? NO_DISK : null;
+      why ??= account.results + added >= most ? (most < LIMITS.results ? NO_ROOM.first : NO_ROOM.account)
+        : added >= room ? NO_ROOM.here : all + added >= LIMITS.allResults && account.results + added >= LIMITS.littleResults ? NO_ROOM.all : !added && !hasDisk() ? NO_DISK : null;
       if (why) { refused[index] = 'FULL'; return; }
       q.addResult.run(line); added += 1;
     } else if (isBetter(result.kind, result, was)) q.setBest.run(line); else q.addPlay.run(line);
@@ -369,6 +382,6 @@ const putResultsTx = change((id, results, now) => {
   // Nobody plays more than a day in a day, whatever was sent.
   const today = account.playedDay === day ? account.playedToday : 0, more = Math.min(seconds, LIMITS.daySeconds - today);
   if (more > 0) q.addSeconds.run({ id, seconds: more, day, today: today + more });
-  return { results: [...lines.values()].map((line) => q.result.get(line)), refused, why };
+  return { results: [...lines.values()].map((line) => q.result.get(line)), refused, why, grown: added };
 });
-export const putResults = (id, results, now = Date.now()) => putResultsTx(id, results, now);
+export const putResults = (id, results, room = Infinity, now = Date.now()) => putResultsTx(id, results, room, now);

@@ -13,6 +13,9 @@ const bumpStmt = db.prepare(`
   INSERT INTO swarm_rate (bucket, count, expiresAt) VALUES (@bucket, @cost, @expiresAt)
   ON CONFLICT(bucket) DO UPDATE SET count = count + @cost`);
 
+/** How much of a rule is used up in the window that runs now. */
+export const usedNow = (name, ms, now = Date.now()) => readStmt.get(bucketOf(name, now, ms))?.count || 0;
+
 const windowOf = (now, ms) => Math.floor(now / ms);
 const bucketOf = (name, now, ms) => `${name}:${ms}:${windowOf(now, ms)}`;
 const resetOf  = (now, ms) => (windowOf(now, ms) + 1) * ms;

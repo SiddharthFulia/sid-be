@@ -109,9 +109,28 @@ test('nobody can ask for every ID to find out who is here', async () => {
   assert.deepEqual(count(all), { 409: 120, 429: 5 });
 });
 
-test('three hundred new accounts an hour for everybody', async () => {
-  assert.deepEqual(count(await inTurn(303, (i) => browser().join(`crowd${i}`))), { 201: 300, 429: 3 });
-  assert.equal((await browser().login('crowd5')).http, 200);
+test('a customer with 256 addresses of IPv6 makes 40 accounts an hour and 120 a day', async () => {
+  let n = 0; const all = [], from = () => { n += 1; return `2001:db8:7:${((n % 256) << 8).toString(16)}::1`; };
+  const hour = async () => count(await inTurn(60, () => browser({ from: from() }).join(`v6.${n}`)));
+  for (let i = 0; i < 4; i++) { all.push(await hour()); later(HOUR); }
+  assert.deepEqual(all, [{ 201: 40, 429: 20 }, { 201: 40, 429: 20 }, { 201: 40, 429: 20 }, { 429: 60 }]);
+  assert.equal((await browser({ from: '2001:db8:8::1' }).join('neighbour')).http, 201);
+  // The 256 addresses beside each other in IPv4 belong to many people.
+  assert.deepEqual(count(await inTurn(210, (i) => browser({ from: `203.0.113.${i}` }).join(`v4.${i}`))), { 201: 200, 429: 10 });
+});
+
+test('a few who make hundreds of accounts don\'t close the door for everybody', async () => {
+  const from = (i) => `2001:db8:${(i >> 5).toString(16)}:${((i & 31) << 8).toString(16)}::1`;     // ten customers
+  assert.deepEqual(count(await inTurn(300, (i) => browser({ from: from(i) }).join(`many${i}`))), { 201: 300 });
+  const more = await browser({ from: '2001:db8:2:ff00::9' }).join('manymore');
+  assert.deepEqual([more.http, more.message.split('. ')[0]], [429, 'Many people are joining right now']); assert.ok(more.retryAfterMs <= HOUR);
+  const school = address();
+  assert.deepEqual(count(await inTurn(12, (i) => browser(i < 3 ? { from: school } : {}).join(`honest${i}`))), { 201: 10, 429: 2 }, 'others go on, ten a minute, one from each address');
+  assert.equal((await browser().join('honest.late')).http, 429);
+  later(MINUTE); assert.equal((await browser().join('honest.late')).http, 201);
+  assert.equal((await browser({ from: school }).join('second')).http, 429);
+  later(HOUR); assert.equal((await browser({ from: school }).join('second')).http, 201, 'and an hour later all is as before');
+  assert.equal((await browser().login('many5')).http, 200);
 });
 
 test('sixty writes a minute for an account, from all its browsers together', async () => {

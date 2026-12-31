@@ -11,6 +11,8 @@ const save = async (who, ...changes) => (await who.put('/saves', { changes: chan
 const kept = async (who) => (await who.get('/saves')).data.saves;
 const GOLF = { game: 'golf', difficulty: 'Easy', level: '', kind: 'strokes', value: 40, seconds: 60 };
 const send = (who, ...results) => who.put('/results', { results: results.map((r) => ({ ...GOLF, ...r })) });
+/** An account that was made yesterday: on the first day there is less room (growth.test.mjs). */
+const older = async () => { const who = await player(); later(DAY); return who; };
 const end = async (who) => assert.equal((await who.ask('DELETE', '/player/me', { password: PASS })).http, 200);
 
 test('two browsers change the same thing: nobody overwrites what they haven\'t seen', async () => {
@@ -79,10 +81,10 @@ test('text comes back exactly as it went in', async () => {
 });
 
 test('an account has 512 KB and 400 keys; what is there stays, and deleting makes room at once', async () => {
-  const ada = await player(), big = 'x'.repeat(65_536), keys = Array.from({ length: 9 }, (_, i) => `codex.game${i}.best`);
+  const ada = await older(), big = 'x'.repeat(65_536), keys = Array.from({ length: 9 }, (_, i) => `codex.game${i}.best`);
   const a = await save(ada, ...keys.map((k) => [k, big]));
   assert.equal(a.http, 200); assert.deepEqual(a.data.refused, { 'codex.game8.best': 'FULL' }); assert.equal(Object.keys(a.data.saved).length, 8);
-  assert.equal(a.message, 'This account has no more room for progress. What is saved stays.');
+  assert.equal(a.message, 'This account has no more room. What is saved stays.');
   assert.equal(rowOf(ada.id).bytes, 512 * 1024);
   const swap = await save(ada, ['codex.game8.best', big], ['codex.game0.best', null, a.data.saved['codex.game0.best']], ['codex.game1.best', 'less', a.data.saved['codex.game1.best']]);
   assert.deepEqual(swap.data.refused, {}); assert.equal(rowOf(ada.id).bytes, 7 * 65_536 + 4);
@@ -96,12 +98,15 @@ test('an account has 512 KB and 400 keys; what is there stays, and deleting make
 
 test('all accounts together have a ceiling: everybody keeps what they have and can make it smaller', async () => {
   const big = 'x'.repeat(65_536), fill = (who, n) => save(who, ...Array.from({ length: n }, (_, i) => [`codex.game${i}.best`, big]));
-  const ada = await player(), eve = await player(), zoe = await player();
+  const ada = await older(), eve = await older(), zoe = await older();
   const first = await fill(ada, 8); await fill(eve, 7); await save(zoe, ['golf-best', 'x'.repeat(65_536 - 10)]);
   const no = await save(zoe, ['rope-best', 'x'.repeat(11)]);
-  assert.deepEqual(no.data.refused, { 'rope-best': 'FULL' }); assert.equal(no.message, 'There is no room for new progress right now. What is saved stays.');
+  assert.deepEqual(no.data.refused, { 'rope-best': 'FULL' }); assert.equal(no.message, 'There is no room for anything new right now. What is saved stays.');
   assert.deepEqual((await save(zoe, ['rope-best', 'x'.repeat(10)])).data.refused, {});
   assert.equal(counted().totals.bytes, 1024 ** 2);
+  const bob = await player();
+  assert.deepEqual((await save(bob, ['golf-best', 'x'.repeat(20_000)], ['rope-best', 'x'.repeat(13_000)])).data.refused, { 'rope-best': 'FULL' }, 'who has little goes on, up to 32 KB');
+  await end(bob);
   assert.deepEqual((await save(ada, ['codex.game0.best', 'small', first.data.saved['codex.game0.best']])).data.refused, {});
   await end(eve);
   assert.deepEqual((await fill(zoe, 5)).data.refused, {}, 'an account that ends gives its room back');
@@ -140,23 +145,24 @@ test('results that can\'t be, and a game nobody knows', async () => {
 });
 
 test('3,000 lines for an account, and a ceiling for everybody: old ones still get better', async () => {
-  const ada = await player(), eve = await player();
+  const ada = await older(), eve = await older();
   const lines = (who, from, n) => send(who, ...Array.from({ length: n }, (_, i) => ({ level: String(from + i), seconds: 0 })));
   for (let i = 0; i < 6; i++) assert.deepEqual((await lines(ada, i * 500, 500)).data.refused, {});
   const no = await send(ada, { level: 'new' }, { level: '7', value: 30 });
-  assert.deepEqual(no.data.refused, { 0: 'FULL' }); assert.equal(no.data.results[0].best, 30); assert.equal(no.message, 'This account has no more room for results. What is saved stays.');
+  assert.deepEqual(no.data.refused, { 0: 'FULL' }); assert.equal(no.data.results[0].best, 30); assert.equal(no.message, 'This account has no more room. What is saved stays.');
   await lines(eve, 0, 500); await lines(eve, 500, 499);
   const last = await send(eve, { level: 'a' }, { level: 'b' }, { level: '5', value: 3 });
-  assert.deepEqual(last.data.refused, { 1: 'FULL' }); assert.equal(last.message, 'There is no room for new results right now. What is saved stays.');
+  assert.deepEqual(last.data.refused, { 1: 'FULL' }); assert.equal(last.message, 'There is no room for anything new right now. What is saved stays.');
   assert.equal(last.data.results.find((r) => r.level === '5').best, 3);
   assert.equal(counted().totals.results, 4000);
+  const bob = await player(); assert.equal(Object.keys((await lines(bob, 0, 120)).data.refused).length, 20, 'who has less than a hundred goes on'); await end(bob);
   await end(ada);
   assert.deepEqual((await send(eve, { level: 'b' })).data.refused, {});
   await end(eve);
 });
 
 test('nobody has played more than 24 hours in a day', async () => {
-  const ada = await player(), day = 86_400;
+  const ada = await older(), day = 86_400;
   await send(ada, ...Array.from({ length: 500 }, (_, i) => ({ level: String(i), seconds: day })));
   await send(ada, { seconds: 500 });
   assert.equal(rowOf(ada.id).seconds, day);

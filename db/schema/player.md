@@ -29,8 +29,13 @@ after 90 days, 200 at a time. Before that they stay.
 
 Ceilings are in `services/player/rules.js`: 50,000 accounts, 1 GB of saves and
 5,000,000 results for everybody together; 400 keys, 512 KB and 3,000 results for
-one account. When one is reached, only what is new is refused. The counters for
-wrong passwords and new accounts are in `swarm_rate`, with names that begin with
+one account, on its first day 300 KB and 500 results. When one is reached, only what
+is new is refused, and accounts with less than 32 KB or 100 results go on.
+
+How fast it may grow is in `services/player/limits.js`. In a day one address (IPv6: a
+/56) may add 8 MB and 10,000 results and make 60 accounts; a /48 of IPv6 16 MB, 20,000
+and 120; a /24 of IPv4, which many people share, 64 MB, 40,000 and 600. These counters
+and those for wrong passwords are in `swarm_rate`, with names that begin with
 `player:` and hold no ID and no address.
 
 ## Hot queries

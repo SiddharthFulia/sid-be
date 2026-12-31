@@ -9,7 +9,7 @@ import { NoRoom } from '../../services/diskRoom.js';
 import { fewBrackets } from '../../services/limits/bodies.js';
 import * as accounts from '../../services/player/accounts.js';
 import * as store from '../../services/player/store.js';
-import { anyCall, visitor, writes } from '../../services/player/limits.js';
+import { anyCall, hasGrown, roomToday, visitor, writes } from '../../services/player/limits.js';
 import { clearCookie, readCookie, setCookie } from '../../services/player/door.js';
 import { tokenHash } from '../../services/player/passwords.js';
 import { LIMITS, checkChanges, checkResults } from '../../services/player/rules.js';
@@ -106,10 +106,14 @@ export const getExport = loggedIn((_req, res, { player }) => {
   return res.send(JSON.stringify(accounts.everything(player), null, 2));
 });
 
-// What fits is saved. `why` is the sentence for the player when something found no room.
-const partly = (res, { why, ...rest }) => success(res, rest, why ?? 'OK');
+/** Saves what fits, into the account and into what may be added from here today. `why` is the sentence for the player when something found no room. */
+const keep = (what, put, sent) => loggedIn((req, res, { player, who }) => {
+  const { why, grown, ...rest } = put(player.id, sent(req.body ?? {}), roomToday(who, what));
+  hasGrown(who, what, grown);
+  return success(res, rest, why ?? 'OK');
+});
 
 export const getSaves = loggedIn((_req, res, { player }) => success(res, { saves: store.savesOf(player.id) }));
-export const putSaves = loggedIn((req, res, { player }) => partly(res, store.putSaves(player.id, checkChanges(req.body?.changes))));
+export const putSaves = keep('bytes', store.putSaves, ({ changes }) => checkChanges(changes));
 export const getResults = loggedIn((_req, res, { player }) => success(res, { results: store.resultsOf(player.id) }));
-export const putResults = loggedIn((req, res, { player }) => partly(res, store.putResults(player.id, checkResults(req.body?.results))));
+export const putResults = keep('results', store.putResults, ({ results }) => checkResults(results));

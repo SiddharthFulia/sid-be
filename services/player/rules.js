@@ -6,12 +6,17 @@ import { FIGURES, rankOf } from '../games/boards.js';
 import { GAMES, isSaveKey } from './keys.js';
 import { PlayerError, invalid } from './errors.js';
 
-// The two for everybody together keep the database from growing without an end.
+// The two for everybody together keep the database from growing without an end. Accounts
+// with only a little in them go on when it is reached: a few who fill it must not stop
+// everybody else. The free disk is looked at in any case (services/diskRoom.js).
 export const LIMITS = {
   accounts: Number(process.env.PLAYER_MOST_ACCOUNTS) || 50_000,
   allBytes: Number(process.env.PLAYER_MOST_BYTES) || 1024 ** 3,       // the saves of everybody together
   allResults: Number(process.env.PLAYER_MOST_RESULTS) || 5_000_000,
   saves: 400, saveBytes: 64 * 1024, ownBytes: 512 * 1024,             // of one account
+  littleBytes: 32 * 1024, littleResults: 100,
+  // On the day it is made an account gets less, but enough for somebody who has played everything as a guest.
+  firstBytes: 300 * 1024, firstResults: 500,
   results: 3000, resultsAtOnce: 500, daySeconds: 86_400,
   sessions: 10, sessionDays: 180, unusedDays: 90,
 };
