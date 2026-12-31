@@ -621,7 +621,7 @@ Example 2 — surfer on big wave (4 shots):
 export const getCinemaStatus = (req, res) => {
   const row = getCinemaProject(req.params.projectId);
   if (!row || (row.vault && !req.vault)) return error(res, 'Not found', 404);
-  return success(res, row);
+  return success(res, withFilmIds(row));
 };
 
 // For the vault. The page follows a plan of its own by the id.
@@ -633,7 +633,7 @@ export const getCinemaList = (req, res) => {
     status: status === 'all' ? undefined : status,
     page, limit,
   });
-  return success(res, listFor(req, result));
+  return success(res, listFor(req, withFilmIdsIn(result)));
 };
 
 // ─── Bulk delete (Cinema) ─────────────────────────────────────────
@@ -764,11 +764,12 @@ export const patchCinemaShots = async (req, res) => {
       .slice(0, row.shotCount);
   }
   if (status) patch.status = status;
-  if (outputUrl) patch.outputUrl = outputUrl;
+  const film = keptAddress(outputUrl, req.vault);
+  if (film) patch.outputUrl = film;
   if (errorMsg) patch.error = errorMsg;
   if (status === 'completed' || status === 'failed') patch.completedAt = new Date().toISOString();
   const updated = updateCinemaProject(req.params.projectId, patch);
-  return success(res, updated);
+  return success(res, withFilmIds(updated));
 };
 
 // POST /api/cinema/:projectId/shots/:shotIndex/review
@@ -1011,6 +1012,7 @@ import {
   createCinemaRender, getCinemaRender, updateCinemaRender,
   deleteCinemaRender, listCinemaRenders,
 } from '../../services/aiVideo/cinemaRenderStore.js';
+import { filmId, filmNumber, keptAddress, withFilmIds, withFilmIdsIn } from '../../services/ffmpeg/filmId.js';
 import { notifyCinemaChainOfCompletion } from '../../services/aiVideo/cinemaChain.js';
 import { db } from '../../services/aiVideo/db.js';
 import {
@@ -1061,8 +1063,8 @@ export const getCinemaRenderStatus = (req, res) => {
     ...(row.shotJobIds || []).filter(Boolean),
     row.combineJobId != null ? String(row.combineJobId) : null,
   ].filter(Boolean));
-  const project = getCinemaProject(row.projectId);
-  return success(res, { ...row, project });
+  const project = withFilmIds(getCinemaProject(row.projectId));
+  return success(res, { ...withFilmIds(row), project });
 };
 
 // GET /api/cinema/render/:renderId/logs?since=<ms>&limit=500
@@ -1087,16 +1089,14 @@ export const getCinemaRenderLogs = (req, res) => {
   (row.shotJobIds || []).forEach((jobId, idx) => {
     if (jobId) jobIdToShotIndex.set(jobId, idx);
   });
-  const combineIdStr = row.combineJobId != null ? String(row.combineJobId) : null;
-
   const logs = raw.map(line => {
     const shotIndex = jobIdToShotIndex.has(line.jobId)
       ? jobIdToShotIndex.get(line.jobId)
-      : (combineIdStr && line.jobId === combineIdStr ? -1 : null);
+      : (line.lane === 'combine' ? -1 : null);
     return {
       ts: line.ts,
       msg: line.msg,
-      jobId: line.jobId,
+      jobId: line.lane === 'combine' ? filmId(parseInt(line.jobId, 10)) : line.jobId,
       lane: line.lane,
       shotIndex,                          // 0..N-1 for shots, -1 for combine, null if unknown
     };
@@ -1126,13 +1126,15 @@ export const patchCinemaRender = (req, res) => {
   if (phase)  patch.phase  = phase;
   if (typeof currentShotIndex === 'number') patch.currentShotIndex = currentShotIndex;
   if (Array.isArray(shotJobIds))  patch.shotJobIds  = shotJobIds;
-  if (combineJobId != null)       patch.combineJobId = combineJobId;
-  if (finalDownloadHref)          patch.finalDownloadHref = finalDownloadHref;
+  // The answer signs whatever film stands in the row, so only one whose id opens it gets in.
+  const [film, address] = [filmNumber(combineJobId, req.vault), keptAddress(finalDownloadHref, req.vault)];
+  if (film)    patch.combineJobId = film;
+  if (address) patch.finalDownloadHref = address;
   if (errorMsg !== undefined)     patch.error = errorMsg ? String(errorMsg).slice(0, 800) : null;
   const terminal = status && ['completed', 'failed', 'cancelled'].includes(status);
   if (terminal) patch.completedAt = new Date().toISOString();
   const updated = updateCinemaRender(req.params.renderId, patch);
-  return success(res, updated);
+  return success(res, withFilmIds(updated));
 };
 
 // GET /api/cinema/renders?projectId=&status=&page=&pageSize=
@@ -1148,7 +1150,7 @@ export const getCinemaRendersList = (req, res) => {
     const pageSize = parseInt(req.query.pageSize, 10) || parseInt(req.query.limit, 10) || 24;
     const vault    = req.vault ? 1 : 0;
     const result = listCinemaRenders({ projectId, status, page, pageSize, vault });
-    return success(res, projectId ? result : listFor(req, result));
+    return success(res, projectId ? withFilmIdsIn(result) : listFor(req, withFilmIdsIn(result)));
   } catch (err) {
     logger.error('Cinema renders list failed', err.message);
     return error(res, 'Something went wrong on our side — please try again.', 500);
@@ -1224,7 +1226,7 @@ export const getCinemaDiskStats = (req, res) => {
 
     return success(res, {
       total: { count: Number(totalsRow?.count || 0), bytes: Number(totalsRow?.bytes || 0) },
-      perRender,
+      perRender: perRender.map((film) => ({ ...film, combineId: filmId(film.combineId) })),
     });
   } catch (err) {
     logger.error('Cinema disk stats failed', err.message);

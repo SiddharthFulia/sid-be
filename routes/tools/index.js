@@ -11,6 +11,7 @@ import { postImageGen, postImageEdit, getImageTools, postTTS, postSummarize } fr
 import { postMusicGenerate, postSpeechToText } from '../../controllers/aiVideo/index.js';
 import { maybeVault } from '../../services/auth/vault.js';
 import { linesAreOpen } from '../../services/auth/vaultOnly.js';
+import { filmNumber } from '../../services/ffmpeg/filmId.js';
 import { limitAssist } from '../../middlewares/limitAssist.js';
 import { listLogs } from '../../services/aiVideo/logStore.js';
 import { success, error } from '../../helpers/res_helper.js';
@@ -35,14 +36,13 @@ router.post('/stt',            postSpeechToText);
 // What lies in the vault has no lines without it, like an id that never was.
 router.get('/job-logs/:lane/:jobId', maybeVault, (req, res) => {
   const lane = String(req.params.lane || '').toLowerCase();
-  const jobId = req.params.jobId;
+  const jobId = lane === 'combine' ? filmNumber(req.params.jobId, req.vault) : req.params.jobId;
   if (!['video', 'image', 'lipsync', 'audio', 'mesh', 'deepfake', 'combine'].includes(lane)) {
     return error(res, "lane must be 'video' | 'image' | 'lipsync' | 'audio' | 'mesh' | 'deepfake' | 'combine'", 400);
   }
-  if (!jobId) return error(res, 'jobId required', 400);
   const sinceTs = parseInt(req.query.since, 10) || 0;
   const limit = Math.min(parseInt(req.query.limit, 10) || 80, 500);
-  const logs = !req.vault && !linesAreOpen(lane, jobId) ? [] : listLogs({ jobId, lane, sinceTs, limit });
+  const logs = jobId === null || (!req.vault && !linesAreOpen(lane, jobId)) ? [] : listLogs({ jobId, lane, sinceTs, limit });
   return success(res, { logs, nextSince: logs.length ? logs[logs.length - 1].ts : sinceTs });
 });
 

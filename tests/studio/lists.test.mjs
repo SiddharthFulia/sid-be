@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 
 const { createCinemaProject } = await import('../../services/aiVideo/cinemaStore.js');
 const { createCombine, updateCombine } = await import('../../services/ffmpeg/combineStore.js');
+const { filmId } = await import('../../services/ffmpeg/filmId.js');
 
 test('sound: the list is for the vault, and a visitor follows a recording by its id', async () => {
   const { jobId } = await make('/audio', { kind: 'stt', audioDataUrl: SOUND });
@@ -34,7 +35,7 @@ test('films in shots: nobody lists them, but a plan and its renders open by the 
   const render = await make(`/cinema/${plan.projectId}/render`, {});
   const film = createCombine({ sources: [], title: 'A walk home' });
   updateCombine(film.id, { status: 'completed', fileSize: 1000, outputPath: 'film.mp4' });
-  assert.equal((await ask('PATCH', `/cinema/render/${render.renderId}`, {}, { combineJobId: film.id })).http, 200);
+  assert.equal((await ask('PATCH', `/cinema/render/${render.renderId}`, {}, { combineJobId: filmId(film.id) })).http, 200);
   assert.equal((await get(`/cinema/status/${plan.projectId}`)).masterPrompt, 'a walk home');
   assert.equal((await get(`/cinema/render/${render.renderId}`)).renderId, render.renderId);
   await forTheVault('/cinema/list', { total: 0, pages: 1 });

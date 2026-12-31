@@ -6,6 +6,7 @@ const { db } = await import('../../services/aiVideo/db.js');
 const { recordVideo } = await import('../../services/aiVideo/videoStore.js');
 const { appendLog } = await import('../../services/aiVideo/logStore.js');
 const { createCombine } = await import('../../services/ffmpeg/combineStore.js');
+const { filmId } = await import('../../services/ffmpeg/filmId.js');
 
 test('what was moved into the vault no longer opens by the id it had before', async () => {
   const { imageId } = await picture(); appendLog(imageId, 'image', 'a line');
@@ -29,7 +30,7 @@ test('what was moved into the vault no longer opens by the id it had before', as
     }
     assert.equal(await open('/ai-video/status/vid_foreign', headers), 200);
   }
-  for (const headers of NOBODY) for (const url of [`/job-logs/image/${imageId}`, `/job-logs/combine/${film.id}`]) assert.equal(await lines(url, headers), 0, url);
+  for (const headers of NOBODY) for (const url of [`/job-logs/image/${imageId}`, `/job-logs/combine/${filmId(film.id)}`]) assert.equal(await lines(url, headers), 0, url);
   for (const url of [`/ai-video/status/${jobId}`, '/ai-video/status/vid_finished', `/image-enhance/status/${imageId}`]) assert.equal(await open(url, vault), 200, url);
-  for (const url of [`/job-logs/image/${imageId}`, `/job-logs/combine/${film.id}`]) assert.equal(await lines(url, vault), 1, url);
+  for (const url of [`/job-logs/image/${imageId}`, `/job-logs/combine/${filmId(film.id)}`]) assert.equal(await lines(url, vault), 1, url);
 });

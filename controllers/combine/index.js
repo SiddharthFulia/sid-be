@@ -6,6 +6,8 @@
 //   GET    /api/combine/file/:id      streamed download with Content-Disposition
 //   DELETE /api/combine/:id           removes row + on-disk file
 //
+// :id is the long one of services/ffmpeg/filmId.js; a bare number needs the vault.
+//
 // ffmpeg runs inline as a child process via combineVideos(); for a
 // portfolio-scale combine (≤8 clips, ~30s total) the in-process spawn
 // is plenty. Heavy multi-renders should later move behind a queue.
@@ -27,6 +29,7 @@ import { NO_ROOM, combineVideos } from '../../services/ffmpeg/combine.js';
 import {
   createCombine, getCombine, listCombines, updateCombine, deleteCombine,
 } from '../../services/ffmpeg/combineStore.js';
+import { filmId, filmNumber } from '../../services/ffmpeg/filmId.js';
 import { appendLog as appendJobLog } from '../../services/aiVideo/logStore.js';
 import { db } from '../../services/aiVideo/db.js';
 
@@ -53,7 +56,7 @@ const fileExists = (p) => fs.promises.access(p).then(() => true, () => false);
 // videoId hits the `videos` table for its Cloudinary videoUrl. A bare
 // url passes through. Also returns the source row's vault flag so the
 // controller can OR them together for the resulting combine row.
-async function resolveSource(spec) {
+async function resolveSource(spec, vault) {
   // Local paths come only from the ids below, never from the request.
   if (spec?.url) return { url: checkUrl(String(spec.url)).href, title: spec.title || null, vault: 0 };
   if (spec?.videoId) {
@@ -70,8 +73,8 @@ async function resolveSource(spec) {
   // combineId — feed a previous combine's output back in as a source.
   // Lets users chain combines (e.g. combine A+B → that output + C).
   if (spec?.combineId) {
-    const row = getCombine(parseInt(spec.combineId, 10));
-    if (!row)                      throw new Error(`combineId ${spec.combineId} not found`);
+    const row = getCombine(filmNumber(spec.combineId, vault));
+    if (!row || (row.vault && !vault)) throw new Error(`combineId ${spec.combineId} not found`);
     if (row.status !== 'completed') throw new Error(`combine ${spec.combineId} is ${row.status}, not completed`);
     if (!row.outputPath || !(await fileExists(row.outputPath))) {
       throw new Error(`combine ${spec.combineId} file no longer on disk`);
@@ -108,7 +111,7 @@ export const postCreate = async (req, res) => {
     }
     // Resolve every source up-front so we 400 early if a videoId is bad.
     let resolved;
-    try { resolved = await Promise.all(sources.map(resolveSource)); }
+    try { resolved = await Promise.all(sources.map((s) => resolveSource(s, !!req.vault))); }
     catch (err) { return error(res, err.message, 400); }
 
     // The film takes about as much as its parts. Those behind an address are counted when they come.
@@ -153,7 +156,7 @@ export const postCreate = async (req, res) => {
       }
     })();
 
-    return success(res, { jobId: job.id, status: job.status });
+    return success(res, { jobId: filmId(job.id), status: job.status });
   } catch (err) {
     logger.error('combine postCreate failed', err.message);
     return error(res, err.message);
@@ -161,14 +164,14 @@ export const postCreate = async (req, res) => {
 };
 
 export const getStatus = (req, res) => {
-  const id = parseInt(req.params.id, 10);
-  const row = getCombine(id);
+  const row = getCombine(filmNumber(req.params.id, req.vault));
   if (!row) return error(res, 'combine job not found', 404);
   // Vault-private rows are 404 to anonymous viewers — same shape as a
   // genuinely missing id so we don't leak existence.
   if (row.vault && !req.vault) return error(res, 'combine job not found', 404);
   // Where the film and its parts lie on the disk stays here.
   const { outputPath: _op, ...safe } = row;
+  safe.id = filmId(row.id);
   safe.sources = row.sources.map(({ url, ...source }) => (/^https?:/i.test(url) ? { ...source, url } : source));
   if (row.error) safe.error = withoutPaths(row.error);
   return success(res, safe);
@@ -187,6 +190,7 @@ export const getList = (req, res) => {
   const page     = parseInt(req.query.page, 10)     || 1;
   const pageSize = parseInt(req.query.pageSize, 10) || 20;
   const result = listCombines({ vault: wantsVault ? 1 : 0, status, page, pageSize });
+  result.items = result.items.map((row) => ({ ...row, id: filmId(row.id) }));
   return success(res, listFor(req, { ...result, visibility: wantsVault ? 'vault' : 'public' }));
 };
 
@@ -215,7 +219,7 @@ const slugify = (raw, id) => {
 };
 
 export const streamFile = async (req, res) => {
-  const id  = parseInt(req.params.id, 10);
+  const id  = filmNumber(req.params.id, req.vault);
   const row = getCombine(id);
   if (!row)                        return error(res, 'combine job not found', 404);
   if (row.vault && !req.vault)     return error(res, 'combine job not found', 404);
@@ -265,7 +269,7 @@ export const streamFile = async (req, res) => {
 };
 
 export const removeJob = async (req, res) => {
-  const id  = parseInt(req.params.id, 10);
+  const id  = filmNumber(req.params.id, req.vault);
   const row = getCombine(id);
   if (!row) return error(res, 'combine job not found', 404);
   // Deleting a vault-private combine requires vault auth — same gate as

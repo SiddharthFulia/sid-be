@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 
 const { createCombine, updateCombine } = await import('../../services/ffmpeg/combineStore.js');
+const { filmId } = await import('../../services/ffmpeg/filmId.js');
 
 test('joined films', async () => {
   const [one, two] = ['Beach', 'Sea'].map((title) => createCombine({ sources: [], title }));
@@ -17,7 +18,7 @@ test('joined films', async () => {
     const r = await ask('GET', '/combine/list?visibility=vault', headers);
     assert.deepEqual([r.http, r.data], [200, { items: [], total: 0, page: 1, pageSize: 20, visibility: 'public' }]);
   }
-  assert.deepEqual([(await get(`/combine/status/${one.id}`)).status, (await get(`/combine/status/${two.id}`)).title], ['completed', 'Sea']);
+  assert.deepEqual([(await get(`/combine/status/${filmId(one.id)}`)).status, (await get(`/combine/status/${filmId(two.id)}`)).title], ['completed', 'Sea']);
 });
 
 for (const [name, lane] of [['edits', 'edit'], ['renders', 'realism']]) {

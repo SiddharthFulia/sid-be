@@ -5,6 +5,7 @@
 import { randomUUID } from 'crypto';
 import { db } from './db.js';
 import { emitJobUpdate } from '../events/jobEvents.js';
+import { withFilmIds } from '../ffmpeg/filmId.js';
 
 function newCinemaProjectId() {
   return `cin_${Date.now()}_${randomUUID().slice(0, 8)}`;
@@ -126,7 +127,7 @@ export function updateCinemaProject(projectId, patch) {
   }
   const set = cols.map(c => `${c} = @${c}`).join(', ');
   db.prepare(`UPDATE cinema_projects SET ${set} WHERE projectId = @projectId`).run(params);
-  emitJobUpdate(projectId, { projectId, ...Object.fromEntries(cols.map(c => [c, patch[c]])) });
+  emitJobUpdate(projectId, withFilmIds({ projectId, ...Object.fromEntries(cols.map(c => [c, patch[c]])) }));
   return deserialize(selectStmt.get(projectId));
 }
 
