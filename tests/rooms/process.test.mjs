@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fork } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { sleep, startServer } from './server.mjs';
+import { startServer } from './server.mjs';
 
 const statusOf = (S) => S.player().then((p) => { p.kill(); return 101; }, (err) => err.status);
 
@@ -28,10 +28,13 @@ test('a rooms process whose API is gone while it is still being loaded ends as w
   const late = `data:text/javascript,${encodeURIComponent('await new Promise((go) => { const t = setInterval(() => { if (!process.connected) { clearInterval(t); go(); } }, 5); });')}`;
   const child = fork(file, [], { cwd, execArgv: ['--import', late], env: { PATH, SystemRoot, TEMP, NODE_ENV: 'development', ROOMS_PORT: '0', DOTENV_CONFIG_PATH: path.join(cwd, 'none.env') }, stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
   try {
-    const ended = new Promise((done) => { child.once('exit', (code) => done(code)); });
-    child.disconnect();
     // That it ends by itself counts. How long a busy machine takes to load it doesn't.
-    assert.equal(await Promise.race([ended, sleep(60_000).then(() => 'still there')]), 0);
+    const ended = new Promise((done) => {
+      const timer = setTimeout(() => done('still there'), 60_000);
+      child.once('exit', (code) => { clearTimeout(timer); done(code); });
+    });
+    child.disconnect();
+    assert.equal(await ended, 0);
     assert.ok(!fs.existsSync(path.join(cwd, 'data', 'sid.db')), 'it did not begin with the store any more');
   } finally { child.kill('SIGKILL'); }
 });
