@@ -21,6 +21,7 @@ import { postTriggerCityGraphsCron, getCityGraphsCronProgress } from '../../cont
 import { getApiUsage } from '../../controllers/admin/apiUsage.js';
 import { getRooms, getRoomMatches, getRoomDays, deleteRoom, postRemoveName } from '../../controllers/admin/rooms.js';
 import { getBoards, getBoardLines, deleteBoardLine } from '../../controllers/admin/scoreboards.js';
+import { getPlayCounts, getPlayCountsOf } from '../../controllers/admin/playCounts.js';
 
 const router = Router();
 
@@ -74,5 +75,8 @@ router.delete('/admin/rooms/:id',     requireVault, deleteRoom);
 router.get(   '/admin/scoreboards',           requireVault, getBoards);
 router.get(   '/admin/scoreboards/lines',     requireVault, getBoardLines);
 router.delete('/admin/scoreboards/lines/:id', requireVault, deleteBoardLine);
+// How much every game is liked and played, in all and day by day.
+router.get(   '/admin/play-counts',       requireVault, getPlayCounts);
+router.get(   '/admin/play-counts/:game', requireVault, getPlayCountsOf);
 
 export default router;
