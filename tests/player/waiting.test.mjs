@@ -23,7 +23,7 @@ async function isOff() {
     const a = await me.ask(method, `/player${path}`, method === 'GET' ? undefined : { id: 'ada', name: 'Ada', password: 'quiet otters swim' });
     assert.deepEqual([a.http, a.code, a.message, a.data, me.set], [503, 'NOT_AVAILABLE', SENTENCE, null, null], `${method} ${path}`);
   }
-  for (const [method, path] of [['GET', ''], ['GET', '/summary'], ['GET', '/1'], ['DELETE', '/1']]) {
+  for (const [method, path] of [['GET', ''], ['POST', '/search'], ['GET', '/summary'], ['GET', '/1'], ['DELETE', '/1']]) {
     const a = await me.ask(method, `/admin/players${path}`, undefined, vault()); assert.deepEqual([a.http, a.message], [503, 'Accounts are not available right now.'], `${method} ${path}`);
   }
   for (const [on, likes] of [[true, 1], [false, 0]]) { const a = await me.ask('POST', '/games/like', { game: 'golf', on }); assert.deepEqual([a.http, a.data.likes], [200, likes]); }

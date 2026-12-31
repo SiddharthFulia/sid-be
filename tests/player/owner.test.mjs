@@ -7,11 +7,12 @@ test.after(close);
 beforeEach(() => { db.prepare('DELETE FROM swarm_rate').run(); });
 const owner = browser();
 const ask = (path, method = 'GET') => owner.ask(method, `/admin/players${path}`, undefined, vault());
-const all = async (query) => { const out = []; let after = '', pages = 0; do { const a = await ask(`?${new URLSearchParams({ ...query, after })}`); assert.equal(a.http, 200, a.text); out.push(...a.data.players); after = a.data.next; pages += 1; } while (after); return { out, pages }; };
+const search = (body) => owner.ask('POST', '/admin/players/search', body, vault());
+const all = async (query) => { const out = []; let after = '', pages = 0; do { const a = query.q ? await search({ ...query, after }) : await ask(`?${new URLSearchParams({ ...query, after })}`); assert.equal(a.http, 200, a.text); out.push(...a.data.players); after = a.data.next; pages += 1; } while (after); return { out, pages }; };
 
 test('without the vault nobody sees anything', async () => {
   const ada = await player();
-  for (const who of [browser(), ada]) for (const [method, path] of [['GET', ''], ['GET', '/summary'], ['GET', `/${rowOf(ada.id).id}`], ['DELETE', `/${rowOf(ada.id).id}`]]) for (const headers of [{}, { authorization: 'Bearer x' }, { authorization: `Bearer ${ada.cookie}` }]) {
+  for (const who of [browser(), ada]) for (const [method, path] of [['GET', ''], ['POST', '/search'], ['GET', '/summary'], ['GET', `/${rowOf(ada.id).id}`], ['DELETE', `/${rowOf(ada.id).id}`]]) for (const headers of [{}, { authorization: 'Bearer x' }, { authorization: `Bearer ${ada.cookie}` }]) {
     const a = await who.ask(method, `/admin/players${path}`, undefined, { headers });
     assert.equal(a.http, 401); assert.ok(!a.text.includes(ada.id));
   }
@@ -23,7 +24,7 @@ test('one player: everything the page shows, and nothing it must not', async () 
   await ada.put('/saves', { changes: [{ key: 'golf-best', value: 'my secret best', rev: 0 }] });
   await ada.put('/results', { results: [{ game: 'golf', difficulty: 'Easy', kind: 'strokes', value: 40, seconds: 60 }] });
   const at = new Date(clock.now).toISOString();
-  const list = await ask('?q=ada.l'), { no } = list.data.players[0], a = await ask(`/${no}`);
+  const list = await search({ q: 'ada.l' }), { no } = list.data.players[0], a = await ask(`/${no}`);
   assert.equal(a.headers.get('cache-control'), 'no-store');
   assert.deepEqual(a.data, {
     player: { no, id: 'ada.long', name: 'Ada Lovelace', figure: 'kwame', createdAt: at, seenAt: day, seconds: 60, games: 1, bytes: 14, sessions: 1 },
@@ -45,13 +46,14 @@ test('three orders, page after page, without a gap and without a double', async 
     if (!q) assert.equal(ids.length, n);
     assert.equal(pages, Math.max(1, Math.ceil(ids.length / 50)));
     if (value) assert.deepEqual(out.map((p) => p[value]), out.map((p) => p[value]).sort((a, b) => (a < b ? 1 : a > b ? -1 : 0)), sort);
-    assert.equal((await ask(`?${new URLSearchParams({ sort, q })}`)).data.total, ids.length);
+    assert.equal((await search({ sort, q })).data.total, ids.length);
   }
   assert.equal((await all({ q: 'crowd1' })).out.length, 1 + 10 + 75);
   assert.deepEqual((await ask('?')).data.players[0].id, 'crowd174', 'the newest first when nothing is asked');
-  assert.equal((await ask('?q=%25')).data.total, 0, 'signs of a search are only letters');
-  assert.equal((await ask("?q=' OR 1=1 --")).data.total, 0);
-  assert.equal((await ask('?q=a&q=b')).http, 200); assert.equal((await ask('?q[x]=1')).http, 200);
+  assert.equal((await search({ q: '%' })).data.total, 0, 'signs of a search are only letters');
+  assert.equal((await search({ q: "' OR 1=1 --" })).data.total, 0);
+  assert.equal((await ask('?q=crowd1')).data.total, (await ask('')).data.total, 'a name in the address finds nobody: addresses are written into the log');
+  for (const q of [['a', 'b'], { x: 1 }, 7, null, true]) assert.equal((await search({ q })).http, 200); assert.equal((await search()).http, 200); assert.equal((await search({ q: 'a', after: { x: 1 } })).http, 400); assert.equal((await search({ q: 'a', sort: ['new'] })).http < 500, true);
   for (const wrong of ['?sort=handle', '?sort=constructor', '?after=x', '?after=1_1_1', '?sort=new&sort=seen', '?after=-1;--_5']) assert.equal((await ask(wrong)).http, 400, wrong);
 });
 
@@ -59,7 +61,7 @@ test('when a search fits thousands, the list still comes, only without the numbe
   const make = db.prepare(`INSERT INTO player_accounts (handle, name, bare, figure, createdAt, updatedAt, seenAt, seconds) VALUES (?, 'Mia', 'mia', '', '2026-05-01T00:00:00.000Z', '2026-05-01T00:00:00.000Z', '2026-02-02', ?)`);
   db.transaction(() => { for (let i = 0; i < 7600; i++) make.run(`mia${i}`, i % 50); db.exec('UPDATE player_totals SET accounts = (SELECT COUNT(*) FROM player_accounts)'); })();
   for (const sort of ['new', 'seen', 'time']) {
-    const first = await ask(`?q=mia&sort=${sort}`);
+    const first = await search({ q: 'mia', sort });
     assert.deepEqual([first.data.players.length, first.data.total], [50, null]);
     const { out } = await all({ sort, q: 'mia' }); assert.equal(new Set(out.map((p) => p.id)).size, 7600, sort);
   }

@@ -23,7 +23,7 @@ import { getApiGuide, getApiLive } from '../../controllers/admin/apiGuide.js';
 import { getRooms, getRoomMatches, getRoomDays, deleteRoom, postRemoveName } from '../../controllers/admin/rooms.js';
 import { getBoards, getBoardLines, deleteBoardLine } from '../../controllers/admin/scoreboards.js';
 import { getPlayCounts, getPlayCountsOf } from '../../controllers/admin/playCounts.js';
-import { getPlayers, getPlayersSummary, getPlayer, deletePlayer } from '../../controllers/admin/players.js';
+import { getPlayers, searchPlayers, getPlayersSummary, getPlayer, deletePlayer } from '../../controllers/admin/players.js';
 
 const router = Router();
 
@@ -86,6 +86,7 @@ router.get(   '/admin/play-counts/:game', requireVault, getPlayCountsOf);
 // Players: the list with search and three orders, how many there are, one of them,
 // and deleting one. Nobody can have the ID "summary".
 router.get(   '/admin/players',         requireVault, getPlayers);
+router.post(  '/admin/players/search',  requireVault, searchPlayers);
 router.get(   '/admin/players/summary', requireVault, getPlayersSummary);
 router.get(   '/admin/players/:no',     requireVault, getPlayer);
 router.delete('/admin/players/:no',     requireVault, deletePlayer);

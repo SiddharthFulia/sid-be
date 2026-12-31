@@ -52,8 +52,10 @@ const likes = [
 ];
 
 const owner = [
-  { at: 'GET /api/admin/players', limit: '50 in one answer', query: ['q=anna', 'sort=seen', 'after'],
-    what: 'Lists the accounts of players with a search and three orders: the newest, the last seen, the most time played.' },
+  { at: 'GET /api/admin/players', limit: '50 in one answer', query: ['sort=seen', 'after'],
+    what: 'Lists the accounts of players in three orders: the newest, the last seen, the most time played.' },
+  { at: 'POST /api/admin/players/search', limit: '50 in one answer', body: ['q=anna', 'sort=seen', 'after'],
+    what: 'Finds accounts of players by the beginning of a name or an ID, in the same three orders.' },
   { at: 'GET /api/admin/players/summary',
     what: 'Counts the accounts of players and who joined on each of the last 90 days, and says how full the room for their progress is.' },
   { at: 'GET /api/admin/players/:no', example: '/api/admin/players/17',

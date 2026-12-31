@@ -1,7 +1,9 @@
 // Settings, Players: who has an account. Behind the vault.
 //
-//   GET    /admin/players?q=&sort=new|seen|time&after= -> { players: [Player], next, total }
-//          q: the beginning of an ID or a name. after: `next` of the page before. total: null when a search fits thousands.
+//   GET    /admin/players?sort=new|seen|time&after= -> { players: [Player], next, total }
+//          after: `next` of the page before.
+//   POST   /admin/players/search { q, sort, after } -> the same
+//          q: the beginning of an ID or a name. In the body, because the web server writes every address into its log. total: null when a search fits thousands.
 //   GET    /admin/players/summary -> { accounts, new7, seen7, saves: { bytes, ceiling }, days: [{ day, joined }] }     90 days, today last
 //   GET    /admin/players/:no     -> { player: Player and sessions, results: [{ game, difficulty, level, kind, best, seconds, plays, bestAt }], saves: [{ key, bytes, updatedAt }] }
 //   DELETE /admin/players/:no     -> {}
@@ -23,7 +25,8 @@ const answer = (what) => (req, res) => {
   }
 };
 
-export const getPlayers = answer((req) => listPlayers(req.query));
+export const getPlayers = answer(({ query: { sort, after } }) => listPlayers({ sort, after }));
+export const searchPlayers = answer(({ body }) => listPlayers(body ?? {}));
 export const getPlayersSummary = answer(() => summary());
 export const getPlayer = answer((req) => onePlayer(req.params.no));
 export const deletePlayer = answer((req) => {
