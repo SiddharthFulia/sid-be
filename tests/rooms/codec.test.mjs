@@ -67,6 +67,14 @@ test('several inputs for one step, as when they come late together: every press 
   }
 });
 
+test('two buttons pressed one after the other keep their order, however late they come', () => {
+  const t = new Track({ b: 0 });
+  for (const b of [1, 0, 4, 0]) t.push(1, { b });
+  assert.deepEqual([1, 2, 3].map((step) => t.take(step).hit), [1, 4, 0]);
+  t.push(4, { b: 5 });
+  assert.equal(t.take(4).hit, 5);                         // both at once in one input stay together
+});
+
 test('a flood of presses does not pile up: few of them wait, and all are used soon', () => {
   const t = new Track({ b: 0 });
   let hits = 0;
