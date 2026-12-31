@@ -33,6 +33,7 @@ import {
   deleteImageByUrl as cdnDeleteImage,
 } from '../../services/aiVideo/cloudinaryStore.js';
 import { classifyPrompt as classifyNsfw } from '../../services/auth/nsfwFilter.js';
+import { liesInVault } from '../../services/auth/vaultOnly.js';
 
 const ALIASES = {
   gpu: 'worker', comfyui: 'worker',
@@ -282,6 +283,7 @@ async function handleAsyncWorker(req, res, opts, role, originalProvider) {
 export const getJobStatus = async (req, res) => {
   try {
     const id = req.params.jobId;
+    if (!req.vault && liesInVault('video', id)) return error(res, 'Not found', 404);
     const inflight = await getInflightJob(id);
     if (inflight) {
       let logs = listRecentLogs(id, 'video');
@@ -744,7 +746,7 @@ const withoutOwn = (row) => Object.fromEntries(Object.entries(row).filter(([name
 export const getImageStatus = (req, res) => {
   try {
     const row = getImage(req.params.imageId);
-    if (!row) return error(res, 'Not found', 404);
+    if (!row || (row.vault && !req.vault)) return error(res, 'Not found', 404);
     // New jobs: logs are in the shared job_logs table.
     // Old jobs: logs were stored as a JSON string in the row's `logs` column —
     // fall back to that for back-compat so the gallery still shows history.
