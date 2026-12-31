@@ -30,6 +30,8 @@ test('a rooms process whose API is gone while it is still being loaded ends as w
   try {
     const ended = new Promise((done) => { child.once('exit', (code) => done(code)); });
     child.disconnect();
-    assert.equal(await Promise.race([ended, sleep(15_000).then(() => 'still there')]), 0);
+    // That it ends by itself counts. How long a busy machine takes to load it doesn't.
+    assert.equal(await Promise.race([ended, sleep(60_000).then(() => 'still there')]), 0);
+    assert.ok(!fs.existsSync(path.join(cwd, 'data', 'sid.db')), 'it did not begin with the store any more');
   } finally { child.kill('SIGKILL'); }
 });

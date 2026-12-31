@@ -77,10 +77,12 @@ function second() {
 const beat = () => { if (!closing) tell({ t: 'beat', figures: figures(process.memoryUsage.rss()) }); };
 
 try { os.setPriority(10); } catch { /* not allowed here */ }
-await waitForThePrevious();
-const games = await loadGames();
-openStore();
+// Told to end while it is still being loaded: nothing more is begun. The thread of a store that is
+// just being opened would hold up the end.
+if (!closing) await waitForThePrevious();
+const games = closing ? [] : await loadGames();
 if (!closing) {
+  openStore();
   const kept = readRooms();
   stopLoop = startLoop({ live: anyLive, step: stepAll, second });
   listen();
