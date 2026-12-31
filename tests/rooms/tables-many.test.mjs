@@ -53,7 +53,10 @@ test('the goal is full: won, also when some of the others never left it', () => 
   s.board[last] = 0; s.board[step] = 1;
   const own = s.board.filter((v, i) => v === 1 && goal.includes(i)).length;
   assert.equal(game.move(s, 0, [step, last]), null);
-  assert.deepEqual([own >= 5, s.end, best(game.over(s))], [true, 'home', [0]]);
+  assert.deepEqual([own, s.end, best(game.over(s))], [5, 'home', [0]]);
+  assert.equal(game.over(s).note, 'The goal is full, and 6 of the 10 marbles in it are theirs.');
+  goal.forEach((i) => { s.board[i] = 1; });
+  assert.equal(game.over(s).note, 'All ten marbles are home.');
 });
 
 test('games by chance end for every number of players, also with somebody who goes in the middle', (t) => {
