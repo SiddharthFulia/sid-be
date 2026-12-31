@@ -38,7 +38,7 @@
 //   account then, and a game that both like counts once. After logging out the browser likes nothing. Without the header all is the same,
 //   only the likes of the browser stay with it. Whoever isn't logged in likes at /games/like; here they get 401 LOGGED_OUT.
 //
-//   Bodies: 2 KB, for saves 1500 KB and for results 200 KB. Whoever isn't logged in gets 401 for those two before anything is read.
+//   Bodies: 2 KB, for saves 1500 KB (services/limits/bodies.js) and for results 200 KB. Whoever isn't logged in gets 401 for those two before anything is read.
 //
 //   When the answer to a join gets lost, the account may be there all the same. Joining again with the same ID says 409 TAKEN then;
 //   a login with the same password goes through, and POST /player/code gives a restore code somebody has seen.
@@ -46,13 +46,14 @@
 //   An answer that says no: { status: false, message, code, error: { code, field? }, … }. message is a sentence for the player.
 //   400 VALIDATION with field (id, name, password, figure, key, …); for saves also key, for results index: which one it was
 //   401 WRONG (password or code; field), LOGGED_OUT   403 FORBIDDEN   409 TAKEN, CHANGED   413 TOO_LARGE
-//   429 RATE_LIMIT with retryAfterMs   503 BUSY with retryAfterMs, NOT_AVAILABLE, NO_PLACE   507 DISK_FULL, ALL_FULL
+//   429 RATE_LIMIT with retryAfterMs, BUSY when too many large requests arrive at once   503 BUSY with retryAfterMs, NOT_AVAILABLE, NO_PLACE   507 DISK_FULL, ALL_FULL
 //   NOT_AVAILABLE comes from every address here while there is no good copy of the database yet and so no tables
 //   (services/player/store.js). Everybody is a guest then, and /games/counts and /games/like do what they always do.
 
 import { Router } from 'express';
+import { largeBody } from '../../services/limits/bodies.js';
 import {
-  deleteMe, getCounts, getExport, getMe, getResults, getSaves, patchMe, postCode, postJoin, postLike, postLogin, postLogout, postPassword, postRecover, putResults, putSaves,
+  deleteMe, getCounts, getExport, getMe, getResults, getSaves, patchMe, postCode, postJoin, postLike, postLogin, postLogout, postPassword, postRecover, putResults, putSaves, requirePlayer,
 } from '../../controllers/player/index.js';
 
 const router = Router();
@@ -68,7 +69,7 @@ router.post(  '/player/password', postPassword);
 router.post(  '/player/code',     postCode);
 router.get(   '/player/export',   getExport);
 router.get(   '/player/saves',    getSaves);
-router.put(   '/player/saves',    putSaves);
+router.put(   '/player/saves',    requirePlayer, ...largeBody('PUT /player/saves'), putSaves);
 router.get(   '/player/results',  getResults);
 router.put(   '/player/results',  putResults);
 router.get(   '/player/counts',   getCounts);

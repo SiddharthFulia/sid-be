@@ -6,7 +6,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-const { PAGE, PASS, base, browser, close, player } = await import('./stand.mjs');
+const { PAGE, PASS, base, browser, close, log, player } = await import('./stand.mjs');
 test.after(close);
 
 const FOREIGN = ['https://evil.example', 'null', 'http://localhost.evil.example', 'https://www.siddharthfulia.com.evil.example', 'http://www.siddharthfulia.com', 'https://siddharthfulia.com.evil', 'http://localhost:3170.evil.example', 'http://localhost:3170/x', 'file://', ''];
@@ -90,14 +90,17 @@ test('nothing large is read for somebody who isn\'t logged in, and nothing at al
   assert.equal((await guest.ask('POST', '/player/login', undefined, { raw: '[' })).http, 429);
 });
 
-test('a body of thousands of brackets isn\'t taken apart, one with long texts is', async () => {
+test('a body of nothing but brackets isn\'t taken apart, one with long texts is', async () => {
   const ada = await player(), put = (raw, headers) => ada.ask('PUT', '/player/saves', undefined, { raw, headers }), NOT_READ = 'That request could not be read.';
-  const nested = `${'['.repeat(6000)}${']'.repeat(6000)}`, value = JSON.stringify({ text: '[{,"\\'.repeat(4000) });
-  for (const body of [nested, `{"changes":[${'[],'.repeat(6000)}[]]}`, `{"changes":[${'{},'.repeat(6000)}{}]}`, `{${Array.from({ length: 6000 }, (_, i) => `"k${i}":1`).join()}}`, `{"\\"":"\\\\","changes":${nested}}`]) {
+  const nested = `${'['.repeat(6000)}${']'.repeat(6000)}`, MANY = 60_000, value = JSON.stringify({ text: '[{,"\\'.repeat(4000) });
+  for (const body of [nested, `{"changes":[${'[],'.repeat(MANY)}[]]}`, `{"changes":[${'{},'.repeat(MANY)}{}]}`, `{${Array.from({ length: MANY }, (_, i) => `"k${i}":1`).join()}}`, `{"\\"":"\\\\","changes":${nested}}`]) {
     const a = await put(body); assert.deepEqual([a.http, a.message], [400, NOT_READ], body.slice(0, 40));
   }
   const wide = await put(Buffer.from(JSON.stringify({ changes: [{ key: 'codex.tetris.best', value: '1', rev: 0 }] }), 'utf16le'), { 'content-type': 'application/json; charset=utf-16le' });
   assert.deepEqual([wide.http, wide.message], [400, NOT_READ], 'in another encoding the brackets would look different');
+  for (const [path, method] of [['/saves', 'PUT'], ['/results', 'PUT'], ['/login', 'POST']]) for (const headers of [{ 'content-type': 'application/json; charset=klingon' }, { 'content-encoding': 'zip' }, { 'content-encoding': 'gzip' }]) {
+    const n = log.length, no = await ada.ask(method, `/player${path}`, undefined, { raw: '{}', headers }); assert.deepEqual([no.http, no.message, log.length], [400, NOT_READ, n], `${path} ${JSON.stringify(headers)}`);
+  }
   const fine = await put(JSON.stringify({ changes: [{ key: 'codex.tetris.game', value, rev: 0 }] }));
   assert.equal(fine.http, 200); assert.equal((await ada.get('/saves')).data.saves['codex.tetris.game'].value, value);
 });

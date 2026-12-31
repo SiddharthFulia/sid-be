@@ -25,8 +25,15 @@ const steps = [];
 }(routes, []));
 
 const signed = (id) => { const now = String(Date.now()); return { 'x-timestamp': now, 'x-signature': crypto.createHmac('sha256', 'test-worker').update(`${id}:${now}`).digest('hex') }; };
+// The accounts of players take in only what comes from our own page, and their saves from somebody who is logged in.
+const page = { origin: 'http://localhost:3170', 'x-player': '1' };
+let cookie;
+const loggedIn = async () => {
+  cookie ??= fetch(`${root()}/player/join`, { method: 'POST', headers: { ...page, 'content-type': 'application/json' }, body: JSON.stringify({ id: 'bodies', name: 'Ada', password: 'quiet otters swim' }) }).then((res) => { assert.equal(res.status, 201); return res.headers.get('set-cookie').split(';')[0]; });
+  return { ...page, cookie: await cookie };
+};
 /** Whoever may send something to that route. */
-const allowed = (at) => (/deepfake|agents/.test(at) ? vault : /worker\/sessions/.test(at) ? signed('x') : { 'x-workspace-key': 'w'.repeat(40), 'x-client-key': 'c'.repeat(48) });
+const allowed = async (at) => (/player/.test(at) ? loggedIn() : /deepfake|agents/.test(at) ? vault : /worker\/sessions/.test(at) ? signed('x') : { 'x-workspace-key': 'w'.repeat(40), 'x-client-key': 'c'.repeat(48) });
 /** JSON of exactly so many bytes, with nothing in it that a route knows. */
 const filled = (bytes) => `{"nothing":"${'x'.repeat(bytes - 14)}"}`;
 const send = async (method, path, headers, body, type = 'application/json') => {
@@ -37,7 +44,7 @@ const send = async (method, path, headers, body, type = 'application/json') => {
 test('the table and the routes say the same: each reads its body itself, last, and behind something that refuses', () => {
   const own = steps.filter((r) => r.steps.some((s) => s.body));
   assert.deepEqual(own.map((r) => r.steps.find((s) => s.body).body).sort(), Object.keys(LARGE).sort());
-  const GUARDS = ['countVisitor', 'limitAssist', 'requireVault', 'requireWorkerHmac', 'countApiCall'];
+  const GUARDS = ['countVisitor', 'limitAssist', 'requireVault', 'requireWorkerHmac', 'countApiCall', 'requirePlayer'];
   for (const { method, path, steps: s } of own) {
     const i = s.findIndex((x) => x.body), at = s[i].body;
     assert.equal(at.replace('/swarm/', '/'), `${method} ${path}`.replace('/swarm/', '/'));
@@ -48,16 +55,16 @@ test('the table and the routes say the same: each reads its body itself, last, a
 
 for (const [at, { limit, says }] of Object.entries(LARGE)) test(`${at}: ${(limit / MB).toFixed(1)} MB, and not one byte more`, async () => {
   const [method, path] = at.split(' ');
-  const fits = await send(method, path, allowed(at), filled(limit));
+  const headers = await allowed(at), fits = await send(method, path, headers, filled(limit));
   assert.ok(fits.http !== 413 && !/could not be read/.test(fits.message), `${fits.http} ${fits.message}`);
-  const no = await send(method, path, allowed(at), filled(limit + 1));
+  const no = await send(method, path, headers, filled(limit + 1));
   assert.deepEqual([no.http, no.status, no.code, no.message], [413, false, 'TOO_LARGE', says]);
   // Another spelling of the address, as Express takes it too, is the same route.
-  assert.notEqual((await send(method, `${path.replace(/[^/:]+/, (word) => word.toUpperCase())}/`, allowed(at), filled(SMALL + 1))).http, 413);
+  assert.notEqual((await send(method, `${path.replace(/[^/:]+/, (word) => word.toUpperCase())}/`, headers, filled(SMALL + 1))).http, 413);
 });
 
 test('every other route that takes something in: 200 KB', async () => {
-  const OWN = /^\/(gpu-worker|editor|toolbox)\b|^\/(code\/run|games\/(board|like|played))$/;                    // limits of their own, all of them tested there
+  const OWN = /^\/(gpu-worker|editor|toolbox|player)\b|^\/(code\/run|games\/(board|like|played))$/;                    // limits of their own, all of them tested there
   const EDITOR_AND_TOOLS = /^\/(media|projects|renders|jobs|work|help|overlays)\b/;
   const others = steps.filter((r) => /POST|PUT|PATCH/.test(r.method) && !OWN.test(r.path) && !EDITOR_AND_TOOLS.test(r.path) && !r.steps.some((s) => s.body));
   assert.ok(others.length > 60, String(others.length));

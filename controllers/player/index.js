@@ -6,7 +6,7 @@ import { success } from '../../helpers/res_helper.js';
 import { refuse } from '../../helpers/refuse.js';
 import { jsonBody } from '../../helpers/jsonBody.js';
 import { NoRoom } from '../../services/diskRoom.js';
-import { fewBrackets } from '../../services/limits/bodies.js';
+import { SMALL, fewBrackets, readsItself } from '../../services/limits/bodies.js';
 import * as accounts from '../../services/player/accounts.js';
 import * as store from '../../services/player/store.js';
 import { anyCall, hasGrown, roomToday, visitor, writes } from '../../services/player/limits.js';
@@ -66,12 +66,14 @@ const onlyLoggedIn = safely((req, res, next) => {
   if (req.method === 'PUT') writes(player.id);
   next();
 });
-/** For app.js, in this order. All saves of an account may come at once, and a text inside JSON is longer than the text. */
+/** The step of a route that reads its body itself: PUT /player/saves, in the table of services/limits/bodies.js. */
+export function requirePlayer(req, res, next) { return onlyLoggedIn(req, res, next); }
+const [readLittle, sayTooMuch] = jsonBody('2kb', TOO_MUCH);
+/** For app.js, in this order. */
 export const readers = [
   ['/api/player', [lookFirst]],
-  ['/api/player/saves', [onlyLoggedIn, ...jsonBody('1500kb', TOO_MUCH, undefined, fewBrackets)]],
-  ['/api/player/results', [onlyLoggedIn, ...jsonBody('200kb', TOO_MUCH, undefined, fewBrackets)]],
-  ['/api/player', jsonBody('2kb', TOO_MUCH)],
+  ['/api/player/results', [onlyLoggedIn, ...jsonBody(SMALL, TOO_MUCH, undefined, fewBrackets)]],
+  ['/api/player', [(req, res, next) => (readsItself(req) ? next() : readLittle(req, res, next)), sayTooMuch]],
 ];
 
 // ── The answers ─────────────────────────────────────────────────

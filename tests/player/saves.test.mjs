@@ -80,6 +80,17 @@ test('text comes back exactly as it went in', async () => {
   await end(ada);
 });
 
+test('the largest request the page sends goes through: 300,000 characters, and as many of them quotes as there can be', async () => {
+  // PART in src/lib/player/sync.js of the portfolio. A quote takes two bytes more in the request than in the account.
+  const ada = await player(), games = ['tetris', 'sudoku', 'minesweeper', 'twenty48', 'solitaire'], value = `{${'""'.repeat(29_998)}}`;
+  const changes = games.map((game) => ({ key: `codex.${game}.game`, value, rev: 0 })), bytes = Buffer.byteLength(JSON.stringify({ changes }));
+  assert.ok(games.length * value.length < 300_000 && games.length * value.length > 299_900 && bytes > 580_000, String(bytes));
+  const a = await ada.put('/saves', { changes }); assert.equal(a.http, 200, a.text);
+  assert.deepEqual([Object.keys(a.data.saved).length, a.data.refused, rowOf(ada.id).bytes], [5, {}, games.length * value.length]);
+  const kept = (await ada.get('/saves')).data.saves; assert.ok(games.every((game) => kept[`codex.${game}.game`].value === value));
+  await end(ada);
+});
+
 test('an account has 512 KB and 400 keys; what is there stays, and deleting makes room at once', async () => {
   const ada = await older(), big = 'x'.repeat(65_536), keys = Array.from({ length: 9 }, (_, i) => `codex.game${i}.best`);
   const a = await save(ada, ...keys.map((k) => [k, big]));

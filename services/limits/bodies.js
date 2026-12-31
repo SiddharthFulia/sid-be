@@ -45,6 +45,8 @@ export const LARGE = {
   'PATCH /chess/games/:id': chessGame,
   'POST /chess/games/bulk': { limit: 12 * MB, says: `Those games are too long. ${CHESS.upload.toLocaleString('en-US')} characters together are the most.` },
   'POST /qr-saves': { limit: 700 * KB, says: 'That QR code is too large. Its picture can have 500 KB.' },
+  // The page sends 300,000 characters of saves at once (portfolio src/lib/player/sync.js), and as JSON inside JSON they get longer.
+  'PUT /player/saves': { limit: 1500 * KB, says: 'That is too much progress for one request. 1.5 MB is the most.', brings: '1.5 MB in one request at most' },
   'POST /summarize': { limit: 2 * MB, says: 'That text is too long. 2 MB is the most.', brings: '2 MB of text at most' },
   'POST /agents/system/stream': { limit: 2 * MB, says: 'This conversation is too long. Start a new one.' },
   // Signed by the PC with the graphics card. A result that is refused is lost there, so nothing here is made smaller.
@@ -66,7 +68,9 @@ const readForm = express.urlencoded({ extended: true, limit: SMALL });
 const plain = (path) => path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/:\w+/g, '[^/]+');
 const OWN = Object.keys(LARGE).map((at) => at.split(' ')).map(([method, path]) => [method, new RegExp(`^/api${plain(path)}/?$`, 'i')]);
 const FROM_WORKER = new RegExp(`^/api${WORKER}/`, 'i');
-const readsItself = (req) => FROM_WORKER.test(req.path) || OWN.some(([method, path]) => method === req.method && path.test(req.path));
+
+/** Does the route read this one? For the parsers in app.js that stand before the one for everything. */
+export const readsItself = (req) => FROM_WORKER.test(req.baseUrl + req.path) || OWN.some(([method, path]) => method === req.method && path.test(req.baseUrl + req.path));
 
 /** For app.js: every body that no route reads for itself. A route that is missed here only gets the small limit. */
 export const smallBodies = [(req, res, next) => (readsItself(req) ? next() : readSmall(req, res, next)), readForm, sayTooMuch];
