@@ -115,6 +115,14 @@ test('a browser that joins with one new account after the other gets no more tha
   for (let i = 0; i < 12; i++) { await like(ada, 'chess', false); assert.equal((await like(ada, 'chess')).http, 200); }
 });
 
+test('all addresses of one customer with IPv6 count as one, with and without an account', async () => {
+  const at = (i) => `2001:db8:7:${(i << 8).toString(16)}::${i + 1}`, chess = await likes('chess'), said = [];
+  for (let i = 0; i < 14; i++) { const me = keyed({ from: at(i) }); if (i % 2) await me.join(`six.like${i}`); said.push((await (i % 2 ? like(me, 'chess') : asGuest(me, 'chess'))).http); }
+  assert.deepEqual([said, await likes('chess') - chess], [[...Array(10).fill(200), ...Array(4).fill(429)], 10]);
+  assert.equal((await asGuest(keyed({ from: '2001:db8:8::1' }), 'chess')).http, 200, 'the network beside it is somebody else');
+  for (let i = 0; i < 12; i++) assert.equal((await asGuest(keyed({ from: `10.79.0.${i + 1}` }), 'chess')).http, 200, 'neighbours with IPv4 are too');
+});
+
 test('an account that goes takes its likes along, by its player and by the owner, and nobody gets them', async () => {
   const [ada, eve] = [keyed(), keyed()]; await ada.join('goes.one'); await eve.join('goes.two');
   for (const me of [ada, eve]) { await like(me, 'golf'); await like(me, 'tetris'); }

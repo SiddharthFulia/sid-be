@@ -9,7 +9,7 @@ export const MOST = { newLikes: 10, seconds: 6 * 3600, rounds: 50_000, addresses
 
 const trim = (map, most) => { while (map.size > most) map.delete(map.keys().next().value); }; // the oldest
 
-// ── New likes of one game from one address, in a day (UTC) ──
+// ── New likes of one game from one address, in a day (UTC). With IPv6 the address is the network around it ──
 let day = 0;
 const likers = new Map();   // 'address|game' -> Set of who liked it. Who takes a like back and gives it again is no new person.
 

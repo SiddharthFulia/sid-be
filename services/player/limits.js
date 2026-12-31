@@ -21,7 +21,7 @@ const idHash = (id) => hashed(`player:${id}`);
  * 256 of what counts as one address here. With IPv4 the 256 addresses of a /24 belong to
  * many people, so `shared` says that much more is normal there.
  */
-function networkOf(req) {
+export function networkOf(req) {
   const own = addressGroup(clientIp(req)), shared = net.isIPv4(own);
   const wide = shared ? own.replace(/\d+$/, '0/24') : own.includes(':') ? `${own.split(':', 3).join(':')}::/48` : own;
   return { network: hashed(`network:${wide}`), shared };

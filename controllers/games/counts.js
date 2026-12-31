@@ -12,6 +12,7 @@ import { BoardError } from '../../services/games/boardStore.js';
 import { hasLiked, keepRound, knowsRound, mayLike, takeSeconds } from '../../services/games/fair.js';
 import { addPlay, counts, doesLike, likedBy, setLike, whoHash } from '../../services/games/likes.js';
 import { ON_THE_PAGE, PLAYABLE } from '../../services/games/playable.js';
+import { customerOf, networkOf } from '../../services/player/limits.js';
 import { keyOf, waitWords } from './board.js';
 
 const MINUTE = 60_000, HOUR = 60 * MINUTE;
@@ -33,8 +34,8 @@ export function whoOf(req) {
   return key && whoHash({ key });
 }
 
-function hold(name, req, limit, ms, say) {
-  const { ok, retryAfterMs } = take([{ name: `games:${name}:ip:${ipHash(req)}`, limit, ms }]);
+function hold(name, from, limit, ms, say) {
+  const { ok, retryAfterMs } = take([{ name: `games:${name}:ip:${from}`, limit, ms }]);
   if (!ok) throw new BoardError(429, 'RATE_LIMIT', `${say} Try again ${waitWords(retryAfterMs)}.`, { retryAfterMs });
 }
 
@@ -60,10 +61,10 @@ export const getCounts = answer((req) => countsFor(whoOf(req)));
 
 /** The heart of `who` on a game, or taken back. */
 export function press(req, who) {
-  const game = gameOf(req.body, PLAYABLE), { on } = req.body, from = ipHash(req);
+  const game = gameOf(req.body, PLAYABLE), { on } = req.body, from = customerOf({ ip: ipHash(req), ...networkOf(req) });
   if (typeof on !== 'boolean') throw new BoardError(400, 'ON', 'Like it or not?');
   if (!who) throw new BoardError(400, 'CLIENT_KEY', 'This browser sent no key. Reload the page to get one.');
-  hold('like', req, 60, 10 * MINUTE, 'That were many likes in a short time.');
+  hold('like', from, 60, 10 * MINUTE, 'That were many likes in a short time.');
   if (!on || doesLike(game, who)) return setLike(game, who, on);
   mayLike(from, game, who);
   const said = setLike(game, who, true);
@@ -78,7 +79,7 @@ export const postPlayed = answer((req) => {
   if (typeof round !== 'string' || !ROUND.test(round)) throw new BoardError(400, 'ROUND', 'That is no round of a game.');
   const isNew = !knowsRound(game, round);
   if (isNew && seconds < SHORTEST) throw new BoardError(400, 'TOO_SHORT', 'That was too short to count.');
-  hold('played', req, 120, HOUR, 'Many games were played from here in the last hour.');
+  hold('played', from, 120, HOUR, 'Many games were played from here in the last hour.');
   const counted = takeSeconds(from, seconds);
   if (counted < 1) throw new BoardError(429, 'RATE_LIMIT', 'Many games were played from here in the last hour.');
   addPlay(game, counted, isNew);
