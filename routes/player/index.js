@@ -23,10 +23,16 @@
 //          value is a text, or null to delete the key. rev is the one last seen, 0 for a key the account doesn't have.
 //          A conflict is not an error: somebody else has changed the key since. Merge the two, send again with the new rev
 //          (value null and rev 0: it was deleted). saved 0 means: deleted. Which keys there are: services/player/keys.json.
-//          refused: KEY (not something an account keeps), SIZE (over 64 KB), FULL (no room; message says it for the player). The rest is saved.
+//          refused: KEY (not something an account keeps), SIZE (over 64 KB), FULL (no room; message says it for the player, and
+//          whether there is some tomorrow). The rest is saved.
 //   GET    /player/results   -> { results: [Result] }, the last changed first
 //   PUT    /player/results   { results: [{ game, difficulty, level, kind, value, seconds }] } -> { results: [Result], refused: { [index]: why } }
 //          the lines as they are now; refused by the place in what was sent: GAME (no such game), FULL. kind points, time (ms), moves, strokes, stars, streak; each one sent counts as one play.
+//
+//   Bodies: 2 KB, for saves 1500 KB and for results 200 KB. Whoever isn't logged in gets 401 for those two before anything is read.
+//
+//   When the answer to a join gets lost, the account may be there all the same. Joining again with the same ID says 409 TAKEN then;
+//   a login with the same password goes through, and POST /player/code gives a restore code somebody has seen.
 //
 //   An answer that says no: { status: false, message, code, error: { code, field? }, … }. message is a sentence for the player.
 //   400 VALIDATION with field (id, name, password, figure, key, …); for saves also key, for results index: which one it was

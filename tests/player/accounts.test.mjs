@@ -74,6 +74,17 @@ test('a second tab that still asks with the old cookie doesn\'t wipe the new one
   await ada.ask('POST', '/player/logout', {}, { cookie: old }); assert.match(ada.set, /Max-Age=0/, 'only logging out clears it');
 });
 
+test('the answer to a join got lost: the same person comes in with what they typed, and gets a restore code', async () => {
+  const typed = { id: 'lost.answer', name: 'Ada', password: PASS };
+  assert.equal((await browser().post('/join', typed)).http, 201);     // nobody has read this
+  const ada = browser(), again = await ada.post('/join', typed);
+  assert.deepEqual([again.http, again.code, again.field], [409, 'TAKEN', 'id']);
+  assert.equal((await ada.login(typed.id)).http, 200);
+  const { data: { code } } = await ada.post('/code', { password: PASS }); assert.match(code, /^([2-9A-Z]{4}-){4}[2-9A-Z]{4}$/);
+  assert.equal((await browser().post('/recover', { id: typed.id, code, password: 'calm otters float' })).http, 200);
+  assert.deepEqual([(await browser().login('player1', 'not theirs')).code], ['WRONG'], 'and with an ID of somebody else the same steps lead nowhere');
+});
+
 test('whoever joins, logs in or restores in a browser that is logged in ends the login it had', async () => {
   const ada = await player(), eve = await player();
   const still = (cookie) => browser({ cookie }).who();
