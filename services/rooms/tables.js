@@ -4,6 +4,7 @@
 
 import { setImmediate } from 'timers/promises';
 import { assertRoom } from '../diskRoom.js';
+import { matchCounter } from '../games/countTables.js';
 import { bare } from './shared/names.js';
 
 // `ofOne`, `ofAll`: new characters in an hour from one address, and from everybody together.
@@ -133,6 +134,7 @@ function hourly(most) {
 export function playTables(db, most = MOST) {
   db.exec(SCHEMA);
   const q = Object.fromEntries(Object.entries(SQL).map(([name, sql]) => [name, db.prepare(sql)]));
+  const countPlays = matchCounter(db);
   let characters = db.prepare('SELECT COUNT(*) FROM play_characters').pluck().get();
   const now = (before = 0) => new Date(Date.now() - before).toISOString();
   const ofOne = hourly(most.ofOne), ofAll = hourly(most.ofAll);
@@ -143,6 +145,7 @@ export function playTables(db, most = MOST) {
     const matchId = Number(q.addMatch.run({ game, options: JSON.stringify(options), isOpen: isOpen ? 1 : 0, startedAt: new Date(startedAt).toISOString(), seconds, seats: players.length, people, winner, note: note.slice(0, 200), at }).lastInsertRowid);
     for (const p of players) q.addPlayer.run({ matchId, seat: p.seat, name: p.name, bare: p.bot ? '' : bare(p.name), bot: p.bot, place: p.place, score: Math.round(p.score) || 0 });
     q.addHour.run({ day: at.slice(0, 10), hour: Number(at.slice(11, 13)), game, people, seconds });
+    countPlays({ game, people, seconds, at });
     q.oldMatches.run(matchId - most.matches);
   });
 
