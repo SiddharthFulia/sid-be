@@ -140,7 +140,11 @@ gather, countdown (COUNTDOWN), playing, result, and again when all are ready.
   rooms of that browser that everybody has left make way for its next one.
   ROOMS_CONNECTIONS (200) connections, 12 of an address; each costs nginx two of its worker_connections, which it
   has for all sites together. LIMITS.watchers. The names in CAPITALS are read from `.env`.
-- nginx says who comes in X-Real-IP. Without it the address is unknown and has no limits; the others hold alone.
+- Whom a connection counts for is in its ticket. Before every connection the page asks `GET /api/rooms/ticket` ->
+  `{ ticket }` and connects with the sub-protocols `rooms, <ticket>`: the hash of the address, an end a minute later and
+  a signature (`tickets.js`). X-Real-IP is only believed on /api/, where nginx sets it; on /ws/ it doesn't, and hands on
+  what a visitor made up. All who come without a good ticket together have the limits of one address, except that
+  sending one of them away is only for that browser. 120 tickets a minute for an address.
 
 ## 5. A game: shared/games/<id>.js, and its entry in games/list.js
 
@@ -195,7 +199,8 @@ late99 against 25 ms. Before raising it:
   with computer players and one person each took 0.04 to 0.05. With 100 people it comes to 0.30, where the pictures
   begin to get fewer. More than that has not been tried.
 
-`addresses` is false when nginx sends no X-Real-IP: then nothing is limited for an address. `/api/stats` doesn't say it.
+`addresses` is false when nginx did not say who asked for the last ticket: then there are none, and all visitors share
+the limits of one address. `/api/stats` doesn't say it.
 
 Days and hours are UTC and belong to the end of a match. `controllers/admin/rooms.js` has the details.
 

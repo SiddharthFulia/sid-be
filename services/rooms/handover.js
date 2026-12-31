@@ -7,7 +7,8 @@
 import { fork } from 'child_process';
 import { fileURLToPath } from 'url';
 import logger from '../../helpers/logger.js';
-import { MOST, allowed, groupOf, isRooms, turnAway } from './doors.js';
+import { MOST, allowed, isRooms, turnAway } from './doors.js';
+import { groupOf, theSecret } from './tickets.js';
 
 const FILE = fileURLToPath(new URL('../../workers/rooms.js', import.meta.url));
 const HEAP = '--max-old-space-size=320';
@@ -51,6 +52,7 @@ export function startRooms() {
   let mine;
   try { mine = fork(FILE, [], { execArgv: [...process.execArgv.filter((a) => !a.startsWith('--inspect')), HEAP] }); } catch (err) { ended(err.message); return; }
   child = mine;
+  mine.send({ t: 'secret', secret: theSecret() }, () => {});      // before the first socket
   const gone = (why) => { if (child === mine) ended(why); };
   mine.on('error', (err) => { logger.warn(`[rooms] ${err.message}`); if (!mine.pid) gone(err.message); });
   mine.on('exit', (code, signal) => gone(signal || `code ${code}`));
@@ -76,7 +78,6 @@ function mayCome() {
 // are two maps, and every so often the older one goes.
 let pots = new Map(), older = new Map(), turned = Date.now();
 function mayComeFrom(address) {
-  if (!address) return true;                   // nobody says who it is
   const now = Date.now();
   if (now - turned > (OF_ADDRESS.atOnce / OF_ADDRESS.aSecond) * 1000 || pots.size >= OF_ADDRESS.known) { older = pots; pots = new Map(); turned = now; }
   const pot = pots.get(address) || older.get(address) || { left: OF_ADDRESS.atOnce, at: now };
@@ -97,7 +98,7 @@ export function initRooms(server) {
     if (sizeOf(req.rawHeaders) > MOST.header || head.length > MOST.header) return turnAway(socket, 431, 'Request Header Fields Too Large');
     // Nothing is counted while they are not there: after a restart everybody tries a few times.
     if (!ready || !child?.connected) return turnAway(socket, 503, 'Service Unavailable');
-    if (!mayComeFrom(groupOf(socket.remoteAddress, req.headers))) return turnAway(socket, 429, 'Too Many Requests');
+    if (!mayComeFrom(groupOf(req.headers))) return turnAway(socket, 429, 'Too Many Requests');
     if (leaving.size >= ON_THE_WAY || figures?.connections >= MOST.all || !mayCome()) return turnAway(socket, 503, 'Service Unavailable');
     return handOver(req, socket, head);
   });
@@ -111,7 +112,7 @@ export function initRooms(server) {
 }
 
 function handOver(req, socket, head) {
-  const { method, url, headers } = req, address = socket.remoteAddress;
+  const { method, url, headers } = req;
   // Node counts a socket that went to a child as open until the child says otherwise, and
   // server.close() waits for it. Without `server` it is not counted there, and destroy()
   // takes what is left of it here, an empty shell, off the API's own list.
@@ -122,7 +123,7 @@ function handOver(req, socket, head) {
   socket._handle?.readStop?.();
   leaving.add(socket);
   const gone = () => { leaving.delete(socket); socket.destroy(); };
-  try { child.send({ t: 'conn', req: { method, url, headers }, address, head: head.toString('base64') }, socket, gone); } catch (err) { logger.warn(`[rooms] a socket could not be handed over: ${err.message}`); gone(); }
+  try { child.send({ t: 'conn', req: { method, url, headers }, head: head.toString('base64') }, socket, gone); } catch (err) { logger.warn(`[rooms] a socket could not be handed over: ${err.message}`); gone(); }
 }
 
 /** What the process said about itself last, or null. */

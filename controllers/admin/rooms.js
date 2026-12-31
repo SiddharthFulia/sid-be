@@ -4,7 +4,7 @@
 //          on: false while their process is not there; then there are no rooms and no figures, tick and limits are null
 //          late50, late99: null until a live match ran; longest: null when none ran in the last ten minutes
 //          limits: what is in force now (ROOMS_LIVE, ROOMS_LIVE_PEOPLE)
-//          addresses: false when nginx does not say who comes, so that nothing is limited for an address
+//          addresses: false when nginx does not say who asks for a ticket: then all visitors share the limits of one address
 //   GET    /admin/rooms/matches?game=&day=&q=&offset= -> { more, matches: [Match] }   q: the beginning of a player's name
 //   GET    /admin/rooms/days?from=&to= -> { days: [{ day, game, matches, people, seconds }], hours: [24 numbers of matches], hard: [Load] }   UTC, a year at most
 //          Load { hour: '2026-12-31T14:00:00Z', live, people, load, late99, longest, rate, memory }: the hardest ten seconds of an hour with a live match, oldest first, of the last 31 of these days
@@ -17,6 +17,7 @@ import logger from '../../helpers/logger.js';
 import { error, success } from '../../helpers/res_helper.js';
 import { db } from '../../services/aiVideo/db.js';
 import { askRooms, roomsFigures } from '../../services/rooms/handover.js';
+import { addressesKnown } from '../../services/rooms/tickets.js';
 import { bare } from '../../services/rooms/shared/names.js';
 import { playTables } from '../../services/rooms/tables.js';
 
@@ -40,8 +41,8 @@ const daysAgo = (n) => new Date(Date.now() - n * 86_400_000).toISOString().slice
 
 export const getRooms = answer(async () => {
   const now = await askRooms('rooms').catch(() => null);
-  const { connections = 0, addresses = true, memory = 0 } = roomsFigures() || {};
-  return { on: !!now, tick: now?.tick ?? null, limits: now?.limits ?? null, connections, addresses, memory, rooms: now?.rooms ?? [] };
+  const { connections = 0, memory = 0 } = roomsFigures() || {};
+  return { on: !!now, tick: now?.tick ?? null, limits: now?.limits ?? null, connections, addresses: addressesKnown(), memory, rooms: now?.rooms ?? [] };
 });
 
 export const getRoomMatches = answer((req) => {

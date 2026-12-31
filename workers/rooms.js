@@ -4,7 +4,7 @@
 import http from 'http';
 import os from 'os';
 import logger from '../helpers/logger.js';
-import { accept, addressesUnknown, checkConnections, closeConnections, conns } from '../services/rooms/connections.js';
+import { accept, checkConnections, closeConnections, conns } from '../services/rooms/connections.js';
 import { loadGames } from '../services/rooms/games.js';
 import { anyLive, everySecond, stepAll } from '../services/rooms/hall.js';
 import { clock, lateStats, startLoop } from '../services/rooms/loop.js';
@@ -13,6 +13,7 @@ import { answerOwner } from '../services/rooms/owner.js';
 import { forgetPid, readRooms, saveRooms, waitForThePrevious } from '../services/rooms/restart.js';
 import { liveNow, rooms } from '../services/rooms/room.js';
 import { closeStore, openStore } from '../services/rooms/store.js';
+import { takeSecret } from '../services/rooms/tickets.js';
 
 const MOST_MEMORY = 400 * 1024 ** 2;
 const PORT = Number(process.env.ROOMS_PORT ?? 4005);
@@ -42,13 +43,14 @@ if (process.connected === false) end('the API is gone');      // it went while t
 process.on('uncaughtException', (err) => { logger.error('[rooms] crashed', err?.stack || err); end('crash', { code: 1, save: Date.now() - born > 60_000 }); });
 
 process.on('message', (m, socket) => {
+  if (m?.t === 'secret') { takeSecret(m.secret); return; }
   // A visitor who left on the way comes without a socket.
-  if (m?.t === 'conn') { if (socket && !closing) accept(m.req, socket, Buffer.from(m.head, 'base64'), m.address); else socket?.destroy(); } else if (m?.ask) tell({ answer: m.ask, ...answerOwner(m) });
+  if (m?.t === 'conn') { if (socket && !closing) accept(m.req, socket, Buffer.from(m.head, 'base64')); else socket?.destroy(); } else if (m?.ask) tell({ answer: m.ask, ...answerOwner(m) });
 });
 
 // Also here, for the day nginx sends the players directly. Without the port everything else works.
 const server = http.createServer((req, res) => { res.writeHead(404).end(); });
-server.on('upgrade', (req, socket, head) => { socket.on('error', () => {}); if (closing) socket.destroy(); else accept(req, socket, head, socket.remoteAddress); });
+server.on('upgrade', (req, socket, head) => { socket.on('error', () => {}); if (closing) socket.destroy(); else accept(req, socket, head); });
 let said = -Infinity;
 server.on('error', (err) => {
   if (Date.now() - said > 3_600_000) { said = Date.now(); logger.warn(`[rooms] port ${PORT}: ${err.code}`); }
@@ -59,7 +61,7 @@ function listen() { if (PORT && !closing) server.listen({ port: PORT, host: '127
 const figures = (memory) => {
   let players = 0;
   for (const room of rooms.values()) for (const m of room.members) if (m.conn && m.seat >= 0) players++;
-  return { rooms: rooms.size, players, ...liveNow(), connections: conns.size, addresses: !addressesUnknown(), memory, full: clock.full, ...lateStats() };
+  return { rooms: rooms.size, players, ...liveNow(), connections: conns.size, memory, full: clock.full, ...lateStats() };
 };
 
 let seconds = 0;

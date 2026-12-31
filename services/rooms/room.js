@@ -11,6 +11,7 @@ import { clock } from './loop.js';
 import { cleanOptions } from './shared/games/list.js';
 import { BACK_WITHIN, COUNTDOWN, LIMITS, STATUS, STEP_MS, ticks } from './shared/protocol.js';
 import { saveMatch } from './store.js';
+import { STRANGERS } from './tickets.js';
 import { DRAW, resigned, sendTable, sendTables, startTurns, wentAway, watchTurns } from './turns.js';
 import { put, refuse, say, textFrame } from './wire.js';
 
@@ -233,11 +234,11 @@ export function makeWay(live) {
 
 /**
  * They stay out of this room, a member or somebody at the door: this browser, and because a new key
- * is made at once, their address as well. Not when somebody in the room has the same one.
+ * is made at once, their address as well. Not when somebody in the room has the same one, or when nobody knows it.
  */
 export function refuseBack(room, who) {
   room.refused.add(who.key);
-  if (who.address && !people(room).some((m) => m !== who && m.address === who.address)) room.refusedFrom.add(who.address);
+  if (who.address && who.address !== STRANGERS && !people(room).some((m) => m !== who && m.address === who.address)) room.refusedFrom.add(who.address);
 }
 export const isRefused = (room, conn) => room.refused.has(conn.key) || (room.refusedFrom.has(conn.address) && room.opener.key !== conn.key);
 

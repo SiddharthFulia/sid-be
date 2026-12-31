@@ -21,9 +21,13 @@ import { BIN, PROTOCOL, STEP_MS, wholeTick } from '../../services/rooms/shared/p
 export const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
 export const newKey = () => randomBytes(24).toString('base64url');
 
-/** `ip`: the address the player seems to come from. `hello: false`: only the line. `games`: { id: v } besides the ones in the list. */
-export async function connect(base, { key = newKey(), name = 'Ada', look = {}, games = {}, origin = 'http://localhost:3000', ip, hello = true, headers = {} } = {}) {
-  const ws = new WebSocket(`${base}/ws/rooms`, { perMessageDeflate: false, headers: { ...(origin && { origin }), ...(ip && { 'x-real-ip': ip }), ...headers } });
+/** A ticket for this address, the way a page gets one. */
+export const ticketFrom = async (base, ip) => (await (await fetch(`${base.replace(/^ws/, 'http')}/api/rooms/ticket`, { headers: { 'x-real-ip': ip } })).json()).data?.ticket;
+
+/** `ip`: the address the player seems to come from; without one they have no ticket. `hello: false`: only the line. `games`: { id: v } besides the ones in the list. */
+export async function connect(base, { key = newKey(), name = 'Ada', look = {}, games = {}, origin = 'http://localhost:3000', ip, ticket, hello = true, headers = {} } = {}) {
+  if (ip) ticket ??= await ticketFrom(base, ip);
+  const ws = new WebSocket(`${base}/ws/rooms`, ['rooms', ...(ticket ? [ticket] : [])], { perMessageDeflate: false, headers: { ...(origin && { origin }), ...headers } });
   const waiting = new Set();
   const c = {
     ws, key, heard: [], room: null, begin: null, table: null, result: null, token: null, lobby: null, closed: null,

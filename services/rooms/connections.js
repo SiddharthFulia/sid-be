@@ -4,11 +4,12 @@
 import { performance } from 'perf_hooks';
 import { WebSocketServer } from 'ws';
 import logger from '../../helpers/logger.js';
-import { MOST, allowed, groupOf, isRooms, turnAway } from './doors.js';
+import { MOST, allowed, isRooms, turnAway } from './doors.js';
 import { heardBytes, heardText, hungUp } from './hall.js';
 import { clock } from './loop.js';
 import { tellRoom } from './room.js';
 import { BIN, LIMITS, ticks } from './shared/protocol.js';
+import { groupOf } from './tickets.js';
 import { refuse } from './wire.js';
 
 // What one connection may send: so much more every second, and so much at once, for
@@ -24,17 +25,13 @@ const WRONG = 5;                                        // messages in a minute
 const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false, clientTracking: false, maxPayload: LIMITS.message, maxFragments: 16, maxBufferedChunks: 128 });
 export const conns = new Set();
 const near = new Map();           // address -> how many connections
-let unknown = null;               // does the newest one come without an address?
-export const addressesUnknown = () => unknown === true;
 
-/** `req`: { method, url, headers }. `address`: the other end of the socket. */
-export function accept(req, socket, head, address) {
+/** `req`: { method, url, headers }. */
+export function accept(req, socket, head) {
   if (!isRooms(req.url)) return turnAway(socket, 404, 'Not Found');
   if (!allowed(req.headers)) return turnAway(socket, 403, 'Forbidden');
   if (conns.size >= MOST.all) return turnAway(socket, 503, 'Service Unavailable');
-  const group = groupOf(address, req.headers), many = near.get(group) || 0;
-  if (!group && unknown === null) logger.warn('[rooms] nginx does not say who comes (X-Real-IP): no limits for an address');
-  unknown = !group;
+  const group = groupOf(req.headers), many = near.get(group) || 0;
   if (many >= 2 * MOST.ofAddress) return turnAway(socket, 429, 'Too Many Requests');
   return wss.handleUpgrade(req, socket, head, (ws) => connected(ws, socket, group, many));
 }
@@ -48,7 +45,7 @@ function connected(ws, sock, address, many) {
     ms: null, toldAt: 0, age: 0,              // what the others are told of it
   };
   conns.add(conn);
-  if (address) near.set(address, many + 1);
+  near.set(address, many + 1);
   ws.on('error', () => {});
   ws.on('close', () => {
     conns.delete(conn);
