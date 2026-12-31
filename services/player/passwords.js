@@ -6,6 +6,7 @@
 
 import crypto from 'crypto';
 import { promisify } from 'util';
+import { roomsFigures } from '../rooms/handover.js';
 import { bare } from '../rooms/shared/names.js';
 import { busy, invalid } from './errors.js';
 
@@ -38,18 +39,21 @@ export function checkPassword(password, { handle, name }, field = 'password') {
 // ── Hashing ─────────────────────────────────────────────────────
 
 // Each hash keeps a processor busy for a good part of a second and takes 32 MB, so
-// only two run at once. Whoever comes when the line is full is asked to try again.
-const AT_ONCE = 2, IN_LINE = 20;
+// only two run at once. While people play a live game it is one: the server has two
+// processors, and the matches, which come behind the API, need one of them on time.
+// Whoever comes when the line is full is asked to try again.
+const IN_LINE = 20;
+const atOnce = () => (roomsFigures()?.live > 0 ? 1 : 2);
 let running = 0;
 const line = [];
 async function inTurn(work) {
-  if (running >= AT_ONCE) {
+  if (line.length || running >= atOnce()) {
     if (line.length >= IN_LINE) throw busy();
-    await new Promise((go) => line.push(go));      // whoever ends hands over the place
+    await new Promise((go) => line.push(go));      // whoever ends lets the next one in
   } else running += 1;
   try { return await work(); } finally {
-    const next = line.shift();
-    if (next) next(); else running -= 1;
+    running -= 1;
+    while (line.length && running < atOnce()) { running += 1; line.shift()(); }
   }
 }
 
