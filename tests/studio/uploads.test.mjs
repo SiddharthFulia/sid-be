@@ -47,6 +47,15 @@ test('sound: the recording, the song and the voice that was lent stay with their
   assert.deepEqual([(await get(`/audio/status/${jobId}`)).voice, (await get(`/audio/status/${jobId}`)).prompt], ['v2/en_speaker_6', 'good evening']);
 });
 
+test('which PC took the job and where something lies on its disk is for the owner and the PC, not for the browser that made it', async () => {
+  for (const [url, lane, body] of [['/lipsync', 'lipsync', { audioDataUrl: SOUND, portraitDataUrl: PHOTO }], ['/audio', 'audio', { kind: 'stt', audioDataUrl: SOUND }]]) {
+    const jobId = await order(url, body);
+    db.prepare(`UPDATE ${lane}_jobs SET workerId = 'the-pc', error = 'no such file: C:\\\\work\\\\in.wav' WHERE jobId = ?`).run(jobId);
+    for (const who of [ann, ...OTHERS]) { const row = await get(`${url}/status/${jobId}`, who); assert.deepEqual([row.workerId, row.error.includes('work')], [null, false], url); }
+    for (const who of [vault, worker]) { const row = await get(`${url}/status/${jobId}`, who); assert.deepEqual([row.workerId, row.error.includes('work')], ['the-pc', true], url); }
+  }
+});
+
 test('what was made without a key, or before there was one, gives its uploads to the owner and the PC', async () => {
   const jobId = await order('/lipsync', { audioDataUrl: SOUND, portraitDataUrl: PHOTO }, {});
   for (const who of [ann, ...OTHERS]) assert.equal((await get(`/lipsync/status/${jobId}`, who)).portraitUrl, undefined);

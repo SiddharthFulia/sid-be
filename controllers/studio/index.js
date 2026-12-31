@@ -27,14 +27,19 @@ import { publishLipsyncJob, publishAudioJob } from '../../services/aiVideo/messa
 import { chatGroq } from '../../services/groq.js';
 import { listRecentLogs } from '../../services/aiVideo/logStore.js';
 import { liesInVault, listFor } from '../../services/auth/vaultOnly.js';
-import { isMine, makerOf, needVault, noteMaker, notYours, seesAll } from '../../services/auth/madeBy.js';
+import { isMine, makerOf, needVault, noteMaker, notYours } from '../../services/auth/madeBy.js';
+import { isWorker } from '../../services/auth/workerKey.js';
 import { openRow } from '../../helpers/withoutPaths.js';
 import { checkOutside } from '../../services/swarm/safeFetch.js';
 
 // What somebody sent in (their photo, their voice, their song) is for the browser it came
-// from, for the owner and for the PC that works with it. A link shows what became of it.
+// from, for the owner and for the PC that works with it. A link shows what became of it. Which
+// PC it was, and where something lies on its disk, is for the owner and the PC alone.
 const withoutUploads = ({ audioUrl: _a, portraitUrl: _p, sourceUrl: _s, ...row }) => ({ ...openRow(row), ...(/melodyUrl/.test(row.voice) && { voice: null }) });
-const asked = (req, lane, row) => (seesAll(req, lane, row.jobId) ? row : withoutUploads(row));
+const asked = (req, lane, row) => {
+  if (req.vault || isWorker(req)) return row;
+  return isMine(req, lane, row.jobId) ? openRow(row) : withoutUploads(row);
+};
 
 // ─── Lip Sync ─────────────────────────────────────────────────────
 // POST /api/lipsync { audioDataUrl | audioUrl, portraitDataUrl | portraitUrl, model? }
