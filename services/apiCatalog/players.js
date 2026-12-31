@@ -1,25 +1,55 @@
-// The accounts of the players. `who` may call it: 'player' is somebody who is logged in.
-const PLAYERS = [
-  { endpoint: '/api/player/join', method: 'POST', category: 'player', subcategory: 'login', description: 'Makes an account with an ID, a name and a password, and shows the restore code this one time.', who: 'everyone', page: '/player', upstream: null, auth_required: false, rate_limit: '20 an hour and 60 a day per address, 300 an hour for everybody', cache_ttl_sec: 0, params: [{ name:'id',type:'text',required:true,source:'body' },{ name:'name',type:'text',required:true,source:'body' },{ name:'password',type:'text',required:true,source:'body' },{ name:'figure',type:'text',required:false,source:'body' }], example_url: '/api/player/join', tags: ['player'] },
-  { endpoint: '/api/player/login', method: 'POST', category: 'player', subcategory: 'login', description: 'Logs a player in with ID and password.', who: 'everyone', page: '/player', upstream: null, auth_required: false, rate_limit: '10 wrong ones per address and 20 per ID in 15 minutes', cache_ttl_sec: 0, params: [{ name:'id',type:'text',required:true,source:'body' },{ name:'password',type:'text',required:true,source:'body' }], example_url: '/api/player/login', tags: ['player'] },
-  { endpoint: '/api/player/recover', method: 'POST', category: 'player', subcategory: 'login', description: 'Sets a new password with the restore code. Every other browser is logged out, and there is a new code.', who: 'everyone', page: '/player', upstream: null, auth_required: false, rate_limit: '10 wrong ones per address in 15 minutes', cache_ttl_sec: 0, params: [{ name:'id',type:'text',required:true,source:'body' },{ name:'code',type:'text',required:true,source:'body' },{ name:'password',type:'text',required:true,source:'body' }], example_url: '/api/player/recover', tags: ['player'] },
-  { endpoint: '/api/player/logout', method: 'POST', category: 'player', subcategory: 'login', description: 'Ends the login of this browser.', who: 'everyone', page: '/player', upstream: null, auth_required: false, rate_limit: '300 a minute per address', cache_ttl_sec: 0, params: [], example_url: '/api/player/logout', tags: ['player'] },
-  { endpoint: '/api/player/me', method: 'GET', category: 'player', subcategory: 'account', description: 'Says who is logged in, or nobody.', who: 'everyone', page: '/player', upstream: null, auth_required: false, rate_limit: '300 a minute per address', cache_ttl_sec: 0, params: [], example_url: '/api/player/me', tags: ['player'] },
-  { endpoint: '/api/player/me', method: 'PATCH', category: 'player', subcategory: 'account', description: 'Changes the name or the figure of a player.', who: 'player', page: '/player', upstream: null, auth_required: 'player', rate_limit: '60 changes a minute per account', cache_ttl_sec: 0, params: [{ name:'name',type:'text',required:false,source:'body' },{ name:'figure',type:'text',required:false,source:'body' }], example_url: '/api/player/me', tags: ['player'] },
-  { endpoint: '/api/player/me', method: 'DELETE', category: 'player', subcategory: 'account', description: 'Deletes the account with everything in it, after asking for the password.', who: 'player', page: '/player', upstream: null, auth_required: 'player', rate_limit: '10 wrong passwords in 15 minutes', cache_ttl_sec: 0, params: [{ name:'password',type:'text',required:true,source:'body' }], example_url: '/api/player/me', tags: ['player'] },
-  { endpoint: '/api/player/password', method: 'POST', category: 'player', subcategory: 'account', description: 'Changes the password. Every other browser is logged out.', who: 'player', page: '/player', upstream: null, auth_required: 'player', rate_limit: '10 wrong passwords in 15 minutes', cache_ttl_sec: 0, params: [{ name:'old',type:'text',required:true,source:'body' },{ name:'password',type:'text',required:true,source:'body' }], example_url: '/api/player/password', tags: ['player'] },
-  { endpoint: '/api/player/code', method: 'POST', category: 'player', subcategory: 'account', description: 'Makes a new restore code. The old one no longer works.', who: 'player', page: '/player', upstream: null, auth_required: 'player', rate_limit: '10 wrong passwords in 15 minutes', cache_ttl_sec: 0, params: [{ name:'password',type:'text',required:true,source:'body' }], example_url: '/api/player/code', tags: ['player'] },
-  { endpoint: '/api/player/export', method: 'GET', category: 'player', subcategory: 'account', description: 'Everything that is kept about a player, as a file for them.', who: 'player', page: '/player', upstream: null, auth_required: 'player', rate_limit: '300 a minute per address', cache_ttl_sec: 0, params: [], example_url: '/api/player/export', tags: ['player'] },
-  { endpoint: '/api/player/saves', method: 'GET', category: 'player', subcategory: 'progress', description: 'The progress of a player in all games, so that another device can go on with it.', who: 'player', page: '/player', upstream: null, auth_required: 'player', rate_limit: '300 a minute per address', cache_ttl_sec: 0, params: [], example_url: '/api/player/saves', tags: ['player'] },
-  { endpoint: '/api/player/saves', method: 'PUT', category: 'player', subcategory: 'progress', description: 'Keeps new progress. If another device has changed the same thing meanwhile, its value comes back instead of being lost.', who: 'player', page: '/player', upstream: null, auth_required: 'player', rate_limit: '60 changes a minute, 512 KB per account', cache_ttl_sec: 0, params: [{ name:'changes',type:'json',required:true,source:'body' }], example_url: '/api/player/saves', tags: ['player'] },
-  { endpoint: '/api/player/results', method: 'GET', category: 'player', subcategory: 'progress', description: 'The best results of a player in every game.', who: 'player', page: '/player', upstream: null, auth_required: 'player', rate_limit: '300 a minute per address', cache_ttl_sec: 0, params: [], example_url: '/api/player/results', tags: ['player'] },
-  { endpoint: '/api/player/results', method: 'PUT', category: 'player', subcategory: 'progress', description: 'Keeps finished rounds. The better result stays, and each round is counted.', who: 'player', page: '/player', upstream: null, auth_required: 'player', rate_limit: '60 changes a minute, 3,000 lines per account', cache_ttl_sec: 0, params: [{ name:'results',type:'json',required:true,source:'body' }], example_url: '/api/player/results', tags: ['player'] },
-  { endpoint: '/api/admin/players', method: 'GET', category: 'player', subcategory: 'owner', description: 'The players, 50 at a time, with a search and three orders: newest, last seen, most time played.', who: 'vault', page: '/settings', upstream: null, auth_required: 'vault', rate_limit: null, cache_ttl_sec: 0, params: [{ name:'q',type:'text',required:false,source:'query',example:'anna' },{ name:'sort',type:'text',required:false,source:'query',example:'seen' },{ name:'after',type:'text',required:false,source:'query' }], example_url: '/api/admin/players', tags: ['player','admin'] },
-  { endpoint: '/api/admin/players/summary', method: 'GET', category: 'player', subcategory: 'owner', description: 'How many players there are, how many joined on each of the last 90 days, and how full the room for progress is.', who: 'vault', page: '/settings', upstream: null, auth_required: 'vault', rate_limit: null, cache_ttl_sec: 0, params: [], example_url: '/api/admin/players/summary', tags: ['player','admin'] },
-  { endpoint: '/api/admin/players/:no', method: 'GET', category: 'player', subcategory: 'owner', description: 'One player with their results and what is saved for them, only by name and size.', who: 'vault', page: '/settings', upstream: null, auth_required: 'vault', rate_limit: null, cache_ttl_sec: 0, params: [{ name:'no',type:'number',required:true,source:'path',example:17 }], example_url: '/api/admin/players/17', tags: ['player','admin'] },
-  { endpoint: '/api/admin/players/:no', method: 'DELETE', category: 'player', subcategory: 'owner', description: 'Deletes an account with everything in it.', who: 'vault', page: '/settings', upstream: null, auth_required: 'vault', rate_limit: null, cache_ttl_sec: 0, params: [{ name:'no',type:'number',required:true,source:'path',example:17 }], example_url: '/api/admin/players/17', tags: ['player','admin'] },
+// The accounts of the players: joining, logging in, what an account keeps, and what the
+// owner sees of them. What each address takes and answers: routes/player/index.js.
+import { entry } from './entry.js';
+import { LIMITS } from '../player/rules.js';
+
+const PAGE = '/player', CALLS = '300 a minute for one address';
+const WRITES = '60 changes a minute for one account', OWN = '10 wrong passwords in 15 minutes';
+const DAY_ONE = `on its first day ${LIMITS.firstBytes / 1024} KB and ${LIMITS.firstResults} results`;
+
+const login = [
+  { at: 'POST /api/player/join', kind: 'player/login', page: PAGE, limit: '20 an hour and 60 a day for one address, more for a whole network; 300 an hour for everybody, then slower', body: ['id!=ada', 'name!=Ada', 'password!', 'figure'],
+    what: 'Makes an account for a player with an ID, a name and a password, and shows the restore code this one time.' },
+  { at: 'POST /api/player/login', kind: 'player/login', page: PAGE, limit: '10 wrong ones for one address and 20 for one ID in 15 minutes', body: ['id!=ada', 'password!'],
+    what: 'Logs a player in with ID and password.' },
+  { at: 'POST /api/player/recover', kind: 'player/login', page: PAGE, limit: '10 wrong codes for one address in 15 minutes, a right one always goes through', body: ['id!=ada', 'code!', 'password!'],
+    what: 'Sets a new password for a player with the restore code. Every other browser is logged out, and there is a new code.' },
+  { at: 'POST /api/player/logout', kind: 'player/login', page: PAGE, limit: CALLS,
+    what: 'Logs a player out in this browser.' },
+  { at: 'GET /api/player/me', kind: 'player/account', page: PAGE, limit: CALLS,
+    what: 'Says which player is logged in at this browser, or that nobody is.' },
 ];
 
-export default PLAYERS.map((e) => ({
-  ...e, section: e.who === 'vault' ? 'owner' : 'games', what: e.description, limit: e.rate_limit, service: null, upstream_name: null,
-}));
+const account = [
+  { at: 'PATCH /api/player/me', kind: 'player/account', limit: WRITES, body: ['name', 'figure'],
+    what: 'Changes the name or the figure of a player.' },
+  { at: 'DELETE /api/player/me', kind: 'player/account', limit: OWN, body: ['password!'],
+    what: 'Deletes the account of a player with everything in it, after asking for the password.' },
+  { at: 'POST /api/player/password', kind: 'player/account', limit: OWN, body: ['old!', 'password!'],
+    what: 'Changes the password of a player. Every other browser is logged out.' },
+  { at: 'POST /api/player/code', kind: 'player/account', limit: OWN, body: ['password!'],
+    what: 'Makes a new restore code for a player. The old one no longer works.' },
+  { at: 'GET /api/player/export', kind: 'player/account', limit: CALLS,
+    what: 'Gives a player everything that is kept about them, as a file.' },
+  { at: 'GET /api/player/saves', kind: 'player/progress', limit: CALLS,
+    what: 'Gives the progress of a player in all games, so that another device can go on with it.' },
+  { at: 'PUT /api/player/saves', kind: 'player/progress', limit: `${WRITES}; ${LIMITS.ownBytes / 1024} KB for one account, ${DAY_ONE}`, body: ['changes!:array'],
+    what: 'Keeps new progress of a player. If another device has changed the same thing meanwhile, its value comes back instead of being lost.' },
+  { at: 'GET /api/player/results', kind: 'player/progress', limit: CALLS,
+    what: 'Gives the best results of a player in every game.' },
+  { at: 'PUT /api/player/results', kind: 'player/progress', limit: `${WRITES}; ${LIMITS.results.toLocaleString('en')} lines for one account, ${DAY_ONE}`, body: ['results!:array'],
+    what: 'Keeps the finished rounds of a player. The better result stays, and each round is counted.' },
+].map((e) => ({ page: PAGE, who: 'player', ...e }));
+
+const owner = [
+  { at: 'GET /api/admin/players', limit: '50 in one answer', query: ['q=anna', 'sort=seen', 'after'],
+    what: 'Lists the accounts of players with a search and three orders: the newest, the last seen, the most time played.' },
+  { at: 'GET /api/admin/players/summary',
+    what: 'Counts the accounts of players and who joined on each of the last 90 days, and says how full the room for their progress is.' },
+  { at: 'GET /api/admin/players/:no', example: '/api/admin/players/17',
+    what: 'Shows the account of one player with their results, and what is saved for them only by name and size.' },
+  { at: 'DELETE /api/admin/players/:no', example: '/api/admin/players/17',
+    what: 'Deletes the account of a player with everything in it.' },
+].map((e) => ({ kind: 'admin/players', page: '/settings', who: 'vault', ...e }));
+
+export default [...[...login, ...account].map(entry('games')), ...owner.map(entry('owner'))];

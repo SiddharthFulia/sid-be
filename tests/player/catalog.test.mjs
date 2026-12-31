@@ -14,7 +14,7 @@ test('each route has its entry, and each entry its route', () => {
   assert.equal(routes.length, 18);
   assert.deepEqual(entries.map((e) => `${e.method} ${e.endpoint}`).sort(), routes.sort());
   for (const e of entries) {
-    assert.ok(e.description.endsWith('.') && e.page.startsWith('/') && ['everyone', 'player', 'vault'].includes(e.who), e.endpoint);
+    assert.ok(e.description.endsWith('.') && [e.page].flat().every((p) => p.startsWith('/')) && ['everyone', 'player', 'vault'].includes(e.who), e.endpoint);
     assert.equal(e.who === 'vault', e.endpoint.startsWith('/api/admin/'));
   }
 });
