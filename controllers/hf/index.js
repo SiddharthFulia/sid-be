@@ -4,6 +4,7 @@ import { summarizeText } from '../../services/summarize.js';
 import { CapacityError } from '../../services/swarm/errors.js';
 import { takePicture } from '../../services/swarm/rateLimit.js';
 import { ipHash } from '../../services/swarm/workspace.js';
+import { isWorker } from '../../services/auth/workerKey.js';
 import { generateImage, editImage, status, ImageError, PROVIDERS } from '../../services/imageGen/index.js';
 import { sniff, pictureInfo } from '../../services/editor/sniff.js';
 import logger from '../../helpers/logger.js';
@@ -19,8 +20,9 @@ const noPicture = (res, err, job) => {
   error(res, failure.message, failure.status, { kind: failure.kind });
 };
 
-// Counted once the request is complete, so a mistake in it costs nothing. The owner is not limited.
-const count = (req) => { if (!req.vault) takePicture(ipHash(req)); };
+// Counted once the request is complete, so a mistake in it costs nothing. The owner is not limited,
+// and neither is the PC with the graphics card when it says who it is.
+const count = (req) => { if (!req.vault && !isWorker(req)) takePicture(ipHash(req)); };
 
 export const postImageGen = async (req, res) => {
   try {
@@ -66,8 +68,9 @@ export const getImageTools = async (_req, res) => {
 
 export const postTTS = async (req, res) => {
   try {
-    const { text, voice, lang } = req.body;
-    if (!text) return error(res, 'Text is required', 400);
+    const { text, voice, lang } = req.body || {};
+    if (typeof text !== 'string' || !text.trim()) return error(res, 'Text is required', 400);
+    if (text.length > 200) return error(res, 'The text is too long. 200 characters is the most.', 400);
 
     const start = Date.now();
     const result = await textToSpeech(text, voice, lang);
@@ -76,7 +79,7 @@ export const postTTS = async (req, res) => {
     success(res, result);
   } catch (err) {
     logger.error('TTS failed', err.message);
-    error(res, err.message);
+    error(res, err.message, err.status);
   }
 };
 

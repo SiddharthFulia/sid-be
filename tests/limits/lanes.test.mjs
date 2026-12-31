@@ -84,3 +84,8 @@ test('over HTTP: the twenty-first video of an hour is not written down and wakes
   assert.equal((await ask('POST', '/ai-video/generate', {}, order)).http, 200);
   assert.equal((await ask('POST', '/image-enhance', from, { dataUrl: PHOTO, prompt: 'a cat walks', engine: 'atelier', workflow: 'sdxl-polish' })).http, 200, 'pictures have a counter of their own');
 });
+
+test('a text to speak is a text: nothing else gets as far as the day\'s allowance', async () => {
+  for (const text of [5, ['a'], { length: 1 }, '', '   ', null]) assert.equal((await ask('POST', '/tts', {}, { text })).http, 400, JSON.stringify(text));
+  const long = await ask('POST', '/tts', {}, { text: 'x'.repeat(201) }); assert.deepEqual([long.http, long.message], [400, 'The text is too long. 200 characters is the most.']);
+});

@@ -28,7 +28,7 @@ function checkTTSRateLimit() {
     ttsRateLimit.resetAt = now + 60000;
   }
   if (ttsRateLimit.count >= TTS_MAX_RPM) {
-    throw new Error('TTS rate limit: max 10 requests per minute. Try again shortly.');
+    throw Object.assign(new Error('Many people are using the voices right now. Try again in a minute.'), { status: 429 });
   }
   ttsRateLimit.count++;
 }
@@ -40,7 +40,7 @@ function checkTTSDailyLimit(charCount) {
     ttsDayReset = today + 86400000;
   }
   if (ttsDailyChars + charCount > TTS_MAX_DAILY_CHARS) {
-    throw new Error(`TTS daily limit reached (${TTS_MAX_DAILY_CHARS} chars/day). Resets at midnight.`);
+    throw Object.assign(new Error('The voices have no more words for today. They start again at midnight UTC.'), { status: 429 });
   }
   ttsDailyChars += charCount;
 }
