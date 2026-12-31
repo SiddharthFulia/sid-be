@@ -211,12 +211,11 @@ function play(s, seat, { b, hit, col }) {
 /* ── the computer players ─────────────────────────────────── */
 
 // How many thoughts (16 a second) before they begin and between two presses, how far off
-// their judgement is, how many of their ideas they follow to the next piece, and how much
-// they wait for more rows at once.
+// their judgement is, and how much they wait for more rows at once.
 const LEVELS = [null,
-  { before: 13, between: 6, wrong: 2, ideas: 0, greed: 0 },
-  { before: 6, between: 4, wrong: 0.9, ideas: 0, greed: 0.5 },
-  { before: 2, between: 2, wrong: 0.15, ideas: 5, greed: 1 },
+  { before: 18, between: 8, wrong: 4, greed: 0 },
+  { before: 14, between: 6, wrong: 2, greed: 0.2 },
+  { before: 8, between: 4, wrong: 1, greed: 0.5 },
 ];
 const ALL = (1 << W) - 1;
 // The pieces as rows of bits, without the empty edges of their boxes.
@@ -258,22 +257,20 @@ function worth(well) {
 }
 const gain = (made, k, well) => (made > 1 ? 0.8 + made * made * 0.9 * (0.4 + k.greed) : made ? (well[ROWS - 9] ? 1.2 : 0.8 - k.greed) : 0);
 
-function ways(well, kind, k, mind) {
-  const list = [];
+function plan({ cells, kind, x: here }, mind) {
+  const k = LEVELS[mind.level], well = bitsOf(cells);
+  let best = { turn: 0, x: here, good: -Infinity };
   for (let turn = 0; turn < 4; turn++) {
     const bits = BITS[kind][turn];
     if (BITS[kind].findIndex((o) => o.wide === bits.wide && o.rows.join() === bits.rows.join()) < turn) continue;
     for (let x = 0; x + bits.wide <= W; x++) {
       const d = dropped(well, bits, x);
-      if (d) list.push({ turn, x: x - bits.x0, well: d[0], good: worth(d[0]) + gain(d[1], k, d[0]) + (random(mind) - 0.5) * 2 * k.wrong });
+      if (!d) continue;
+      const good = worth(d[0]) + gain(d[1], k, d[0]) + (random(mind) - 0.5) * 2 * k.wrong;
+      if (good > best.good) best = { turn, x: x - bits.x0, good };
     }
   }
-  return list.sort((a, b) => b.good - a.good);
-}
-function plan(w, mind) {
-  const k = LEVELS[mind.level], list = ways(bitsOf(w.cells), w.kind, k, mind);
-  for (const way of list.slice(0, k.ideas)) way.good = ways(way.well, w.next[0], k, mind)[0]?.good ?? -999;
-  return list.slice(0, k.ideas || 1).reduce((best, way) => (best && best.good >= way.good ? best : way), null) ?? { turn: 0, x: w.x };
+  return best;
 }
 
 export default {
