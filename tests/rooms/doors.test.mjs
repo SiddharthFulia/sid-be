@@ -10,7 +10,7 @@ import { GAMES, loadGames } from '../../services/rooms/games.js';
 import { everySecond, heardText } from '../../services/rooms/hall.js';
 import { clock } from '../../services/rooms/loop.js';
 import { STATUS, ticks } from '../../services/rooms/shared/protocol.js';
-import { enter, liveIsFull, makeWay, newRoom, rooms } from '../../services/rooms/room.js';
+import { MOST_LIVE, enter, liveIsFull, makeWay, newRoom, rooms } from '../../services/rooms/room.js';
 
 const S = await startServer();
 after(() => S.stop());
@@ -96,11 +96,11 @@ test('who may not open another room ends nobody else\'s by asking, and keeps the
   const visitor = (name, key = name) => ({ ws: { readyState: 1 }, sock: { writableLength: 0, write() {} }, name, look: {}, key, address: null, games: { 'ribbon-arena': GAMES['ribbon-arena'].v }, room: null, member: null, ask: null });
   const open = (conn) => heardText(conn, JSON.stringify({ t: 'open', game: 'ribbon-arena', options: { minutes: 3 }, isOpen: true, watch: true, seats: 4 }));
   clock.tick = 1000;
-  const waiting = Array.from({ length: 6 }, (_, i) => visitor(`Waits${i}`));
+  const waiting = Array.from({ length: MOST_LIVE.rooms - 2 }, (_, i) => visitor(`Waits${i}`));
   const [one, two, three] = ['One', 'Two', 'Three'].map((name) => visitor(name, 'the same browser'));
   for (const conn of [...waiting, one, two]) open(conn);
   enter(one.room, visitor('Friend'), false);
-  assert.equal(rooms.size, 8);
+  assert.equal(rooms.size, MOST_LIVE.rooms);
   assert.equal(liveIsFull(), true);
   clock.tick += ticks(6 * 60);
   const before = [...rooms.keys()], { room } = one;
@@ -110,7 +110,7 @@ test('who may not open another room ends nobody else\'s by asking, and keeps the
   assert.equal(one.room, room);
   assert.equal(three.room, null);
   open(visitor('New'));                        // who may open one gets the place of who waits
-  assert.equal(rooms.size, 8);
+  assert.equal(rooms.size, MOST_LIVE.rooms);
   assert.equal(waiting[0].room, null);
   rooms.clear();
 });
@@ -134,7 +134,7 @@ test('alone with computers: the room makes way after five minutes, but no match 
   await loadGames();
   const minutes = (n) => { for (let i = 0; i < n * 60; i++) { clock.tick += ticks(1); for (const r of rooms.values()) for (const m of r.members) m.active = clock.tick; everySecond(); } };
   clock.tick = 1000;
-  const all = Array.from({ length: 8 }, (_, i) => guest(`Solo${i}`));
+  const all = Array.from({ length: MOST_LIVE.rooms }, (_, i) => guest(`Solo${i}`));
   for (const conn of all) {
     tell(conn, RIBBON);
     for (let i = 0; i < 3; i++) tell(conn, { t: 'bot', add: 3 });
@@ -153,7 +153,7 @@ test('alone with computers: the room makes way after five minutes, but no match 
   for (const { room } of all) { room.status = STATUS.PLAYING; room.at = clock.tick; }
   minutes(2);
   assert.equal(comes('Vera'), false);
-  assert.equal(rooms.size, 8, 'nobody is thrown out of a match that has just begun');
+  assert.equal(rooms.size, MOST_LIVE.rooms, 'nobody is thrown out of a match that has just begun');
   // It was their last one there: once more is not possible while others wait.
   Object.assign(first, { status: STATUS.RESULT, match: null });
   tell(all[0], { t: 'ready', on: true });
@@ -163,7 +163,7 @@ test('alone with computers: the room makes way after five minutes, but no match 
   // And a match that has lasted for more than five minutes ends for somebody.
   minutes(4);
   assert.equal(comes('Willi'), true);
-  assert.equal(rooms.size, 8);
+  assert.equal(rooms.size, MOST_LIVE.rooms);
   // With a second person in it a room is safe.
   for (const { room } of all) if (room) enter(room, guest('Friend'), true);
   minutes(6);
@@ -176,7 +176,7 @@ test('alone with computers: the room makes way after five minutes, but no match 
 test('a second person who has just come saves the room, also when it was the last match', async () => {
   await loadGames();
   clock.tick = 1000;
-  const all = Array.from({ length: 8 }, (_, i) => guest(`Solo${i}`));
+  const all = Array.from({ length: MOST_LIVE.rooms }, (_, i) => guest(`Solo${i}`));
   for (const conn of all) tell(conn, RIBBON);
   const { room } = all[0];
   room.last = true;
