@@ -8,6 +8,19 @@ import { startServer, twoIn } from './server.mjs';
 const S = await startServer();
 after(() => S.stop());
 
+test('the figures tell a room where somebody waits from a match that runs', async () => {
+  const says = (what, live, playing) => S.until(what, async () => { const { rooms } = (await (await fetch(`${S.root}/api/stats`)).json()).data; return rooms?.live === live && rooms.playing === playing; });
+  const a = await S.player({ name: 'Ada' }), b = await S.player({ name: 'Ben' });
+  a.send('open', { game: 'test-live', isOpen: true, seats: 2, options: { goal: 200 } }); await a.until(() => a.room);
+  await says('one waits, nothing runs', 1, 0);
+  b.send('join', { code: a.room.id }); await a.until(() => a.room.seats[1]);
+  await says('two in the room, still nothing', 1, 0);
+  a.send('ready', { on: true }); b.send('ready', { on: true });
+  await says('they play', 1, 1);
+  a.send('leave'); b.send('leave'); await says('both have left', 0, 0);
+  await a.close(); await b.close();
+});
+
 test('open, join, ready, countdown, pictures, the end, and once more', async () => {
   const a = await S.player({ name: 'Ada' }), b = await S.player({ name: 'Ben' });
   assert.deepEqual([a.welcome.p, a.welcome.name, a.welcome.chars, a.welcome.full], [1, 'Ada', [], false]);

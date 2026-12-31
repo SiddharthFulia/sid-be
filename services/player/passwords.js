@@ -40,8 +40,9 @@ export function checkPassword(password, { handle, name }, field = 'password') {
 // ── Hashing ─────────────────────────────────────────────────────
 
 // Each hash keeps a processor busy for a good part of a second and takes 32 MB, so
-// only two run at once. While people play a live game it is one: the server has two
-// processors, and the matches, which come behind the API, need one of them on time.
+// only two run at once. While a match of a live game runs it is one: the server has two
+// processors, and the matches, which come behind the API, need one of them on time. A
+// room where people still wait for each other needs none.
 // One address gets four places in the line, and the turns go round the addresses, so
 // nobody waits longer because somebody else has asked four times. When all places are
 // taken, an address with fewer of them gets one from the address with the most. So a few
@@ -49,7 +50,7 @@ export function checkPassword(password, { handle, name }, field = 'password') {
 // finds no place, or loses it, is asked to try again. Who hangs up leaves the line.
 // `who` is a visitor (limits.js).
 const IN_LINE = 20, OF_ONE = 4;
-const atOnce = () => (roomsFigures()?.live > 0 ? 1 : 2);
+const atOnce = () => (roomsFigures()?.playing > 0 ? 1 : 2);
 let running = 0;
 const line = new Map();      // address -> those from there who wait. The addresses stand in the order of their turns
 const inLine = () => [...line.values()].reduce((sum, some) => sum + some.length, 0);

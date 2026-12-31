@@ -5,13 +5,13 @@ import assert from 'node:assert/strict';
 import child_process from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { syncBuiltinESMExports } from 'node:module';
-// The process of the rooms is one of ours that only says how many live rooms there are.
+// The process of the rooms is one of ours that only says how many live matches there are.
 const rooms = Object.assign(new EventEmitter(), { pid: 1, connected: true, send: (_, done) => done?.(), kill() {} });
 child_process.fork = () => rooms; syncBuiltinESMExports();
 const { browser, close, db, hashing, player, rowOf, unanswered, until } = await import('./stand.mjs');
 const { roomsFigures, startRooms } = await import('../../services/rooms/handover.js');
 process.env.ROOMS = 'on'; startRooms();
-const playing = (live) => rooms.emit('message', { t: 'beat', figures: { live } });
+const playing = (matches, live = matches) => rooms.emit('message', { t: 'beat', figures: { live, playing: matches } });
 test.after(close);
 const wait = (ms) => new Promise((r) => { setTimeout(r, ms); });
 /** How many have got a place so far, running or in the line: each is counted at that moment (oneHash in services/player/limits.js). */
@@ -28,7 +28,7 @@ test('two at once, one while a live match runs, two again after it, and everybod
   playing(1); endOne(); await now(2);                  // the second one still runs, so no other begins
   endOne(); await now(3); endOne(); await now(4);      // one after the other
   playing(3); endOne(); await now(5);
-  playing(0); endOne(); await now(7);                  // the match is over: two begin
+  playing(0, 1); endOne(); await now(7);               // the match is over, though somebody is still in the room: two begin
   endOne(); await now(8); endOne(); await now(9);
   endOne(); endOne();
   assert.deepEqual((await Promise.all(all)).map((a) => a.http), Array(9).fill(401));

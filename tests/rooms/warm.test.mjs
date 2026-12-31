@@ -25,7 +25,7 @@ test('every live game plays, for the time that was given', async () => {
 test('no room, no player, no step of the clock and no figure of it stays behind', async () => {
   await warmUp(games, undefined, 120);
   assert.equal(rooms.size, 0);
-  assert.deepEqual(Object.values(liveNow()), [0, 0]);
+  assert.deepEqual(Object.values(liveNow()), [0, 0, 0]);
   assert.deepEqual([clock.tick, measured(), lateStats().longest], [0, 0, null]);
 });
 

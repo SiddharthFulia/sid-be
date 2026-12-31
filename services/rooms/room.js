@@ -39,10 +39,11 @@ export const inMatch = (room) => room.status === STATUS.COUNTDOWN || room.status
 const people = (room) => room.members.filter((m) => !m.bot);
 const seated = (room) => room.seats.filter(Boolean);
 
-/** The live games that have somebody in them, and how many that are. */
+/** The live games that have somebody in them, how many that are, and in how many rooms a match runs or is about to. */
 export function liveNow() {
-  const now = { live: 0, inLive: 0 };
+  const now = { live: 0, inLive: 0, playing: 0 };
   for (const room of rooms.values()) {
+    if (isLive(room) && inMatch(room)) now.playing += 1;
     const here = isLive(room) ? room.members.filter((m) => m.conn).length : 0;
     if (here) { now.live += 1; now.inLive += here; }
   }

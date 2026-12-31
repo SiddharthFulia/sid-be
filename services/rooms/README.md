@@ -27,7 +27,7 @@ What the server and the page agree on. The shared code is in `shared/`; the webs
   four in line on each gets less, 60 ms at least. A table gets its first computer player only while there are less than
   12 such tables, two for an address, and the thinking took no more than 0.3 of a core over the last ten seconds.
   A table among people always opens.
-- `/api/stats` has `rooms`: rooms, players, live (rooms of live games with somebody in them), inLive (people there),
+- `/api/stats` has `rooms`: rooms, players, live (rooms of live games with somebody in them), inLive (people there), playing (live matches that run),
   connections, memory, full, late50, late99 (ms, the last 8192 steps), longest (ms, the last ten minutes), load (the part of a core the loop uses),
   thinking (the part of a core the computers of the table games used over the last ten seconds, in a thread of their own), rate.
 
