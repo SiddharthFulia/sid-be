@@ -47,11 +47,20 @@ function readonlyDb() {
 
 // ── Schema cache ────────────────────────────────────────────────
 // Built from sqlite_master (list tables) + PRAGMA table_info (columns).
-// Cached for 30s. Includes ~3 sample rows per table for the Groq prompt
-// so the model can reason about real column shapes (long strings, JSON,
-// timestamps) rather than just type names.
+// Cached for 30s.
 const SCHEMA_TTL_MS = 30 * 1000;
 let _schemaCache = { ts: 0, tables: null };
+
+// The prompt for Groq gets one sample row of these tables and of no other: rows
+// that say nothing about any person. A table that is not named here, a new one as
+// well, is only described by its columns.
+const SAMPLED = new Set(['chess_puzzles', 'city_places', 'lab_copies']);
+
+// Hashes of passwords and of logins (services/player/store.js). For this view they
+// don't exist: not in the list, and no question that names them is run. SQLite has no
+// way to name a table without writing its name, so looking for the text is enough.
+const HIDDEN = ['player_secrets', 'player_sessions'];
+const HIDDEN_RE = new RegExp(HIDDEN.join('|'), 'i');
 
 function buildSchema() {
   const ro = readonlyDb();
@@ -63,7 +72,7 @@ function buildSchema() {
     `SELECT name FROM sqlite_master
        WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '%\\_fts%' ESCAPE '\\'
        ORDER BY name ASC`,
-  ).all();
+  ).all().filter((t) => !HIDDEN.includes(t.name.toLowerCase()));
 
   const tables = [];
   for (const t of rawTables) {
@@ -92,8 +101,7 @@ function buildSchema() {
       // shapes without bloating tokens. Each cell truncated to 50 chars
       // (was 200, was 3 rows — together that overflowed Groq's 12k TPM
       // budget on llama-3.3-70b for a ~30-table sid.db).
-      // None from the rooms: the names of players stay here.
-      if (!name.startsWith('play_')) sample = ro.prepare(`SELECT * FROM ${quoteIdent(name)} LIMIT 1`).all().map(truncateRowForPrompt);
+      if (SAMPLED.has(name)) sample = ro.prepare(`SELECT * FROM ${quoteIdent(name)} LIMIT 1`).all().map(truncateRowForPrompt);
     } catch (e) {
       // Some tables (e.g. virtual FTS shadow tables) can't be SELECTed
       // generically; skip silently.
@@ -176,7 +184,8 @@ const DENY_KEYWORDS = [
   'CREATE', 'ATTACH', 'DETACH', 'PRAGMA', 'REINDEX', 'REPLACE', 'VACUUM',
 ];
 const DENY_RE = new RegExp(`\\b(${DENY_KEYWORDS.join('|')})\\b`, 'i');
-const HIDDEN_RE = new RegExp(`\\b(${HIDDEN_COLUMNS.join('|')})\\b`, 'i');
+const HIDDEN_COLUMN_RE = new RegExp(`\\b(${HIDDEN_COLUMNS.join('|')})\\b`, 'i');
+const HIDDEN_REASON = 'The logins of players can\'t be looked at here.';
 
 export function vetSql(rawSql) {
   if (!rawSql || typeof rawSql !== 'string') {
@@ -201,12 +210,13 @@ export function vetSql(rawSql) {
   if (!head.startsWith('SELECT') && !head.startsWith('WITH')) {
     return { ok: false, reason: 'Only SELECT (or WITH … SELECT) queries are allowed.' };
   }
+  if (HIDDEN_RE.test(sql)) return { ok: false, reason: HIDDEN_REASON };
   // Deny-list any write keyword anywhere in the query.
   const m = sql.match(DENY_RE);
   if (m) {
     return { ok: false, reason: `Disallowed keyword in SQL: ${m[1].toUpperCase()}.` };
   }
-  if (HIDDEN_RE.test(sql)) {
+  if (HIDDEN_COLUMN_RE.test(sql)) {
     return { ok: false, reason: 'Which browser a row belongs to is not shown here.' };
   }
   // Cap at 200 rows. If the user supplied a LIMIT we leave it (they may
@@ -222,6 +232,11 @@ export function vetSql(rawSql) {
 // some obscure SELECT path could mutate state (it can't, but it costs
 // us nothing). 5s statement-level timeout via setImmediate cancel.
 export function runSelect(sql) {
+  if (HIDDEN_RE.test(String(sql))) {
+    const err = new Error(HIDDEN_REASON);
+    err.status = 403;
+    throw err;
+  }
   const ro = readonlyDb();
   // better-sqlite3 doesn't expose a per-statement timeout, but it has a
   // global busy-timeout (default 5s). For long-running SELECTs we rely
@@ -258,8 +273,8 @@ export function runSelect(sql) {
 }
 
 // ── Groq → SQL helper ───────────────────────────────────────────
-// Builds a dynamic system prompt from the live schema (+ 3 sample rows
-// per table), asks llama-3.3-70b for JSON { sql, explanation }, parses
+// Builds a dynamic system prompt from the live schema (+ a sample row
+// of the few tables in SAMPLED), asks llama-3.3-70b for JSON { sql, explanation }, parses
 // the response, and returns the raw extracted strings. Caller is
 // responsible for vetting the SQL before running it.
 export async function askGroqForSql(question, { focusTable = null } = {}) {
