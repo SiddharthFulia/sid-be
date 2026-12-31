@@ -14,7 +14,7 @@
 // history. The FE keeps the running list locally and appends.
 
 import { db } from './db.js';
-import { withoutPaths } from '../../helpers/withoutPaths.js';
+import { openLine } from '../../helpers/withoutPaths.js';
 
 const VALID_LANES = new Set(['video', 'image', 'lipsync', 'audio', 'mesh', 'combine', 'deepfake']);
 
@@ -78,8 +78,8 @@ export function appendLog(jobId, lane, msg, explicitRenderId = null) {
   return info.lastInsertRowid;
 }
 
-// Lines from before the paths were taken out where they are written are still kept.
-const shown = (rows) => rows.map((row) => ({ ...row, msg: withoutPaths(row.msg) }));
+// Lines from before these things were taken out where they are written are still kept.
+const shown = (rows) => rows.map((row) => ({ ...row, msg: openLine(row.msg) }));
 
 /**
  * List logs for a job. Two modes:

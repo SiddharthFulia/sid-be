@@ -2,11 +2,12 @@
 // switched on days later, and what lies in the vault is made by it too. "Not found" means
 // to it that the job is gone, and a picture without its words is made from nothing.
 
-import { PHOTO, SOUND, STRANGERS, ask, make, picture, worker } from './stand.mjs';
+import { NOBODY, PHOTO, SOUND, STRANGERS, ask, get, make, picture, vault, worker } from './stand.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 const { db } = await import('../../services/aiVideo/db.js');
+const { appendLog } = await import('../../services/aiVideo/logStore.js');
 const START = 'https://res.cloudinary.com/test/start.jpg';
 const film = async () => (await make('/ai-video/generate', { prompt: 'a boat at night', provider: 'local', silentWake: true, imageUrl: START })).jobId;
 const order = async (url, headers = worker) => { const r = await ask('GET', url, headers); assert.equal(r.http, 200, url); return r.data; };
@@ -41,4 +42,19 @@ test('and what the other lanes need for theirs', async () => {
   const { jobId } = await make('/mesh/generate', { prompt: 'a cat', model: 'trellis', imageUrl: START });
   const model = await order(`/gpu-worker/mesh-job/${jobId}`);
   assert.deepEqual([model.status, model.prompt, model.model, model.imageUrl], ['queued', 'a cat', 'trellis', START]);
+});
+
+test('the lines of a job do not name the PC, and those of a deepfake are for the vault', async () => {
+  const jobId = await film();
+  appendLog(jobId, 'video', 'picked up by worker local-MY-PC');   // as older ones are kept
+  for (const logLine of ['picked up by worker local-MY-PC', `i2v source: ${START}`, '✓ published in 9s']) assert.equal((await ask('POST', '/gpu-worker/job-progress', worker, { jobId, logLine })).http, 200);
+  assert.ok(!db.prepare('SELECT msg FROM job_logs WHERE jobId = ? ORDER BY id DESC LIMIT 3').all(jobId).some((l) => /MY-PC|start\.jpg/.test(l.msg)));
+  const { logs } = await get(`/job-logs/video/${jobId}`);
+  assert.deepEqual(logs.map((l) => l.msg).sort(), ['i2v source: your picture', 'picked up by worker', 'picked up by worker', '✓ published in 9s']);
+  db.prepare('UPDATE jobs SET workerId = ? WHERE videoId = ?').run('local-MY-PC', jobId);
+  assert.ok(!JSON.stringify(await get(`/ai-video/status/${jobId}`)).includes('MY-PC'));
+
+  appendLog('dpf_1', 'deepfake', 'swapping');
+  for (const headers of NOBODY) assert.deepEqual((await get('/job-logs/deepfake/dpf_1', headers)).logs, []);
+  assert.equal((await get('/job-logs/deepfake/dpf_1', vault)).logs.length, 1);
 });
