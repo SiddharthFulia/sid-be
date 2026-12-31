@@ -50,6 +50,7 @@ test('an online match is played to its end when no copy of it can be kept', asyn
   const before = games(), { data: { matchId, whiteSession } } = await anna('POST', '/matches', { whiteName: 'W' });
   const { data: { blackSession } } = await boris('POST', `/matches/${matchId}/join`, { blackName: 'B' });
   assert.equal((await anna('POST', `/matches/${matchId}/move`, { session: whiteSession, uci: 'e2e4' })).status, 200);
-  assert.equal((await boris('POST', `/matches/${matchId}/resign`, { session: blackSession })).data.result, '1-0');
+  const { data: over } = await boris('POST', `/matches/${matchId}/resign`, { session: blackSession });
+  assert.deepEqual([over.result, over.saved, (await anna('GET', `/matches/${matchId}?session=${whiteSession}`)).data.saved], ['1-0', false, false]);
   assert.deepEqual([games(), spaceTaken()], [before, really()]);
 });

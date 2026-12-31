@@ -68,6 +68,23 @@ test('out of time', async () => {
   for (const ask of [anna, boris]) assert.equal((await games(ask)).length, 1);
 });
 
+test('once a match is over, each player reads whether it is among their games', async () => {
+  const [anna, boris] = [browser(), browser()], state = async (ask, id, session) => (await ask('GET', `/matches/${id}${session ? `?session=${session}` : ''}`)).data;
+  const { id, whiteSession: w, blackSession: b } = await start(anna, boris);
+  assert.ok(!('saved' in (await move(anna, id, w, 'e2e4')).data)); assert.ok(!('saved' in await state(boris, id, b)));
+  assert.equal((await boris('POST', `/matches/${id}/resign`, { session: b })).data.saved, true);
+  assert.deepEqual([(await state(anna, id, w)).saved, (await state(boris, id, b)).saved, 'saved' in await state(anna, id), 'saved' in await state(anna, id, 'nonsense')], [true, true, false, false]);
+  // Who deletes the copy, or came with a page that sends no key, has none.
+  await anna('DELETE', `/games/${(await games(anna))[0].id}`);
+  assert.deepEqual([(await state(anna, id, w)).saved, (await state(boris, id, b)).saved], [false, true]);
+  const old = await start(oldPage, boris); await move(oldPage, old.id, old.whiteSession, 'e2e4');
+  assert.equal((await oldPage('POST', `/matches/${old.id}/resign`, { session: old.whiteSession })).data.saved, false);
+  assert.equal((await state(boris, old.id, old.blackSession)).saved, true);
+  // The same moves played before are another match.
+  const again = await start(anna, boris); await move(anna, again.id, again.whiteSession, 'd2d4'); silent(again.id);
+  assert.deepEqual([(await state(anna, again.id)).status, (await state(anna, again.id, again.whiteSession)).saved], ['aborted', true]);
+});
+
 test('nothing is kept of a match without a move', async () => {
   const [anna, boris] = [browser(), browser()];
   const { id, blackSession } = await start(anna, boris);

@@ -67,6 +67,10 @@ function insert(data, ownerHash) {
   return { id: info.lastInsertRowid, ...row };
 }
 
+/** Did this browser get its copy of an online match that is over? None is made when the room is full, or for a page that sent no key. */
+export const hasCopy = ({ pgn, completedAt }, ownerHash) => !!ownerHash && canSave()
+  && !!db.prepare("SELECT 1 FROM chess_games WHERE ownerHash = ? AND mode = 'live' AND pgn = ? AND createdAt >= ?").get(ownerHash, pgn, completedAt);
+
 export function createGame(data, ownerHash = null) {
   needSaving();
   const size = sizeOf(data);

@@ -15,7 +15,7 @@ import logger from '../../helpers/logger.js';
 import { Chess } from 'chess.js';
 import { bestMove, analyze, play, engineStatus } from '../../services/chess/engine.js';
 import { GameRefused, readGame, readGames } from '../../services/chess/gameInput.js';
-import { createGame, getGame, updateGame, deleteGame, listGames, bulkCreateGames, canSave } from '../../services/chess/gameStore.js';
+import { createGame, getGame, updateGame, deleteGame, listGames, bulkCreateGames, canSave, hasCopy } from '../../services/chess/gameStore.js';
 import { whoAsks } from '../../services/chess/owners.js';
 import { NoRoom } from '../../services/diskRoom.js';
 import {
@@ -288,6 +288,9 @@ function archiveMatchToGames(row) {
   }
 }
 
+/** A match as one of its players reads it. Once it is over, `saved` says whether it is among their games. */
+const viewOf = (row, side) => ({ ...publicView(row), ...(side && row.completedAt && { saved: hasCopy(row, row[`${side}OwnerHash`]) }) });
+
 export const getMatchState = (req, res) => {
   const row = getMatch(req.params.id);
   if (!row) return error(res, 'match not found', 404);
@@ -321,7 +324,7 @@ export const getMatchState = (req, res) => {
         takebackRequest: null,
       });
       archiveMatchToGames(flagged);
-      return success(res, publicView(flagged));
+      return success(res, viewOf(flagged, side));
     }
     const staleMs = row.status === 'waiting' ? WAITING_STALE_MS : ABORT_STALE_MS;
     const wAnchor = row.whiteLastSeenAt || row.createdAt;
@@ -340,11 +343,11 @@ export const getMatchState = (req, res) => {
       // ≥1 move played? Snapshot to chess_games so the partial game
       // survives the 24h chess_matches sweep.
       archiveMatchToGames(aborted);
-      return success(res, publicView(aborted));
+      return success(res, viewOf(aborted, side));
     }
   }
 
-  return success(res, publicView(row));
+  return success(res, viewOf(row, side));
 };
 
 export const postMatchMove = (req, res) => {
@@ -439,7 +442,7 @@ export const postMatchMove = (req, res) => {
     // Terminal transition (checkmate / draw / flag) — archive the
     // finished game into the permanent saved-games library.
     if (patch.status === 'completed') archiveMatchToGames(updated);
-    return success(res, publicView(updated));
+    return success(res, viewOf(updated, side));
   } catch (err) {
     logger.error('chess match move failed', err.message);
     return error(res, err.message);
@@ -466,7 +469,7 @@ export const postResignMatch = (req, res) => {
       completedAt: now,
     });
     archiveMatchToGames(updated);
-    return success(res, publicView(updated));
+    return success(res, viewOf(updated, side));
   } catch (err) {
     logger.error('chess match resign failed', err.message);
     return error(res, err.message);

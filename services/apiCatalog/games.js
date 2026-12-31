@@ -59,7 +59,7 @@ const chess = [
   { at: 'POST /api/chess/matches/:id/join', kind: 'chess/live', page: MATCH, header: MAY_KEY, body: ['blackName'], example: '/api/chess/matches/abc/join',
     what: 'Takes the second seat of a chess match. The finished game is saved for this browser too.' },
   { at: 'GET /api/chess/matches/:id', kind: 'chess/live', page: MATCH, query: ['session'], example: '/api/chess/matches/abc',
-    what: 'Gives the state of a chess match with both clocks, and the page asks again and again. A match that nobody looks at any more ends here by itself.' },
+    what: 'Gives the state of a chess match with both clocks, and the page asks again and again. A match that nobody looks at any more ends here by itself. Once it is over, the player with this session also reads whether it is among their saved games.' },
   { at: 'POST /api/chess/matches/:id/move', kind: 'chess/live', page: MATCH, body: ['session!', 'uci!=e2e4'], example: '/api/chess/matches/abc/move',
     what: 'Makes a move in a chess match. The server checks the turn, the rules and the clock. When the match is over, each player gets the game among their saved ones.' },
   { at: 'POST /api/chess/matches/:id/resign', kind: 'chess/live', page: MATCH, body: ['session!'], example: '/api/chess/matches/abc/resign',
