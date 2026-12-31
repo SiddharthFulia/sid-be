@@ -4,9 +4,11 @@
 //   - Only our own page may read an answer with the cookie. The general list of the
 //     site also allows http://localhost:3000, which could be anything on the computer
 //     of a visitor, so in production that one is not in here.
-//   - Whatever changes something needs an Origin from the list, X-Player: 1 and JSON.
-//     A form or a picture on a foreign page can send none of these, and a script there
-//     would have to ask first and is told no.
+//   - Every request needs an Origin from the list, also one that only reads. Our page is
+//     on another address than this server, so its requests always carry one. A page on the
+//     address of the server itself, where files of visitors are served, sends none.
+//   - Whatever changes something also needs X-Player: 1 and JSON. A form or a picture on a
+//     foreign page can send neither, and a script there would have to ask first and is told no.
 //
 // Mounted in app.js before the CORS rules of the site, which leave these routes alone.
 
@@ -32,8 +34,7 @@ export function playerDoor(req, res, next) {
     return res.status(204).end();
   }
   const reads = req.method === 'GET' || req.method === 'HEAD';
-  // A page that only reads sends no Origin when it is on the same address.
-  const fine = reads ? origin === undefined || ours : ours && req.get('x-player') === '1' && /^application\/json\s*(;|$)/i.test(req.get('content-type') ?? '');
+  const fine = ours && (reads || (req.get('x-player') === '1' && /^application\/json\s*(;|$)/i.test(req.get('content-type') ?? '')));
   if (!fine) return refuse(res, 403, 'FORBIDDEN', NO, { error: { code: 'FORBIDDEN' } });
   res.locals.playerDoor = true;
   return next();

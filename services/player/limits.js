@@ -34,11 +34,11 @@ export const guessCode = (ip) => count([hashes(ip), wrongHere(ip)]);
 /** The own password again, from somebody who is logged in. Wrong logins of strangers don't count here. */
 export const guessOwn = (ip, playerId) => count([hashes(ip), wrongHere(ip), [`wrong:own:${playerId}`, 10, QUARTER, WRONG, true]]);
 
-/** A try to join, then the account itself, which is given back when none was made. */
-export const tryJoin = (ip) => count([[`try:ip:${ip}`, 30, HOUR, 'That was asked very often from here.']]);
+/** A try to join, then the account itself, which is given back when none was made. A school or the phones of one provider share an address. */
+export const tryJoin = (ip) => count([[`try:ip:${ip}`, 120, HOUR, 'That was asked very often from here.']]);
 export const joins = (ip) => count([
-  [`join:ip:${ip}`, 5, HOUR, 'Several accounts were made from here in the last hour.', true],
-  [`join:ip:${ip}`, 20, DAY, 'Many accounts were made from here today.', true],
+  [`join:ip:${ip}`, 20, HOUR, 'Many accounts were made from here in the last hour.', true],
+  [`join:ip:${ip}`, 60, DAY, 'Many accounts were made from here today.', true],
   ['join:all', 300, HOUR, 'Many people are joining right now.', true],
 ]);
 
