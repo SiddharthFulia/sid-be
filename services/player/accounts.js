@@ -28,7 +28,7 @@ export async function join({ id, name, password, figure = '' }, ip) {
   const giveBack = limits.joins(ip);
   try {
     const { code, codeHash } = newCode(), token = newToken();
-    const account = store.addAccount({ handle, ...called, figure: look, codeHash, ...await hashPassword(password) }, tokenHash(token), Date.now());
+    const account = store.addAccount({ handle, ...called, figure: look }, { codeHash, ...await hashPassword(password) }, tokenHash(token), Date.now());
     return { account, code, token };
   } catch (err) { giveBack(); throw err; }
 }
@@ -38,10 +38,10 @@ export async function login({ id, password }, ip, old) {
   const handle = foldHandle(id);
   const giveBack = limits.guessLogin(ip, handle ?? 'none');
   return guessed(giveBack, async () => {
-    const found = store.byHandle(handle);
-    if (!await isPassword(password, found)) throw wrong('password');
+    const secrets = store.secretsOf(store.byHandle(handle));
+    if (!await isPassword(password, secrets)) throw wrong('password');
     const token = newToken();
-    const account = store.logIn(found, tokenHash(token), old, Date.now());
+    const account = store.logIn(secrets, tokenHash(token), old, Date.now());
     if (!account) throw wrong('password');
     return { account, token };
   });
@@ -51,11 +51,11 @@ export async function recover({ id, code, password }, ip) {
   const handle = foldHandle(id);
   checkPassword(password, { handle });
   return guessed(limits.guessCode(ip), async () => {
-    const found = store.byHandle(handle);
-    if (!isCode(code, found)) throw wrong('code');
+    const found = store.byHandle(handle), secrets = store.secretsOf(found);
+    if (!isCode(code, secrets)) throw wrong('code');
     checkPassword(password, found);
     const next = newCode(), token = newToken();
-    const account = store.restore(found, await hashPassword(password), next.codeHash, tokenHash(token), Date.now());
+    const account = store.restore(secrets, await hashPassword(password), next.codeHash, tokenHash(token), Date.now());
     if (!account) throw wrong('code');
     return { account, code: next.code, token };
   });
@@ -64,16 +64,27 @@ export async function recover({ id, code, password }, ip) {
 export async function changePassword(player, { old, password }, ip) {
   checkPassword(password, player);
   return guessed(limits.guessOwn(ip, player.id), async () => {
-    if (!await isPassword(old, player)) throw wrong('old');
+    const secrets = store.secretsOf(player);
+    if (!await isPassword(old, secrets)) throw wrong('old');
     const token = newToken();
-    const account = store.setPassword(player, await hashPassword(password), tokenHash(token), Date.now());
+    const account = store.setPassword(secrets, await hashPassword(password), tokenHash(token), Date.now());
     if (!account) throw wrong('old');
     return { account, token };
   });
 }
 
+/** A new restore code, for somebody who has lost the old one but not the password. */
+export const changeCode = (player, { password }, ip) => guessed(limits.guessOwn(ip, player.id), async () => {
+  const secrets = store.secretsOf(player);
+  if (!await isPassword(password, secrets)) throw wrong('password');
+  const { code, codeHash } = newCode();
+  if (!store.setCode(secrets, codeHash)) throw new PlayerError(409, 'CHANGED', 'This account was changed in another window just now. Try again.');
+  return { code };
+});
+
 export const remove = (player, { password }, ip) => guessed(limits.guessOwn(ip, player.id), async () => {
-  if (!await isPassword(password, player) || !store.removeAccount(player)) throw wrong('password');
+  const secrets = store.secretsOf(player);
+  if (!await isPassword(password, secrets) || !store.removeAccount(secrets)) throw wrong('password');
 });
 
 export function changeProfile(player, { name, figure }) {

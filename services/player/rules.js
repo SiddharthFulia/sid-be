@@ -6,11 +6,13 @@ import { FIGURES, rankOf } from '../games/boards.js';
 import { GAMES, isSaveKey } from './keys.js';
 import { PlayerError, invalid } from './errors.js';
 
+// The two for everybody together keep the database from growing without an end.
 export const LIMITS = {
   accounts: Number(process.env.PLAYER_MOST_ACCOUNTS) || 50_000,
   allBytes: Number(process.env.PLAYER_MOST_BYTES) || 1024 ** 3,       // the saves of everybody together
+  allResults: Number(process.env.PLAYER_MOST_RESULTS) || 5_000_000,
   saves: 400, saveBytes: 64 * 1024, ownBytes: 512 * 1024,             // of one account
-  results: 3000, resultsAtOnce: 500,
+  results: 3000, resultsAtOnce: 500, daySeconds: 86_400,
   sessions: 10, sessionDays: 180,
 };
 
@@ -46,18 +48,18 @@ export function newFigure(figure) {
 
 const whole = (n, most) => Number.isSafeInteger(n) && n >= 0 && n <= most;
 
+/** Only a wrong form refuses all of it. A key we don't keep, or a value that is too large, gets a `no` and the others are saved. */
 export function checkChanges(changes) {
   if (!Array.isArray(changes) || !changes.length || changes.length > LIMITS.saves) throw invalid('changes', `Send 1 to ${LIMITS.saves} changes at once.`);
   const seen = new Set();
   return changes.map((change) => {
     const { key, value, rev } = change ?? {};
-    if (!isSaveKey(key)) throw invalid('key', 'This is not something an account keeps.', { key: typeof key === 'string' ? key.slice(0, 80) : null });
+    if (typeof key !== 'string' || key.length > 200) throw invalid('key', 'A key is a text.');
     if (seen.has(key)) throw invalid('key', 'The same key was sent twice.', { key });
     seen.add(key);
     if (value !== null && typeof value !== 'string') throw invalid('value', 'A value is a text, or null to delete it.', { key });
-    if (value !== null && Buffer.byteLength(value) > LIMITS.saveBytes) throw new PlayerError(413, 'TOO_LARGE', 'One of these is too large to be kept.', { key });
     if (!whole(rev, Number.MAX_SAFE_INTEGER)) throw invalid('rev', 'The number of the last version is missing.', { key });
-    return { key, value, rev };
+    return { key, value, rev, no: !isSaveKey(key) ? 'KEY' : value !== null && Buffer.byteLength(value) > LIMITS.saveBytes ? 'SIZE' : null };
   });
 }
 
@@ -72,12 +74,12 @@ export function checkResults(results) {
   return results.map((result, index) => {
     const { game, difficulty = '', level = '', kind, value, seconds } = result ?? {};
     const no = (field, message) => invalid(field, message, { index });
-    if (!GAMES.includes(game)) throw no('game', 'There is no game of that name.');
+    if (typeof game !== 'string') throw no('game', 'There is no game of that name.');
     for (const [field, word] of Object.entries({ difficulty, level })) if (typeof word !== 'string' || !WORD.test(word)) throw no(field, `This ${field} is not known.`);
     if (typeof kind !== 'string' || !Object.hasOwn(MOST, kind)) throw no('kind', 'This kind of result is not known.');
     if (!whole(value, MOST[kind])) throw no('value', 'That is not a result of this kind.');
     if (!whole(seconds, DAY_SECONDS)) throw no('seconds', 'The time of a round is between 0 seconds and a day.');
-    return { game, difficulty, level, kind, value, seconds };
+    return { game, difficulty, level, kind, value, seconds, no: GAMES.includes(game) ? null : 'GAME' };
   });
 }
 

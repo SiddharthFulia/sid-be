@@ -1,8 +1,8 @@
 // /player/* — one account for all games. Nobody needs one: a guest asks nothing here.
 //
 // Every request goes with credentials: 'include', from https://www.siddharthfulia.com (or
-// http://localhost:<any port> outside production). Whatever is not GET also needs the
-// headers Content-Type: application/json and X-Player: 1, a logout too; else 403.
+// http://localhost:<any port> outside production), as a fetch: a link sends no Origin and
+// gets 403. Whatever is not GET also needs the headers Content-Type: application/json and X-Player: 1, a logout too; else 403.
 // Who is logged in stands in the cookie sid_player, which no script can read.
 //
 //   Player { id, name, figure, createdAt }      figure: one of FIGURES in services/games/boards.js, or ''
@@ -15,25 +15,27 @@
 //   GET    /player/me                                         -> { player: Player | null }
 //   PATCH  /player/me        { name?, figure? }               -> { player }
 //   POST   /player/password  { old, password }                -> { player }             all others are logged out
+//   POST   /player/code      { password }                     -> { code }               a new restore code, the old one is no longer valid
 //   DELETE /player/me        { password }                     -> {}
 //   GET    /player/export    -> the file itself: { madeAt, player, loggedIn, saves, results }
 //   GET    /player/saves     -> { saves: { [key]: { value, rev } } }
-//   PUT    /player/saves     { changes: [{ key, value, rev }] } -> { saved: { [key]: rev }, conflicts: { [key]: { value, rev } } }
+//   PUT    /player/saves     { changes: [{ key, value, rev }] } -> { saved: { [key]: rev }, conflicts: { [key]: { value, rev } }, refused: { [key]: why } }
 //          value is a text, or null to delete the key. rev is the one last seen, 0 for a key the account doesn't have.
 //          A conflict is not an error: somebody else has changed the key since. Merge the two, send again with the new rev
-//          (value null and rev 0: it was deleted). saved 0 means: deleted. Which keys there are: services/player/keys.js.
+//          (value null and rev 0: it was deleted). saved 0 means: deleted. Which keys there are: services/player/keys.json.
+//          refused: KEY (not something an account keeps), SIZE (over 64 KB), FULL (no room; message says it for the player). The rest is saved.
 //   GET    /player/results   -> { results: [Result] }, the last changed first
-//   PUT    /player/results   { results: [{ game, difficulty, level, kind, value, seconds }] } -> { results: [Result] }
-//          the lines as they are now. kind points, time (ms), moves, strokes, stars, streak; each one sent counts as one play.
+//   PUT    /player/results   { results: [{ game, difficulty, level, kind, value, seconds }] } -> { results: [Result], refused: { [index]: why } }
+//          the lines as they are now; refused by the place in what was sent: GAME (no such game), FULL. kind points, time (ms), moves, strokes, stars, streak; each one sent counts as one play.
 //
 //   An answer that says no: { status: false, message, code, error: { code, field? }, … }. message is a sentence for the player.
 //   400 VALIDATION with field (id, name, password, figure, key, …); for saves also key, for results index: which one it was
-//   401 WRONG (password or code; field), LOGGED_OUT   403 FORBIDDEN   409 TAKEN   413 TOO_LARGE, FULL
+//   401 WRONG (password or code; field), LOGGED_OUT   403 FORBIDDEN   409 TAKEN, CHANGED   413 TOO_LARGE
 //   429 RATE_LIMIT with retryAfterMs   503 BUSY with retryAfterMs, NOT_AVAILABLE, NO_PLACE   507 DISK_FULL, ALL_FULL
 
 import { Router } from 'express';
 import {
-  deleteMe, getExport, getMe, getResults, getSaves, patchMe, postJoin, postLogin, postLogout, postPassword, postRecover, putResults, putSaves,
+  deleteMe, getExport, getMe, getResults, getSaves, patchMe, postCode, postJoin, postLogin, postLogout, postPassword, postRecover, putResults, putSaves,
 } from '../../controllers/player/index.js';
 
 const router = Router();
@@ -46,6 +48,7 @@ router.get(   '/player/me',       getMe);
 router.patch( '/player/me',       patchMe);
 router.delete('/player/me',       deleteMe);
 router.post(  '/player/password', postPassword);
+router.post(  '/player/code',     postCode);
 router.get(   '/player/export',   getExport);
 router.get(   '/player/saves',    getSaves);
 router.put(   '/player/saves',    putSaves);

@@ -75,6 +75,7 @@ export const postLogout = answer((req, res) => {
 export const getMe = answer((req, res) => { const player = whoIs(req, res); return success(res, { player: player ? shown(player) : null }); });
 export const patchMe = loggedIn((req, res, { player }) => { writes(player.id); return success(res, { player: shown(accounts.changeProfile(player, req.body ?? {})) }); });
 export const postPassword = loggedIn(async (req, res, { player, ip }) => enter(res, await accounts.changePassword(player, req.body ?? {}, ip)));
+export const postCode = loggedIn(async (req, res, { player, ip }) => success(res, await accounts.changeCode(player, req.body ?? {}, ip)));
 export const deleteMe = loggedIn(async (req, res, { player, ip }) => {
   await accounts.remove(player, req.body ?? {}, ip);
   clearCookie(res);
@@ -85,7 +86,10 @@ export const getExport = loggedIn((_req, res, { player }) => {
   return res.send(JSON.stringify(accounts.everything(player), null, 2));
 });
 
+// What fits is saved. `why` is the sentence for the player when something found no room.
+const partly = (res, { why, ...rest }) => success(res, rest, why ?? 'OK');
+
 export const getSaves = loggedIn((_req, res, { player }) => success(res, { saves: store.savesOf(player.id) }));
-export const putSaves = loggedIn((req, res, { player }) => { writes(player.id); return success(res, store.putSaves(player.id, checkChanges(req.body?.changes))); });
+export const putSaves = loggedIn((req, res, { player }) => { writes(player.id); return partly(res, store.putSaves(player.id, checkChanges(req.body?.changes))); });
 export const getResults = loggedIn((_req, res, { player }) => success(res, { results: store.resultsOf(player.id) }));
-export const putResults = loggedIn((req, res, { player }) => { writes(player.id); return success(res, { results: store.putResults(player.id, checkResults(req.body?.results)) }); });
+export const putResults = loggedIn((req, res, { player }) => { writes(player.id); return partly(res, store.putResults(player.id, checkResults(req.body?.results))); });
