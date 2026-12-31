@@ -20,7 +20,7 @@ import {
 import { postTriggerCityGraphsCron, getCityGraphsCronProgress } from '../../controllers/admin/cityGraphsCron.js';
 import { getApiUsage } from '../../controllers/admin/apiUsage.js';
 import { getApiGuide, getApiLive } from '../../controllers/admin/apiGuide.js';
-import { getRooms, getRoomMatches, getRoomDays, deleteRoom, postRemoveName } from '../../controllers/admin/rooms.js';
+import { getRooms, getRoomMatches, searchRoomMatches, getRoomDays, deleteRoom, postRemoveName } from '../../controllers/admin/rooms.js';
 import { getBoards, getBoardLines, deleteBoardLine } from '../../controllers/admin/scoreboards.js';
 import { getPlayCounts, getPlayCountsOf } from '../../controllers/admin/playCounts.js';
 import { getPlayers, searchPlayers, getPlayersSummary, getPlayer, deletePlayer } from '../../controllers/admin/players.js';
@@ -72,6 +72,7 @@ router.get('/admin/api-live',  requireVault, getApiLive);
 // room, and taking a name out of everything.
 router.get(   '/admin/rooms',         requireVault, getRooms);
 router.get(   '/admin/rooms/matches', requireVault, getRoomMatches);
+router.post(  '/admin/rooms/matches/search', requireVault, searchRoomMatches);
 router.get(   '/admin/rooms/days',    requireVault, getRoomDays);
 router.post(  '/admin/rooms/names',   requireVault, postRemoveName);
 router.delete('/admin/rooms/:id',     requireVault, deleteRoom);

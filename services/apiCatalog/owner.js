@@ -36,7 +36,8 @@ const settings = [
   { at: 'GET /api/admin/api-live', part: 'metrics', what: 'Shows how much of the server was used in the last 60 minutes, and the rooms right now.' },
 
   { at: 'GET /api/admin/rooms', part: 'rooms', what: 'Shows the rooms of /play that are open right now, and how well the server keeps up.' },
-  { at: 'GET /api/admin/rooms/matches', part: 'rooms', query: ['game', 'day', 'q', 'offset:number'], what: 'Lists the finished matches of /play, also by game, day or the beginning of a name.' },
+  { at: 'GET /api/admin/rooms/matches', part: 'rooms', query: ['game', 'day', 'offset:number'], what: 'Lists the finished matches of /play, also by game or day.' },
+  { at: 'POST /api/admin/rooms/matches/search', part: 'rooms', body: ['q', 'game', 'day', 'offset:number'], what: 'Finds finished matches of /play by the beginning of the name of a player.' },
   { at: 'GET /api/admin/rooms/days', part: 'rooms', query: ['from', 'to'], limit: '366 days', what: 'Counts the matches and people of /play day by day, and names the hardest hours for the server.' },
   { at: 'POST /api/admin/rooms/names', part: 'rooms', body: ['name!'], what: 'Takes a name out of all matches and rooms of /play. It says Player there from then on.' },
   { at: 'DELETE /api/admin/rooms/:id', part: 'rooms', what: 'Ends one open room of /play.' },

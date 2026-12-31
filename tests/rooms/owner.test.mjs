@@ -12,9 +12,10 @@ const ask = async (way, { method = 'GET', body, headers = vault } = {}) => {
   const res = await fetch(`${S.root}/api/admin/rooms${way}`, { method, headers: { ...headers, ...(body && { 'content-type': 'application/json' }) }, body: body && JSON.stringify(body) });
   return { http: res.status, ...await res.json() };
 };
+const search = (body, how) => ask('/matches/search', { method: 'POST', body, ...how });
 
 test('without the vault there is nothing', async () => {
-  for (const [way, method] of [['', 'GET'], ['/matches', 'GET'], ['/days', 'GET'], ['/abc234', 'DELETE'], ['/names', 'POST']]) assert.equal((await ask(way, { method, headers: {}, ...(method === 'POST' && { body: { name: 'Ada' } }) })).http, 401);
+  for (const [way, method] of [['', 'GET'], ['/matches', 'GET'], ['/matches/search', 'POST'], ['/days', 'GET'], ['/abc234', 'DELETE'], ['/names', 'POST']]) assert.equal((await ask(way, { method, headers: {}, ...(method === 'POST' && { body: { name: 'Ada' } }) })).http, 401);
 });
 
 test('running rooms without their keys, ending one, matches, days, and a name that has to go', async () => {
@@ -29,11 +30,13 @@ test('running rooms without their keys, ending one, matches, days, and a name th
   await a.until(() => a.result);
   const kept = await S.until('the match is there', async () => (await ask('/matches')).data.matches[0]);
   assert.deepEqual([kept.game, kept.players.map((p) => p.name)], ['test-live', ['Ada', 'Ben']]);
-  assert.equal((await ask('/matches?q=be&game=test-live')).data.matches.length, 1);
-  assert.equal((await ask('/matches?q=nobody')).data.matches.length, 0);
-  for (const short of ['b', '%EF%B8%8Fb', '%E2%80%8D']) assert.equal((await ask(`/matches?q=${short}`)).http, 400, short);
+  assert.equal((await search({ q: 'be', game: 'test-live' })).data.matches.length, 1);
+  assert.equal((await search({ q: 'nobody' })).data.matches.length, 0);
+  for (const short of ['b', '\uFE0Fb', '\u200D']) assert.equal((await search({ q: short })).http, 400, short);
+  assert.equal((await search({ q: 'be', day: 'tomorrow' })).http, 400); assert.equal((await search({ q: 7, offset: 'x' })).data.matches.length, 1); assert.equal((await search({ q: 'be', offset: 1 })).data.matches.length, 0);
+  assert.equal((await ask('/matches?q=be')).data.matches.length, 1, 'a page that was open before still finds them');
   assert.equal((await ask('/matches?day=tomorrow')).http, 400);
-  assert.equal((await ask("/matches?q=' OR 1=1 --&offset=-5")).data.matches.length, 0);
+  assert.equal((await search({ q: "' OR 1=1 --", offset: -5 })).data.matches.length, 0);
   const { data: days } = await ask('/days');
   assert.deepEqual([days.days.length, days.hours.length, days.hours.reduce((x, y) => x + y)], [1, 24, 1]);
   const hard = await S.until('the hardest ten seconds', async () => (await ask('/days')).data.hard[0]);
@@ -46,7 +49,7 @@ test('running rooms without their keys, ending one, matches, days, and a name th
   assert.equal((await ask('/names', { method: 'POST', body: {} })).http, 400);
   assert.deepEqual((await ask('/names', { method: 'POST', body: { name: 'ben' } })).data, { removed: 2 });
   await b.until(() => b.room.seats[1].name === 'Player');
-  assert.equal((await ask('/matches?q=ben')).data.matches.length, 0);
+  assert.equal((await search({ q: 'ben' })).data.matches.length, 0);
 
   const { id } = a.room;
   assert.deepEqual((await ask(`/${id}`, { method: 'DELETE' })).data, { ended: 1 });
@@ -66,8 +69,8 @@ test('a name that has to go while a match runs does not come back with its end',
   assert.ok((await ask('/names', { method: 'POST', body: { name: 'cleo' } })).data.removed >= 1);
   await a.until(() => a.result);
   assert.deepEqual(a.result.places.map((p) => p.name).sort(), ['Ada', 'Player']);
-  await S.until('both matches are there', async () => (await ask('/matches?q=ada')).data.matches.length >= 2);
-  assert.equal((await ask('/matches?q=cleo')).data.matches.length, 0);
+  await S.until('both matches are there', async () => (await search({ q: 'ada' })).data.matches.length >= 2);
+  assert.equal((await search({ q: 'cleo' })).data.matches.length, 0);
   // The result that still stands in the room.
   assert.ok((await ask('/names', { method: 'POST', body: { name: 'Ada' } })).data.removed >= 1);
   await b.until(() => b.room.seats[0].name === 'Player');
@@ -101,7 +104,7 @@ test('a new name in the middle of a match does not get into its last sentence', 
     a.send(what);
     await b.until(() => b.result);
     assert.equal(b.result.note, note);
-    await S.until('it is written down', async () => (await ask('/matches?q=ada')).data.matches[0]?.note === note);
+    await S.until('it is written down', async () => (await search({ q: 'ada' })).data.matches[0]?.note === note);
     await ask('/names', { method: 'POST', body: { name: 'Ada' } });
     assert.match((await ask('/matches')).data.matches[0].note, /^Player /);
     for (const p of seats) p.kill();

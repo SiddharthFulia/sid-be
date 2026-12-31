@@ -5,7 +5,8 @@
 //          late50, late99: null until a live match ran; longest: null when none ran in the last ten minutes
 //          limits: what is in force now (ROOMS_LIVE, ROOMS_LIVE_PEOPLE)
 //          addresses: false when nginx does not say who asks for a ticket: then all visitors share the limits of one address
-//   GET    /admin/rooms/matches?game=&day=&q=&offset= -> { more, matches: [Match] }   q: the beginning of a player's name
+//   GET    /admin/rooms/matches?game=&day=&offset= -> { more, matches: [Match] }
+//   POST   /admin/rooms/matches/search { q, game, day, offset } -> the same   q: the beginning of a player's name. In the body, because the web server writes every address into its log. (GET still takes q, for a page that was open before.)
 //   GET    /admin/rooms/days?from=&to= -> { days: [{ day, game, matches, people, seconds }], hours: [24 numbers of matches], hard: [Load] }   UTC, a year at most
 //          Load { hour: '2026-12-31T14:00:00Z', live, people, load, late99, longest, rate, memory }: the hardest ten seconds of an hour with a live match, oldest first, of the last 31 of these days
 //   DELETE /admin/rooms/:id
@@ -45,11 +46,13 @@ export const getRooms = answer(async () => {
   return { on: !!now, tick: now?.tick ?? null, limits: now?.limits ?? null, connections, addresses: addressesKnown(), memory, rooms: now?.rooms ?? [] };
 });
 
-export const getRoomMatches = answer((req) => {
-  const name = text(req.query.q);
+const matches = (asked) => {
+  const name = text(asked.q);
   if (name && bare(name).length < 2) throw wrong('At least two letters of a name.');
-  return tables().matches({ game: text(req.query.game), day: day(req.query.day, ''), name, offset: Math.min(Math.max(Math.trunc(Number(req.query.offset)) || 0, 0), 1e6) });
-});
+  return tables().matches({ game: text(asked.game), day: day(asked.day, ''), name, offset: Math.min(Math.max(Math.trunc(Number(asked.offset)) || 0, 0), 1e6) });
+};
+export const getRoomMatches = answer((req) => matches(req.query));
+export const searchRoomMatches = answer((req) => matches(req.body ?? {}));
 
 export const getRoomDays = answer((req) => {
   const to = day(req.query.to, daysAgo(0)), from = day(req.query.from, daysAgo(29));
