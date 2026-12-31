@@ -73,7 +73,8 @@ const withComputer = (room) => room.info.kind === 'turns' && room.members.some((
 /** Why this table can't have a computer player now, or null. One that has one may have more. */
 export function noComputer(rooms, room, address) {
   if (room.info.kind !== 'turns' || withComputer(room)) return null;
-  const tables = [...rooms.values()].filter(withComputer);
+  // Where nobody is there any more, the computer waits as well.
+  const tables = [...rooms.values()].filter((r) => withComputer(r) && !r.aloneSince);
   if (address && tables.filter((r) => r.opener.address === address).length >= MOST.ofAddress) return ['MANY', 'The computer plays at two tables from your network already. Finish one of them first, or play with somebody.'];
   if (tables.length >= MOST.tables || thinking() > MOST.work) return ['FULL', 'The computer has its hands full right now. Please try again in a moment, or play with somebody meanwhile.'];
   return null;
