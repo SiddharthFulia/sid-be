@@ -1,6 +1,7 @@
 // The tables of the accounts: they come into an older database without touching
 // anything in it, no question reads a whole table, a server that can't make them
-// runs on without them, and what is deleted is gone from the files as well.
+// runs on without them, and the rows that are deleted are overwritten in the files as
+// well. What can stay there all the same is in db/schema/player.md.
 import '../ownFolder.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';

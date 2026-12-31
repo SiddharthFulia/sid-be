@@ -211,7 +211,7 @@ export const need = () => { if (!available()) throw new PlayerError(503, 'NOT_AV
 
 // One transaction. What it deletes or overwrites is blanked in the file as well:
 // SQLite would only mark the place as free and leave the old text standing there.
-// What that doesn't reach is in db/schema/player.md.
+// Older copies of a row elsewhere in the file it doesn't reach: db/schema/player.md.
 const change = (work) => {
   const inOne = db.transaction(work);
   return (...args) => {

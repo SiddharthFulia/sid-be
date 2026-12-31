@@ -26,17 +26,28 @@ the guests (`services/games/likes.js`). What a browser liked as a guest goes to 
 when it logs in, and a game that both like counts once.
 
 Everything that belongs to an account goes with it (`ON DELETE CASCADE`), its likes in the
-same transaction. What is
-deleted is overwritten in the file (`secure_delete`), and the write-ahead log is
-emptied after an account was deleted. Copies of the database keep it as long as
-they are kept.
+same transaction: no question finds any of it afterwards. The rows are overwritten in the
+file as well (`secure_delete`), but the file is not free of them:
 
-One thing is not overwritten: when SQLite divides a full page in two, it leaves the
-old copy of the rows that moved in the unused part of the page, until something is
-written there. Blanking a row before it is deleted doesn't reach that copy, only a
-`VACUUM` of the whole database does, and nobody is answered while that runs. In a trial
-with 1,500 accounts of which 750 were deleted, an ID, a name or a line of a result was
-still to be found in the file for four of them, never a hash of a password or a save.
+- When SQLite rearranges a full page, it leaves old copies of rows in the unused part of
+  the page until something else is written there. Overwriting a row when it is deleted
+  doesn't reach those copies. In three trials with 1,500 accounts that were used for ten
+  days, 750 were deleted. Of these the file still held a save or a piece of one for 27 or
+  28, a line of a result for 3 to 7, an ID or a name for 1 to 4 and the hash of a login
+  that has ended for 1 or 2. A hash of a password, a salt or the hash of a restore code
+  was never found, but nothing rules it out. After 30 more days of use by the others
+  about half of it was still there.
+- The likes are written without `secure_delete`, so their hash of the account's number stays
+  more often: for 45 to 66 of the 750. Who had that number can't be told from it.
+- Only a `VACUUM` of the whole database clears all of this (nothing was found after one),
+  and nobody is answered while it runs. The server never does that by itself.
+- The write-ahead log holds what was written last, all of an account if it is new. It is
+  emptied right after an account was deleted. When somebody is reading at that moment it is
+  tried again every minute, ten times. If the server is started anew before that, the log
+  keeps it until so much is written that it begins again from the front.
+- Copies of the database are made page by page, so they have the same scraps, and those from
+  before hold the whole account as long as they are kept.
+
 So the page may say "deleted from the site", and not more.
 
 `player_secrets` and `player_sessions` can't be opened in Settings, Database, and
