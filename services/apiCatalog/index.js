@@ -17,6 +17,7 @@ import games from './games.js';
 import chat from './chat.js';
 import words from './words.js';
 import pictures from './pictures.js';
+import players from './players.js';
 import video from './video.js';
 import editor from './editor.js';
 import space3d from './space3d.js';
@@ -29,7 +30,7 @@ import worker from './worker.js';
 import site from './site.js';
 import owner from './owner.js';
 
-export const API_CATALOG = [people, games, chat, words, pictures, video, editor, space3d, vision, tools, lookups, world, lab, worker, site, owner].flat();
+export const API_CATALOG = [people, games, players, chat, words, pictures, video, editor, space3d, vision, tools, lookups, world, lab, worker, site, owner].flat();
 
 /** For the owner: everything. */
 export const guide = () => ({ sections: SECTIONS, entries: API_CATALOG, flow: FLOW });
