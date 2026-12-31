@@ -30,6 +30,12 @@ if (isMainThread && process.env.TEST_STUCK_START && /rooms\.js$/.test(process.ar
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
 }
 
+// The rooms process gets its turn only every three seconds, as on a machine with far too much to do.
+if (isMainThread && process.env.TEST_NO_TIME && /rooms\.js$/.test(process.argv[1] || '')) {
+  const cell = new Int32Array(new SharedArrayBuffer(4));
+  setTimeout(() => setInterval(() => Atomics.wait(cell, 0, 0, 3000), 1), 3000);
+}
+
 // The rooms process seems to need more memory than it may, once, as soon as the file is there.
 if (isMainThread && process.env.TEST_SIGNAL && /rooms\.js$/.test(process.argv[1] || '')) {
   const { rss } = process.memoryUsage, file = `${process.env.TEST_SIGNAL}-memory`;

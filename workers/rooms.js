@@ -64,16 +64,17 @@ const figures = (memory) => {
   return { rooms: rooms.size, players, ...liveNow(), connections: conns.size, memory, full: clock.full, ...lateStats() };
 };
 
-let seconds = 0;
 function second() {
   everySecond();
   checkConnections();
   const memory = process.memoryUsage.rss();
   watchLoad(memory);
-  if (memory > MOST_MEMORY) { end(`${Math.round(memory / 1024 ** 2)} MB of memory`); return; }
-  if (++seconds % 2) return;
-  tell({ t: 'beat', figures: figures(memory) });
+  if (memory > MOST_MEMORY) end(`${Math.round(memory / 1024 ** 2)} MB of memory`);
 }
+// By the clock on the wall, not by the steps: on a busy machine the loop may wake up only every few
+// seconds and do 32 steps each time. Counted in steps the word would come too late, and the API would
+// end a process that is alive, with every match in it.
+const beat = () => { if (!closing) tell({ t: 'beat', figures: figures(process.memoryUsage.rss()) }); };
 
 try { os.setPriority(10); } catch { /* not allowed here */ }
 await waitForThePrevious();
@@ -84,4 +85,5 @@ if (!closing) {
   stopLoop = startLoop({ live: anyLive, step: stepAll, second });
   listen();
   tell({ t: 'ready', games: games.length, kept });
+  setInterval(beat, 2000);
 }

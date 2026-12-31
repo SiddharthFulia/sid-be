@@ -145,6 +145,17 @@ test('a rooms process that hangs is ended, and the next one works', async () => 
   } finally { await S.stop(); }
 });
 
+test('a rooms process that gets very little time is alive, and is left alone', async () => {
+  const S = await startServer({ env: { TEST_NO_TIME: '1' } });
+  try {
+    const pid = S.pid();
+    await sleep(26_000);
+    assert.doesNotMatch(S.log, /does not answer any more/);
+    assert.ok(S.pid() === pid && lives(pid));
+    await health(S);
+  } finally { await S.stop(); }
+});
+
 test('a rooms process that never gets ready is replaced', async () => {
   const S = await startServer({ env: { TEST_STUCK_START: path.resolve('stuck-start') } });      // waits until the rooms are ready
   try {
