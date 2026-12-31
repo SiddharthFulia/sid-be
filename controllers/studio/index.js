@@ -26,7 +26,9 @@ import {
 import { publishLipsyncJob, publishAudioJob } from '../../services/aiVideo/messageQueue.js';
 import { chatGroq } from '../../services/groq.js';
 import { listRecentLogs } from '../../services/aiVideo/logStore.js';
-import { listFor } from '../../services/auth/vaultOnly.js';
+import { liesInVault, listFor } from '../../services/auth/vaultOnly.js';
+import { isMine, makerOf, needVault, noteMaker, notYours } from '../../services/auth/madeBy.js';
+import { openRow } from '../../helpers/withoutPaths.js';
 import { checkOutside } from '../../services/swarm/safeFetch.js';
 
 // ─── Lip Sync ─────────────────────────────────────────────────────
@@ -607,21 +609,33 @@ Example 2 — surfer on big wave (4 shots):
       overlapMode:    false,
     }) || project;
 
+    noteMaker(req, 'cinema', project.projectId);
+
     logger.info(`CINEMA CREATE | ${project.projectId} | shots=${shotCount}`);
     // NOTE: actual shot-by-shot rendering is left to a separate orchestrator
     // (or the FE can drive it via /api/ai-video/generate per shot). For now
     // we return the planned shotPrompts so the FE can show them.
-    return success(res, { ...updated, shotPrompts });
+    return success(res, { ...updated, shotPrompts, mine: true });
   } catch (err) {
     logger.error('Cinema create failed', err.message);
     return error(res, 'Something went wrong on our side — please try again.', 500);
   }
 };
 
+// Whoever has the link to a plan or a render sees it, with the finished film. Changing it,
+// and having shots made for it, is for the browser that planned it and for the owner.
+// What nobody is written down for (made before, or by a page that sends no key) stays open
+// to whoever has its id, as it was, so no film stops in the middle.
+const NOT_YOUR_FILM = 'This film was planned in another browser, and only that browser can change it.';
+const mayChange = (req, projectId) => !!req.vault || !makerOf('cinema', projectId) || isMine(req, 'cinema', projectId);
+const said = (req, row) => (req.vault ? withFilmIds(row) : openRow(withFilmIds(row)));
+/** `mine`: this browser may change it. The page shows its buttons by it. */
+const shown = (req, row) => ({ ...said(req, row), mine: mayChange(req, row.projectId) });
+
 export const getCinemaStatus = (req, res) => {
   const row = getCinemaProject(req.params.projectId);
   if (!row || (row.vault && !req.vault)) return error(res, 'Not found', 404);
-  return success(res, withFilmIds(row));
+  return success(res, shown(req, row));
 };
 
 // For the vault. The page follows a plan of its own by the id.
@@ -664,12 +678,16 @@ export const deleteCinema = async (req, res) => {
   return success(res, { ok: true });
 };
 
+// A video of the vault doesn't become part of a visitor's film, also if they know its id.
+const openShots = (req, ids) => ids.map((id) => (req.vault || !liesInVault('video', id) ? id : null));
+
 // Patch endpoint for the FE to attach the rendered child video IDs after it
 // generates each shot. Updates shotJobIds[] and flips status as appropriate.
 export const patchCinemaShots = async (req, res) => {
   const row = getCinemaProject(req.params.projectId);
   if (!row) return error(res, 'Not found', 404);
   if (row.vault && !req.vault) return error(res, 'Not found', 404);
+  if (!mayChange(req, row.projectId)) return notYours(req, res, NOT_YOUR_FILM);
   const {
     shotJobIds, shotPrompts, shotModels, shotMusic,
     continuityBible, lockedSeed, motionStrength, heroImageUrl,
@@ -678,7 +696,7 @@ export const patchCinemaShots = async (req, res) => {
     status, outputUrl, errorMsg,
   } = req.body || {};
   const patch = {};
-  if (Array.isArray(shotJobIds)) patch.shotJobIds = shotJobIds;
+  if (Array.isArray(shotJobIds)) patch.shotJobIds = openShots(req, shotJobIds);
   // Editable shot prompts — the FE planner lets the user tune each
   // shot's prose before kicking off the render. We just trust the
   // array shape; per-shot length validation happens client-side.
@@ -769,7 +787,7 @@ export const patchCinemaShots = async (req, res) => {
   if (errorMsg) patch.error = errorMsg;
   if (status === 'completed' || status === 'failed') patch.completedAt = new Date().toISOString();
   const updated = updateCinemaProject(req.params.projectId, patch);
-  return success(res, withFilmIds(updated));
+  return success(res, shown(req, updated));
 };
 
 // POST /api/cinema/:projectId/shots/:shotIndex/review
@@ -1028,6 +1046,7 @@ export const postCinemaRender = (req, res) => {
     const project = getCinemaProject(req.params.projectId);
     if (!project) return error(res, 'Cinema project not found', 404);
     if (project.vault && !req.vault) return error(res, 'Cinema project not found', 404);
+    if (!mayChange(req, project.projectId)) return notYours(req, res, NOT_YOUR_FILM);
     if (!Array.isArray(project.shotPrompts) || project.shotPrompts.length === 0) {
       return error(res, 'Project has no planned shots — plan first', 400);
     }
@@ -1063,8 +1082,8 @@ export const getCinemaRenderStatus = (req, res) => {
     ...(row.shotJobIds || []).filter(Boolean),
     row.combineJobId != null ? String(row.combineJobId) : null,
   ].filter(Boolean));
-  const project = withFilmIds(getCinemaProject(row.projectId));
-  return success(res, { ...withFilmIds(row), project });
+  const project = getCinemaProject(row.projectId);
+  return success(res, { ...shown(req, row), project: project && said(req, project) });
 };
 
 // GET /api/cinema/render/:renderId/logs?since=<ms>&limit=500
@@ -1117,6 +1136,7 @@ export const patchCinemaRender = (req, res) => {
   const row = getCinemaRender(req.params.renderId);
   if (!row) return error(res, 'Cinema render not found', 404);
   if (row.vault && !req.vault) return error(res, 'Cinema render not found', 404);
+  if (!mayChange(req, row.projectId)) return notYours(req, res, NOT_YOUR_FILM);
   const {
     status, phase, currentShotIndex,
     shotJobIds, combineJobId, finalDownloadHref, error: errorMsg,
@@ -1125,7 +1145,7 @@ export const patchCinemaRender = (req, res) => {
   if (status) patch.status = status;
   if (phase)  patch.phase  = phase;
   if (typeof currentShotIndex === 'number') patch.currentShotIndex = currentShotIndex;
-  if (Array.isArray(shotJobIds))  patch.shotJobIds  = shotJobIds;
+  if (Array.isArray(shotJobIds))  patch.shotJobIds  = openShots(req, shotJobIds);
   // The answer signs whatever film stands in the row, so only one whose id opens it gets in.
   const [film, address] = [filmNumber(combineJobId, req.vault), keptAddress(finalDownloadHref, req.vault)];
   if (film)    patch.combineJobId = film;
@@ -1134,7 +1154,7 @@ export const patchCinemaRender = (req, res) => {
   const terminal = status && ['completed', 'failed', 'cancelled'].includes(status);
   if (terminal) patch.completedAt = new Date().toISOString();
   const updated = updateCinemaRender(req.params.renderId, patch);
-  return success(res, withFilmIds(updated));
+  return success(res, shown(req, updated));
 };
 
 // GET /api/cinema/renders?projectId=&status=&page=&pageSize=
@@ -1150,7 +1170,8 @@ export const getCinemaRendersList = (req, res) => {
     const pageSize = parseInt(req.query.pageSize, 10) || parseInt(req.query.limit, 10) || 24;
     const vault    = req.vault ? 1 : 0;
     const result = listCinemaRenders({ projectId, status, page, pageSize, vault });
-    return success(res, projectId ? withFilmIdsIn(result) : listFor(req, withFilmIdsIn(result)));
+    const list = { ...result, items: result.items.map((row) => said(req, row)) };
+    return success(res, projectId ? list : listFor(req, list));
   } catch (err) {
     logger.error('Cinema renders list failed', err.message);
     return error(res, 'Something went wrong on our side — please try again.', 500);
@@ -1171,6 +1192,7 @@ export const postCinemaRenderResume = async (req, res) => {
   const row = getCinemaRender(req.params.renderId);
   if (!row) return error(res, 'Cinema render not found', 404);
   if (row.vault && !req.vault) return error(res, 'Cinema render not found', 404);
+  if (!mayChange(req, row.projectId)) return notYours(req, res, NOT_YOUR_FILM);
 
   // Find the last index with a populated jobId whose video has a
   // completed entry in the videos table. That's where the BE chain
@@ -1248,6 +1270,8 @@ export const postCinemaRenderCancel = async (req, res) => {
     const row = getCinemaRender(req.params.renderId);
     if (!row) return error(res, 'Cinema render not found', 404);
     if (row.vault && !req.vault) return error(res, 'Cinema render not found', 404);
+    const own = isMine(req, 'cinema', row.projectId);
+    if (!req.vault && !own) return makerOf('cinema', row.projectId) ? notYours(req, res, NOT_YOUR_FILM) : needVault(res);
 
     // Mark render cancelled. findRenderForCompletedVideo's SQL excludes
     // 'cancelled' so subsequent worker-completion callbacks won't queue
@@ -1266,7 +1290,10 @@ export const postCinemaRenderCancel = async (req, res) => {
     // video and the chain ignores it.
     const { removeInflightJob, updateInflightJob, getInflightJob } = await import('../../services/aiVideo/storage.js');
     const cancelled = [];
-    for (const jobId of (row.shotJobIds || [])) {
+    // The page writes the ids of the shots into the row, so a browser could name anybody's
+    // there. Without the vault its film stops and no new shot is ordered, but a waiting
+    // one stays in the queue.
+    for (const jobId of (req.vault && row.shotJobIds) || []) {
       if (!jobId) continue;
       try {
         const existing = await getInflightJob(jobId);

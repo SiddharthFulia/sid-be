@@ -6,6 +6,7 @@ const VIDEO = '/ai/video', FILM = '/ai/video/cinema/:id', RENDER = '/ai/video/ci
 const REAL = '/ai/video/realism', REAL_JOB = '/ai/video/realism/job/:jobId', REAL_LIB = '/ai/video/realism/library';
 const LIPS = '/ai/video/lipsync', LIBRARY = '/ai/video/edit/library', FAKE = '/deepfake';
 const lib = { page: VIDEO, who: 'vault' };
+const MAKER = 'Only the browser that planned the film may do it, and the owner.';   // services/auth/madeBy.js
 
 const videos = [
   { at: 'POST /api/ai-video/generate', kind: 'aiVideo/generate', page: [VIDEO, REAL, RENDER], service: 'The PC with the graphics card, or a cloud service for videos (ZSky); the picture store (Cloudinary) keeps the files', limit: 'adult descriptions only for the owner',
@@ -33,20 +34,20 @@ const lips = [
 
 const films = [
   { at: 'POST /api/cinema', page: VIDEO, service: GROQ, limit: `${ASSIST}; 2 to 12 shots`, body: ['masterPrompt!', 'shotCount:number=4', 'durationPerShot:number=5', 'aspectRatio', 'resolution'], what: 'Plans a short film: turns an idea into shots, each with its own description. Nothing is filmed yet.' },
-  { at: 'GET /api/cinema/status/:projectId', page: [VIDEO, FILM], what: `Gives one planned film with its shots. ${PRIVATE_ONE}` },
+  { at: 'GET /api/cinema/status/:projectId', page: [VIDEO, FILM], what: `Gives one planned film with its shots, and says whether this browser may change it. ${PRIVATE_ONE}` },
   { at: 'GET /api/cinema/list', page: VIDEO, query: ['page:number=1', 'limit:number=24'], example: '/api/cinema/list?limit=24', limit: '100 in one answer', what: `Lists the planned films of all visitors, the newest first. ${LIST_OF_OWNER}` },
-  { at: 'PATCH /api/cinema/:projectId', page: VIDEO, body: ['shotPrompts:array', 'shotModels:array', 'shotMusic:array', 'heroImageUrl', 'continuityBible:json', 'lockedSeed:number', 'motionStrength:number'], what: 'Saves the changed shots and settings of a planned film.' },
+  { at: 'PATCH /api/cinema/:projectId', page: VIDEO, body: ['shotPrompts:array', 'shotModels:array', 'shotMusic:array', 'heroImageUrl', 'continuityBible:json', 'lockedSeed:number', 'motionStrength:number'], what: `Saves the changed shots and settings of a planned film. ${MAKER}` },
   { at: 'DELETE /api/cinema/:projectId', who: 'vault', what: 'Deletes a planned film. No page calls it, because the video page deletes several at once.' },
   { at: 'POST /api/cinema/bulk', page: VIDEO, who: 'vault', limit: '100 at once', body: ['action!=delete', 'ids!:array'], what: 'Deletes the picked planned films.' },
   { at: 'POST /api/cinema/:projectId/shots/:shotIndex/review', page: VIDEO, service: GROQ, limit: ASSIST, body: ['currentPrompt', 'engine=groq', 'model'], what: 'Has a language model judge the description of one shot of a film and suggest a better one.' },
   { at: 'POST /api/cinema/:projectId/shots/:shotIndex/fix-action', page: VIDEO, service: GROQ, limit: ASSIST, body: ['engine=groq', 'model'], what: 'Has a language model rewrite what happens in one shot of a film, so that it can be filmed in one go.' },
-  { at: 'POST /api/cinema/:projectId/render', page: VIDEO, body: ['provider', 'optimizedMode', 'beastModel'], what: 'Begins to make a planned film. From here on the shots are made one after the other and joined at the end.' },
+  { at: 'POST /api/cinema/:projectId/render', page: VIDEO, body: ['provider', 'optimizedMode', 'beastModel'], what: `Begins to make a planned film. From here on the shots are made one after the other and joined at the end. ${MAKER}` },
   { at: 'GET /api/cinema/renders', page: [VIDEO, FILM], query: ['projectId', 'status', 'page:number=1', 'pageSize:number=24'], example: '/api/cinema/renders?pageSize=24', what: 'Lists the films that are being made, are done or have failed. Whoever has the ID of a planned film sees what was made from it; the list of all films is only for the owner and empty for everybody else.' },
-  { at: 'GET /api/cinema/render/:renderId', page: RENDER, what: `Says how far a film is, shot by shot. ${PRIVATE_ONE}` },
+  { at: 'GET /api/cinema/render/:renderId', page: RENDER, what: `Says how far a film is, shot by shot, and where the finished one is. Whoever has the ID, from a link for example, sees and loads the film. ${PRIVATE_ONE}` },
   { at: 'GET /api/cinema/render/:renderId/logs', page: [FILM, RENDER], query: ['since:number', 'limit:number'], what: 'Gives the notes the server writes while it makes a film, or only the newest ones. Those of a private film only open for the owner.' },
-  { at: 'PATCH /api/cinema/render/:renderId', page: RENDER, body: ['status', 'phase', 'currentShotIndex:number', 'shotJobIds:array', 'combineJobId', 'finalDownloadHref', 'error'], what: 'Notes how far a film is. The page does it when it orders the first shot.' },
-  { at: 'POST /api/cinema/render/:renderId/resume', page: RENDER, what: 'Goes on with a film that stopped, after the last shot that was finished.' },
-  { at: 'POST /api/cinema/render/:renderId/cancel', page: [VIDEO, RENDER], who: 'vault', what: 'Stops a film that is being made.' },
+  { at: 'PATCH /api/cinema/render/:renderId', page: RENDER, body: ['status', 'phase', 'currentShotIndex:number', 'shotJobIds:array', 'combineJobId', 'finalDownloadHref', 'error'], what: `Notes how far a film is. The page does it when it orders the first shot. ${MAKER}` },
+  { at: 'POST /api/cinema/render/:renderId/resume', page: RENDER, what: `Goes on with a film that stopped, after the last shot that was finished. ${MAKER}` },
+  { at: 'POST /api/cinema/render/:renderId/cancel', page: [VIDEO, RENDER], what: `Stops a film that is being made: the shot in work still finishes, and no new one is ordered. ${MAKER}` },
   { at: 'DELETE /api/cinema/render/:renderId', page: VIDEO, who: 'vault', what: 'Deletes a film.' },
   { at: 'GET /api/cinema/disk-stats', page: VIDEO, what: 'Says how much room the finished films take on the server. Only the owner gets the figures, everybody else gets zero.' },
 ].map((e) => ({ kind: 'studio/cinema', ...e }));

@@ -5,6 +5,7 @@
 import { randomUUID } from 'crypto';
 import { db } from './db.js';
 import { emitJobUpdate } from '../events/jobEvents.js';
+import { forgetMaker } from '../auth/madeBy.js';
 import { withFilmIds } from '../ffmpeg/filmId.js';
 
 function newCinemaProjectId() {
@@ -132,6 +133,7 @@ export function updateCinemaProject(projectId, patch) {
 }
 
 export function deleteCinemaProject(projectId) {
+  forgetMaker('cinema', projectId);
   return deleteStmt.run(projectId).changes > 0;
 }
 
@@ -147,6 +149,7 @@ export function deleteCinemaProjects(ids) {
   const tx = db.transaction((batch) => {
     let n = 0;
     for (const id of batch) n += stmt.run(id).changes;
+    forgetMaker('cinema', ...batch);
     return n;
   });
   return tx(ids);

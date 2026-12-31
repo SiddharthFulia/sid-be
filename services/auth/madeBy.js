@@ -9,6 +9,7 @@
 import { db } from '../aiVideo/db.js';
 import { mayAddTables } from '../dbCopies/index.js';
 import logger from '../../helpers/logger.js';
+import { refuse } from '../../helpers/refuse.js';
 import { ownerHash } from './clientKey.js';
 import { isWorker } from './workerKey.js';
 
@@ -68,3 +69,7 @@ export function isMine(req, lane, id) {
 
 /** What only one's own browser reads: also open to the owner, and to the PC that works with it. */
 export const seesAll = (req, lane, id) => !!req.vault || isWorker(req) || isMine(req, lane, id);
+
+export const needVault = (res) => res.status(401).json({ status: false, message: 'Vault auth required', code: 'VAULT_REQUIRED' });
+/** Whoever sent a login that has run out is asked for the password again, everybody else reads why not. */
+export const notYours = (req, res, message) => (req.headers.authorization ? needVault(res) : refuse(res, 403, 'NOT_YOURS', message));
