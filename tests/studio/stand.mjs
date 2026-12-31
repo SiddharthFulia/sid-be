@@ -21,8 +21,10 @@ const { signVaultToken } = await import('../../services/auth/vault.js');
 
 export const vault = { authorization: `Bearer ${signVaultToken()}` };
 export const worker = { authorization: 'Bearer test-worker' };
-/** Everybody who is not the owner. */
-export const NOBODY = [{}, { authorization: 'Bearer nonsense' }, worker];
+const STRANGERS = [{}, { authorization: 'Bearer nonsense' }, { authorization: 'Bearer ' }, { 'x-client-key': 'a'.repeat(48) }];
+/** Everybody who is not the owner. The PC with the graphics card opens its orders (orders.test.mjs), and no list. */
+export const NOBODY = [...STRANGERS, worker];
+export { STRANGERS };
 export const SOUND = 'data:audio/webm;codecs=opus;base64,AAAA', PHOTO = 'data:image/png;base64,AAAA';
 
 let server;

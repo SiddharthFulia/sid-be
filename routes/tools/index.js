@@ -10,7 +10,7 @@ import { Router } from 'express';
 import { postImageGen, postImageEdit, getImageTools, postTTS, postSummarize } from '../../controllers/hf/index.js';
 import { postMusicGenerate, postSpeechToText } from '../../controllers/aiVideo/index.js';
 import { maybeVault } from '../../services/auth/vault.js';
-import { liesInVault } from '../../services/auth/vaultOnly.js';
+import { linesAreOpen } from '../../services/auth/vaultOnly.js';
 import { limitAssist } from '../../middlewares/limitAssist.js';
 import { listLogs } from '../../services/aiVideo/logStore.js';
 import { success, error } from '../../helpers/res_helper.js';
@@ -31,8 +31,7 @@ router.post('/stt',            postSpeechToText);
 
 // Unified log feed — FE polls during a job with ?since=<ms> for cheap
 // incremental updates. Lanes: 'video' | 'image' | 'lipsync' | 'audio'
-// | 'mesh' | 'deepfake'. Deepfake is Vault-gated upstream on creates;
-// reads piggyback on maybeVault so step labels are visible to anyone.
+// | 'mesh' | 'deepfake'. Those of a deepfake are for the vault, like the job itself.
 // What lies in the vault has no lines without it, like an id that never was.
 router.get('/job-logs/:lane/:jobId', maybeVault, (req, res) => {
   const lane = String(req.params.lane || '').toLowerCase();
@@ -43,7 +42,7 @@ router.get('/job-logs/:lane/:jobId', maybeVault, (req, res) => {
   if (!jobId) return error(res, 'jobId required', 400);
   const sinceTs = parseInt(req.query.since, 10) || 0;
   const limit = Math.min(parseInt(req.query.limit, 10) || 80, 500);
-  const logs = !req.vault && liesInVault(lane, jobId) ? [] : listLogs({ jobId, lane, sinceTs, limit });
+  const logs = !req.vault && !linesAreOpen(lane, jobId) ? [] : listLogs({ jobId, lane, sinceTs, limit });
   return success(res, { logs, nextSince: logs.length ? logs[logs.length - 1].ts : sinceTs });
 });
 

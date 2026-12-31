@@ -29,15 +29,10 @@ import {
   markFailed as markRoomFailed,
 } from '../../services/aiVideo/roomStore.js';
 import { broadcastJobEvent } from '../../services/events/sseHub.js';
+import { isWorker } from '../../services/auth/workerKey.js';
 
 // Without a token set, only a computer for development lets everybody in.
-function checkAuth(req) {
-  if (!GPU_WORKER_TOKEN) return NODE_ENV !== 'production';
-  const auth = req.headers.authorization || '';
-  const headerToken = auth.startsWith('Bearer ') ? auth.slice(7) : '';
-  const bodyToken = req.body?.token || '';
-  return headerToken === GPU_WORKER_TOKEN || bodyToken === GPU_WORKER_TOKEN;
-}
+const checkAuth = (req) => (GPU_WORKER_TOKEN ? isWorker(req) : NODE_ENV !== 'production');
 
 export const postRegister = async (req, res) => {
   if (!checkAuth(req)) return error(res, 'Invalid worker token', 401);

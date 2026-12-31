@@ -33,7 +33,8 @@ import {
   deleteImageByUrl as cdnDeleteImage,
 } from '../../services/aiVideo/cloudinaryStore.js';
 import { classifyPrompt as classifyNsfw } from '../../services/auth/nsfwFilter.js';
-import { liesInVault } from '../../services/auth/vaultOnly.js';
+import { isFresh, liesInVault } from '../../services/auth/vaultOnly.js';
+import { isWorker } from '../../services/auth/workerKey.js';
 
 const ALIASES = {
   gpu: 'worker', comfyui: 'worker',
@@ -283,14 +284,15 @@ async function handleAsyncWorker(req, res, opts, role, originalProvider) {
 export const getJobStatus = async (req, res) => {
   try {
     const id = req.params.jobId;
-    if (!req.vault && liesInVault('video', id)) return error(res, 'Not found', 404);
+    const whole = req.vault || isWorker(req);   // the PC reads its orders here
+    if (!whole && liesInVault('video', id)) return error(res, 'Not found', 404);
     const inflight = await getInflightJob(id);
     if (inflight) {
       let logs = listRecentLogs(id, 'video');
       if (logs.length === 0 && Array.isArray(inflight.logs)) {
         logs = inflight.logs;
       }
-      return success(res, { ...inflight, logs });
+      return success(res, { ...inflight, ...(!whole && { workerId: null }), logs });
     }
     const completed = await getVideo(id);
     if (completed) {
@@ -737,16 +739,17 @@ async function runCloudEnhance(job) {
 // The library is open for the finished pictures. The photo somebody uploaded and the
 // words they wrote are not part of that: they are for the vault. The ids stand in the
 // open list, so asking for one picture gives them only for an hour, for the page that
-// waits for it.
+// waits for it. The PC gets them whenever it is switched on: the picture is made from them.
 const OWN = ['sourceUrl', 'prompt', 'negativePrompt', 'logs'];
-const HOUR = 60 * 60_000;
 const withoutOwn = (row) => Object.fromEntries(Object.entries(row).filter(([name]) => !OWN.includes(name)));
 
 // FE polls this every 1.5s while the spinner is up
 export const getImageStatus = (req, res) => {
   try {
     const row = getImage(req.params.imageId);
-    if (!row || (row.vault && !req.vault)) return error(res, 'Not found', 404);
+    const whole = req.vault || isWorker(req);
+    if (!row || (row.vault && !whole)) return error(res, 'Not found', 404);
+    if (!whole && !isFresh(row)) return success(res, { ...withoutOwn(row), logs: [] });
     // New jobs: logs are in the shared job_logs table.
     // Old jobs: logs were stored as a JSON string in the row's `logs` column —
     // fall back to that for back-compat so the gallery still shows history.
@@ -754,8 +757,7 @@ export const getImageStatus = (req, res) => {
     if (logs.length === 0 && row.logs) {
       try { const p = JSON.parse(row.logs); if (Array.isArray(p)) logs = p; } catch {}
     }
-    const mayBeOwn = req.vault || Date.now() - Date.parse(row.createdAt) < HOUR;
-    return success(res, { ...(mayBeOwn ? row : withoutOwn(row)), logs });
+    return success(res, { ...row, logs });
   } catch (err) {
     return error(res, 'Something went wrong on our side — please try again.', 500);
   }

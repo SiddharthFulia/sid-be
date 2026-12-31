@@ -22,3 +22,9 @@ const ROWS = {
 };
 /** Its id may be known from a time before it was moved there. */
 export const liesInVault = (lane, id) => !!ROWS[lane]?.some((row) => row.get(String(id))?.vault);
+
+/** The page that waits for a picture has no key yet: for an hour its id is enough. */
+export const isFresh = (row) => Date.now() - Date.parse(row?.createdAt) < 60 * 60_000;
+const madeAt = db.prepare('SELECT createdAt FROM enhanced_images WHERE imageId = ?');
+/** The lines of a job. Those of a picture hold its words, and its id stands in the open list. */
+export const linesAreOpen = (lane, id) => lane !== 'deepfake' && !liesInVault(lane, id) && (lane !== 'image' || isFresh(madeAt.get(String(id))));

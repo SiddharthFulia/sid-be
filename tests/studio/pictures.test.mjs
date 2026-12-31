@@ -1,4 +1,4 @@
-import { NOBODY, ask, get, picture, vault, worker } from './stand.mjs';
+import { NOBODY, STRANGERS, ask, get, picture, vault, worker } from './stand.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -23,7 +23,12 @@ test('pictures: the finished ones are open, the photo and the words behind them 
 
   // The ids stand in the open list: an hour later one picture gives no more than the list.
   db.prepare('UPDATE enhanced_images SET createdAt = ? WHERE imageId = ?').run(new Date(Date.now() - 61 * 60_000).toISOString(), imageId);
-  const later = await get(`/image-enhance/status/${imageId}`);
-  assert.deepEqual([OWN.slice(0, 3).filter((name) => name in later), later.outputUrl, later.logs.length], [[], 'https://res.cloudinary.com/test/better.png', 1]);
-  assert.equal((await get(`/image-enhance/status/${imageId}`, vault)).prompt, 'my own words');
+  // Its lines hold the words too ("workflow=sdxl-polish, my own words").
+  for (const headers of STRANGERS) {
+    const later = await get(`/image-enhance/status/${imageId}`, headers);
+    assert.deepEqual([OWN.slice(0, 3).filter((name) => name in later), later.outputUrl, later.logs], [[], 'https://res.cloudinary.com/test/better.png', []]);
+    assert.deepEqual((await get(`/job-logs/image/${imageId}`, headers)).logs, []);
+  }
+  const mine = await get(`/image-enhance/status/${imageId}`, vault);
+  assert.deepEqual([mine.prompt, mine.logs.length, (await get(`/job-logs/image/${imageId}`, vault)).logs.length], ['my own words', 1, 1]);
 });
