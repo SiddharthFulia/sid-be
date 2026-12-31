@@ -7,6 +7,7 @@ import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 
 process.env.VAULT_JWT_SECRET = 'test-secret';
 const { signVaultToken } = await import('../../services/auth/vault.js');
@@ -14,6 +15,8 @@ const vault = { authorization: `Bearer ${signVaultToken()}` };
 const days = (n) => new Date(Date.now() - n * 86_400_000).toISOString().replace(/[:.]/g, '-');
 const PUBLIC = ['copies', 'lastCopyAt', 'lastCopyMb', 'lastCopyChecked', 'lastCopyWhy', 'databaseMb'];
 const freePort = () => new Promise((done) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => done(port)); }); });
+// How long PM2 waits for the server to end before it kills it. Often it takes a few milliseconds, on a busy computer seconds.
+const PATIENCE = createRequire(import.meta.url)('../../ecosystem.config.cjs').apps.find((a) => a.script.endsWith('server.js')).kill_timeout;
 /** As it is on the live server: only PM2's NODE_ENV=production says that copies are made. */
 async function serve(F, env = {}) {
   const port = await freePort(), began = Date.now();
@@ -57,7 +60,7 @@ test('ended in the middle of a copy: at once, nothing half stays for good, and t
   const part = await until('it writes', () => F.names(true).find((n) => n.endsWith('.part') && fs.statSync(F.file(n)).size > 10 * MB));
   assert.equal((await S.get('/api/admin/db-stats', vault)).data.copies.running, true);
   const { code, ms } = await S.stop();
-  assert.equal(code, 0); assert.ok(ms < 1500, `${ms} ms`);
+  assert.equal(code, 0); assert.ok(ms < PATIENCE, `${ms} ms`);      // and not when the copy is done:
   assert.equal(F.names().length, 0); assert.ok(F.names(true).includes(part));
   const next = await serve(F, { COPIES_SOON_SECONDS: '0' });
   await until('the copy', () => F.names().length === 1); assert.ok(!F.names(true).some((n) => n.includes('.part')));
