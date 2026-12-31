@@ -27,9 +27,14 @@ test('nobody is the owner, the staff or a computer', () => {
   fine(['Siddharth', 'Sid', 'Sidney', 'Julia', 'Modesty', 'Rooted', 'Systematic', 'Observer', 'Botticelli', 'Abbot', 'Player']);
 });
 
+test('a capital I, a small l and a 1 are the same line in the owner\'s name', () => {
+  refused(['SiddharthFuIia', 'SiddharthFulla', 'Sidharth Fu1ia', 'Sid FuIIa', 'FuIia', 'SID FUIIA', 'Sidharth ᖴulia', 'Sid Fսlia'], /not free/);
+  fine(['Siddhi Fulani', 'Lulia', 'Fujita', 'Sidi Fula', 'Սուրեն', 'Անուշ']);
+});
+
 test('insults, also written differently', () => {
   refused(['shpx', 'Shpx Lbh', 's h p x', 'shhhhpx', 'shhpx', 'ZBGURESHPXRE', 'ovgpu', 'nffubyr', 'avttre', 'uvgyre', 'chgnva', 'zvreqn', 'Znqnepubq', 'puhgvln', 'uherafbua', 'xhejn', 'fuvg', 'phag', 'Wnzrf Phag', 'enaql phag'].map(turn), /another name/);
-  refused([turn('shpx').replace('u', '\u0446').replace('c', '\u0441'), turn('fuvg').replace('i', '1'), `${turn('avt')}63r`, turn('ovgpu').replace('i', '1'), turn('ovgpu').replace('i', 'í'), 'мудак', 'Ты сука', 'चूतिया', '씨발', '傻逼'], /another name/);
+  refused([turn('shpx').replace('u', '\u0446').replace('c', '\u0441'), turn('fuvg').replace('i', '1'), `${turn('avt')}63r`, turn('ovgpu').replace('i', '1'), turn('ovgpu').replace('i', 'í'), turn('Shpx').replace('F', 'ᖴ'), `${turn('Shpx').replace('u', 'ս')} you`, 'мудак', 'Ты сука', 'चूतिया', '씨발', '傻逼'], /another name/);
 });
 
 test('no false alarm for people and places', () => {
