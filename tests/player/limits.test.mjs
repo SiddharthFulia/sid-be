@@ -37,6 +37,12 @@ test('a whole class logs in at the same moment from one address: nobody is told 
   const b = browser({ from }); assert.deepEqual(count(await inTurn(11, (i) => b.login('nobody.here', `guess ${i}`))), { 401: 10, 429: 1 }, 'and they have left nothing behind');
 });
 
+test('a customer with 256 addresses of IPv6 has two hundred hashes in a quarter of an hour', async () => {
+  const all = await inTurn(210, (i) => browser({ from: `2001:db8:6:${(i << 8).toString(16)}::1` }).login('nobody.here' + (i % 30), `guess ${i}`));
+  assert.deepEqual(count(all), { 401: 200, 429: 10 });
+  assert.equal((await browser({ from: '2001:db8:7::1' }).login('nobody.else', 'x')).http, 401);
+});
+
 test('IDs that can\'t exist don\'t close each other', async () => {
   const all = await inTurn(30, (i) => browser().login(['', '?', 'x', null, '1abc', 'a b c'][i % 6], `guess ${i}`));
   assert.deepEqual(count(all), { 401: 30 });

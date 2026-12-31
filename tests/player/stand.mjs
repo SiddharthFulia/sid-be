@@ -55,7 +55,7 @@ export function browser(more = {}) {
   return me;
 }
 export const PASS = 'quiet otters swim';
-export const visitor = { ip: 'somebody', isGone: () => false, onGone() {} };
+export const visitor = { ip: 'somebody', network: 'somewhere', shared: true, isGone: () => false, onGone() {} };
 let n = 0;
 /** A new account and the browser it was made in. */
 export async function player(extra) { n += 1; const me = browser(); me.id = `player${n}`; const a = await me.join(me.id, extra); if (a.http !== 201) throw new Error(a.text); return me; }

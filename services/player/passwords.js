@@ -9,7 +9,7 @@ import { promisify } from 'util';
 import { roomsFigures } from '../rooms/handover.js';
 import { bare } from '../rooms/shared/names.js';
 import { busy, hungUp, invalid } from './errors.js';
-import { oneHash } from './limits.js';
+import { customerOf, oneHash } from './limits.js';
 
 const scrypt = promisify(crypto.scrypt);
 const COST = { N: 2 ** 15, r: 8, p: 3 };
@@ -50,13 +50,13 @@ const atOnce = () => (roomsFigures()?.live > 0 ? 1 : 2);
 let running = 0;
 const line = [];
 const stand = (who) => new Promise((go, no) => {
-  const one = { ip: who.ip, go };      // whoever ends lets the next one go
+  const one = { of: customerOf(who), go };      // whoever ends lets the next one go
   line.push(one);
   who.onGone(() => { if (line.includes(one)) { line.splice(line.indexOf(one), 1); no(hungUp()); } });
 });
 async function inTurn(work, who) {
   const wait = line.length > 0 || running >= atOnce();
-  if (wait && (line.length >= IN_LINE || line.filter((one) => one.ip === who.ip).length >= OF_ONE)) throw busy();
+  if (wait && (line.length >= IN_LINE || line.filter((one) => one.of === customerOf(who)).length >= OF_ONE)) throw busy();
   oneHash(who);      // after that: to be told to come back costs nothing
   if (wait) await stand(who); else running += 1;
   try {

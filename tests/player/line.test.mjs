@@ -8,7 +8,7 @@ import { syncBuiltinESMExports } from 'node:module';
 // The process of the rooms is one of ours that only says how many live rooms there are.
 const rooms = Object.assign(new EventEmitter(), { pid: 1, connected: true, send: (_, done) => done?.(), kill() {} });
 child_process.fork = () => rooms; syncBuiltinESMExports();
-const { address, browser, close, hashing, player, rowOf } = await import('./stand.mjs');
+const { browser, close, hashing, player, rowOf } = await import('./stand.mjs');
 const { roomsFigures, startRooms } = await import('../../services/rooms/handover.js');
 process.env.ROOMS = 'on'; startRooms();
 const playing = (live) => rooms.emit('message', { t: 'beat', figures: { live } });
@@ -43,8 +43,8 @@ function gate() {
 }
 const wait = (ms = 80) => new Promise((r) => { setTimeout(r, ms); });
 
-test('one address has four places in the line, and the rest is there for others', async () => {
-  const at = gate(), from = address(), guess = (i, b = browser({ from })) => b.login(`nobody${i}`, 'not this one');
+for (const [who, from] of [['one address has', () => '10.77.0.1'], ['a customer with 256 addresses of IPv6 has', (i) => `2001:db8:5:${(i << 8).toString(16)}::1`]]) test(`${who} four places in the line, and the rest is there for others`, async () => {
+  const at = gate(), guess = (i, b = browser({ from: from(i) })) => b.login(`nobody${i}`, 'not this one');
   const running = [guess(0, browser()), guess(1, browser())]; await wait();
   const many = Array.from({ length: 12 }, (_, i) => guess(i));
   const told = await Promise.all((await Promise.all(many.map((a) => Promise.race([a, wait(300)])))).filter(Boolean));

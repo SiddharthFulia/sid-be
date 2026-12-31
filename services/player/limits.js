@@ -26,6 +26,8 @@ function networkOf(req) {
   const wide = shared ? own.replace(/\d+$/, '0/24') : own.includes(':') ? `${own.split(':', 3).join(':')}::/48` : own;
   return { network: hashed(`network:${wide}`), shared };
 }
+/** One hash for whoever is likely one customer: the address, with IPv6 the network. */
+export const customerOf = ({ ip, network, shared }) => (shared ? ip : network);
 
 /** Who is asking, as far as the limits need it, and whether they are still there to hear the answer. */
 export const visitor = (req, res) => ({
@@ -52,7 +54,10 @@ function count(rules, now = Date.now()) {
 
 const WRONG = 'That was wrong many times.';
 /** Each password that is computed, right or wrong. */
-export const oneHash = ({ ip }) => count([[`hash:ip:${ip}`, 60, QUARTER, 'There were many logins from here.']]);
+export const oneHash = ({ ip, network, shared }) => count([
+  [`hash:ip:${ip}`, 60, QUARTER, 'There were many logins from here.'],
+  [`hash:net:${network}`, shared ? 1000 : 200, QUARTER, 'There were many logins from here.'],
+]);
 // Each kind has a count of its own: whoever gets one wrong all the time must not keep
 // others at the same address from the rest.
 /** A password for an ID, from somebody who is not logged in. No handle: an ID that can't exist. All of those would share one count, and close it for each other. */
