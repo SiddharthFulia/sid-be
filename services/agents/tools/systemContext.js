@@ -166,7 +166,9 @@ async function collectTables() {
           break;
         }
       }
-      if (updatedCol) {
+      // Without an index this reads the whole table, and nobody else is answered
+      // meanwhile, so the large ones go without.
+      if (updatedCol && t.rowCount <= 100_000) {
         try {
           const row = db.prepare(
             `SELECT MAX(${quoteIdent(updatedCol)}) AS lastAt FROM ${quoteIdent(t.name)}`,

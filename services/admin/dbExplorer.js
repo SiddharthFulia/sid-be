@@ -62,6 +62,16 @@ const SAMPLED = new Set(['chess_puzzles', 'city_places', 'lab_copies']);
 const HIDDEN = ['player_secrets', 'player_sessions'];
 const HIDDEN_RE = new RegExp(HIDDEN.join('|'), 'i');
 
+// Counting millions of lines takes a second or two, and nobody else is answered
+// meanwhile. The accounts of the players keep count themselves.
+const COUNTED = { player_accounts: 'accounts', player_results: 'results' };
+function countRows(ro, name) {
+  if (Object.hasOwn(COUNTED, name)) {
+    try { return Number(ro.prepare(`SELECT ${COUNTED[name]} AS n FROM player_totals WHERE id = 1`).get().n); } catch { /* no counter, so it has to be counted */ }
+  }
+  return Number(ro.prepare(`SELECT COUNT(*) AS n FROM ${quoteIdent(name)}`).get()?.n || 0);
+}
+
 function buildSchema() {
   const ro = readonlyDb();
   // Skip the internal sqlite_* tables — they're not user data and including
@@ -91,8 +101,7 @@ function buildSchema() {
       logger.warn(`dbExplorer pragma table_info(${name}) failed: ${e.message}`);
     }
     try {
-      const row = ro.prepare(`SELECT COUNT(*) AS n FROM ${quoteIdent(name)}`).get();
-      rowCount = Number(row?.n || 0);
+      rowCount = countRows(ro, name);
     } catch (e) {
       logger.warn(`dbExplorer count ${name} failed: ${e.message}`);
     }
@@ -158,9 +167,7 @@ export function browseTable(name, { limit = 50, offset = 0, orderBy = '', order 
   }
 
   const ro = readonlyDb();
-  const total = Number(ro.prepare(
-    `SELECT COUNT(*) AS n FROM ${quoteIdent(name)}`,
-  ).get()?.n || 0);
+  const total = countRows(ro, name);
   const rows = ro.prepare(
     `SELECT * FROM ${quoteIdent(name)}${orderClause} LIMIT ? OFFSET ?`,
   ).all(cap, off).map(coerceRowForJson);

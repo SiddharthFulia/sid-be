@@ -59,6 +59,13 @@ test('the hashes of players don\'t exist for the database view', async () => {
   assert.equal(runSelect('SELECT COUNT(*) AS n FROM player_accounts').rows[0].n, 1);
 });
 
+test('the millions of results are not counted each time, they have a counter', () => {
+  db.exec('UPDATE player_totals SET results = 1234567, accounts = 45678');
+  const count = Object.fromEntries(listTables({ force: true }).map((t) => [t.name, t.rowCount]));
+  assert.deepEqual([count.player_results, count.player_accounts, count.player_saves], [1234567, 45678, 1]);
+  assert.equal(browseTable('player_results').total, 1234567);
+});
+
 test('over HTTP too, and when the model itself asks for them', async () => {
   const server = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
   const ask = async (method, path, body) => { const res = await fetch(`http://127.0.0.1:${server.address().port}/api/admin/db${path}`, { method, headers: { authorization: `Bearer ${signVaultToken()}`, 'content-type': 'application/json' }, body: body && JSON.stringify(body) }); return { http: res.status, text: await res.text() }; };
