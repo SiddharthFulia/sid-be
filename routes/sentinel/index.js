@@ -4,10 +4,17 @@
 //
 // Auth summary:
 //   maybeVault        — attaches req.vault when a valid vault JWT is sent;
-//                       the controller decides (live sessions need it,
-//                       upload sessions don't; the list of recordings is
-//                       empty without it).
-//   requireVault      — faces CRUD, and deleting a session or a recording.
+//                       the controller decides. A live session needs it.
+//                       Everything else about a session or recording (feed,
+//                       start, stop, list, delete) is open to the vault and
+//                       to the browser that made it, which says so with its
+//                       key in X-Client-Key (services/auth/madeBy.js).
+//                       Somebody else's: 403 NOT_YOURS; the list has only
+//                       one's own.
+//   nothing           — reading one session, its video or one recording: the
+//                       GPU worker and shared links have only the id, a
+//                       random UUID that no open route gives away.
+//   requireVault      — faces CRUD.
 //   requireWorkerHmac — the GPU worker's PATCH callback, HMAC-signed
 //                       with GPU_WORKER_TOKEN (see controller).
 // Upload middlewares run AFTER their validators so an invalid request
@@ -27,16 +34,16 @@ import {
 const router = Router();
 
 router.post(  '/sentinel/sessions',                  maybeVault, postSessions);
-router.post(  '/sentinel/sessions/:id/upload-chunk', postUploadChunk);
+router.post(  '/sentinel/sessions/:id/upload-chunk', maybeVault, postUploadChunk);
 router.get(   '/sentinel/sessions/:id/video',        getSessionVideo);
 router.post(  '/sentinel/sessions/:id/start',        maybeVault, postStart);
-router.post(  '/sentinel/sessions/:id/stop',         postStop);
+router.post(  '/sentinel/sessions/:id/stop',         maybeVault, postStop);
 router.get(   '/sentinel/sessions/:id',              getSessionById);
-router.delete('/sentinel/sessions/:id',              requireVault, deleteSessionById);
+router.delete('/sentinel/sessions/:id',              maybeVault, deleteSessionById);
 
 router.get(   '/sentinel/recordings',     maybeVault, getRecordings);
 router.get(   '/sentinel/recordings/:id', getRecordingById);
-router.delete('/sentinel/recordings/:id', requireVault, deleteRecordingById);
+router.delete('/sentinel/recordings/:id', maybeVault, deleteRecordingById);
 
 // Photo GET is public by design: the GPU worker fetches enrolled photos
 // by URL without vault credentials (uuid filename is the capability).

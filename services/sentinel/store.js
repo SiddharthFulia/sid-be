@@ -5,6 +5,9 @@
 
 import { randomUUID } from 'crypto';
 import { db } from '../aiVideo/db.js';
+import { forgetMaker, knowsMakers, makerOf, setMaker } from '../auth/madeBy.js';
+
+const LANE = 'sentinel';   // in made_by
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS sessions (
@@ -73,7 +76,8 @@ const SESSION_COLUMNS = new Set([
   'started_at', 'ended_at',
 ]);
 
-export function createSession({ mode, preset = 'auto', budgetMs = 2000, detect, vault = false }) {
+/** `maker`: the hash of the browser's key (browserOf in services/auth/madeBy.js), if it sent one. */
+export function createSession({ mode, preset = 'auto', budgetMs = 2000, detect, vault = false, maker = null }) {
   const row = {
     id: randomUUID(),
     mode,
@@ -87,9 +91,15 @@ export function createSession({ mode, preset = 'auto', budgetMs = 2000, detect, 
     started_at: null,
     ended_at: null,
   };
-  insertSession.run(row);
+  db.transaction(() => {
+    insertSession.run(row);
+    if (maker) setMaker(LANE, row.id, maker);
+  })();
   return row;
 }
+
+export const madeSession = (id, maker) => !!maker && makerOf(LANE, id) === maker;
+export const isNobodys = (id) => !makerOf(LANE, id);
 
 export function getSession(id) {
   return selectSession.get(id) || null;
@@ -105,6 +115,7 @@ export function updateSession(id, patch) {
 }
 
 export function deleteSession(id) {
+  forgetMaker(LANE, id);
   return removeSession.run(id).changes > 0;
 }
 
@@ -192,9 +203,24 @@ export function listRecordingsBySession(sessionId) {
   return db.prepare('SELECT * FROM recordings WHERE session_id = ?').all(sessionId);
 }
 
-export function listRecordings({ limit = 20, offset = 0 } = {}) {
+// What one browser made. Not among it: what it made while the vault was open.
+const MADE_BY = `FROM made_by m
+  JOIN sessions s ON s.id = m.id AND s.vault = 0
+  JOIN recordings r ON r.session_id = m.id
+ WHERE m.lane = '${LANE}' AND m.keyHash = ?`;
+
+/** Without `maker` those of everybody, with it those of one browser. null is a browser without a key: it has none. */
+export function listRecordings({ limit = 20, offset = 0, maker } = {}) {
   const lim = Math.min(Math.max(parseInt(limit, 10) || 20, 1), 100);
   const off = Math.max(parseInt(offset, 10) || 0, 0);
+  if (maker !== undefined) {
+    const page = { items: [], total: 0, limit: lim, offset: off };
+    if (!maker || !knowsMakers()) return page;
+    page.items = db.prepare(`SELECT r.*, s.mode, s.preset, s.vault, s.status AS session_status ${MADE_BY}
+      ORDER BY r.created_at DESC LIMIT ? OFFSET ?`).all(maker, lim, off);
+    page.total = db.prepare(`SELECT COUNT(*) AS n ${MADE_BY}`).get(maker).n;
+    return page;
+  }
   const items = db.prepare(
     `SELECT r.*, s.mode, s.preset, s.vault, s.status AS session_status
        FROM recordings r LEFT JOIN sessions s ON s.id = r.session_id

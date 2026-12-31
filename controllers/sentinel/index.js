@@ -19,9 +19,10 @@ import { NoRoom, assertRoom } from '../../services/diskRoom.js';
 import { MB, int } from '../../services/editor/config.js';
 import { size } from '../../services/editor/limits.js';
 import logger from '../../helpers/logger.js';
+import { browserOf, needVault, notYours } from '../../services/auth/madeBy.js';
 import { isWorkerOnline, sendToWorker } from '../../services/sentinel/relay.js';
 import {
-  createSession, getSession, updateSession, deleteSession,
+  createSession, getSession, updateSession, deleteSession, isNobodys, madeSession,
   createFace, getFace, listFaces, deleteFace,
   insertRecording, getRecording, listRecordings, listRecordingsBySession, deleteRecording,
 } from '../../services/sentinel/store.js';
@@ -80,6 +81,18 @@ function sessionJson(row) {
   return { ...row, detect: parseJson(row.detect, null), vault: !!row.vault };
 }
 
+// The vault may change everything, a browser what it made itself. What was made with
+// the vault open can be fed and stopped by that browser later on, but seen in the list
+// and deleted only with the vault. Reading one session or recording needs no key: the
+// GPU worker and shared links do that, and their ids can't be guessed. A session that
+// nobody is written down for (made before, or by a page that sends no key) can be fed,
+// started and stopped by whoever has its id, as it was, and only the vault deletes it.
+const keyOf = (req) => browserOf(req, 'sentinel');
+const mayRun = (req, session) => !!req.vault || madeSession(session.id, keyOf(req)) || (!session.vault && isNobodys(session.id));
+const isOwn = (req, session) => !!session && !session.vault && madeSession(session.id, keyOf(req));
+const mayDelete = (req, session) => !!req.vault || isOwn(req, session);
+const NOT_YOURS = 'This was made in another browser, and only that browser can change it.';
+
 function streamWithRange(req, res, filePath, contentType) {
   const stat = fs.statSync(filePath);
   res.setHeader('Content-Type', contentType);
@@ -104,15 +117,14 @@ function streamWithRange(req, res, filePath, contentType) {
 
 // ─── POST /sentinel/sessions ─────────────────────────────────────
 // live mode needs Vault (route runs maybeVault, the mode check decides).
+// Whose it is comes from the browser's key; without one it is nobody's.
 
 export const postSessions = (req, res) => {
   const { mode, preset, budgetMs, detect } = req.body || {};
   if (mode !== 'upload' && mode !== 'live') {
     return error(res, "mode must be 'upload' | 'live'", 400);
   }
-  if (mode === 'live' && !req.vault) {
-    return res.status(401).json({ status: false, message: 'Vault auth required', code: 'VAULT_REQUIRED' });
-  }
+  if (mode === 'live' && !req.vault) return needVault(res);
   if (mode === 'upload') assertRoom();
   const row = createSession({
     mode,
@@ -120,6 +132,7 @@ export const postSessions = (req, res) => {
     budgetMs: normalizeBudget(budgetMs),
     detect: normalizeDetect(detect),
     vault: !!req.vault,
+    maker: keyOf(req),
   });
   logger.info(`[sentinel] session created ${row.id} (${mode}${row.vault ? ', vault' : ''})`);
   res.json({ sessionId: row.id });
@@ -162,6 +175,7 @@ export const postUploadChunk = [
     if (!sid) return no('Bad session id', 400);
     const session = getSession(sid);
     if (!session || session.status === 'deleted') return no('Session not found', 404);
+    if (!mayRun(req, session)) { await drain(req); return notYours(req, res, NOT_YOURS); }
     if (session.mode !== 'upload') return no('Not an upload session', 400);
     if (!takesChunks(session)) return no(ENDED, 409);
     if (uploadedBytes(sid) >= SESSION_BYTES) { giveUp(sid, TOO_LARGE); return no(TOO_LARGE, 413); }
@@ -224,9 +238,8 @@ export const postStart = async (req, res) => {
   if (!sid) return error(res, 'Bad session id', 400);
   const session = getSession(sid);
   if (!session || session.status === 'deleted') return error(res, 'Session not found', 404);
-  if (session.mode === 'live' && !req.vault) {
-    return res.status(401).json({ status: false, message: 'Vault auth required', code: 'VAULT_REQUIRED' });
-  }
+  if (session.mode === 'live' && !req.vault) return needVault(res);
+  if (!mayRun(req, session)) return notYours(req, res, NOT_YOURS);
 
   const body = req.body || {};
   const preset = PRESETS.has(body.preset) ? body.preset : session.preset;
@@ -287,7 +300,9 @@ export const postStart = async (req, res) => {
 export const postStop = (req, res) => {
   const sid = safeSid(req.params.id);
   if (!sid) return error(res, 'Bad session id', 400);
-  if (!getSession(sid)) return error(res, 'Session not found', 404);
+  const session = getSession(sid);
+  if (!session) return error(res, 'Session not found', 404);
+  if (!mayRun(req, session)) return notYours(req, res, NOT_YOURS);
   sendToWorker({ t: 'stop', sid });
   res.json({ ok: true });
 };
@@ -307,6 +322,7 @@ export const deleteSessionById = async (req, res) => {
   if (!sid) return error(res, 'Bad session id', 400);
   const session = getSession(sid);
   if (!session) return error(res, 'Session not found', 404);
+  if (!mayDelete(req, session)) return notYours(req, res, NOT_YOURS);
 
   for (const rec of listRecordingsBySession(sid)) {
     await destroyRecordingAssets(rec);
@@ -320,12 +336,12 @@ export const deleteSessionById = async (req, res) => {
 
 // ─── Recordings ──────────────────────────────────────────────────
 
-// The list gives the ids and addresses of everybody's videos away, so it is for the
-// vault. Without it the list is empty and not a 401: the page would ask every visitor
-// for the vault password. Whoever has the link to one recording still sees that one.
+// The list gives ids and addresses of videos away: those of everybody to the vault, to
+// a browser its own (`scope` says which it is). Without a key the list is empty and not
+// a 401: the page would ask every visitor for the vault password.
 export const getRecordings = (req, res) => {
-  const list = listRecordings({ limit: req.query.limit, offset: req.query.offset });
-  res.json(req.vault ? list : { ...list, items: [], total: 0 });
+  const { limit, offset } = req.query;
+  res.json(req.vault ? { ...listRecordings({ limit, offset }), scope: 'all' } : { ...listRecordings({ limit, offset, maker: keyOf(req) }), scope: 'mine' });
 };
 
 export const getRecordingById = (req, res) => {
@@ -333,7 +349,8 @@ export const getRecordingById = (req, res) => {
   if (!id) return error(res, 'Bad recording id', 400);
   const rec = getRecording(id);
   if (!rec) return error(res, 'Recording not found', 404);
-  res.json(rec);
+  // `mine`: this browser may delete it, also without the vault.
+  res.json({ ...rec, mine: isOwn(req, getSession(rec.session_id)) });
 };
 
 export const deleteRecordingById = async (req, res) => {
@@ -341,6 +358,7 @@ export const deleteRecordingById = async (req, res) => {
   if (!id) return error(res, 'Bad recording id', 400);
   const rec = getRecording(id);
   if (!rec) return error(res, 'Recording not found', 404);
+  if (!mayDelete(req, getSession(rec.session_id))) return notYours(req, res, NOT_YOURS);
   await destroyRecordingAssets(rec);
   deleteRecording(id);
   logger.info(`[sentinel] recording deleted ${id}`);
