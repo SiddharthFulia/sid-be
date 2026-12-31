@@ -11,6 +11,7 @@ import {
   getSystemOracleContext,
 } from '../../controllers/agents/systemOracle.js';
 import { getAgent } from '../../services/agents/index.js';
+import { largeBody } from '../../services/limits/bodies.js';
 
 const router = Router();
 
@@ -25,7 +26,7 @@ router.get('/agents', getAgents);
 // Order matters: register these BEFORE the /agents/:id catch-all so
 // '/agents/system' isn't captured as an id of "system".
 router.get( '/agents/system/context', requireVault, getSystemOracleContext);
-router.post('/agents/system/stream',  requireVault, postSystemOracleStream);
+router.post('/agents/system/stream',  requireVault, largeBody('POST /agents/system/stream'), postSystemOracleStream);
 router.post('/agents/system',         requireVault, postSystemOracle);
 
 // Auth middleware picks the right guard per agent at request time.

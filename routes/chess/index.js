@@ -20,6 +20,7 @@ import {
 } from '../../controllers/chess/puzzles.js';
 import { OFTEN } from '../../services/chess/gameInput.js';
 import { hasOwners } from '../../services/chess/owners.js';
+import { largeBody } from '../../services/limits/bodies.js';
 
 const router = Router();
 
@@ -39,12 +40,12 @@ router.post('/chess/variant/play', postVariantPlay);
 // it still gets the 401 that opens the password prompt.
 const keyOrVault = (req, res, next) => (req.get('x-client-key') ? maybeVault : requireVault)(req, res, next);
 router.use(   '/chess/games',         (_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
-router.post(  '/chess/games',         perVisitor({ name: 'chess:save', most: OFTEN.games, minutes: OFTEN.minutes, what: `At most ${OFTEN.games} games can be saved` }), postSaveGame);
+router.post(  '/chess/games',         perVisitor({ name: 'chess:save', most: OFTEN.games, minutes: OFTEN.minutes, what: `At most ${OFTEN.games} games can be saved` }), largeBody('POST /chess/games'), postSaveGame);
 router.get(   '/chess/games',         maybeVault, getGames);
 router.get(   '/chess/games/:id',     maybeVault, getOneGame);
 // A change can make a short game as long as a new one, so it has a limit too.
-router.patch( '/chess/games/:id',     perVisitor({ name: 'chess:change', most: OFTEN.changes, minutes: OFTEN.minutes, what: `At most ${OFTEN.changes} changes to saved games can be made` }), maybeVault, patchGame);
-router.post(  '/chess/games/bulk',    perVisitor({ name: 'chess:bulk', most: OFTEN.files, minutes: OFTEN.minutes, all: OFTEN.allFiles, what: `At most ${OFTEN.files} files of games can be saved` }), postBulkSaveGames);
+router.patch( '/chess/games/:id',     perVisitor({ name: 'chess:change', most: OFTEN.changes, minutes: OFTEN.minutes, what: `At most ${OFTEN.changes} changes to saved games can be made` }), maybeVault, largeBody('PATCH /chess/games/:id'), patchGame);
+router.post(  '/chess/games/bulk',    perVisitor({ name: 'chess:bulk', most: OFTEN.files, minutes: OFTEN.minutes, all: OFTEN.allFiles, what: `At most ${OFTEN.files} files of games can be saved` }), largeBody('POST /chess/games/bulk'), postBulkSaveGames);
 router.delete('/chess/games/:id',     keyOrVault, removeGame);
 
 // ECO opening database (lichess-org/chess-openings, CC0)

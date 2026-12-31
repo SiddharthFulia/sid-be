@@ -25,6 +25,8 @@ export const LANES = {
 
   // Free allowances of others. Speech has 10 a minute and 50,000 characters a day for everybody (services/huggingface.js).
   speech:       { most: 20, minutes: 10, perDay: 60, what: 'texts can be spoken' },
+  // In front of the 4 a minute and 20 a day of services/imageGen, which count only once the photo is read.
+  photo:        { most: 40, all: 300, minutes: 10, what: 'photos can be changed' },
   listen:       { most: 60, all: 300, minutes: HOUR, what: 'recordings can be written down' },
   music:        { most: 10, all: 60,  minutes: HOUR, what: 'pieces of music can be made' },
   startPicture: { most: 40, all: 300, minutes: HOUR, what: 'pictures can be sent in' },

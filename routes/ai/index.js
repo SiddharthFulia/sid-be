@@ -6,6 +6,7 @@ import { limitAssist } from '../../middlewares/limitAssist.js';
 import {
   postGroqChat, postGeminiVision, postPromptCoach, postScene,
 } from '../../controllers/ai/index.js';
+import { largeBody } from '../../services/limits/bodies.js';
 
 const router = Router();
 
@@ -20,7 +21,7 @@ router.post('/groq',          limitAssist, postGroqChat);
 // Note: image-out (`enhanceImageGemini`, used by /api/image-enhance) is
 // NOT covered by this fallback — Groq has no image-output model. That
 // endpoint still requires GEMINI_ENABLED=1 to function.
-router.post('/gemini/vision', limitAssist, postGeminiVision);
+router.post('/gemini/vision', limitAssist, largeBody('POST /gemini/vision'), postGeminiVision);
 
 // Prompt coach — turns a plain-English idea into a model-tuned image prompt.
 router.post('/ai/prompt-coach', limitAssist, postPromptCoach);

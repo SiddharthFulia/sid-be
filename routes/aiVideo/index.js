@@ -10,6 +10,7 @@ import {
   deleteVideoById, postUploadSourceImage, getJobsFeed,
   postVideoBulkAction,
 } from '../../controllers/aiVideo/index.js';
+import { largeBody } from '../../services/limits/bodies.js';
 
 const router = Router();
 
@@ -22,7 +23,7 @@ router.post('/ai-video/generate',      maybeVault, limitLane('video'), postGener
 // §75 — site going public: every destructive op now requires vault
 // auth. Anonymous visitors get a 401 before the handler runs.
 router.delete('/ai-video/:videoId',    requireVault, deleteVideoById);
-router.post('/ai-video/upload-image',  maybeVault, limitLane('startPicture'), postUploadSourceImage);
+router.post('/ai-video/upload-image',  maybeVault, limitLane('startPicture'), largeBody('POST /ai-video/upload-image'), postUploadSourceImage);
 
 // Bulk actions — ALL three (move-to-vault / make-public / delete) now
 // require vault auth. requireVault is the hard gate.

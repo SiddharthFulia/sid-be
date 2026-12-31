@@ -15,11 +15,12 @@ import {
   getCinemaRenderLogs, postCinemaShotReview, postCinemaFixAction, getCinemaDiskStats,
   postCinemaRenderCancel,
 } from '../../controllers/studio/index.js';
+import { largeBody } from '../../services/limits/bodies.js';
 
 const router = Router();
 
 // Lip Sync
-router.post(  '/lipsync',                  maybeVault, limitLane('lipsync'), postLipsync);
+router.post(  '/lipsync',                  maybeVault, limitLane('lipsync'), largeBody('POST /lipsync'), postLipsync);
 router.get(   '/lipsync/status/:jobId',    maybeVault, getLipsyncStatus);
 router.get(   '/lipsync/list',             maybeVault, getLipsyncList);
 // §75 — destructive ops now require vault auth (site going public).
@@ -27,7 +28,7 @@ router.delete('/lipsync/:jobId',           requireVault, deleteLipsync);
 router.post(  '/lipsync/bulk',             requireVault, postLipsyncBulkAction);
 
 // Audio Studio
-router.post(  '/audio',                    maybeVault, limitLane('audio'), postAudio);
+router.post(  '/audio',                    maybeVault, limitLane('audio'), largeBody('POST /audio'), postAudio);
 router.get(   '/audio/status/:jobId',      maybeVault, getAudioStatus);
 router.get(   '/audio/list',               maybeVault, getAudioList);
 router.delete('/audio/:jobId',             requireVault, deleteAudio);

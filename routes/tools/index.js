@@ -16,20 +16,21 @@ import { filmNumber } from '../../services/ffmpeg/filmId.js';
 import { limitAssist } from '../../middlewares/limitAssist.js';
 import { listLogs } from '../../services/aiVideo/logStore.js';
 import { success, error } from '../../helpers/res_helper.js';
+import { largeBody } from '../../services/limits/bodies.js';
 
 const router = Router();
 
 // Hosted pictures (services/imageGen): make one, change a photo, and what works right now.
 // Making and changing share a limit per address; the vault owner has none.
 router.post('/generate-image', maybeVault, postImageGen);
-router.post('/image-edit',     maybeVault, postImageEdit);
+router.post('/image-edit',     maybeVault, limitLane('photo'), largeBody('POST /image-edit'), postImageEdit);
 router.get( '/image-tools',    getImageTools);
 router.post('/tts',            maybeVault, limitLane('speech'), postTTS);
-router.post('/summarize',      limitAssist, postSummarize);
+router.post('/summarize',      limitAssist, largeBody('POST /summarize'), postSummarize);
 
 // Music + speech-to-text — public, no auth needed. Their limits, like the one of /tts: services/limits/lanes.js
 router.post('/music/generate', maybeVault, limitLane('music'), postMusicGenerate);
-router.post('/stt',            maybeVault, limitLane('listen'), postSpeechToText);
+router.post('/stt',            maybeVault, limitLane('listen'), largeBody('POST /stt'), postSpeechToText);
 
 // Unified log feed — FE polls during a job with ?since=<ms> for cheap
 // incremental updates. Lanes: 'video' | 'image' | 'lipsync' | 'audio'

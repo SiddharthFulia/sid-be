@@ -31,6 +31,7 @@ import {
   getStatus,
   requireWorkerHmac, patchWorkerSession,
 } from '../../controllers/sentinel/index.js';
+import { largeBody } from '../../services/limits/bodies.js';
 
 const router = Router();
 
@@ -55,6 +56,6 @@ router.delete('/sentinel/faces/:id',         requireVault, deleteFaceById);
 
 router.get(   '/sentinel/status', getStatus);
 
-router.patch( '/sentinel/worker/sessions/:id', requireWorkerHmac, patchWorkerSession);
+router.patch( '/sentinel/worker/sessions/:id', requireWorkerHmac, largeBody('PATCH /sentinel/worker/sessions/:id'), patchWorkerSession);
 
 export default router;
