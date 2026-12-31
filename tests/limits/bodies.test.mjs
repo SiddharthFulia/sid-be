@@ -1,0 +1,123 @@
+// How much one request may bring (services/limits/bodies.js), on the site's real app: for each
+// route in the table exactly as much as it may, and one byte more; and for all others 200 KB.
+import { ask, make, root, vault, worker, get } from '../studio/stand.mjs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import http from 'node:http';
+import routes from '../../routes/index.js';
+import { LARGE, SMALL, smallBodies, workerBody } from '../../services/limits/bodies.js';
+
+const MB = 1024 * 1024;
+const TOO_MUCH = 'That is too much for one request. 200 KB is the most.';
+let people = 0;
+const address = () => { people += 1; return `198.19.${people >> 8}.${people & 255}`; };
+
+const steps = [];
+(function walk(router, before) {
+  const outer = [...before];
+  for (const layer of router.stack) {
+    if (layer.route) { for (const method of new Set(layer.route.stack.map((s) => s.method))) steps.push({ method: method.toUpperCase(), path: layer.route.path, steps: [...outer, ...layer.route.stack.filter((s) => s.method === method).map((s) => s.handle)] }); }
+    else if (layer.handle?.stack) walk(layer.handle, outer);
+    else outer.push(layer.handle);
+  }
+}(routes, []));
+
+const signed = (id) => { const now = String(Date.now()); return { 'x-timestamp': now, 'x-signature': crypto.createHmac('sha256', 'test-worker').update(`${id}:${now}`).digest('hex') }; };
+/** Whoever may send something to that route. */
+const allowed = (at) => (/deepfake|agents/.test(at) ? vault : /worker\/sessions/.test(at) ? signed('x') : { 'x-workspace-key': 'w'.repeat(40), 'x-client-key': 'c'.repeat(48) });
+/** JSON of exactly so many bytes, with nothing in it that a route knows. */
+const filled = (bytes) => `{"nothing":"${'x'.repeat(bytes - 14)}"}`;
+const send = async (method, path, headers, body, type = 'application/json') => {
+  const res = await fetch(`${root()}${path.replace(/:\w+/g, 'x')}`, { method, headers: { 'x-real-ip': address(), 'content-type': type, ...headers }, body });
+  return { http: res.status, ...await res.json().catch(() => ({})) };
+};
+
+test('the table and the routes say the same: each reads its body itself, last, and behind something that refuses', () => {
+  const own = steps.filter((r) => r.steps.some((s) => s.body));
+  assert.deepEqual(own.map((r) => r.steps.find((s) => s.body).body).sort(), Object.keys(LARGE).sort());
+  const GUARDS = ['countVisitor', 'limitAssist', 'requireVault', 'requireWorkerHmac', 'countApiCall'];
+  for (const { method, path, steps: s } of own) {
+    const i = s.findIndex((x) => x.body), at = s[i].body;
+    assert.equal(at.replace('/swarm/', '/'), `${method} ${path}`.replace('/swarm/', '/'));
+    assert.equal(i, s.length - 3, `${at}: the parser, its refusal, the controller`);
+    assert.ok(s.slice(0, i).some((x) => GUARDS.includes(x.name)), `${at}: nothing stands in front of it`);
+  }
+});
+
+for (const [at, { limit, says }] of Object.entries(LARGE)) test(`${at}: ${(limit / MB).toFixed(1)} MB, and not one byte more`, async () => {
+  const [method, path] = at.split(' ');
+  const fits = await send(method, path, allowed(at), filled(limit));
+  assert.ok(fits.http !== 413 && !/could not be read/.test(fits.message), `${fits.http} ${fits.message}`);
+  const no = await send(method, path, allowed(at), filled(limit + 1));
+  assert.deepEqual([no.http, no.status, no.code, no.message], [413, false, 'TOO_LARGE', says]);
+  // Another spelling of the address, as Express takes it too, is the same route.
+  assert.notEqual((await send(method, `${path.replace(/[^/:]+/, (word) => word.toUpperCase())}/`, allowed(at), filled(SMALL + 1))).http, 413);
+});
+
+test('every other route that takes something in: 200 KB', async () => {
+  const OWN = /^\/(gpu-worker|editor|toolbox)\b|^\/(code\/run|games\/(board|like|played))$/;                    // limits of their own, all of them tested there
+  const EDITOR_AND_TOOLS = /^\/(media|projects|renders|jobs|work|help|overlays)\b/;
+  const others = steps.filter((r) => /POST|PUT|PATCH/.test(r.method) && !OWN.test(r.path) && !EDITOR_AND_TOOLS.test(r.path) && !r.steps.some((s) => s.body));
+  assert.ok(others.length > 60, String(others.length));
+  for (const { method, path } of others) {
+    const no = await send(method, path, {}, filled(SMALL + 1));
+    assert.deepEqual([no.http, no.message, no.code], [413, TOO_MUCH, 'TOO_LARGE'], `${method} ${path}`);
+  }
+  for (const at of ['/mesh/generate', '/tts', '/chess/matches']) assert.notEqual((await send('POST', at, {}, filled(SMALL))).http, 413, at);
+  for (const [bytes, status] of [[SMALL, 400], [SMALL + 1, 413]]) assert.equal((await send('POST', '/tts', {}, `a=${'x'.repeat(bytes - 2)}`, 'application/x-www-form-urlencoded')).http, status);
+  assert.equal((await send('POST', '/not-there', {}, filled(SMALL + 1))).http, 413);
+});
+
+test('the PC sends 50 MB, by the key in its header; nobody else more than 200 KB', async () => {
+  const at = '/gpu-worker/audio-progress', fits = (r) => assert.ok(r.http !== 413 && r.http !== 401, `${r.http} ${r.message}`);
+  fits(await send('POST', at, worker, filled(50 * MB)));
+  assert.equal((await send('POST', at, worker, filled(50 * MB + 1))).http, 413);
+  for (const headers of [{}, { authorization: 'Bearer nonsense' }, vault]) {
+    assert.deepEqual([(await send('POST', at, headers, filled(SMALL + 1))).http, (await send('POST', at, headers, filled(SMALL))).http], [413, 401]);
+  }
+  fits(await send('POST', at, {}, JSON.stringify({ token: 'test-worker', jobId: 'x' })));
+});
+
+test('without the signature of the PC no result is read', async () => {
+  const at = '/sentinel/worker/sessions/x';
+  assert.equal((await send('PATCH', at, { 'x-timestamp': String(Date.now()), 'x-signature': 'no' }, filled(SMALL + 1))).http, 401);
+});
+
+// What the pages let somebody choose (portfolio src/pages and src/components), as the file itself.
+const file = (mb, type = 'image/png') => `data:${type};base64,${Buffer.alloc(mb * MB, 7).toString('base64')}`;
+const jpeg = (mb) => { const b = Buffer.alloc(mb * MB, 7); b.set([0xff, 0xd8, 0xff, 0xe0]); return `data:image/jpeg;base64,${b.toString('base64')}`; };
+const REAL = {
+  'a picture of 25 MB for a video': ['/ai-video/upload-image', () => ({ dataUrl: file(25) })],
+  'a photo of 8 MB to make better': ['/image-enhance', () => ({ dataUrl: file(8), prompt: 'a cat walks', engine: 'atelier', workflow: 'sdxl-polish' })],
+  'a portrait and a recording of 18 MB each': ['/lipsync', () => ({ portraitDataUrl: file(18), audioDataUrl: file(18, 'audio/mpeg') })],
+  'a recording of 25 MB to write down': ['/audio', () => ({ kind: 'stt', model: 'whisper-large-v3', audioDataUrl: file(25, 'audio/mpeg') })],
+  'a voice of 8 MB and a song of 16 MB': ['/audio', () => ({ kind: 'voice-sing', model: 'gpt-sovits', prompt: 'la la', referenceAudioDataUrl: file(8, 'audio/mpeg'), melodyAudioDataUrl: file(16, 'audio/mpeg') })],
+  'a song of 37 MB to take apart': ['/audio', () => ({ kind: 'separate', model: 'htdemucs', audioDataUrl: file(37, 'audio/mpeg') })],
+};
+for (const [what, [at, body]] of Object.entries(REAL)) test(`${what} still arrives`, async () => { assert.ok(await make(at, body())); });
+
+test('two pictures of 16 MB arrive for the owner, and a message with a photo of 8 MB and three long documents', async () => {
+  const swap = await ask('POST', '/deepfake/generate', vault, { kind: 'face-swap', sourceFaceDataUrl: file(16), targetImageDataUrl: file(16) });
+  assert.ok(![400, 413].includes(swap.http), `${swap.http} ${swap.message}`);
+  const said = await ask('POST', '/swarm/messages', { 'x-workspace-key': 'm'.repeat(40) }, { message: 'What is this?', imageDataUrl: jpeg(7.99), documents: ['a', 'b', 'c'].map((name) => ({ name, content: '\n"äß'.repeat(15_000) })) });
+  assert.ok(said.http !== 413 && !/could not be read/.test(said.message), `${said.http} ${said.message}`);
+});
+
+test('whoever is over the limit of an address is told that, and what they send is not read', async () => {
+  const ip = { 'x-real-ip': '198.19.99.1' };
+  for (let i = 0; i < 15; i += 1) await send('POST', '/lipsync', ip, '{}');
+  assert.equal((await send('POST', '/lipsync', ip, filled(51 * MB))).http, 429);
+});
+
+test('a body of nothing but brackets is refused, whatever its size', async () => {
+  for (const at of ['/tts', '/lipsync', '/summarize']) { const no = await send('POST', at, {}, '['.repeat(SMALL)); assert.deepEqual([no.http, no.message], [400, 'That request could not be read.'], at); }
+  assert.equal((await send('POST', '/tts', {}, Buffer.from('{"text":""}', 'utf16le'), 'application/json; charset=utf-16')).http, 400);
+});
+
+test('a request that stops in the middle keeps nothing waiting', async () => {
+  const { port } = new URL(root());
+  await new Promise((done) => { const req = http.request({ port, path: '/api/tts', method: 'POST', headers: { 'content-type': 'application/json', 'content-length': 1000 } }); req.on('error', done); req.on('close', done); req.write('{"te'); setTimeout(() => req.destroy(), 50); });
+  assert.equal((await ask('GET', '/health')).http, 200);
+  assert.ok(smallBodies.length === 3 && workerBody.length === 2 && await get('/image-tools'));
+});

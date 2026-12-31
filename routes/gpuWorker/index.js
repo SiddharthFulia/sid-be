@@ -4,6 +4,7 @@
 
 import { Router } from 'express';
 import { plainError } from '../../helpers/plainError.js';
+import { workerBody } from '../../services/limits/bodies.js';
 import { openLine } from '../../helpers/withoutPaths.js';
 import {
   postRegister, getNextJob, postJobComplete, postJobFailed, postJobProgress,
@@ -19,7 +20,7 @@ import {
 const router = Router();
 
 // What the worker reports is read on the job's page, so a parser's words stop here.
-router.use('/gpu-worker', (req, _res, next) => {
+router.use('/gpu-worker', workerBody, (req, _res, next) => {
   for (const key of ['error', 'message', 'logLine']) {
     if (typeof req.body?.[key] === 'string') req.body[key] = openLine(plainError(req.body[key]));
   }

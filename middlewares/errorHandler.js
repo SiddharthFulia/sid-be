@@ -24,7 +24,7 @@ const GENERIC_MESSAGES = {
   404: 'Not found.',
   409: 'That conflicts with the current state — refresh and try again.',
   410: 'That resource is no longer available.',
-  413: 'That payload is too large.',
+  413: 'That is too much for one request.',
   422: 'That request could not be processed.',
   429: 'Too many requests — please slow down and try again shortly.',
   500: 'Something went wrong on our side — please try again.',

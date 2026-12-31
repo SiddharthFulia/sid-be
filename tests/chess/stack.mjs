@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import express from 'express';
 import routes from '../../routes/chess/index.js';
 import { errorHandler } from '../../middlewares/errorHandler.js';
+import { smallBodies } from '../../services/limits/bodies.js';
 import { db } from '../../services/aiVideo/db.js';
 import { signVaultToken } from '../../services/auth/vault.js';
 
@@ -22,7 +23,7 @@ for (const how of ['log', 'warn', 'error']) {
 }
 
 const app = express();
-app.use(express.json({ limit: '50mb' }));
+app.use(smallBodies);
 app.use('/api', routes);
 app.use(errorHandler);
 const server = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });

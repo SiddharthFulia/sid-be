@@ -5,7 +5,6 @@ import '../ownFolder.mjs';
 import { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { Writable } from 'node:stream';
-import express from 'express';
 import { v2 as cloudinary } from 'cloudinary';
 
 Object.assign(process.env, { VAULT_JWT_SECRET: 'a test session secret', GPU_WORKER_TOKEN: 'test-worker', CLOUDINARY_CLOUD_NAME: 'test', CLOUDINARY_API_KEY: 'test', CLOUDINARY_API_SECRET: 'test' });
@@ -16,7 +15,7 @@ cloudinary.uploader.upload = async () => kept('photo.jpg');
 cloudinary.uploader.upload_stream = (_options, done) => new Writable({ write(_chunk, _encoding, next) { next(); }, final(next) { next(); done(null, kept('voice.mp3')); } });
 cloudinary.api.resource = async (id) => { const film = FILMS[id.split('/').pop()]; if (!film) throw { error: { http_code: 404 } }; return film; };
 
-const { default: routes } = await import('../../routes/index.js');
+const { default: app } = await import('../../app.js');
 const { signVaultToken } = await import('../../services/auth/vault.js');
 
 export const vault = { authorization: `Bearer ${signVaultToken()}` };
@@ -29,8 +28,6 @@ export const SOUND = 'data:audio/webm;codecs=opus;base64,AAAA', PHOTO = 'data:im
 
 let server;
 before(async () => {
-  const app = express();
-  app.use(express.json()); app.use('/api', routes);
   await new Promise((done) => { server = app.listen(0, '127.0.0.1', done); });
 });
 after(() => server.close());

@@ -14,7 +14,7 @@ const names = [...LANGUAGES.values()];
 const LIST = `${names.slice(0, -1).join(', ')} or ${names.at(-1)}`;
 const TOO_LONG = `The code is too long. The limit is ${LIMITS.sourceBytes / 1024} KB.`;
 
-// Mounted in app.js before the site's own parsers, which take up to 50 MB of any kind.
+// Mounted in app.js before the parser for the rest of the site.
 // The announced size is looked at first: a parser reads to the end before it refuses.
 export const readBody = [
   (req, res, next) => {

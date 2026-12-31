@@ -11,6 +11,7 @@ import { readBody as toolboxBody } from './controllers/toolbox/index.js';
 import { readBody as codeBody } from './controllers/codeRun/index.js';
 import { readBody as boardBody } from './controllers/games/board.js';
 import { readLike, readPlayed } from './controllers/games/counts.js';
+import { smallBodies } from './services/limits/bodies.js';
 
 const app = express();
 
@@ -69,16 +70,16 @@ app.use(compression({
   },
 }));
 
-// Body parsing. The video editor, the tools, the code of the lessons and the
-// scoreboards are open to everybody, so they have lower limits.
+// Body parsing. The video editor, the tools, the code of the lessons and the scoreboards have
+// limits of their own. Everything else gets 200 KB here; the few routes that take pictures,
+// recordings or long texts read them later, by themselves (services/limits/bodies.js).
 app.use('/api/editor', editorBody);
 app.use('/api/toolbox', toolboxBody);
 app.use('/api/code/run', codeBody);
 app.use('/api/games/board', boardBody);
 app.use('/api/games/like', readLike);
 app.use('/api/games/played', readPlayed);
-app.use(express.json({ limit: '50mb' }));
-app.use(express.urlencoded({ extended: true, limit: '50mb' }));
+app.use(smallBodies);
 
 // Static — generated AI videos (supports byte-range for <video> tag)
 app.use('/generated-videos', express.static(path.join(process.cwd(), 'public', 'generated-videos'), {
