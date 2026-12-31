@@ -7,7 +7,7 @@
 //          addresses: false when nginx does not say who comes, so that nothing is limited for an address
 //   GET    /admin/rooms/matches?game=&day=&q=&offset= -> { more, matches: [Match] }   q: the beginning of a player's name
 //   GET    /admin/rooms/days?from=&to= -> { days: [{ day, game, matches, people, seconds }], hours: [24 numbers of matches], hard: [Load] }   UTC, a year at most
-//          Load { hour: '2026-12-31T14:00:00Z', live, people, load, late99, longest, rate, memory }: the hardest ten seconds of an hour with a live match, oldest first
+//          Load { hour: '2026-12-31T14:00:00Z', live, people, load, late99, longest, rate, memory }: the hardest ten seconds of an hour with a live match, oldest first, of the last 31 of these days
 //   DELETE /admin/rooms/:id
 //   POST   /admin/rooms/names { name } -> { removed }   in finished matches and in running rooms it becomes "Player"
 //

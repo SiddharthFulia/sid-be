@@ -60,7 +60,7 @@ test('an older database keeps every table and every row, and a second start chan
   assert.deepEqual(look(file), after);
 });
 
-test('the hardest ten seconds of an hour: the harder ones stay, oldest first, for two years', () => {
+test('the hardest ten seconds of an hour: the harder ones stay, oldest first, for two years, and a month of them at a time', () => {
   const t = playTables(new Database(':memory:'));
   const put = (day, hour, hardness, live) => t.saveLoad({ day, hour, live, people: 9, load: 0.2, late99: 1.5, longest: 6, rate: 64, memory: 7e7, hardness });
   put('2026-12-31', 14, 0.5, 3); put('2026-12-31', 14, 0.7, 4); put('2026-12-31', 14, 0.6, 5);
@@ -70,7 +70,11 @@ test('the hardest ten seconds of an hour: the harder ones stay, oldest first, fo
     { hour: '2026-12-31T14:00:00Z', live: 4, people: 9, load: 0.2, late99: 1.5, longest: 6, rate: 64, memory: 7e7 },
   ]);
   put('2028-12-31', 0, 0.1, 1);
-  assert.deepEqual(t.days('2000-01-01', '2100-01-01').hard.map((h) => h.hour), ['2026-12-31T09:00:00Z', '2026-12-31T14:00:00Z', '2028-12-31T00:00:00Z']);
+  const hours = (from, to) => t.days(from, to).hard.map((h) => h.hour);
+  assert.deepEqual([hours('2000-01-01', '2026-12-31'), hours('2000-01-01', '2028-12-31')], [['2026-12-31T09:00:00Z', '2026-12-31T14:00:00Z'], ['2028-12-31T00:00:00Z']]);
+  put('2028-12-01', 5, 0.1, 1); put('2028-11-30', 5, 0.1, 1);
+  assert.deepEqual(hours('2028-01-01', '2028-12-31'), ['2028-12-01T05:00:00Z', '2028-12-31T00:00:00Z'], 'the last 31 days of a year');
+  assert.deepEqual(hours('2028-12-02', '2028-12-31'), ['2028-12-31T00:00:00Z'], 'no more than was asked for');
 });
 
 test('characters: eight places for a browser, nobody sees those of others', () => {

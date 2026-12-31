@@ -201,11 +201,15 @@ export function playTables(db, most = MOST) {
         matches: list.slice(0, PAGE).map((m) => ({ ...m, options: JSON.parse(m.options), isOpen: m.isOpen === 1, players: q.players.all(m.id) })),
       };
     },
-    /** What was played on each day, and in each hour (UTC) of all these days together: matches. `hard`: the hardest ten seconds of every hour with a live match. */
+    /**
+     * What was played on each day, and in each hour (UTC) of all these days together: matches. `hard`: the hardest
+     * ten seconds of every hour with a live match, of the last 31 of these days, because a year of them holds up the API.
+     */
     days(from, to) {
       const hours = Array(24).fill(0);
       for (const { hour, matches } of q.hours.all(from, to)) hours[hour] = matches;
-      const hard = q.load.all(from, to).map(({ day, hour, ...load }) => ({ hour: `${day}T${String(hour).padStart(2, '0')}:00:00Z`, ...load }));
+      const month = new Date(Date.parse(to) - 30 * 86_400_000).toISOString().slice(0, 10);
+      const hard = q.load.all(from > month ? from : month, to).map(({ day, hour, ...load }) => ({ hour: `${day}T${String(hour).padStart(2, '0')}:00:00Z`, ...load }));
       return { days: q.days.all(from, to), hours, hard };
     },
     /** The name is gone from every match. In pieces, because the site has to answer others in between. */
