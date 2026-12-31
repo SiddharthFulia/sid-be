@@ -10,12 +10,14 @@
 // FENs cleanly, so we let it.
 
 import { success, error } from '../../helpers/res_helper.js';
+import { refuse } from '../../helpers/refuse.js';
 import logger from '../../helpers/logger.js';
 import { Chess } from 'chess.js';
 import { bestMove, analyze, play, engineStatus } from '../../services/chess/engine.js';
 import { GameRefused, readGame, readGames } from '../../services/chess/gameInput.js';
 import { createGame, getGame, updateGame, deleteGame, listGames, bulkCreateGames, canSave } from '../../services/chess/gameStore.js';
 import { whoAsks } from '../../services/chess/owners.js';
+import { NoRoom } from '../../services/diskRoom.js';
 import {
   createMatch, getMatch, publicView, joinMatch, updateMatch, sessionSide, liveClocks,
 } from '../../services/chess/matchStore.js';
@@ -135,6 +137,7 @@ const idOf = (req) => (/^[1-9]\d{0,14}$/.test(req.params.id) ? Number(req.params
 
 const refused = (res, err, what) => {
   if (err instanceof GameRefused) return error(res, err.message, err.status);
+  if (err instanceof NoRoom) return refuse(res, err.status, err.code, err.message);
   logger.error(`chess ${what} failed`, err.message);
   return error(res, err.message);
 };

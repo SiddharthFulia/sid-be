@@ -1,6 +1,7 @@
 // The chess routes behind a real server, and browsers with a key of their own.
 import '../ownFolder.mjs';
 import { randomBytes } from 'node:crypto';
+import fs from 'node:fs';
 import express from 'express';
 import routes from '../../routes/chess/index.js';
 import { errorHandler } from '../../middlewares/errorHandler.js';
@@ -8,6 +9,10 @@ import { db } from '../../services/aiVideo/db.js';
 import { signVaultToken } from '../../services/auth/vault.js';
 
 export { db };
+
+/** How much room there is on the disk, whatever this computer has. */
+export const GB = 1024 ** 3, disk = { free: 500 * GB };
+fs.statfsSync = () => ({ bavail: disk.free, bsize: 1 });
 
 // Everything the server writes to its log, to look for keys in it.
 export const logged = [];

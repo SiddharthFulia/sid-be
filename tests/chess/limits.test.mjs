@@ -1,5 +1,5 @@
 // How much one visitor, and everybody together, may save in the chess library.
-import { aGame, browser, caller, close, db } from './stack.mjs';
+import { GB, aGame, browser, caller, close, db, disk } from './stack.mjs';
 import test, { after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -57,6 +57,25 @@ test('everybody together saves thirty files in ten minutes, and it says that oth
   assert.ok(Number(no.headers.get('retry-after')) > 0);
   assert.equal(saved(), before);
   assert.equal((await save(anna)).status, 200, 'a single game still gets in');
+});
+
+test('nothing is saved that would leave less than 3 GB of the disk, and what is there stays in reach', async (t) => {
+  t.after(() => { disk.free = 500 * GB; });
+  const anna = browser(undefined, address()), id = (await save(anna)).data.id, long = 'é'.repeat(50_000);
+  const before = saved(), no = 'The server is short of room and can not save games right now.';
+  const big = aGame({ pgn: long }), bigFile = { ...file, games: Array(20).fill(big) };
+  disk.free = 3 * GB + 90_000;                       // room for a small game, not for 100,000 bytes
+  for (const [method, path, body] of [['POST', '/games', big], ['POST', '/games/bulk', bigFile], ['PATCH', `/games/${id}`, { pgn: long }]]) {
+    const r = await anna(method, path, body);
+    assert.deepEqual([r.status, r.code, r.message, r.data], [507, 'DISK_FULL', no, null], `${method} ${path}`);
+  }
+  assert.equal(saved(), before);
+  assert.equal((await save(anna)).status, 200);
+  disk.free = 3 * GB - 1;
+  assert.deepEqual([(await save(anna)).status, (await upload(anna)).status, saved()], [507, 507, before + 1]);
+  assert.equal((await anna('PATCH', `/games/${id}`, { name: 'A new name' })).data.name, 'A new name');
+  assert.equal((await anna('GET', '/games')).data.total, 2);
+  assert.equal((await anna('DELETE', `/games/${id}`)).status, 200);
 });
 
 test('no address is written into the database', async () => {

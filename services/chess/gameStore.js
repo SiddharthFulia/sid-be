@@ -9,11 +9,14 @@
 // The column for that may still be missing: see owners.js.
 
 import { db } from '../aiVideo/db.js';
+import { assertRoom } from '../diskRoom.js';
 import { GameRefused } from './gameInput.js';
 import { NOT_NOW, hasOwners } from './owners.js';
 
 export const canSave = () => hasOwners('games');
 const needSaving = () => { if (!canSave()) throw new GameRefused(NOT_NOW, 503); };
+// The database is on the same disk as everything else, and it never gets smaller again.
+const needRoom = (data) => assertRoom(Buffer.byteLength(JSON.stringify(data)), { message: 'The server is short of room and can not save games right now.' });
 
 let insertStmt = null;
 const prepareInsert = () => db.prepare(`INSERT INTO chess_games (
@@ -68,6 +71,7 @@ function insert(data, ownerHash) {
 
 export function createGame(data, ownerHash = null) {
   needSaving();
+  needRoom(data);
   return withoutOwner(insert(data, ownerHash));
 }
 
@@ -82,6 +86,7 @@ export function updateGame(id, patch, who) {
   if (!existing) return null;
   const cols = Object.keys(patch).filter(c => UPDATABLE_COLS.has(c));
   if (cols.length === 0) return existing;
+  if (patch.pgn || patch.movesUci) needRoom(patch);   // a new name still fits
   // Always bump updatedAt on any change.
   if (!cols.includes('updatedAt')) cols.push('updatedAt');
   const params = { id, ...reach(who), updatedAt: new Date().toISOString() };
@@ -133,5 +138,6 @@ const insertAll = db.transaction((games, collection, ownerHash) => (
 ));
 export function bulkCreateGames(games, collection, ownerHash = null) {
   needSaving();
+  needRoom(games);
   return insertAll(games, collection, ownerHash);
 }
