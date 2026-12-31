@@ -34,6 +34,7 @@ import {
 } from '../../services/aiVideo/cloudinaryStore.js';
 import { classifyPrompt as classifyNsfw } from '../../services/auth/nsfwFilter.js';
 import { isFresh, liesInVault } from '../../services/auth/vaultOnly.js';
+import { openRow } from '../../helpers/withoutPaths.js';
 import { isWorker } from '../../services/auth/workerKey.js';
 
 const ALIASES = {
@@ -294,7 +295,7 @@ export const getJobStatus = async (req, res) => {
       if (logs.length === 0 && Array.isArray(inflight.logs)) {
         logs = inflight.logs;
       }
-      return success(res, { ...inflight, ...(!whole && { workerId: null }), logs });
+      return success(res, { ...(whole ? inflight : openRow(inflight)), logs });
     }
     const completed = await getVideo(id);
     if (completed) {
@@ -337,7 +338,7 @@ export const getVideoList = async (req, res) => {
       // Vault filter: hide vault items unless caller is authenticated (req.vault).
       // This applies to in-flight AND failed jobs — vault content stays vault.
       if (!req.vault) {
-        inflight = inflight.filter(j => !j.vault && !isLeftover(j));
+        inflight = inflight.filter(j => !j.vault && !isLeftover(j)).map(openRow);
       }
       if (inflight.length) {
         // They come on top of a full first page. Cutting it to `limit` would drop
@@ -429,7 +430,7 @@ export const getJobsFeed = async (req, res) => {
     const total = db.prepare(countSql).get({ status }).n;
 
     return success(res, {
-      items, total, page, limit,
+      items: req.vault ? items : items.map(openRow), total, page, limit,
       pages: Math.max(1, Math.ceil(total / limit)),
       counts: db.prepare(`
         SELECT
@@ -744,7 +745,7 @@ async function runCloudEnhance(job) {
 // open list, so asking for one picture gives them only for an hour, for the page that
 // waits for it. The PC gets them whenever it is switched on: the picture is made from them.
 const OWN = ['sourceUrl', 'prompt', 'negativePrompt', 'logs'];
-const withoutOwn = (row) => Object.fromEntries(Object.entries(row).filter(([name]) => !OWN.includes(name)));
+const withoutOwn = (row) => Object.fromEntries(Object.entries(openRow(row)).filter(([name]) => !OWN.includes(name)));
 
 // FE polls this every 1.5s while the spinner is up
 export const getImageStatus = (req, res) => {
@@ -760,7 +761,7 @@ export const getImageStatus = (req, res) => {
     if (logs.length === 0 && row.logs) {
       try { const p = JSON.parse(row.logs); if (Array.isArray(p)) logs = p; } catch {}
     }
-    return success(res, { ...row, logs });
+    return success(res, { ...(whole ? row : openRow(row)), logs });
   } catch (err) {
     return error(res, 'Something went wrong on our side — please try again.', 500);
   }

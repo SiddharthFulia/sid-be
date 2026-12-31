@@ -14,6 +14,8 @@ import {
 } from '../../services/aiVideo/meshStore.js';
 import { publishMeshJob } from '../../services/aiVideo/messageQueue.js';
 import { checkOutside } from '../../services/swarm/safeFetch.js';
+import { isWorker } from '../../services/auth/workerKey.js';
+import { openRow } from '../../helpers/withoutPaths.js';
 
 // Whitelist of accepted text-to-3D models. Locked down here so the FE
 // can't sneak unknown engine slugs through to the worker.
@@ -192,7 +194,7 @@ export const getMeshStatus = (req, res) => {
   const row = getMeshJob(req.params.jobId);
   if (!row) return error(res, 'Mesh job not found', 404);
   const { logs: _logs, ...rest } = row;
-  return success(res, rest);
+  return success(res, req.vault || isWorker(req) ? rest : openRow(rest));
 };
 
 // GET /api/mesh/list?status=...&page=...&pageSize=...
@@ -206,7 +208,7 @@ export const listMeshJobsCtrl = (req, res) => {
     const page = parseInt(req.query.page, 10) || 1;
     const pageSize = parseInt(req.query.pageSize, 10) || parseInt(req.query.limit, 10) || 24;
     const result = listMeshJobs({ status, page, pageSize, leftovers: false });
-    const slim = result.items.map(({ logs: _logs, ...rest }) => rest);
+    const slim = result.items.map(({ logs: _logs, ...rest }) => (req.vault ? rest : openRow(rest)));
     return success(res, { ...result, items: slim });
   } catch (err) {
     logger.error('Mesh list failed', err.message);

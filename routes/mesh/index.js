@@ -1,7 +1,7 @@
 // /mesh/* — text → 3D on the 5090 (Shap-E / Point-E).
 
 import { Router } from 'express';
-import { requireVault } from '../../services/auth/vault.js';
+import { maybeVault, requireVault } from '../../services/auth/vault.js';
 import { needsRoom } from '../../middlewares/uploads.js';
 import {
   postCreateMeshJob, getMeshStatus, listMeshJobsCtrl, deleteMeshJobCtrl,
@@ -11,8 +11,8 @@ import {
 const router = Router();
 
 router.post(  '/mesh/generate',      needsRoom({ message: 'The server has no room for new 3D models right now. Try again later.' }), postCreateMeshJob);
-router.get(   '/mesh/status/:jobId', getMeshStatus);
-router.get(   '/mesh/list',          listMeshJobsCtrl);
+router.get(   '/mesh/status/:jobId', maybeVault, getMeshStatus);
+router.get(   '/mesh/list',          maybeVault, listMeshJobsCtrl);
 router.get(   '/mesh/file/:jobId',   streamMeshFile);
 // §75 — destructive op requires vault auth.
 router.delete('/mesh/:jobId',        requireVault, deleteMeshJobCtrl);
