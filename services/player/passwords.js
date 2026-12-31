@@ -40,7 +40,8 @@ export function checkPassword(password, { handle, name }, field = 'password') {
 // ── Hashing ─────────────────────────────────────────────────────
 
 // Each hash keeps a processor busy for a good part of a second and takes 32 MB, so
-// only two run at once. While a match of a live game runs it is one: the server has two
+// only two run at once. With a full line, and all the large files that may arrive at the
+// same moment (services/limits/atOnce.js), the server took 720 MB; PM2 restarts it at 1 GB. While a match of a live game runs it is one: the server has two
 // processors, and the matches, which come behind the API, need one of them on time. A
 // room where people still wait for each other needs none.
 // One address gets four places in the line, and the turns go round the addresses, so

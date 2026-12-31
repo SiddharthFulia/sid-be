@@ -3,6 +3,9 @@
 // An attempt is counted before it is looked at, so that many at the same moment can't
 // slip through, and given back when it was right. While some are still being looked at,
 // nobody is told that something was wrong: a whole class may be logging in.
+//
+// The counters are those of services/limits/perVisitor.js, in the same table. Its step of a
+// route can't be used here: it gives no attempt back, and knows no ID, no account and no network.
 
 import crypto from 'crypto';
 import net from 'net';
