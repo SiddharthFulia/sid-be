@@ -102,6 +102,19 @@ test('ten accounts from one address may give a game a new like in a day, togethe
   assert.equal((await like(last, 'tetris')).http, 200, 'another game is fine'); assert.equal(await likes('golf'), golf + 10);
 });
 
+test('a browser that joins with one new account after the other gets no more than ten likes for a game', async () => {
+  const from = address(), me = keyed({ from }), golf = await likes('golf'), said = [];
+  for (let i = 0; i < 13; i++) { me.cookie = null; said.push((await asGuest(me, 'golf')).http); assert.equal((await me.join(`farmer.like${i}`)).http, 201); }
+  assert.deepEqual([said, await likes('golf') - golf], [[...Array(10).fill(200), 429, 429, 429], 10]);
+  // The place goes along wherever it was taken: liked here, joined from there, and here again.
+  const [here, there] = [address(), address()], walker = keyed({ from: here }), tetris = await likes('tetris');
+  for (let i = 0; i < 12; i++) { Object.assign(walker, { from: here, cookie: null }); await asGuest(walker, 'tetris'); walker.from = there; await walker.join(`walker.like${i}`); }
+  assert.equal(await likes('tetris') - tetris, 10);
+  // Who takes a like back and gives it again is still no new person, also after joining.
+  const ada = keyed(); await asGuest(ada, 'chess'); await ada.join('still.the.same');
+  for (let i = 0; i < 12; i++) { await like(ada, 'chess', false); assert.equal((await like(ada, 'chess')).http, 200); }
+});
+
 test('an account that goes takes its likes along, by its player and by the owner, and nobody gets them', async () => {
   const [ada, eve] = [keyed(), keyed()]; await ada.join('goes.one'); await eve.join('goes.two');
   for (const me of [ada, eve]) { await like(me, 'golf'); await like(me, 'tetris'); }

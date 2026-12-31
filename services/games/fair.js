@@ -27,6 +27,14 @@ export function hasLiked(from, game, who) {
   likers.get(name).add(who.toString('base64'));
   trim(likers, MOST.addresses);
 }
+/**
+ * The likes of `from` belong to `to` now (moveLikes). So does the place among the ten, wherever
+ * it was taken: the browser would else be known already, and could like again for the next account.
+ */
+export function likesAs(from, to) {
+  const [was, is] = [from, to].map((who) => who.toString('base64'));
+  for (const seen of likers.values()) if (seen.delete(was)) seen.add(is);
+}
 
 // ── Time from one address, in an hour ──
 const played = new Map();   // address -> { hour, seconds }

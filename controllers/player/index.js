@@ -15,6 +15,7 @@ import { tokenHash } from '../../services/player/passwords.js';
 import { LIMITS, checkChanges, checkResults } from '../../services/player/rules.js';
 import { PlayerError } from '../../services/player/errors.js';
 import { BoardError } from '../../services/games/boardStore.js';
+import { likesAs } from '../../services/games/fair.js';
 import { likedBy, moveLikes, whoHash } from '../../services/games/likes.js';
 import { keyOf } from '../games/board.js';
 import { countsFor, press } from '../games/counts.js';
@@ -88,8 +89,10 @@ function bringLikes(req, id) {
   const key = keyOf(req);
   if (!key) return;
   try {
-    const browser = whoHash({ key });
-    if (likedBy(browser).length) moveLikes(browser, whoHash({ account: id }));
+    const browser = whoHash({ key }), account = whoHash({ account: id });
+    if (!likedBy(browser).length) return;
+    moveLikes(browser, account);
+    likesAs(browser, account);
   } catch (err) { logger.warn('Likes of a browser could not go to its account', err.message); }
 }
 const enter = (req, res, { account, token, code }, status = 200) => {
