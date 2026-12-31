@@ -26,6 +26,14 @@ const { default: app } = await import('../../app.js');
 export const { db } = await import('../../services/aiVideo/db.js');
 const { signVaultToken } = await import('../../services/auth/vault.js');
 const server = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
+// How many requests the server still has to answer. Whoever hangs up counts until the server has noticed it.
+let open = 0;
+server.on('request', (req, res) => { open += 1; res.once('close', () => { open -= 1; }); });
+export const unanswered = () => open;
+/** Waits for the thing itself: how long it takes says more about the computer than about the server. */
+export async function until(what, test, ms = 60_000) {
+  for (const end = performance.now() + ms; !(await test());) { if (performance.now() > end) throw new Error(`timed out: ${what}`); await new Promise((r) => { setTimeout(r, 5); }); }
+}
 export const base = `http://127.0.0.1:${server.address().port}/api`;
 export const close = () => { server.closeAllConnections(); server.close(); setTimeout(() => process.exit(), 200).unref(); };
 
