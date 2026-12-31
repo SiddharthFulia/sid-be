@@ -9,14 +9,12 @@
 // The column for that may still be missing: see owners.js.
 
 import { db } from '../aiVideo/db.js';
-import { assertRoom } from '../diskRoom.js';
 import { GameRefused } from './gameInput.js';
+import { needSpace, sizeOf, spaceChanged } from './gameSpace.js';
 import { NOT_NOW, hasOwners } from './owners.js';
 
 export const canSave = () => hasOwners('games');
 const needSaving = () => { if (!canSave()) throw new GameRefused(NOT_NOW, 503); };
-// The database is on the same disk as everything else, and it never gets smaller again.
-const needRoom = (data) => assertRoom(Buffer.byteLength(JSON.stringify(data)), { message: 'The server is short of room and can not save games right now.' });
 
 let insertStmt = null;
 const prepareInsert = () => db.prepare(`INSERT INTO chess_games (
@@ -71,8 +69,11 @@ function insert(data, ownerHash) {
 
 export function createGame(data, ownerHash = null) {
   needSaving();
-  needRoom(data);
-  return withoutOwner(insert(data, ownerHash));
+  const size = sizeOf(data);
+  needSpace(size);
+  const game = insert(data, ownerHash);
+  spaceChanged(size);
+  return withoutOwner(game);
 }
 
 export function getGame(id, who) {
@@ -86,18 +87,22 @@ export function updateGame(id, patch, who) {
   if (!existing) return null;
   const cols = Object.keys(patch).filter(c => UPDATABLE_COLS.has(c));
   if (cols.length === 0) return existing;
-  if (patch.pgn || patch.movesUci) needRoom(patch);   // a new name still fits
+  const more = sizeOf({ ...existing, ...patch }) - sizeOf(existing);
+  if (more > 0) needSpace(more);   // a new name or a shorter game always fits
   // Always bump updatedAt on any change.
   if (!cols.includes('updatedAt')) cols.push('updatedAt');
   const params = { id, ...reach(who), updatedAt: new Date().toISOString() };
   for (const c of cols) params[c] = c === 'updatedAt' ? params.updatedAt : patch[c];
   const set = cols.map(c => `${c} = @${c}`).join(', ');
   db.prepare(`UPDATE chess_games SET ${set} WHERE id = @id AND ${mine()}`).run(params);
+  spaceChanged(more);
   return getGame(id, who);
 }
 
 export function deleteGame(id, who) {
-  return db.prepare(`DELETE FROM chess_games WHERE id = @id AND ${mine()}`).run({ id, ...reach(who) }).changes > 0;
+  const gone = db.prepare(`DELETE FROM chess_games WHERE id = @id AND ${mine()} RETURNING pgn, movesUci`).get({ id, ...reach(who) });
+  if (gone) spaceChanged(-sizeOf(gone));
+  return Boolean(gone);
 }
 
 // One page of saved games, newest first, and how many there are in all.
@@ -138,6 +143,9 @@ const insertAll = db.transaction((games, collection, ownerHash) => (
 ));
 export function bulkCreateGames(games, collection, ownerHash = null) {
   needSaving();
-  needRoom(games);
-  return insertAll(games, collection, ownerHash);
+  const size = games.reduce((sum, game) => sum + sizeOf(game), 0);
+  needSpace(size);
+  const ids = insertAll(games, collection, ownerHash);
+  spaceChanged(size);
+  return ids;
 }

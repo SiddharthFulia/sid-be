@@ -147,6 +147,8 @@ test('a file has a largest number of games and a largest size', async () => {
   assert.deepEqual([over.status, over.message], [413, '501 games are too many, 500 at once is the most']);
   const heavy = await upload(Array(51).fill(aGame({ pgn: 'x'.repeat(LIMITS.pgn) })));
   assert.deepEqual([heavy.status, heavy.message], [413, 'the games are too long together, 5,000,000 characters is the most']);
+  const moves = await upload(Array(251).fill(aGame({ movesUci: 'x'.repeat(20_000) })));
+  assert.deepEqual([moves.status, moves.message], [413, heavy.message], 'the moves count too');
   assert.equal((await anna('GET', '/games')).data.total, 0);
   assert.equal((await upload(Array(LIMITS.games).fill(aGame()))).data.saved, 500);
   for (const [games, collection] of [[[]], ['x'], [[null]], [[{ name: 'no pgn' }]], [[aGame()], ' '], [[aGame()], 'x'.repeat(81)], [[aGame({ name: 'x'.repeat(81) })]]]) assert.equal((await upload(games, collection)).status, 400);

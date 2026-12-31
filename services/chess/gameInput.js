@@ -48,6 +48,6 @@ export function readGames(body) {
     if (typeof g?.pgn !== 'string') throw new GameRefused('every game needs a pgn string');
     return readGame(g, `game ${i + 1}`);
   });
-  if (read.reduce((sum, g) => sum + g.pgn.length, 0) > LIMITS.upload) throw new GameRefused(`the games are too long together, ${count(LIMITS.upload)} characters is the most`, 413);
+  if (read.reduce((sum, g) => sum + g.pgn.length + (g.movesUci?.length ?? 0), 0) > LIMITS.upload) throw new GameRefused(`the games are too long together, ${count(LIMITS.upload)} characters is the most`, 413);
   return { games: read, collection: name };
 }
