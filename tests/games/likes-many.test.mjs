@@ -37,10 +37,19 @@ const SERVER = `
 const ports = [await start(SERVER).next()];
 ports.push(...await Promise.all(Array.from({ length: PROCESSES - 1 }, () => start(SERVER).next())));
 
+// Now and then some of 500 connections were refused on a busy PC although the server was running; why is
+// not known. The server has not seen those, so they knock again and nothing is counted twice. Any other
+// error is one, and so is a server that lets nobody in for half a minute.
+const knock = async (url, options, until = Date.now() + 30_000) => {
+  try { return await fetch(url, options); } catch (err) {
+    if (err.cause?.code !== 'ECONNREFUSED' || Date.now() > until) throw err;
+    await new Promise((r) => { setTimeout(r, 20); }); return knock(url, options, until);
+  }
+};
 let address = 0;
 const send = async (port, what, body, key) => {
   const n = address++;
-  const res = await fetch(`http://127.0.0.1:${port}/api/games/${what}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-real-ip': `10.${n >> 16}.${(n >> 8) & 255}.${n & 255}`, ...(key ? { 'x-client-key': key } : {}) }, body: JSON.stringify(body) });
+  const res = await knock(`http://127.0.0.1:${port}/api/games/${what}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-real-ip': `10.${n >> 16}.${(n >> 8) & 255}.${n & 255}`, ...(key ? { 'x-client-key': key } : {}) }, body: JSON.stringify(body) });
   return { http: res.status, ...(await res.json()) };
 };
 const key = (n) => `person-${n}`.padEnd(32, 'x');
