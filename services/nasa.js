@@ -163,6 +163,9 @@ const PROXY_ROUTES = {
   },
 };
 
+/** Every name with an answer of its own. The catalogue has to know them all (tests/routes/catalog.test.mjs). */
+export const OWN_NAMES = [...Object.keys(FEEDS), ...Object.keys(PROXY_ROUTES)];
+
 async function fetchThirdParty(url) {
   // GitHub's REST API requires a User-Agent; setting it for everyone is
   // harmless and most public APIs prefer a real UA over Node's default.

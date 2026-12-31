@@ -12,11 +12,10 @@ export const theOne = (endpoint) => SAME.get(endpoint) || endpoint;
 
 const whole = new Set(), open = new Map();      // open: '/api/chess' -> [{ test, endpoint }]
 const start = (path) => path.split('/', 3).join('/');
-for (const { endpoint } of API_CATALOG) {
-  if (whole.has(endpoint)) continue;
+for (const [address, endpoint] of [...new Set(API_CATALOG.map((e) => e.endpoint))].map((e) => [e, e]).concat([...SAME])) {
   whole.add(endpoint);
-  if (!/[:*]/.test(endpoint)) continue;
-  const test = new RegExp(`^${endpoint.replace(/[.]/g, '\\.').replace(/\*$/, '.+').replace(/:\w+/g, '[^/]+')}/?$`, 'i');
+  if (!/[:*]/.test(address)) continue;
+  const test = new RegExp(`^${address.replace(/[.]/g, '\\.').replace(/\*$/, '.+').replace(/:\w+/g, '[^/]+')}/?$`, 'i');
   if (!open.has(start(endpoint))) open.set(start(endpoint), []);
   open.get(start(endpoint)).push({ test, endpoint });
 }
