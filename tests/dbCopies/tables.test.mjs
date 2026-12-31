@@ -1,0 +1,101 @@
+// The copy before tables change: which changes are seen, and the program that npm runs on a deploy.
+import { MB, contents, newFolder, root, start, until } from './stand.mjs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { spawnSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
+import Database from 'better-sqlite3';
+import { changesFor, wantedBy } from '../../services/dbCopies/tables.js';
+
+const mod = (file) => JSON.stringify(pathToFileURL(path.join(root, file)).href);
+const HOOK = 'scripts/copy-before-deploy.mjs';
+const days = (n) => new Date(Date.now() - n * 86_400_000).toISOString().replace(/[:.]/g, '-');
+
+/** A database as this version of the server makes it: everything the API, the consumer and the rooms load. */
+function whole(name) {
+  const F = newFolder(name, 0);
+  const { status, stderr } = spawnSync(process.execPath, ['--input-type=module', '-e', `
+    await import(${mod('app.js')});
+    const { listKeepAliveHistory } = await import(${mod('services/keepAlive/history.js')}); listKeepAliveHistory(1);
+    const { playTables } = await import(${mod('services/rooms/tables.js')}); const { db } = await import(${mod('services/aiVideo/db.js')}); playTables(db);
+    process.exit(0);`], { cwd: F.cwd, encoding: 'utf8', env: { ...process.env, NODE_ENV: 'test', CRONS: 'off' } });
+  assert.equal(status, 0, stderr);
+  return F;
+}
+
+test('every table, index and column the server makes is read out of its source, and nothing else is', () => {
+  const F = whole('all'), db = new Database(F.db), wanted = wantedBy(root);
+  const made = db.prepare("SELECT type, name FROM sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%'").all().map((o) => `${o.type} ${o.name}`)
+    .filter((what) => !/_fts_(data|idx|docsize|config|content)$/.test(what));       // a search index makes these itself
+  assert.ok(made.length > 100, `${made.length}`);
+  // One that is missing here would change on a deploy without a copy before it.
+  assert.deepEqual(made.filter((what) => !wanted.made.includes(what)), [], 'made, but not seen in the source');
+  // One that is there too many would cost a copy with every deploy and push the older ones out.
+  assert.deepEqual(changesFor(db, root), [], 'seen in the source, but not made');
+  assert.ok(wanted.columns.length > 20 && wanted.columns.includes('jobs.vault') && wanted.columns.includes('chat_messages.runId') && wanted.columns.includes('city_graphs.state'));
+  db.exec('DROP INDEX idx_scoreboard_week; DROP TABLE lab_copies; ALTER TABLE jobs DROP COLUMN musicPrompt');
+  assert.deepEqual(changesFor(db, root), ['index idx_lab_copies_demo', 'index idx_scoreboard_week', 'table lab_copies', 'column jobs.musicPrompt']);
+  db.close();
+});
+
+test('ways to write a change, and sentences that only sound like one', () => {
+  const at = path.resolve('source'); fs.mkdirSync(path.join(at, 'services/deep'), { recursive: true });
+  fs.writeFileSync(path.join(at, 'services/deep/x.js'), `
+    // every domain declares its own CREATE TABLE IF NOT EXISTS at module load; \`CREATE TABLE IF NOT EXISTS\` in this file
+    db.exec(\`CREATE TABLE IF NOT EXISTS one(id); create unique index if not exists two on one(id);
+      CREATE TABLE "three" (x); CREATE VIRTUAL TABLE IF NOT EXISTS four USING fts5(x);
+      CREATE TRIGGER IF NOT EXISTS five AFTER INSERT ON one BEGIN SELECT 1; END; CREATE VIEW six AS SELECT 1; DROP TABLE IF EXISTS old_one;\`);
+    addColumn('one', 'more', 'TEXT'); ensureColumn("one", "most", 'TEXT'); db.exec('ALTER TABLE one ADD COLUMN last TEXT');`);
+  fs.mkdirSync(path.join(at, 'tests')); fs.writeFileSync(path.join(at, 'tests/y.js'), "db.exec('CREATE TABLE only_in_a_test (x)')");
+  assert.deepEqual(wantedBy(at), { made: ['index two', 'table four', 'table one', 'table three', 'trigger five', 'view six'], gone: ['table old_one'], columns: ['one.last', 'one.more', 'one.most'] });
+  const db = new Database(':memory:'); db.exec('CREATE TABLE one (id, more); CREATE TABLE old_one (x)');
+  assert.deepEqual(changesFor(db, at), ['index two', 'table four', 'table three', 'trigger five', 'view six', 'no table old_one', 'column one.last', 'column one.most']);
+});
+
+test('a deploy with new tables has a copy from before them, the next one needs none', async () => {
+  const F = whole('deploy'), db = new Database(F.db);
+  db.exec("DROP TABLE lab_copies; INSERT INTO api_metrics (endpoint, category, hour_bucket) VALUES ('/x', 'y', 1)"); db.close();
+  F.old(days(0.1));                          // the one from last night would be good enough, but the tables change
+  const before = contents(F.db);
+  const first = start(F, HOOK, [], { COPIES: 'on' });
+  assert.equal((await first.ended).code, 0, first.log);
+  assert.match(first.log, /changes 2: index idx_lab_copies_demo, table lab_copies/); assert.match(first.log, /good: \d+ MB, written in .* s, checked in .* s, 2 copies/);
+  assert.ok(!first.log.includes(F.cwd), 'no paths');
+  const made = F.names().find((n) => n.endsWith('-deploy.db'));
+  assert.deepEqual(contents(F.file(made)).counts, before.counts); assert.ok(!('lab_copies' in before.counts));
+  assert.deepEqual(contents(F.db).counts, before.counts, 'it changes nothing itself');
+  const after = new Database(F.db); after.exec('CREATE TABLE lab_copies (x); CREATE INDEX idx_lab_copies_demo ON lab_copies(x)'); after.close();
+  const second = start(F, HOOK, [], { COPIES: 'on' }); assert.equal((await second.ended).code, 0);
+  assert.match(second.log, /not needed: no new tables/); assert.equal(F.names().length, 2);
+});
+
+test('without a copy from the last day a deploy makes one in any case', async () => {
+  const F = whole('first'), P = start(F, HOOK, [], { COPIES: 'on' });
+  assert.equal((await P.ended).code, 0); assert.match(P.log, /no good copy from the last day/); assert.equal(F.names().length, 1);
+});
+
+test('whatever goes wrong, the deploy goes on', async () => {
+  const run = async (F, env) => { const P = start(F, HOOK, [], { COPIES: 'on', ...env }); const { code } = await P.ended; return [code, P.log]; };
+  const F = newFolder('wrong', 40);
+  let [code, log] = await run(F, { TEST_FREE_BYTES: '1000' }); assert.equal(code, 0); assert.match(log, /NOT made: no room/);
+  // It takes too long: the deploy doesn't wait, and the copy is finished all the same.
+  [code, log] = await run(F, { COPIES_WAIT_SECONDS: '0.2' }); assert.equal(code, 0); assert.match(log, /still being written after 0.2 s/); assert.equal(F.names().length, 0);
+  await until('the copy that was left alone', () => F.names().length === 1); assert.equal(contents(F.file(F.names()[0])).counts.much, 160);
+  // The version before is making one: this waits for its turn, because PM2 will soon end that one.
+  const two = newFolder('two', 40), night = two.copy(); await until('it writes', () => two.names(true).some((n) => n.endsWith('.part')));
+  [code, log] = await run(two); assert.equal(code, 0); assert.match(log, /good: .* 2 copies/); assert.ok((await night.ended).copy);
+  const broken = newFolder('broken', 0); fs.writeFileSync(broken.db, 'x'.repeat(MB));
+  [code, log] = await run(broken); assert.equal(code, 0); assert.match(log, /could not be compared \(SQLITE_NOTADB\)/); assert.match(log, /NOT made: damaged/);
+  const none = newFolder('none', 0); [code, log] = await run(none); assert.equal(code, 0); assert.match(log, /no database yet/); assert.ok(!fs.existsSync(none.db));
+});
+
+test('npm runs it after an install, and only where PM2 runs the server from', async () => {
+  const { scripts } = createRequire(import.meta.url)('../../package.json');
+  assert.equal(scripts.postinstall, `node ${HOOK} || exit 0`);
+  const F = newFolder('developer'), P = start(F, HOOK); assert.equal((await P.ended).code, 0);
+  assert.ok(!P.log.includes('[database copy]')); assert.ok(!fs.existsSync(F.copies));
+  const off = start(F, HOOK, [], { COPIES: 'off' }); await off.ended; assert.ok(!fs.existsSync(F.copies));
+});
