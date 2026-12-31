@@ -66,6 +66,24 @@ test('the millions of results are not counted each time, they have a counter', (
   assert.equal(browseTable('player_results').total, 1234567);
 });
 
+test('a table of more than 100,000 rows is only sorted along an index, and only its first rows are shown', () => {
+  db.exec(`CREATE TABLE long_one (note TEXT, b INTEGER, a INTEGER, plain TEXT, word TEXT, some INTEGER, half INTEGER, PRIMARY KEY (a, b)) WITHOUT ROWID;
+    CREATE INDEX long_plain ON long_one(plain, note); CREATE INDEX long_word ON long_one(word COLLATE NOCASE); CREATE INDEX long_some ON long_one(some) WHERE some > 5; CREATE INDEX long_half ON long_one(half / 2);
+    CREATE TABLE short_one AS SELECT 1 AS a, 'x' AS note;`);
+  const fill = (from, to) => db.prepare(`WITH RECURSIVE n(i) AS (SELECT ${from} UNION ALL SELECT i + 1 FROM n WHERE i < ${to}) INSERT INTO long_one SELECT 'n', i, i / 10, i % 7, 'w', i, i FROM n`).run();
+  fill(1, 100_000); listTables({ force: true });
+  assert.deepEqual(browseTable('long_one', { orderBy: 'note' }).sortable, ['note', 'b', 'a', 'plain', 'word', 'some', 'half'], 'exactly 100,000 is as before');
+  fill(100_001, 100_001);
+  const { sortable, reach, total, rows } = browseTable('long_one');
+  assert.deepEqual([sortable, reach, total], [['a', 'plain'], 100_000, 100_001]);
+  assert.equal(rows[0].b, 100_001, 'usually the highest first, along the primary key');
+  for (const orderBy of ['a', 'plain']) for (const order of ['asc', 'desc']) assert.equal(browseTable('long_one', { orderBy, order }).rows.length, 50);
+  for (const orderBy of ['note', 'b', 'word', 'some', 'half']) assert.throws(() => browseTable('long_one', { orderBy }), { status: 400, message: `This table is too long to be sorted by ${orderBy}. It can be sorted by a, plain.`, data: { sortable, reach } });
+  assert.equal(browseTable('long_one', { offset: 99_950 }).rows.length, 50);
+  assert.throws(() => browseTable('long_one', { offset: 99_951 }), { status: 400, message: 'Only the first 100,000 rows of this table can be looked at. Sort it the other way round for the last ones.' });
+  const { sortable: all, reach: far } = browseTable('short_one', { orderBy: 'note' }); assert.deepEqual([all, far], [['a', 'note'], 1]);
+});
+
 test('over HTTP too, and when the model itself asks for them', async () => {
   const server = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
   const ask = async (method, path, body) => { const res = await fetch(`http://127.0.0.1:${server.address().port}/api/admin/db${path}`, { method, headers: { authorization: `Bearer ${signVaultToken()}`, 'content-type': 'application/json' }, body: body && JSON.stringify(body) }); return { http: res.status, text: await res.text() }; };
@@ -74,5 +92,7 @@ test('over HTTP too, and when the model itself asks for them', async () => {
   assert.deepEqual(all.map((a) => a.http), [200, 404, 400, 400]);
   assert.match(all[3].text, /Generated SQL was rejected/); for (const a of all) assert.ok(!a.text.includes(Buffer.from('Pine-player').toString('hex').toUpperCase()), a.text);
   assert.doesNotMatch(all[0].text, /player_secrets|player_sessions/);
+  const long = await ask('GET', '/tables/long_one?orderBy=note'); assert.equal(long.http, 400);
+  assert.deepEqual(JSON.parse(long.text), { status: false, message: 'This table is too long to be sorted by note. It can be sorted by a, plain.', data: { sortable: ['a', 'plain'], reach: 100_000 } });
   server.closeAllConnections(); server.close();
 });

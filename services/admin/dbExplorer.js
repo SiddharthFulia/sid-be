@@ -136,6 +136,16 @@ export function listTables({ force = false } = {}) {
   return tables.map(({ name, columns, rowCount }) => ({ name, columns, rowCount }));
 }
 
+// Sorting millions of lines takes seconds, and so does passing over them, and nobody
+// else is answered meanwhile. So in a large table only a column that lies in order in an
+// index can be sorted by, and only its first lines are looked at: the last ones are the
+// first the other way round. SQLite itself is asked which columns those are.
+const LARGE = 100_000;
+const sortable = (ro, { name, columns }) => columns.map((c) => c.name).filter((column) => !ro.prepare(
+  `EXPLAIN QUERY PLAN SELECT * FROM ${quoteIdent(name)} ORDER BY ${quoteIdent(column)} DESC LIMIT 1`,
+).all().some((step) => step.detail.includes('TEMP B-TREE')));
+const refuse = (message, data) => Object.assign(new Error(message), { status: 400, data });
+
 // Public — `/tables/:name` row browser. Whitelists the table name against
 // the live schema list, validates orderBy against actual columns, caps
 // limit at 500. No user-supplied SQL touches this path.
@@ -151,6 +161,10 @@ export function browseTable(name, { limit = 50, offset = 0, orderBy = '', order 
   const off = Math.max(Number(offset) || 0, 0);
   const ord = String(order || 'desc').toLowerCase() === 'asc' ? 'ASC' : 'DESC';
 
+  const ro = readonlyDb();
+  const total = countRows(ro, name), large = total > LARGE;
+  const can = { sortable: large ? sortable(ro, meta) : meta.columns.map((c) => c.name), reach: large ? LARGE : total };
+
   let orderClause = '';
   if (orderBy) {
     const col = meta.columns.find(c => c.name === orderBy);
@@ -159,15 +173,16 @@ export function browseTable(name, { limit = 50, offset = 0, orderBy = '', order 
       e.status = 400;
       throw e;
     }
+    if (!can.sortable.includes(orderBy)) throw refuse(`This table is too long to be sorted by ${orderBy}. ${can.sortable.length ? `It can be sorted by ${can.sortable.join(', ')}.` : 'It can\'t be sorted.'}`, can);
     orderClause = ` ORDER BY ${quoteIdent(orderBy)} ${ord}`;
   } else {
     // Stable default — primary key descending if present, else rowid desc.
-    const pk = meta.columns.find(c => c.pk);
+    const pk = meta.columns.find(c => c.pk && can.sortable.includes(c.name));
     if (pk) orderClause = ` ORDER BY ${quoteIdent(pk.name)} DESC`;
   }
 
-  const ro = readonlyDb();
-  const total = countRows(ro, name);
+  if (large && off + cap > LARGE) throw refuse(`Only the first ${LARGE.toLocaleString('en')} rows of this table can be looked at. Sort it the other way round for the last ones.`, can);
+
   const rows = ro.prepare(
     `SELECT * FROM ${quoteIdent(name)}${orderClause} LIMIT ? OFFSET ?`,
   ).all(cap, off).map(coerceRowForJson);
@@ -179,6 +194,7 @@ export function browseTable(name, { limit = 50, offset = 0, orderBy = '', order 
     columns: meta.columns,
     limit: cap,
     offset: off,
+    ...can,
   };
 }
 

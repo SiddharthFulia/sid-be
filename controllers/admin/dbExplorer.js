@@ -36,7 +36,9 @@ export const getTables = async (req, res) => {
 // GET /api/admin/db/tables/:name?limit=50&offset=0&orderBy=&order=desc
 // Paginated row browser. :name is whitelisted against the live table
 // list (no SQL injection through the URL). orderBy is whitelisted against
-// the actual column list for that table.
+// the actual column list for that table. The answer has `sortable`, the columns it can be
+// sorted by, and `reach`, how many rows can be looked at: both are less in tables of more
+// than 100,000 rows. Asking for more is a 400 with a sentence and the same two.
 export const getTableRows = async (req, res) => {
   try {
     const { name } = req.params;
@@ -49,7 +51,7 @@ export const getTableRows = async (req, res) => {
   } catch (err) {
     const status = err.status || 500;
     if (status >= 500) logger.error('admin db getTableRows failed', err.message);
-    return error(res, err.message, status);
+    return error(res, err.message, status, err.data ?? null);
   }
 };
 
