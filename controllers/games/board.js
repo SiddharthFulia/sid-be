@@ -16,14 +16,14 @@ const HOUR = 60 * MINUTE;
 
 export const readBody = jsonBody('2kb', 'That is too much for a score.');
 
-const keyOf = (req) => { const key = req.get('x-client-key'); return typeof key === 'string' && KEY_RE.test(key) ? key : null; };
+export const keyOf = (req) => { const key = req.get('x-client-key'); return typeof key === 'string' && KEY_RE.test(key) ? key : null; };
 const needKey = (req) => {
   const key = keyOf(req);
   if (!key) throw new BoardError(400, 'CLIENT_KEY', 'This browser sent no key. Reload the page to get one.');
   return key;
 };
 
-const waitWords = (ms) => { const n = Math.ceil(ms / MINUTE); return n < 2 ? 'in a minute' : n < 90 ? `in ${n} minutes` : `in ${Math.ceil(n / 60)} hours`; };
+export const waitWords = (ms) => { const n = Math.ceil(ms / MINUTE); return n < 2 ? 'in a minute' : n < 90 ? `in ${n} minutes` : `in ${Math.ceil(n / 60)} hours`; };
 function count(rules) {
   const { ok, retryAfterMs, rule } = take(rules.map(([name, limit, ms, say]) => ({ name: `scoreboard:${name}`, limit, ms, say })));
   if (!ok) throw new BoardError(429, 'RATE_LIMIT', `${rule.say} Try again ${waitWords(retryAfterMs)}.`, { retryAfterMs });

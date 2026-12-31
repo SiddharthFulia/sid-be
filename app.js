@@ -10,6 +10,7 @@ import { readBody as editorBody } from './controllers/editor/index.js';
 import { readBody as toolboxBody } from './controllers/toolbox/index.js';
 import { readBody as codeBody } from './controllers/codeRun/index.js';
 import { readBody as boardBody } from './controllers/games/board.js';
+import { readLike, readPlayed } from './controllers/games/counts.js';
 
 const app = express();
 
@@ -74,6 +75,8 @@ app.use('/api/editor', editorBody);
 app.use('/api/toolbox', toolboxBody);
 app.use('/api/code/run', codeBody);
 app.use('/api/games/board', boardBody);
+app.use('/api/games/like', readLike);
+app.use('/api/games/played', readPlayed);
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
