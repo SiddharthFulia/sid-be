@@ -1,6 +1,11 @@
 # Schema — Chess
 
-Source: `services/aiVideo/db.js` (games, matches) + `services/chess/puzzleStore.js` (puzzles).
+Source: `services/aiVideo/db.js` (games, matches) + `services/chess/puzzleStore.js` (puzzles) +
+`services/chess/owners.js` (every `…wnerHash` column and `idx_chess_games_owner`).
+
+The owner columns are added after a good copy of the database, see `services/dbCopies/index.js`. Until
+then chess runs without them: a browser has no saved games and can't save any, matches are played and
+kept for nobody, no puzzle rating changes without the vault.
 
 ## `chess_games` — saved-game library
 
@@ -100,6 +105,7 @@ rating (never fixed at insert-time).
 | `rating` | INTEGER NOT NULL DEFAULT 1000 | current Glicko-ish |
 | `solved_count` | INTEGER NOT NULL DEFAULT 0 | cumulative |
 | `created_at` `last_active_at` | INTEGER | epoch |
+| `ownerHash` | TEXT | browser that made the player, as `chess_games.ownerHash`. Only that browser and the vault change `rating`, `solved_count` and `last_active_at`; everybody sees the player. NULL for players from before there were owners: only the vault changes those |
 
 ## `chess_puzzle_attempts`
 
