@@ -35,12 +35,12 @@ const OF = {
   randomuser:     { part: 'random', service: 'randomuser.me', from: 'https://randomuser.me/api/', tags: ['person'], what: 'Makes up a person for tests: name, face and address.' },
   picsum:         { part: 'random', service: 'Lorem Picsum', from: 'https://picsum.photos/v2/list', keep: HOUR, tags: ['photos'], what: 'Lists free photos to fill a layout with.' },
   joke:           { part: 'random', service: 'icanhazdadjoke', from: 'https://icanhazdadjoke.com/', tags: ['joke'], what: 'Tells one joke, taken at random.' },
-  'github-user':  { part: 'developer', service: 'GitHub', from: 'https://api.github.com/users/{user}', keep: 10 * MINUTE, tags: ['github'], what: 'Shows a public profile on GitHub.' },
-  'github-repo':  { part: 'developer', service: 'GitHub', from: 'https://api.github.com/repos/{owner}/{repo}', keep: 10 * MINUTE, tags: ['github'], what: 'Shows stars, copies and topics of a public repository.' },
+  'github-user':  { part: 'developer', service: 'GitHub', from: 'https://api.github.com/users/{user}', keep: 10 * MINUTE, tags: ['github'], what: 'Shows the public GitHub profile of anybody whose user name is typed in on /osint.' },
+  'github-repo':  { part: 'developer', service: 'GitHub', from: 'https://api.github.com/repos/{owner}/{repo}', keep: 10 * MINUTE, tags: ['github'], what: 'Shows the stars, copies and topics of a public project on GitHub.' },
   nominatim:      { part: 'geo', service: 'OpenStreetMap', from: 'https://nominatim.openstreetmap.org/search?q={query}', keep: HOUR, tags: ['places'], what: 'Finds the coordinates of a place.' },
   'open-meteo':   { part: 'environment', service: 'Open-Meteo', from: 'https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lng}', keep: 5 * MINUTE, tags: ['weather'], what: 'Gives the weather now and by the hour, for any coordinates.' },
-  urlscan:        { part: 'security', service: 'urlscan.io', from: 'https://urlscan.io/api/v1/search/?q={query}', keep: 5 * MINUTE, tags: ['url', 'scan'], what: 'Finds public scans of a website.' },
-  otx:            { part: 'security', service: 'AlienVault OTX', from: 'https://otx.alienvault.com/api/v1/indicators/{type}/{indicator}/general', keep: 30 * MINUTE, tags: ['threats'], what: 'Says what is known against an address, a domain or a link.' },
+  urlscan:        { part: 'security', service: 'urlscan.io', from: 'https://urlscan.io/api/v1/search/?q={query}', keep: 5 * MINUTE, tags: ['url', 'scan'], what: 'Finds public safety scans of a website.' },
+  otx:            { part: 'security', service: 'AlienVault OTX', from: 'https://otx.alienvault.com/api/v1/indicators/{type}/{indicator}/general', keep: 30 * MINUTE, tags: ['threats'], what: 'Says whether an IP address, a domain or a link is known for attacks.' },
 };
 
 const lookup = (tool) => {
@@ -56,7 +56,7 @@ export default [
   ...Object.values(tools).map(lookup),
   { at: 'GET /api/osint/earthquakes', kind: 'osint/geo', page: PAGE, service: 'USGS', from: 'https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_{window}.geojson', keep: MINUTE, query: ['window=day'], example: '/api/osint/earthquakes?window=day', what: 'Lists the earthquakes of the last hour, day, week or month.' },
   { at: 'GET /api/osint/weather-alerts', kind: 'osint/environment', page: PAGE, service: 'NOAA', from: 'https://api.weather.gov/alerts/active/count', keep: 5 * MINUTE, what: 'Counts the weather warnings that are out in the USA right now.' },
-  { at: 'GET /api/osint/iss', kind: 'osint/space', page: PAGE, service: 'wheretheiss.at', from: 'https://api.wheretheiss.at/v1/satellites/25544', keep: 4, what: 'Says where the space station is right now.' },
-  { at: 'GET /api/osint/astros', kind: 'osint/space', page: PAGE, service: 'The Space Devs', from: 'https://ll.thespacedevs.com/2.3.0/expeditions/', keep: 6 * HOUR, what: 'Names the people who are in space right now.' },
+  { at: 'GET /api/osint/iss', kind: 'osint/space', page: PAGE, service: 'wheretheiss.at', from: 'https://api.wheretheiss.at/v1/satellites/25544', keep: 4, what: 'Says where the space station is right now, for the lookups on /osint.' },
+  { at: 'GET /api/osint/astros', kind: 'osint/space', page: PAGE, service: 'The Space Devs', from: 'https://ll.thespacedevs.com/2.3.0/expeditions/', keep: 6 * HOUR, what: 'Names the people who are in space right now, for the lookups on /osint.' },
   { at: 'GET /api/osint/tools', kind: 'osint/meta', page: PAGE, what: 'Lists all lookups with the fields each one takes.' },
 ].map(entry('lookups'));
