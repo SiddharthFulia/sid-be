@@ -2,6 +2,7 @@
 
 import { Router } from 'express';
 import { maybeVault, requireVault } from '../../services/auth/vault.js';
+import { limitLane } from '../../services/limits/lanes.js';
 import {
   postCreate, getStatus, getList, streamFile, removeJob,
   postUpload, uploadMiddleware,
@@ -12,8 +13,8 @@ const router = Router();
 // maybeVault populates req.vault when a valid token is present (and is a
 // no-op otherwise) so handlers can decide what to expose. Each endpoint
 // makes its own visibility call inside the handler — see controller.
-router.post(  '/combine',             maybeVault, postCreate);
-router.post(  '/combine/upload',      maybeVault, uploadMiddleware, postUpload);
+router.post(  '/combine',             maybeVault, limitLane('join'), postCreate);
+router.post(  '/combine/upload',      maybeVault, limitLane('joinUpload'), uploadMiddleware, postUpload);
 router.get(   '/combine/list',        maybeVault, getList);
 router.get(   '/combine/status/:id',  maybeVault, getStatus);
 router.get(   '/combine/file/:id',    maybeVault, streamFile);

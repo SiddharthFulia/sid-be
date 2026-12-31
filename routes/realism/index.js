@@ -5,6 +5,7 @@
 import { Router } from 'express';
 import { limitAssist } from '../../middlewares/limitAssist.js';
 import { maybeVault, requireVault } from '../../services/auth/vault.js';
+import { limitLane } from '../../services/limits/lanes.js';
 import {
   postEnrichPrompt, getRealismPresets,
   postSaveFromUrl, getRealismList, getRealismFile, getRealismPoster,
@@ -17,7 +18,7 @@ router.post(  '/realism/enrich-prompt',   limitAssist, postEnrichPrompt);
 router.get(   '/realism/presets',         getRealismPresets);
 
 // Local-storage library
-router.post(  '/realism/save-from-url',   maybeVault, postSaveFromUrl);
+router.post(  '/realism/save-from-url',   maybeVault, limitLane('keep'), postSaveFromUrl);
 router.get(   '/realism/list',            maybeVault, getRealismList);
 router.get(   '/realism/file/:name',      maybeVault, getRealismFile);
 router.get(   '/realism/poster/:name',    maybeVault, getRealismPoster);

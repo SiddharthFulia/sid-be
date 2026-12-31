@@ -22,6 +22,7 @@
 
 import { Router } from 'express';
 import { maybeVault, requireVault } from '../../services/auth/vault.js';
+import { limitLane } from '../../services/limits/lanes.js';
 import {
   postSessions, postUploadChunk, getSessionVideo,
   postStart, postStop, getSessionById, deleteSessionById,
@@ -33,10 +34,10 @@ import {
 
 const router = Router();
 
-router.post(  '/sentinel/sessions',                  maybeVault, postSessions);
+router.post(  '/sentinel/sessions',                  maybeVault, limitLane('camera'), postSessions);
 router.post(  '/sentinel/sessions/:id/upload-chunk', maybeVault, postUploadChunk);
 router.get(   '/sentinel/sessions/:id/video',        getSessionVideo);
-router.post(  '/sentinel/sessions/:id/start',        maybeVault, postStart);
+router.post(  '/sentinel/sessions/:id/start',        maybeVault, limitLane('cameraStart'), postStart);
 router.post(  '/sentinel/sessions/:id/stop',         maybeVault, postStop);
 router.get(   '/sentinel/sessions/:id',              getSessionById);
 router.delete('/sentinel/sessions/:id',              maybeVault, deleteSessionById);

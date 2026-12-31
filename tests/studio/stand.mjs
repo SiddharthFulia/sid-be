@@ -35,9 +35,12 @@ before(async () => {
 });
 after(() => server.close());
 
+// Each request comes from an address of its own, so that no limit of services/limits/lanes.js is in the way.
+let people = 0;
+const address = () => { people += 1; return `198.18.${people >> 8}.${people & 255}`; };
 export const root = () => `http://127.0.0.1:${server.address().port}/api`;
 export const ask = async (method, url, headers = {}, body) => {
-  const res = await fetch(`${root()}${url}`, { method, headers: { ...headers, ...(body && { 'content-type': 'application/json' }) }, body: body && JSON.stringify(body) });
+  const res = await fetch(`${root()}${url}`, { method, headers: { 'x-real-ip': address(), ...headers, ...(body && { 'content-type': 'application/json' }) }, body: body && JSON.stringify(body) });
   return { http: res.status, ...await res.json() };
 };
 export const get = async (url, headers) => (await ask('GET', url, headers)).data;

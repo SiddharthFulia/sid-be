@@ -9,6 +9,7 @@
 
 import { Router } from 'express';
 import { maybeVault, requireVault } from '../../services/auth/vault.js';
+import { limitLane } from '../../services/limits/lanes.js';
 import {
   roomUploadMiddleware,
   postAnalyzeRoom,
@@ -20,7 +21,7 @@ import { getSplatSample } from '../../controllers/room/splatSamples.js';
 
 const router = Router();
 
-router.post(  '/room/analyze',       maybeVault, roomUploadMiddleware, postAnalyzeRoom);
+router.post(  '/room/analyze',       maybeVault, limitLane('room'), roomUploadMiddleware, postAnalyzeRoom);
 router.post(  '/room/render',        requireVault, postRenderRoom);
 router.get(   '/room/status/:jobId', maybeVault, getRoomStatus);
 router.delete('/room/:jobId',        requireVault, deleteRoom);

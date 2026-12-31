@@ -2,13 +2,15 @@
 // browser fingerprint hash passed as X-QR-Owner: <hex>. No accounts.
 
 import { Router } from 'express';
+import { maybeVault } from '../../services/auth/vault.js';
+import { limitLane } from '../../services/limits/lanes.js';
 import {
   postCreate, getList, getOne, deleteOne, patchOne,
 } from '../../controllers/qrSaves/index.js';
 
 const router = Router();
 
-router.post(  '/qr-saves',      postCreate);
+router.post(  '/qr-saves',      maybeVault, limitLane('qr'), postCreate);
 router.get(   '/qr-saves',      getList);
 router.get(   '/qr-saves/:id',  getOne);
 router.patch( '/qr-saves/:id',  patchOne);

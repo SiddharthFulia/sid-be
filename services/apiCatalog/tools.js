@@ -1,4 +1,5 @@
 // What the tools can't do in the browser alone (services/toolbox), saved QR codes, and downloads from YouTube.
+import { laneLimit } from '../limits/lanes.js';
 import { LIMITS } from '../toolbox/config.js';
 import { FFMPEG } from './said.js';
 import { entry } from './entry.js';
@@ -29,7 +30,7 @@ const toolbox = [
 
 const mine = { header: ['X-QR-Owner!'] };
 const codes = [
-  { at: 'POST /api/qr-saves', kind: 'qrSaves/create', page: QR, ...mine, limit: '4,000 letters in the code, 500 KB for its picture',
+  { at: 'POST /api/qr-saves', kind: 'qrSaves/create', page: QR, ...mine, limit: `${laneLimit('qr')}; 4,000 letters in the code, 500 KB for its picture`,
     body: ['payload!=https://example.com', 'payload_kind!=url', 'title', 'style_config:json', 'png_data_url', 'public:boolean', 'source_kind', 'source_meta:json'], what: 'Saves a QR code with its look.' },
   { at: 'GET /api/qr-saves', kind: 'qrSaves/list', page: QR, ...mine, query: ['limit:number=30', 'offset:number=0', 'source_kind'], what: 'Lists the QR codes this browser has saved.' },
   { at: 'GET /api/qr-saves/:id', kind: 'qrSaves/read', page: [QR, CODE], header: ['X-QR-Owner'], what: 'Opens a saved QR code and counts the view. Private ones only open in the browser that made them.' },
@@ -39,7 +40,7 @@ const codes = [
 
 const own = { header: ['X-Client-Key'] };
 const downloads = [
-  { at: 'POST /api/yt-dl', kind: 'ytdl/download', page: TUBE, ...own, service: 'The PC with the graphics card, or a download service (Cobalt)', limit: '3 at a time through the download service',
+  { at: 'POST /api/yt-dl', kind: 'ytdl/download', page: TUBE, ...own, service: 'The PC with the graphics card, or a download service (Cobalt)', limit: `${laneLimit('download')}; 3 at a time through the download service`,
     body: ['url!', 'format!=mp3', 'quality!=192', 'worker=home'], what: 'Orders a download from YouTube as MP3 or MP4.' },
   { at: 'GET /api/yt-dl/list', kind: 'ytdl/list', page: TUBE, ...own, query: ['status', 'page:number=1', 'pageSize:number=30'], what: 'Lists the YouTube downloads of this browser. The owner sees those of everybody.' },
   { at: 'GET /api/yt-dl/status/:id', kind: 'ytdl/status', ...own, what: 'Says how far one YouTube download is. No page calls it, because the page asks for the list.' },

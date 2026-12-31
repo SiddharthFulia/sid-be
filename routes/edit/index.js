@@ -5,6 +5,7 @@
 
 import { Router } from "express";
 import { maybeVault, requireVault } from "../../services/auth/vault.js";
+import { limitLane } from "../../services/limits/lanes.js";
 import {
   editUploadMiddleware,
   editProcessMiddleware,
@@ -19,8 +20,8 @@ import {
 
 const router = Router();
 
-router.post(  "/edit/upload",        maybeVault, editUploadMiddleware, postEditUpload);
-router.post(  "/edit/process",       maybeVault, editProcessMiddleware, postEditProcess);
+router.post(  "/edit/upload",        maybeVault, limitLane("editUpload"), editUploadMiddleware, postEditUpload);
+router.post(  "/edit/process",       maybeVault, limitLane("edit"), editProcessMiddleware, postEditProcess);
 router.get(   "/edit/list",          maybeVault, getEditList);
 router.get(   "/edit/file/:name",    maybeVault, getEditFile);
 router.get(   "/edit/poster/:name",  maybeVault, getEditPoster);

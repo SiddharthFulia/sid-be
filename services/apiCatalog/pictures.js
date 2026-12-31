@@ -1,4 +1,5 @@
 // Making pictures, changing them, and making them larger or sharper.
+import { laneLimit } from '../limits/lanes.js';
 import { DRAWN, PRIVATE_ONE } from './said.js';
 import { entry } from './entry.js';
 
@@ -12,7 +13,7 @@ export default [
     what: 'Changes a photo the way it was described.' },
   { at: 'GET /api/image-tools', kind: 'tools/image', page: [IMAGE, '/ai/vision'], what: 'Says which ways of making and changing pictures work right now, so that the page only offers those.' },
 
-  { at: 'POST /api/image-enhance', kind: 'imageEnhance/generate', page: ['/ai/video', IMAGE], service: 'The PC with the graphics card, or Google Gemini if that is switched on; the picture store (Cloudinary) keeps the files', limit: 'adult descriptions only for the owner',
+  { at: 'POST /api/image-enhance', kind: 'imageEnhance/generate', page: ['/ai/video', IMAGE], service: 'The PC with the graphics card, or Google Gemini if that is switched on; the picture store (Cloudinary) keeps the files', limit: `${laneLimit('picture')}; adult descriptions only for the owner`,
     body: ['prompt!', 'dataUrl', 'imageUrl', 'type=fast', 'engine=atelier', 'workflow', 'steps:number', 'denoise:number', 'cfg:number', 'width:number', 'height:number', 'model', 'negativePrompt'],
     what: 'Orders a picture from the picture studio, new or made from one that was sent along.' },
   { at: 'GET /api/image-enhance/status/:imageId', kind: 'imageEnhance/status', page: ['/ai/video', IMAGE, '/ai/image/:id'], what: `Says how far a picture of the picture studio is, and where to find the finished one. The photo and the words it was made from are only told to the browser that ordered it and to the owner. ${PRIVATE_ONE} The PC with the graphics card reads its orders here too.` },

@@ -5,6 +5,7 @@
 import { Router } from 'express';
 import { limitAssist } from '../../middlewares/limitAssist.js';
 import { maybeVault, requireVault } from '../../services/auth/vault.js';
+import { limitLane } from '../../services/limits/lanes.js';
 import {
   postLipsync, getLipsyncStatus, getLipsyncList, deleteLipsync, postLipsyncBulkAction,
   postAudio, getAudioStatus, getAudioList, deleteAudio, postAudioBulkAction,
@@ -18,7 +19,7 @@ import {
 const router = Router();
 
 // Lip Sync
-router.post(  '/lipsync',                  maybeVault, postLipsync);
+router.post(  '/lipsync',                  maybeVault, limitLane('lipsync'), postLipsync);
 router.get(   '/lipsync/status/:jobId',    maybeVault, getLipsyncStatus);
 router.get(   '/lipsync/list',             maybeVault, getLipsyncList);
 // §75 — destructive ops now require vault auth (site going public).
@@ -26,7 +27,7 @@ router.delete('/lipsync/:jobId',           requireVault, deleteLipsync);
 router.post(  '/lipsync/bulk',             requireVault, postLipsyncBulkAction);
 
 // Audio Studio
-router.post(  '/audio',                    maybeVault, postAudio);
+router.post(  '/audio',                    maybeVault, limitLane('audio'), postAudio);
 router.get(   '/audio/status/:jobId',      maybeVault, getAudioStatus);
 router.get(   '/audio/list',               maybeVault, getAudioList);
 router.delete('/audio/:jobId',             requireVault, deleteAudio);
@@ -46,11 +47,11 @@ router.post(  '/cinema/bulk',                             requireVault, postCine
 // `/cinema/:projectId` route above so the `/render/...` path doesn't
 // get swallowed by the projectId route — Express matches in order.
 router.get(   '/cinema/disk-stats',                maybeVault, getCinemaDiskStats);
-router.post(  '/cinema/:projectId/render',         maybeVault, postCinemaRender);
+router.post(  '/cinema/:projectId/render',         maybeVault, limitLane('film'), postCinemaRender);
 router.get(   '/cinema/render/:renderId',          maybeVault, getCinemaRenderStatus);
 router.get(   '/cinema/render/:renderId/logs',     maybeVault, getCinemaRenderLogs);
 router.patch( '/cinema/render/:renderId',          maybeVault, patchCinemaRender);
-router.post(  '/cinema/render/:renderId/resume',   maybeVault, postCinemaRenderResume);
+router.post(  '/cinema/render/:renderId/resume',   maybeVault, limitLane('film'), postCinemaRenderResume);
 router.post(  '/cinema/render/:renderId/cancel',   maybeVault, postCinemaRenderCancel);   // the maker's, or the vault's
 router.delete('/cinema/render/:renderId',          requireVault, deleteCinemaRenderCtrl);
 router.get(   '/cinema/renders',                   maybeVault, getCinemaRendersList);

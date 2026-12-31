@@ -35,13 +35,15 @@
 //   429 RATE_LIMIT, MANY_LIKES   503 NOT_AVAILABLE   507 DISK_FULL
 
 import { Router } from 'express';
+import { maybeVault } from '../../services/auth/vault.js';
+import { limitLane } from '../../services/limits/lanes.js';
 import { postScore, getScores } from '../../controllers/games/index.js';
 import { deleteMine, getBoard, postScore as postBoardScore } from '../../controllers/games/board.js';
 import { getCounts, postLike, postPlayed } from '../../controllers/games/counts.js';
 
 const router = Router();
 
-router.post('/games/scores', postScore);
+router.post('/games/scores', maybeVault, limitLane('score'), postScore);
 router.get( '/games/scores', getScores);
 
 router.get(   '/games/board', getBoard);

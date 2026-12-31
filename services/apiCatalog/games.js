@@ -1,4 +1,5 @@
 // The chess page and the lists of best scores.
+import { laneLimit } from '../limits/lanes.js';
 import { entry } from './entry.js';
 import { MOST } from '../games/fair.js';
 import { LIMITS, OFTEN } from '../chess/gameInput.js';
@@ -95,7 +96,7 @@ const boards = [
     what: 'Removes everything this browser has on the scoreboards, in all games.' },
   { at: 'GET /api/games/scores', kind: 'games/runner', page: '/runner', limit: '200 in one answer', query: ['difficulty=hard', 'limit:number=50'], example: '/api/games/scores?difficulty=hard',
     what: 'Shows the best runs of Hand Runner.' },
-  { at: 'POST /api/games/scores', kind: 'games/runner', page: '/runner', limit: 'a name of 32 letters at most', body: ['playerName!', 'score!:number=1000', 'distance!:number=5000', 'difficulty!=hard', 'revived:boolean'],
+  { at: 'POST /api/games/scores', kind: 'games/runner', page: '/runner', limit: `${laneLimit('score')}; a name of 32 letters at most`, body: ['playerName!', 'score!:number=1000', 'distance!:number=5000', 'difficulty!=hard', 'revived:boolean'],
     what: 'Saves a run of Hand Runner under the name that was typed.' },
 ];
 

@@ -1,4 +1,5 @@
 // Short questions to a language model, voices and music.
+import { laneLimit } from '../limits/lanes.js';
 import { ASSIST, GROQ, LIST_OF_OWNER, PC_AND_STORE, UPLOADS } from './said.js';
 import { entry } from './entry.js';
 
@@ -12,14 +13,14 @@ export default [
   { at: 'POST /api/summarize', kind: 'tools/nlp', page: '/ai/summarize', service: 'Groq and Cloudflare Workers AI', limit: `${ASSIST}; reads the first 16,000 characters`, body: ['text!'],
     what: 'Sums up a text in two to five sentences.' },
 
-  { at: 'POST /api/tts', kind: 'tools/audio', page: AUDIO, service: 'Google Text-to-Speech', limit: '10 a minute and 50,000 characters a day, for all visitors together', body: ['text!', 'voice', 'lang'],
+  { at: 'POST /api/tts', kind: 'tools/audio', page: AUDIO, service: 'Google Text-to-Speech', limit: `${laneLimit('speech')}; 10 a minute and 50,000 characters a day for all visitors together; 200 characters a text`, body: ['text!', 'voice', 'lang'],
     what: 'Reads a text aloud and gives the sound back at once.' },
-  { at: 'POST /api/stt', kind: 'tools/audio', page: ['/ai/chat/:chatId?', AUDIO], service: 'Hugging Face, Whisper', limit: 'recordings up to 25 MB', body: ['dataUrl!', 'language'],
+  { at: 'POST /api/stt', kind: 'tools/audio', page: ['/ai/chat/:chatId?', AUDIO], service: 'Hugging Face, Whisper', limit: `${laneLimit('listen')}; recordings up to 25 MB`, body: ['dataUrl!', 'language'],
     what: 'Writes down what is said in a recording.' },
-  { at: 'POST /api/music/generate', kind: 'tools/audio', service: 'Hugging Face', body: ['prompt!=soft piano', 'duration:number=8'],
+  { at: 'POST /api/music/generate', kind: 'tools/audio', service: 'Hugging Face', limit: laneLimit('music'), body: ['prompt!=soft piano', 'duration:number=8'],
     what: 'Makes a short piece of music from a description. No page calls it, because the audio studio makes its music on the PC with the graphics card.' },
 
-  { at: 'POST /api/audio', kind: 'studio/audio', page: AUDIO, service: PC_AND_STORE, limit: '2,000 letters for voices, 1 to 60 seconds of music or sound',
+  { at: 'POST /api/audio', kind: 'studio/audio', page: AUDIO, service: PC_AND_STORE, limit: `${laneLimit('audio')}; 2,000 letters for voices, 1 to 60 seconds of music or sound`,
     body: ['kind!=music', 'model', 'prompt', 'duration:number', 'voice', 'audioDataUrl', 'referenceAudioDataUrl', 'melodyAudioDataUrl', 'language', 'withLyrics:boolean'],
     what: 'Orders a piece of audio: music, a sound, a voice, a copied or singing voice, a recording written down, or a song taken apart into its voices.' },
   { at: 'GET /api/audio/status/:jobId', kind: 'studio/audio', page: [AUDIO, '/ai/audio/:id'], what: `Says how far a piece of audio is, and where to find the finished file. ${UPLOADS} The PC with the graphics card reads its orders here too.` },

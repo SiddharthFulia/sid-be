@@ -18,8 +18,11 @@ const vault = { authorization: `Bearer ${signVaultToken()}` };
 const browser = () => ({ 'x-client-key': String(people += 1).padStart(48, 'a') });
 const NO_LOGIN = [{}, { 'x-client-key': 'short' }, { 'x-client-key': `${'a'.repeat(47)};` }];
 const BAD_LOGIN = [{ authorization: 'Bearer nonsense' }, { authorization: 'Bearer ' }, { authorization: vault.authorization.slice(7) }];
+// Each request comes from an address of its own, so that no limit of services/limits/lanes.js is in the way.
+let asked = 0;
 const ask = async (method, url, headers = {}, body) => {
-  const res = await fetch(`${root}/api/sentinel${url}`, { method, headers: { ...headers, ...(body && { 'content-type': 'application/json' }) }, body: body && JSON.stringify(body) });
+  asked += 1;
+  const res = await fetch(`${root}/api/sentinel${url}`, { method, headers: { 'x-real-ip': `198.18.${asked >> 8}.${asked & 255}`, ...headers, ...(body && { 'content-type': 'application/json' }) }, body: body && JSON.stringify(body) });
   return { http: res.status, ...await res.json() };
 };
 const open = async (who, mode = 'upload') => (await ask('POST', '/sessions', who, { mode })).sessionId;
