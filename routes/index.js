@@ -44,6 +44,7 @@ import swarmRoutes         from './swarm/index.js';
 import editorRoutes        from './editor/index.js';
 import toolboxRoutes       from './toolbox/index.js';
 import labRoutes           from './lab/index.js';
+import playerRoutes        from './player/index.js';
 
 const router = Router();
 
@@ -84,5 +85,6 @@ router.use('/', swarmRoutes);
 router.use('/', editorRoutes);
 router.use('/', toolboxRoutes);
 router.use('/', labRoutes);
+router.use('/', playerRoutes);
 
 export default router;

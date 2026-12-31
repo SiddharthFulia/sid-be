@@ -1,0 +1,55 @@
+// /player/* — one account for all games. Nobody needs one: a guest asks nothing here.
+//
+// Every request goes with credentials: 'include', from https://www.siddharthfulia.com (or
+// http://localhost:<any port> outside production). Whatever is not GET also needs the
+// headers Content-Type: application/json and X-Player: 1, a logout too; else 403.
+// Who is logged in stands in the cookie sid_player, which no script can read.
+//
+//   Player { id, name, figure, createdAt }      figure: one of FIGURES in services/games/boards.js, or ''
+//   Result { game, difficulty, level, kind, best, seconds, plays, firstAt, bestAt }
+//
+//   POST   /player/join      { id, name, password, figure? }  -> 201 { player, code }   the restore code is shown this once
+//   POST   /player/login     { id, password }                 -> { player }
+//   POST   /player/recover   { id, code, password }           -> { player, code }       a new password, a new code, all others are logged out
+//   POST   /player/logout                                     -> {}
+//   GET    /player/me                                         -> { player: Player | null }
+//   PATCH  /player/me        { name?, figure? }               -> { player }
+//   POST   /player/password  { old, password }                -> { player }             all others are logged out
+//   DELETE /player/me        { password }                     -> {}
+//   GET    /player/export    -> the file itself: { madeAt, player, loggedIn, saves, results }
+//   GET    /player/saves     -> { saves: { [key]: { value, rev } } }
+//   PUT    /player/saves     { changes: [{ key, value, rev }] } -> { saved: { [key]: rev }, conflicts: { [key]: { value, rev } } }
+//          value is a text, or null to delete the key. rev is the one last seen, 0 for a key the account doesn't have.
+//          A conflict is not an error: somebody else has changed the key since. Merge the two, send again with the new rev
+//          (value null and rev 0: it was deleted). saved 0 means: deleted. Which keys there are: services/player/keys.js.
+//   GET    /player/results   -> { results: [Result] }, the last changed first
+//   PUT    /player/results   { results: [{ game, difficulty, level, kind, value, seconds }] } -> { results: [Result] }
+//          the lines as they are now. kind points, time (ms), moves, strokes, stars, streak; each one sent counts as one play.
+//
+//   An answer that says no: { status: false, message, code, error: { code, field? }, … }. message is a sentence for the player.
+//   400 VALIDATION with field (id, name, password, figure, key, …); for saves also key, for results index: which one it was
+//   401 WRONG (password or code; field), LOGGED_OUT   403 FORBIDDEN   409 TAKEN   413 TOO_LARGE, FULL
+//   429 RATE_LIMIT with retryAfterMs   503 BUSY with retryAfterMs, NOT_AVAILABLE, NO_PLACE   507 DISK_FULL, ALL_FULL
+
+import { Router } from 'express';
+import {
+  deleteMe, getExport, getMe, getResults, getSaves, patchMe, postJoin, postLogin, postLogout, postPassword, postRecover, putResults, putSaves,
+} from '../../controllers/player/index.js';
+
+const router = Router();
+
+router.post(  '/player/join',     postJoin);
+router.post(  '/player/login',    postLogin);
+router.post(  '/player/recover',  postRecover);
+router.post(  '/player/logout',   postLogout);
+router.get(   '/player/me',       getMe);
+router.patch( '/player/me',       patchMe);
+router.delete('/player/me',       deleteMe);
+router.post(  '/player/password', postPassword);
+router.get(   '/player/export',   getExport);
+router.get(   '/player/saves',    getSaves);
+router.put(   '/player/saves',    putSaves);
+router.get(   '/player/results',  getResults);
+router.put(   '/player/results',  putResults);
+
+export default router;

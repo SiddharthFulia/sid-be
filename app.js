@@ -11,7 +11,9 @@ import { readBody as toolboxBody } from './controllers/toolbox/index.js';
 import { readBody as codeBody } from './controllers/codeRun/index.js';
 import { readBody as boardBody } from './controllers/games/board.js';
 import { readLike, readPlayed } from './controllers/games/counts.js';
+import { readBody as playerBody, readResults, readSaves } from './controllers/player/index.js';
 import { smallBodies } from './services/limits/bodies.js';
+import { playerDoor } from './services/player/door.js';
 
 const app = express();
 
@@ -21,7 +23,10 @@ const corsOptions = NODE_ENV === 'production'
   ? { origin: [FRONTEND_URL, 'https://www.siddharthfulia.com', 'http://localhost:3000'],
       methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'] }
   : { origin: true };
-app.use(cors(corsOptions));
+// The accounts of the players have a cookie, and so stricter rules of their own.
+const siteCors = cors(corsOptions);
+app.use('/api/player', playerDoor);
+app.use((req, res, next) => (res.locals.ownCors ? next() : siteCors(req, res, next)));
 
 // Gzip / deflate response compression. Browsers send `Accept-Encoding: gzip,
 // deflate, br` automatically and the middleware picks the best one. Heavy
@@ -70,15 +75,18 @@ app.use(compression({
   },
 }));
 
-// Body parsing. The video editor, the tools, the code of the lessons and the scoreboards have
-// limits of their own. Everything else gets 200 KB here; the few routes that take pictures,
-// recordings or long texts read them later, by themselves (services/limits/bodies.js).
+// Body parsing. The video editor, the tools, the code of the lessons, the scoreboards and the
+// accounts have limits of their own. Everything else gets 200 KB here; the few routes that take
+// pictures, recordings or long texts read them later, by themselves (services/limits/bodies.js).
 app.use('/api/editor', editorBody);
 app.use('/api/toolbox', toolboxBody);
 app.use('/api/code/run', codeBody);
 app.use('/api/games/board', boardBody);
 app.use('/api/games/like', readLike);
 app.use('/api/games/played', readPlayed);
+app.use('/api/player/saves', readSaves);
+app.use('/api/player/results', readResults);
+app.use('/api/player', playerBody);
 app.use(smallBodies);
 
 // Static — generated AI videos (supports byte-range for <video> tag)
