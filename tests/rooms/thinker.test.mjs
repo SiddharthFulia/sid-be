@@ -69,6 +69,9 @@ test('no further table with a computer when there are enough, or when they have 
   assert.equal(noComputer(many(2, 'a'), fresh, 'a')[0], 'MANY');
   assert.equal(noComputer(many(2, 'a'), fresh, 'b'), null);
   assert.equal(noComputer(many(2, 'a'), fresh, null), null, 'no address, no limit for it');
+  const left = many(12, 'a');
+  for (const room of left.values()) room.aloneSince = 7;
+  assert.equal(noComputer(left, fresh, 'a'), null, 'nobody plays at a table that all have left');
   for (let i = 0; i < 40 && thinking() <= 0.3; i++) await ask(400);
   assert.equal(noComputer(new Map(), fresh, null)[0], 'FULL');
 });
@@ -93,6 +96,14 @@ test('over the line: two tables with a computer from one address, a third only a
     }
     assert.deepEqual(seen.map((p) => Boolean(p.room.seats[1])), [true, true, false]);
     assert.equal(seen[2].last('no').code, 'MANY');
+    seen[0].close();                                           // the page is shut, without a word
+    await S.until('the third table gets its computer', async () => {
+      seen[2].send('bot', { add: 1 });
+      await new Promise((ok) => setTimeout(ok, 200));
+      return seen[2].room.seats[1];
+    });
+    seen[2].send('bot', { drop: 1 });
+    await seen[2].until(() => !seen[2].room.seats[1]);
     const friend = await S.player({ ip, name: 'Ben' });
     friend.send('join', { code: seen[2].room.id });
     await friend.until(() => friend.room);
