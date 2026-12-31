@@ -1,5 +1,5 @@
 import { success, error } from '../../helpers/res_helper.js';
-import { GPU_WORKER_TOKEN } from '../../helpers/constants.js';
+import { GPU_WORKER_TOKEN, NODE_ENV } from '../../helpers/constants.js';
 import {
   recordWorkerHeartbeat,
 } from '../../services/aiVideo/jobStore.js';
@@ -30,8 +30,9 @@ import {
 } from '../../services/aiVideo/roomStore.js';
 import { broadcastJobEvent } from '../../services/events/sseHub.js';
 
+// Without a token set, only a computer for development lets everybody in.
 function checkAuth(req) {
-  if (!GPU_WORKER_TOKEN) return true;
+  if (!GPU_WORKER_TOKEN) return NODE_ENV !== 'production';
   const auth = req.headers.authorization || '';
   const headerToken = auth.startsWith('Bearer ') ? auth.slice(7) : '';
   const bodyToken = req.body?.token || '';
