@@ -23,6 +23,7 @@ import { getApiGuide, getApiLive } from '../../controllers/admin/apiGuide.js';
 import { getRooms, getRoomMatches, getRoomDays, deleteRoom, postRemoveName } from '../../controllers/admin/rooms.js';
 import { getBoards, getBoardLines, deleteBoardLine } from '../../controllers/admin/scoreboards.js';
 import { getPlayCounts, getPlayCountsOf } from '../../controllers/admin/playCounts.js';
+import { getPlayers, getPlayersSummary, getPlayer, deletePlayer } from '../../controllers/admin/players.js';
 
 const router = Router();
 
@@ -82,5 +83,11 @@ router.delete('/admin/scoreboards/lines/:id', requireVault, deleteBoardLine);
 // How much every game is liked and played, in all and day by day.
 router.get(   '/admin/play-counts',       requireVault, getPlayCounts);
 router.get(   '/admin/play-counts/:game', requireVault, getPlayCountsOf);
+// Players: the list with search and three orders, how many there are, one of them,
+// and deleting one. Nobody can have the ID "summary".
+router.get(   '/admin/players',         requireVault, getPlayers);
+router.get(   '/admin/players/summary', requireVault, getPlayersSummary);
+router.get(   '/admin/players/:id',     requireVault, getPlayer);
+router.delete('/admin/players/:id',     requireVault, deletePlayer);
 
 export default router;
