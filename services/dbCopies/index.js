@@ -9,6 +9,8 @@
 //
 // The time is UTC. At most three, and the oldest goes only when the new one has passed its check.
 // workers/databaseCopy.js makes them, one at a time, for this process and for the deploy.
+// Beside them lies `notes`, a line for the beginning and the end of every try.
+// /api/stats shows the last copy, /api/admin/db-stats (vault) all of them and the last error.
 //
 // They help against a mistake and against a damaged file. They do NOT help when the disk or the
 // whole server is lost: they lie on the same disk. And what is deleted on the site stays in them
@@ -37,8 +39,10 @@
 //   they are not              → it asks mayAddTables(). Yes: it makes them. No: it stays off, makes nothing,
 //                               and asks again with the next request
 //
-// Usually the deploy has made the copy already. If it couldn't, there is one soon after the start,
-// unless there is no room on the disk. COPIES=off in .env: no copies at all, and nothing waits for one.
+// Yes means: the last try to make a copy went well, was checked, and is from the last 24 hours.
+// Usually the deploy has made the copy already. If its copy failed, the answer is no, also with a good
+// one from last night, until the next one is good: a minute after the start, or in the night.
+// COPIES=off in .env: no copies at all, and nothing waits for one.
 
 import { fork } from 'child_process';
 import { fileURLToPath } from 'url';
@@ -47,7 +51,7 @@ import { db } from '../aiVideo/db.js';
 import { int } from '../editor/config.js';
 import { freeBytes } from '../editor/storage.js';
 import { diskLeft } from '../diskRoom.js';
-import { LONGEST, copies, isFresh, lastError, noteError } from './files.js';
+import { LONGEST, copies, freshCopy, nameFor, note, tries } from './files.js';
 
 const WORKER = fileURLToPath(new URL('../../workers/databaseCopy.js', import.meta.url));
 // Only where the site runs, not on a developer's machine. COPIES=on or off decides otherwise.
@@ -57,22 +61,35 @@ const KNOWN = 5000;                       // ms a look into the folder counts
 const MB = 1024 * 1024;
 
 let child = null, soon = null, stopping = false;
-let seen = { list: [], until: 0 };
-const now = () => { if (Date.now() > seen.until) seen = { list: copies(), until: Date.now() + KNOWN }; return seen.list; };
+let seen = { until: 0 };
+const now = () => { if (Date.now() > seen.until) { const all = tries(); seen = { all, list: copies(all), until: Date.now() + KNOWN }; } return seen; };
 const mb = (bytes) => Math.round((bytes / MB) * 10) / 10;
 /** null when the database can't even say that: /api/stats has to answer all the same. */
 const databaseMb = () => { try { return mb(db.pragma('page_count', { simple: true }) * db.pragma('page_size', { simple: true })); } catch { return null; } };
 
-/** May a new version add tables? Yes with a good copy from the last 24 hours. Where no copies are made, there is nothing to wait for. */
-export const mayAddTables = () => !ON || isFresh(now()[0]);
+/** May a new version change tables? The top of this file says when. Where no copies are made, there is nothing to wait for. Always looked up anew. */
+export const mayAddTables = () => !ON || freshCopy() !== null;
 
 /** For /api/stats, open to everybody. */
 export function publicFigures() {
-  const [last] = now();
-  return { copies: now().length, lastCopyAt: last?.at ?? null, databaseMb: databaseMb() };
+  const { list: [last, ...older] } = now();
+  if (!last) return { copies: 0, lastCopyAt: null, lastCopyMb: null, lastCopyChecked: false, lastCopyWhy: null, databaseMb: databaseMb() };
+  return { copies: older.length + 1, lastCopyAt: last.at, lastCopyMb: mb(last.bytes), lastCopyChecked: last.checked, lastCopyWhy: last.why, databaseMb: databaseMb() };
 }
-/** For the owner. `lastError`: one of WORDS in files.js, null when the last one went well. */
-export const ownerFigures = () => ({ ...publicFigures(), lastCopyWhy: now()[0]?.why ?? null, lastError: lastError(), running: child !== null });
+/**
+ * For the owner, behind the vault. `lastError` is one of WORDS in files.js and stays when a later copy went
+ * well: a deploy whose copy failed is to be seen afterwards too. Its time says which came last.
+ */
+export function ownerFigures() {
+  seen.until = 0;
+  const { list, all } = now(), failed = all.findLast((t) => t.error);
+  return {
+    ...publicFigures(),
+    lastError: failed?.error ?? null, lastErrorAt: failed?.at ?? null, lastErrorWhy: failed?.why ?? null,
+    running: child !== null || all.some((t) => t.running),
+    list: list.map(({ at, why, bytes, checked, writeMs, checkMs }) => ({ at, mb: mb(bytes), why, checked, writeMs, checkMs })),
+  };
+}
 
 /** Starts a copy and doesn't wait for it. The promise is for those who want to know: true when it is good. */
 export function makeCopy(why) {
@@ -84,7 +101,7 @@ export function makeCopy(why) {
       if (said?.copy) logger.info(`database copied: ${mb(said.copy.bytes)} MB, written in ${said.copy.writeMs} ms, checked in ${said.copy.checkMs} ms, ${said.copy.count} copies`);
       else if (said?.busy) logger.info('database not copied: another process is at it');
       else if (!stopping) {
-        if (!said) noteError(late ? 'too slow' : 'interrupted');
+        if (!said) note(nameFor(Date.now(), why), { error: late ? 'too slow' : 'interrupted' });
         logger.error(`database NOT copied: ${said ? `${said.error}, ${said.detail}` : late ? 'too slow' : `interrupted, ${words}`}. The copies before it stay.`);
       }
       done(!!said?.copy);
@@ -102,8 +119,8 @@ export function makeCopy(why) {
 
 /** Once the server listens. */
 export function startCopies() {
-  const [last] = copies();
-  logger.info(`database: ${databaseMb()} MB, ${copies().length} good copies, the last from ${last?.at ?? 'never'}${ON ? '' : ' (none are made here)'}`);
+  const { copies: count, lastCopyAt } = publicFigures();
+  logger.info(`database: ${databaseMb()} MB, ${count} good copies, the last from ${lastCopyAt ?? 'never'}${ON ? '' : ' (none are made here)'}`);
   if (!ON) return;
   soon = setTimeout(() => { if (!mayAddTables()) makeCopy('start'); }, SOON);
   soon.unref();

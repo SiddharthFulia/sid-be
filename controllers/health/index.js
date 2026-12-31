@@ -18,6 +18,6 @@ export const getStats = (req, res) => {
     platform: process.platform,
     arch: process.arch,
     rooms: roomsFigures(),       // what the process of /play said last, null while it is not there
-    database: publicFigures(),   // { copies, lastCopyAt, databaseMb }
+    database: publicFigures(),   // size, and the last copy of it
   });
 };

@@ -23,9 +23,16 @@ export function newFolder(name, mb = 1) {
   F.open = (options) => { const db = new Database(F.db, options); db.pragma('journal_mode = WAL'); db.pragma('synchronous = NORMAL'); return db; };
   F.names = (all = false) => { try { return fs.readdirSync(F.copies).filter((n) => all || n.endsWith('.db')).sort(); } catch { return []; } };
   F.file = (n) => path.join(F.copies, n);
-  F.word = () => fs.readFileSync(F.file('last-error'), 'utf8');
-  /** An old copy: a small good database under a name of the program's own. */
-  F.old = (at, why = 'night') => { fs.mkdirSync(F.copies, { recursive: true }); const n = `sid-${at}-${why}.db`; const db = new Database(F.file(n)); db.exec('CREATE TABLE old (x)'); db.close(); return n; };
+  F.notes = () => fs.readFileSync(F.file('notes'), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  /** What the last line says: the word of an error, or nothing. */
+  F.word = () => F.notes().at(-1).error ?? '';
+  F.note = (name, what) => { fs.mkdirSync(F.copies, { recursive: true }); fs.appendFileSync(F.file('notes'), `\n${JSON.stringify({ name, ...what })}`); };
+  /** An old copy: a small good database under a name of the program's own, and the line about it. */
+  F.old = (at, why = 'night', noted = true) => {
+    fs.mkdirSync(F.copies, { recursive: true }); const n = `sid-${at}-${why}.db`; const db = new Database(F.file(n)); db.exec('CREATE TABLE old (x)'); db.close();
+    if (noted) F.note(n.slice(0, -3), { bytes: fs.statSync(F.file(n)).size, writeMs: 40, checkMs: 20 });
+    return n;
+  };
   F.copy = (why = 'night', env = {}, more = []) => start(F, 'workers/databaseCopy.js', [why, ...more], env);
   if (mb) {
     const db = F.open();

@@ -15,8 +15,10 @@ test('a copy is one whole file with the same tables and rows, also those still i
   assert.ok(fs.statSync(`${F.db}-wal`).size > 0);
   const { copy, code } = await F.copy().ended;
   assert.equal(code, 0); assert.match(copy.name, OWN); assert.equal(copy.count, 1);
-  assert.deepEqual(F.names(true).sort(), ['last-error', 'lock', copy.name].sort(), 'nothing beside it, no -wal, no -journal');
-  assert.equal(F.word(), ''); assert.equal(fs.statSync(F.file('lock')).size, 0);
+  assert.deepEqual(F.names(true).sort(), ['notes', 'lock', copy.name].sort(), 'nothing beside it, no -wal, no -journal');
+  const [began, made, ...more] = F.notes(); assert.deepEqual(more, []); assert.equal(fs.statSync(F.file('lock')).size, 0);
+  assert.deepEqual([`${began.name}.db`, Object.keys(began)], [copy.name, ['name', 'pid']]);
+  assert.deepEqual(made, { name: began.name, bytes: fs.statSync(F.file(copy.name)).size, writeMs: copy.writeMs, checkMs: copy.checkMs });
   assert.equal(fs.readFileSync(F.file(copy.name)).readUInt16BE(18), 0x0101, 'it needs no log of its own');
   same(contents(F.file(copy.name)), contents(F.db));
   db.close();
@@ -87,6 +89,14 @@ test('three stay, the oldest goes last, and nothing else is ever removed', async
   for (const n of mine) assert.ok(!left.includes(n), `${n} is still there`);
   for (const f of [outside, target, ...others.map(F.file)]) assert.equal(fs.readFileSync(f, 'utf8'), 'somebody else');
   assert.ok(fs.existsSync(path.join(F.file(folder), 'inside')) && fs.existsSync(path.join(F.file(half), 'inside')));
+});
+
+test('the notes do not grow for ever', async () => {
+  const F = newFolder('notes'), old = F.old(days(1.5));
+  for (let i = 0; i < 500; i++) F.note(`sid-${days(1 - i / 1000)}-night`, { error: 'failed' });
+  const { copy } = await F.copy().ended, notes = F.notes();
+  assert.equal(notes.length, 202); assert.deepEqual(notes.slice(-2).map((n) => `${n.name}.db`), [copy.name, copy.name]);
+  assert.deepEqual(F.names(true).sort(), ['lock', 'notes', old, copy.name].sort());
 });
 
 test('a wrong clock does not cost the copy that was just made', async () => {

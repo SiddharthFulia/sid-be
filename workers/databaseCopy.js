@@ -12,7 +12,7 @@ import path from 'path';
 import { spawnSync } from 'child_process';
 import Database from 'better-sqlite3';
 import { FLOOR, NoRoom, countComing, holdRoom } from '../services/diskRoom.js';
-import { DB, FOLDER, LOCK, LONGEST, WHY, clearUnfinished, copies, dropOldest, nameFor, noteError } from '../services/dbCopies/files.js';
+import { DB, FOLDER, LOCK, LONGEST, WHY, clearUnfinished, copies, dropOldest, nameFor, note, shortenNotes } from '../services/dbCopies/files.js';
 
 const MB = 1024 * 1024;
 const STEP = MB;               // copied in one go
@@ -21,6 +21,7 @@ const SMALLER = 16 * MB;       // see `much smaller`
 
 const [why, promised] = process.argv.slice(2);
 let lock = null;               // held until this process ends
+let name = null;               // of this copy, once it has begun
 class Refused extends Error { constructor(word, message) { super(message); this.word = word; } }
 
 /** Rests as long as it worked, so at least half of the disk's time belongs to the others. */
@@ -65,8 +66,11 @@ async function make() {
   try { lock.pragma('journal_mode = MEMORY'); lock.exec('BEGIN EXCLUSIVE'); } catch (err) { if (/^SQLITE_BUSY/.test(err.code)) return { busy: true }; throw err; }
 
   clearUnfinished();
-  const from = new Database(DB, { readonly: true, fileMustExist: true });
-  const started = Date.now(), name = nameFor(started, why), part = path.join(FOLDER, `${name}.part`);
+  shortenNotes();
+  const started = Date.now();
+  name = nameFor(started, why);
+  note(name, { pid: process.pid });            // if nothing comes after this, somebody ended it
+  const from = new Database(DB, { readonly: true, fileMustExist: true }), part = path.join(FOLDER, `${name}.part`);
   let room = null, log = null;
   // While the copy is written, the write-ahead log can only grow. Whoever writes next would then carry all of it into
   // the database in one piece, and a request would wait for that: a second for 100 MB. So this process does it, at once.
@@ -91,11 +95,12 @@ async function make() {
     const written = Date.now();
     check(part, tables);
     onDisk(part, 'r+');
+    const made = { bytes: fs.statSync(part).size, writeMs: written - started, checkMs: Date.now() - written };
+    note(name, made);
     fs.renameSync(part, path.join(FOLDER, `${name}.db`));
     try { onDisk(FOLDER, 'r'); } catch { /* Windows has no such thing */ }
     dropOldest(`${name}.db`);
-    noteError();
-    return { copy: { name: `${name}.db`, bytes, count: copies().length, writeMs: written - started, checkMs: Date.now() - written } };
+    return { copy: { name: `${name}.db`, count: copies().length, ...made } };
   } catch (err) {
     letGo();
     try { clearUnfinished(); } catch { /* the next copy does it */ }
@@ -117,7 +122,7 @@ try {
   said = await make();
 } catch (err) {
   said = { error: wordFor(err), detail: err.message };
-  noteError(said.error);
+  note(name ?? nameFor(Date.now(), WHY.includes(why) ? why : 'start'), { error: said.error });
 }
 const end = () => process.exit(said.error ? 1 : 0);
 if (process.connected) process.send(said, end); else end();

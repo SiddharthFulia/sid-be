@@ -31,15 +31,16 @@ function copy(until) {
   const child = fork(path.join(root, 'workers', 'databaseCopy.js'), ['deploy'], { detached: true, stdio: ['ignore', 'ignore', 'ignore', 'ipc'], windowsHide: true });
   return new Promise((done) => {
     child.once('message', done);
-    child.once('error', () => done({ error: 'failed' }));
-    child.once('close', () => done({ error: 'interrupted' }));
+    // It writes down its own errors. These two are for the case that it couldn't.
+    child.once('error', () => done({ error: 'failed', silent: true }));
+    child.once('close', () => done({ error: 'interrupted', silent: true }));
     setTimeout(done, Math.max(0, until - Date.now()), { late: true });
   });
 }
 
 async function main() {
   if (!wantedHere()) return;
-  const { DB, copies, isFresh } = await import('../services/dbCopies/files.js');
+  const { DB, freshCopy, nameFor, note } = await import('../services/dbCopies/files.js');
   if (!fs.existsSync(DB)) { say('there is no database yet'); return; }
 
   let changes = null;
@@ -50,14 +51,15 @@ async function main() {
     changes = changesFor(db, root);
     db.close();
   } catch (err) { say(`the tables could not be compared (${err.code || err.name}), so a copy is made in any case`); }
-  const [last] = copies();
-  if (changes?.length === 0 && isFresh(last)) { say(`not needed: no new tables, and the last good copy is from ${last.at}`); return; }
-  if (changes) say(changes.length ? `this version changes ${changes.length}: ${changes.slice(0, 12).join(', ')}` : 'there is no good copy from the last day');
+  const last = freshCopy();
+  if (changes?.length === 0 && last) { say(`not needed: no new tables, and the last good copy is from ${last.at}`); return; }
+  if (changes) say(changes.length ? `this version changes ${changes.length}: ${changes.slice(0, 12).join(', ')}` : 'there is no good copy from the last day, or the last try failed');
 
   const wait = (Number(process.env.COPIES_WAIT_SECONDS) || 240) * 1000, until = Date.now() + wait;
   let said = await copy(until);
   // The version before is at one just now, and PM2 will end it together with that version.
   while (said.busy && Date.now() < until) { await new Promise((r) => { setTimeout(r, 1000); }); said = await copy(until); }
+  if (said.silent) note(nameFor(Date.now(), 'deploy'), { error: said.error });
   if (said.copy) say(`good: ${Math.round(said.copy.bytes / 1024 / 1024)} MB, written in ${seconds(said.copy.writeMs)}, checked in ${seconds(said.copy.checkMs)}, ${said.copy.count} copies`);
   else if (said.busy) say('another process has been making one all the time');
   else if (said.late) say(`still being written after ${seconds(wait)}. It goes on by itself, the deploy goes on too`);

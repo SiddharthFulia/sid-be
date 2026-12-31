@@ -12,6 +12,7 @@ process.env.VAULT_JWT_SECRET = 'test-secret';
 const { signVaultToken } = await import('../../services/auth/vault.js');
 const vault = { authorization: `Bearer ${signVaultToken()}` };
 const days = (n) => new Date(Date.now() - n * 86_400_000).toISOString().replace(/[:.]/g, '-');
+const PUBLIC = ['copies', 'lastCopyAt', 'lastCopyMb', 'lastCopyChecked', 'lastCopyWhy', 'databaseMb'];
 const freePort = () => new Promise((done) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => done(port)); }); });
 /** As it is on the live server: only PM2's NODE_ENV=production says that copies are made. */
 async function serve(F, env = {}) {
@@ -30,14 +31,19 @@ test('a server without a copy makes one soon after its start, and the figures sa
   const F = newFolder('live', 8), S = await serve(F, { COPIES_SOON_SECONDS: '2' });
   assert.match(S.log, /database: [\d.]+ MB, 0 good copies, the last from never/);
   const first = (await S.get('/api/stats')).data;
-  assert.deepEqual(Object.keys(first.database), ['copies', 'lastCopyAt', 'databaseMb']);
-  assert.deepEqual([first.database.copies, first.database.lastCopyAt], [0, null]); assert.ok(first.database.databaseMb > 8 && first.database.databaseMb < 30);
+  assert.deepEqual({ ...first.database, databaseMb: 0 }, { copies: 0, lastCopyAt: null, lastCopyMb: null, lastCopyChecked: false, lastCopyWhy: null, databaseMb: 0 });
+  assert.deepEqual(Object.keys(first.database), PUBLIC); assert.ok(first.database.databaseMb > 8 && first.database.databaseMb < 30);
   assert.equal((await S.get('/api/admin/db-stats')).http, 401);
   await until('the copy', () => /database copied: [\d.]+ MB, written in \d+ ms, checked in \d+ ms, 1 copies/.test(S.log));
   const { database } = (await S.get('/api/stats')).data;
-  assert.equal(database.copies, 1); assert.ok(Date.now() - Date.parse(database.lastCopyAt) < 60_000);
-  const { data } = await S.get('/api/admin/db-stats', vault);
-  assert.deepEqual(data.copies, { ...database, databaseMb: data.copies.databaseMb, lastCopyWhy: 'start', lastError: null, running: false }); assert.ok(data.sizeBytes > 8 * MB && data.tables.length > 30);
+  assert.deepEqual(Object.keys(database), PUBLIC); assert.ok(Date.now() - Date.parse(database.lastCopyAt) < 60_000);
+  assert.deepEqual([database.copies, database.lastCopyChecked, database.lastCopyWhy], [1, true, 'start']); assert.ok(Math.abs(database.lastCopyMb - database.databaseMb) < 1, JSON.stringify(database));
+  const { data } = await S.get('/api/admin/db-stats', vault), [{ writeMs, checkMs }] = data.copies.list;
+  assert.deepEqual(data.copies, {
+    ...database, databaseMb: data.copies.databaseMb, lastError: null, lastErrorAt: null, lastErrorWhy: null, running: false,
+    list: [{ at: database.lastCopyAt, mb: database.lastCopyMb, why: 'start', checked: true, writeMs, checkMs }],
+  });
+  assert.ok(writeMs > 0 && checkMs > 0); assert.ok(data.sizeBytes > 8 * MB && data.tables.length > 30);
   const bucket = (await S.get('/api/admin/disk-stats', vault)).data.buckets.find((b) => b.id === 'copies'); assert.ok(bucket.sizeBytes > 8 * MB);
   assert.equal((await S.stop()).code, 0);
 
@@ -55,6 +61,10 @@ test('ended in the middle of a copy: at once, nothing half stays for good, and t
   assert.equal(F.names().length, 0); assert.ok(F.names(true).includes(part));
   const next = await serve(F, { COPIES_SOON_SECONDS: '0' });
   await until('the copy', () => F.names().length === 1); assert.ok(!F.names(true).some((n) => n.includes('.part')));
+  // That the first one came to nothing is still to be seen, also now that there is a good one.
+  await until('its end', () => /database copied/.test(next.log));
+  const { copies } = (await next.get('/api/admin/db-stats', vault)).data;
+  assert.deepEqual([copies.lastError, copies.lastErrorWhy, copies.lastCopyChecked, copies.running], ['interrupted', 'start', true, false]); assert.ok(copies.lastErrorAt < copies.lastCopyAt);
   assert.equal(contents(F.file(F.names()[0])).counts.much, 600);
   await next.stop();
 });
@@ -64,8 +74,8 @@ test('without room there is one clear line, the word for the owner, and the copi
   await until('the line', () => /database NOT copied/.test(S.log));
   assert.equal(S.log.match(/NOT copied/g).length, 1); assert.match(S.log, /database NOT copied: no room, the copy needs \d+ MB, and 3072 MB have to stay free besides\. The copies before it stay\./);
   const { copies } = (await S.get('/api/admin/db-stats', vault)).data;
-  assert.deepEqual([copies.copies, copies.lastError, copies.lastCopyAt], [2, 'no room', new Date(Date.parse(copies.lastCopyAt)).toISOString()]);
-  assert.deepEqual(Object.keys((await S.get('/api/stats')).data.database), ['copies', 'lastCopyAt', 'databaseMb'], 'everybody can see that, so no word about it there');
+  assert.deepEqual([copies.copies, copies.lastError, copies.lastErrorWhy, copies.lastCopyWhy], [2, 'no room', 'start', 'night']); assert.ok(Date.now() - Date.parse(copies.lastErrorAt) < 60_000);
+  assert.deepEqual(Object.keys((await S.get('/api/stats')).data.database), PUBLIC, 'everybody can see that, so no word about the error there');
   assert.deepEqual(F.names(), old.sort()); await S.stop();
 });
 
@@ -80,6 +90,39 @@ test('new tables wait for a good copy from the last day, and only where copies a
   F.old(days(1.01)); assert.equal(says(live), 'false', 'too old');
   F.old(days(-0.5)); assert.equal(says(live), 'false', 'from the future: the clock was wrong');
   F.old(days(0.99)); fs.renameSync(F.file(F.names().at(-1)), F.file('kept.db')); assert.equal(says(live), 'true');
+
+  // The deploy after it failed: no, although the one from the night is good and there. Until the next good one.
+  F.note(`sid-${days(0.01)}-deploy`, { error: 'no room' }); assert.equal(says(live), 'false');
+  F.old(days(0.005), 'start'); assert.equal(says(live), 'true');
+  // Ended from outside, so that it couldn't say anything, or still at work.
+  F.note(`sid-${days(0.004)}-deploy`, { pid: 2 ** 30 }); assert.equal(says(live), 'false');
+  F.old(days(0.003)); F.note(`sid-${days(0.002)}-deploy`, { pid: process.pid }); assert.equal(says(live), 'false');
+  // One under a good name that nobody noted, and one that is not as large any more.
+  F.old(days(0.001), 'night', false); assert.equal(says(live), 'false');
+  const last = F.old(days(0)); assert.equal(says(live), 'true'); fs.appendFileSync(F.file(last), 'x'); assert.equal(says(live), 'false');
+  // Half a line from a crash spoils nothing after it.
+  fs.appendFileSync(F.file('notes'), '\n{"name":"sid-20'); F.old(days(-0.0001)); assert.equal(says(live), 'true');
+});
+
+test('a deploy whose copy failed is to be seen behind the vault, with its time, and every copy that is there', async () => {
+  const F = newFolder('seen', 120), night = F.old(days(0.4)), hook = start(F, 'scripts/copy-before-deploy.mjs', [], { COPIES: 'on', TEST_FREE_BYTES: '1000' });
+  assert.equal((await hook.ended).code, 0); assert.match(hook.log, /NOT made: no room/);
+  const S = await serve(F, { COPIES_SOON_SECONDS: '3600' });
+  const { copies } = (await S.get('/api/admin/db-stats', vault)).data, open = (await S.get('/api/stats')).data.database;
+  assert.deepEqual([copies.lastError, copies.lastErrorWhy], ['no room', 'deploy']); assert.ok(copies.lastErrorAt > copies.lastCopyAt);
+  assert.deepEqual([open.copies, open.lastCopyWhy, open.lastCopyChecked], [1, 'night', true]);
+  assert.deepEqual(copies.list, [{ at: copies.lastCopyAt, mb: 0, why: 'night', checked: true, writeMs: 40, checkMs: 20 }]);
+
+  // Killed together with its child, it can say nothing itself.
+  const again = start(F, 'scripts/copy-before-deploy.mjs', [], { COPIES: 'on' });
+  await until('it writes', () => F.names(true).some((n) => n.endsWith('.part')));
+  const { pid } = F.notes().at(-1);
+  await until('it shows', async () => (await S.get('/api/admin/db-stats', vault)).data.copies.running);
+  process.kill(pid, 'SIGKILL'); assert.equal((await again.ended).code, 0); assert.match(again.log, /NOT made: interrupted/);
+  const after = await until('it shows', async () => { const c = (await S.get('/api/admin/db-stats', vault)).data.copies; return c.lastError === 'interrupted' && c; });
+  assert.deepEqual([after.lastErrorWhy, after.running, after.copies], ['deploy', false, 1]);
+  const text = JSON.stringify([copies, after, open]); assert.ok(!text.includes(night) && !/[\\/]|sid-|pid/.test(text), text);
+  await S.stop();
 });
 
 test('no address of the server leads to a copy, and git does not take it', async () => {
@@ -96,5 +139,5 @@ test('no address of the server leads to a copy, and git does not take it', async
   const listed = await Promise.all(['/api/edit/list', '/api/realism/list', '/api/combine/list', '/api/yt-dl/list', '/api/stats', '/api/admin/db-stats', '/api/admin/disk-stats', '/api/admin/db/tables'].map((u) => S.raw(u, vault)));
   for (const { status, body } of listed) { assert.equal(status, 200); assert.ok(!body.includes(name)); }
   await S.stop();
-  if (fs.existsSync(path.join(root, '.git'))) for (const n of [name, 'lock', 'last-error']) assert.equal(spawnSync('git', ['check-ignore', '-q', `data/copies/${n}`], { cwd: root }).status, 0);
+  if (fs.existsSync(path.join(root, '.git'))) for (const n of [name, 'lock', 'notes']) assert.equal(spawnSync('git', ['check-ignore', '-q', `data/copies/${n}`], { cwd: root }).status, 0);
 });
