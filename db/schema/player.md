@@ -20,6 +20,14 @@ deleted is overwritten in the file (`secure_delete`), and the write-ahead log is
 emptied after an account was deleted. Copies of the database keep it as long as
 they are kept.
 
+One thing is not overwritten: when SQLite divides a full page in two, it leaves the
+old copy of the rows that moved in the unused part of the page, until something is
+written there. Blanking a row before it is deleted doesn't reach that copy, only a
+`VACUUM` of the whole database does, and nobody is answered while that runs. In a trial
+with 1,500 accounts of which 750 were deleted, an ID, a name or a line of a result was
+still to be found in the file for four of them, never a hash of a password or a save.
+So the page may say "deleted from the site", and not more.
+
 `player_secrets` and `player_sessions` can't be opened in Settings, Database, and
 their names are not told to the model that writes SQL there.
 
