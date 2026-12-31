@@ -320,8 +320,12 @@ export const deleteSessionById = async (req, res) => {
 
 // ─── Recordings ──────────────────────────────────────────────────
 
+// The list gives the ids and addresses of everybody's videos away, so it is for the
+// vault. Without it the list is empty and not a 401: the page would ask every visitor
+// for the vault password. Whoever has the link to one recording still sees that one.
 export const getRecordings = (req, res) => {
-  res.json(listRecordings({ limit: req.query.limit, offset: req.query.offset }));
+  const list = listRecordings({ limit: req.query.limit, offset: req.query.offset });
+  res.json(req.vault ? list : { ...list, items: [], total: 0 });
 };
 
 export const getRecordingById = (req, res) => {

@@ -5,8 +5,9 @@
 // Auth summary:
 //   maybeVault        — attaches req.vault when a valid vault JWT is sent;
 //                       the controller decides (live sessions need it,
-//                       upload sessions don't).
-//   requireVault      — faces CRUD is vault-only.
+//                       upload sessions don't; the list of recordings is
+//                       empty without it).
+//   requireVault      — faces CRUD, and deleting a session or a recording.
 //   requireWorkerHmac — the GPU worker's PATCH callback, HMAC-signed
 //                       with GPU_WORKER_TOKEN (see controller).
 // Upload middlewares run AFTER their validators so an invalid request
@@ -31,11 +32,11 @@ router.get(   '/sentinel/sessions/:id/video',        getSessionVideo);
 router.post(  '/sentinel/sessions/:id/start',        maybeVault, postStart);
 router.post(  '/sentinel/sessions/:id/stop',         postStop);
 router.get(   '/sentinel/sessions/:id',              getSessionById);
-router.delete('/sentinel/sessions/:id',              deleteSessionById);
+router.delete('/sentinel/sessions/:id',              requireVault, deleteSessionById);
 
-router.get(   '/sentinel/recordings',     getRecordings);
+router.get(   '/sentinel/recordings',     maybeVault, getRecordings);
 router.get(   '/sentinel/recordings/:id', getRecordingById);
-router.delete('/sentinel/recordings/:id', deleteRecordingById);
+router.delete('/sentinel/recordings/:id', requireVault, deleteRecordingById);
 
 // Photo GET is public by design: the GPU worker fetches enrolled photos
 // by URL without vault credentials (uuid filename is the capability).
