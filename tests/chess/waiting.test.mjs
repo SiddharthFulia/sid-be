@@ -18,9 +18,12 @@ const now = new Date().toISOString();
 for (const name of ['One', 'Two']) db.prepare("INSERT INTO chess_games (name, pgn, fen, mode, createdAt, updatedAt) VALUES (?, '1. e4 *', 'x', 'play', ?, ?)").run(name, now, now);
 const player = anOldPlayer('Anna'), attempt = { userId: player, puzzleId: aPuzzle('P1', 1300), success: true, difficulty: 'easy' };
 
+/** Every row but the counters of the limits: those count each try. */
+const kept = () => { const all = contents(file); delete all.counts.swarm_rate; delete all.rows.swarm_rate; return all; };
+
 /** Everything a visitor can do with saved games and puzzles while the columns are missing. */
 async function waits() {
-  const before = contents(file), anna = browser();
+  const before = kept(), anna = browser();
   for (const ask of [anna, oldPage]) {
     assert.deepEqual((await ask('GET', '/games')).data, { items: [], total: 0, scope: 'browser', saving: false });
     assert.equal((await ask('GET', '/games/1')).status, 404);
@@ -42,7 +45,7 @@ async function waits() {
   const all = (await vault('GET', '/games')).data;
   assert.deepEqual([all.items.map((g) => g.name).sort(), all.total, all.scope, all.saving], [['One', 'Two'], 2, 'everyone', false]);
   assert.equal((await vault('GET', '/games/1')).data.name, 'One');
-  same(contents(file), before); assert.deepEqual(owners(), []);
+  same(kept(), before); assert.deepEqual(owners(), []);
 }
 
 /** A match from the first to the last request. */

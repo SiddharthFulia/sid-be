@@ -30,18 +30,22 @@ export const aGame = (more) => ({ name: 'A game', pgn: '1. e4 e5 *', fen: START,
 export const aPuzzle = (id = 'P0001', rating = 1100) => db.prepare('INSERT INTO chess_puzzles (puzzle_id, fen, moves, rating) VALUES (?, ?, ?, ?)').run(id, START, 'e2e4', rating) && id;
 export const anOldPlayer = (name) => db.prepare('INSERT INTO chess_puzzle_users (name, rating, solved_count, created_at, last_active_at) VALUES (?, 1234, 7, 1, 1)').run(name).lastInsertRowid;
 
-/** Somebody with these headers: ask('GET', '/games') → { status, data, message, code, text }. */
-const caller = (headers) => async (method, path, body) => {
+let addresses = 0;
+/**
+ * Somebody with these headers: ask('GET', '/games') → { status, data, message, code, text }.
+ * Each has an address of their own, given the way Nginx gives it. null: a new one each time.
+ */
+export const caller = (headers, address = `198.51.100.${++addresses}`) => async (method, path, body) => {
   const res = await fetch(`http://127.0.0.1:${server.address().port}/api/chess${path}`, {
-    method, headers: { ...headers, ...(body && { 'content-type': 'application/json' }) }, body: body && JSON.stringify(body),
+    method, headers: { 'x-real-ip': address ?? `203.0.113.${++addresses}`, ...headers, ...(body && { 'content-type': 'application/json' }) }, body: body && JSON.stringify(body),
   });
   const text = await res.text();
   return { ...JSON.parse(text), status: res.status, text, headers: res.headers };
 };
 export const keys = [];
-export function browser(key = randomBytes(24).toString('hex')) {
+export function browser(key = randomBytes(24).toString('hex'), address) {
   keys.push(key);
-  return Object.assign(caller({ 'x-client-key': key }), { key });
+  return Object.assign(caller({ 'x-client-key': key }, address), { key });
 }
 export const oldPage = caller({});
 export const vault = caller({ authorization: `Bearer ${signVaultToken()}` });

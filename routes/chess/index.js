@@ -3,6 +3,7 @@
 
 import { Router } from 'express';
 import { maybeVault, requireVault } from '../../services/auth/vault.js';
+import { perVisitor } from '../../services/limits/perVisitor.js';
 import {
   postBestMove, postAnalyze, postPlay, getStatus,
   postSaveGame, getGames, getOneGame, patchGame, removeGame,
@@ -37,11 +38,11 @@ router.post('/chess/variant/play', postVariantPlay);
 // it still gets the 401 that opens the password prompt.
 const keyOrVault = (req, res, next) => (req.get('x-client-key') ? maybeVault : requireVault)(req, res, next);
 router.use(   '/chess/games',         (_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
-router.post(  '/chess/games',         postSaveGame);
+router.post(  '/chess/games',         perVisitor({ name: 'chess:save', most: 60, minutes: 10, what: 'At most 60 games can be saved' }), postSaveGame);
 router.get(   '/chess/games',         maybeVault, getGames);
 router.get(   '/chess/games/:id',     maybeVault, getOneGame);
 router.patch( '/chess/games/:id',     maybeVault, patchGame);
-router.post(  '/chess/games/bulk',    postBulkSaveGames);
+router.post(  '/chess/games/bulk',    perVisitor({ name: 'chess:bulk', most: 5, minutes: 10, all: 30, what: 'At most 5 files of games can be saved' }), postBulkSaveGames);
 router.delete('/chess/games/:id',     keyOrVault, removeGame);
 
 // ECO opening database (lichess-org/chess-openings, CC0)

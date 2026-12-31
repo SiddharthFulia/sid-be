@@ -141,7 +141,7 @@ test('a PGN has a largest size, alone and in a file', async () => {
 });
 
 test('a file has a largest number of games and a largest size', async () => {
-  const anna = browser();
+  const anna = browser(undefined, null);
   const upload = (games, collection = 'A file') => anna('POST', '/games/bulk', { collection, games });
   const over = await upload(Array(LIMITS.games + 1).fill(aGame()));
   assert.deepEqual([over.status, over.message], [413, '501 games are too many, 500 at once is the most']);

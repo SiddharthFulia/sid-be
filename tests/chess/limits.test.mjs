@@ -1,0 +1,67 @@
+// How much one visitor, and everybody together, may save in the chess library.
+import { aGame, browser, caller, close, db } from './stack.mjs';
+import test, { after, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+
+after(close);
+const TEN = 600_000, untilNext = () => TEN - (Date.now() % TEN);
+// The windows begin on the clock. A test that would run across an edge waits for it.
+beforeEach(async () => {
+  if (untilNext() < 15_000) await new Promise((r) => setTimeout(r, untilNext() + 50));
+  db.prepare('DELETE FROM swarm_rate').run();
+});
+
+let people = 0;
+const address = () => `192.0.2.${++people}`;
+const file = { collection: 'A file', games: [aGame(), aGame()] };
+const save = (ask) => ask('POST', '/games', aGame()), upload = (ask) => ask('POST', '/games/bulk', file);
+const statuses = async (n, ask) => { const all = []; for (let i = 0; i < n; i++) all.push((await ask()).status); return all; };
+const saved = () => db.prepare('SELECT count(*) AS n FROM chess_games').get().n;
+
+test('the sixth file in ten minutes is refused with a sentence and a time, and nothing of it is saved', async () => {
+  const anna = browser(undefined, address());
+  assert.deepEqual(await statuses(5, () => upload(anna)), [200, 200, 200, 200, 200]);
+  const before = saved(), no = await upload(anna);
+  assert.equal(no.status, 429);
+  assert.match(no.message, /^At most 5 files of games can be saved in 10 minutes\. Try again in (a minute|\d+ minutes)\.$/);
+  const wait = Number(no.headers.get('retry-after'));
+  assert.ok(wait > 0 && wait <= 600 && Math.abs(wait * 1000 - no.retryAfterMs) < 1000, String(wait));
+  assert.deepEqual([no.code, no.data, saved()], ['RATE_LIMIT', null, before]);
+  assert.equal((await save(anna)).status, 200, 'a single game has a limit of its own');
+  assert.equal((await anna('GET', '/games')).data.total, 11, 'reading has none');
+});
+
+test('sixty games in ten minutes, and the next one is not saved', async () => {
+  const anna = browser(undefined, address());
+  assert.deepEqual(new Set(await statuses(60, () => save(anna))), new Set([200]));
+  const before = saved(), no = await save(anna);
+  assert.deepEqual([no.status, no.message.replace(/in (a minute|\d+ minutes)\.$/, '…')], [429, 'At most 60 games can be saved in 10 minutes. Try again …']);
+  assert.ok(Number(no.headers.get('retry-after')) > 0);
+  assert.deepEqual([saved(), (await anna('GET', '/games')).data.total], [before, 60]);
+});
+
+test('a new key or a forged header makes nobody a new visitor, and nobody uses up what another one may', async () => {
+  const one = address(), other = address();
+  assert.deepEqual(await statuses(6, () => upload(browser(undefined, one))), [200, 200, 200, 200, 200, 429]);
+  const forgers = ['8.8.8.8', `${other}, ${one}`, '127.0.0.1', '', "x' OR 1=1"].flatMap((value) => ['x-forwarded-for', 'forwarded', 'x-client-ip', 'cf-connecting-ip', 'true-client-ip'].map((name) => caller({ [name]: value }, one)));
+  for (const ask of forgers) assert.equal((await upload(ask)).status, 429);
+  const pretender = caller({ 'x-forwarded-for': one }, other);
+  assert.deepEqual(await statuses(6, () => upload(pretender)), [200, 200, 200, 200, 200, 429]);
+});
+
+test('everybody together saves thirty files in ten minutes, and it says that others are busy here', async () => {
+  assert.deepEqual(new Set(await statuses(30, () => upload(browser(undefined, address())))), new Set([200]));
+  const before = saved(), anna = browser(undefined, address()), no = await upload(anna);
+  assert.equal(no.status, 429);
+  assert.match(no.message, /^Many people are using this right now\. Try again in (a minute|\d+ minutes)\.$/);
+  assert.ok(Number(no.headers.get('retry-after')) > 0);
+  assert.equal(saved(), before);
+  assert.equal((await save(anna)).status, 200, 'a single game still gets in');
+});
+
+test('no address is written into the database', async () => {
+  const from = address(); await upload(browser(undefined, from)); await save(browser(undefined, from));
+  const names = db.prepare('SELECT bucket FROM swarm_rate').all().map((r) => r.bucket);
+  assert.ok(names.some((n) => n.startsWith('chess:bulk:ip:')) && names.some((n) => n.startsWith('chess:save:ip:')));
+  assert.ok(!names.some((n) => n.includes('192.0.2.')));
+});
