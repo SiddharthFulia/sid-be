@@ -27,18 +27,17 @@ when it logs in, and a game that both like counts once.
 
 Everything that belongs to an account goes with it (`ON DELETE CASCADE`), its likes in the
 same transaction: no question finds any of it afterwards. The rows are overwritten in the
-file as well (`secure_delete`), but the file is not free of them:
+file as well (`services/overwriting.js`, also around every like), but the file is not free
+of them:
 
 - When SQLite rearranges a full page, it leaves old copies of rows in the unused part of
   the page until something else is written there. Overwriting a row when it is deleted
   doesn't reach those copies. In three trials with 1,500 accounts that were used for ten
-  days, 750 were deleted. Of these the file still held a save or a piece of one for 27 or
-  28, a line of a result for 3 to 7, an ID or a name for 1 to 4 and the hash of a login
-  that has ended for 1 or 2. A hash of a password, a salt or the hash of a restore code
-  was never found, but nothing rules it out. After 30 more days of use by the others
-  about half of it was still there.
-- The likes are written without `secure_delete`, so their hash of the account's number stays
-  more often: for 45 to 66 of the 750. Who had that number can't be told from it.
+  days, 750 were deleted. Of these the file still held something of 31 to 37: a save or a
+  piece of one for 27 or 28, a line of a result for 3 to 7, an ID or a name for 1 to 4, the
+  hash of a login for up to 2 and that of the likes for one at most. A hash of a password, a salt
+  or the hash of a restore code was never found, but nothing rules it out. After 30 more
+  days of use by the others about half of it was still there.
 - Only a `VACUUM` of the whole database clears all of this (nothing was found after one),
   and nobody is answered while it runs. The server never does that by itself.
 - The write-ahead log holds what was written last, all of an account if it is new. It is

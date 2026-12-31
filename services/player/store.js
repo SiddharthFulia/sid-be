@@ -16,6 +16,7 @@ import { db } from '../aiVideo/db.js';
 import logger from '../../helpers/logger.js';
 import { mayAddTables } from '../dbCopies/index.js';
 import { assertRoom } from '../diskRoom.js';
+import { overwriting } from '../overwriting.js';
 import { forgetPlayer, likedBy, whoHash } from '../games/likes.js';
 import { PlayerError } from './errors.js';
 import { LIMITS, isBetter, taken } from './rules.js';
@@ -209,16 +210,10 @@ available();
 
 export const need = () => { if (!available()) throw new PlayerError(503, 'NOT_AVAILABLE', 'Accounts are not available right now. You can play as a guest.'); };
 
-// One transaction. What it deletes or overwrites is blanked in the file as well:
-// SQLite would only mark the place as free and leave the old text standing there.
-// Older copies of a row elsewhere in the file it doesn't reach: db/schema/player.md.
+// One transaction. What it deletes or replaces is overwritten in the file as well.
 const change = (work) => {
   const inOne = db.transaction(work);
-  return (...args) => {
-    need();
-    db.pragma('secure_delete = ON');
-    try { return inOne.immediate(...args); } finally { db.pragma('secure_delete = OFF'); }
-  };
+  return (...args) => { need(); return overwriting(() => inOne.immediate(...args)); };
 };
 const times = (now) => { const at = new Date(now).toISOString(); return { at, day: at.slice(0, 10), end: new Date(now + LIMITS.sessionDays * DAY).toISOString() }; };
 const NO_DISK = 'The server is short of room, so it can\'t keep anything new right now. What is saved stays.';

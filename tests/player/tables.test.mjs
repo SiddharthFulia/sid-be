@@ -5,6 +5,7 @@
 import '../ownFolder.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -135,6 +136,17 @@ test('what was deleted is not in the files any more, also when somebody was just
   reader.exec('COMMIT'); reader.close();
   t.mock.timers.tick(60_000);
   assert.deepEqual(two.marks.filter(holds), []);
+});
+
+test('the likes of an account are not in the file any more either, also when many have filled their pages', async () => {
+  const store = await import('../../services/player/store.js'), likes = await import('../../services/games/likes.js'), { db } = await import('../../services/aiVideo/db.js');
+  const make = (n) => store.addAccount({ handle: `likes.it${n}`, name: 'Ada', bare: 'ada', figure: '' }, { passHash: Buffer.alloc(32, 1), passSalt: Buffer.alloc(16, 2), passCost: 'x', codeHash: Buffer.alloc(32, 3) }, crypto.randomBytes(32), null, Date.now()).id;
+  const all = Array.from({ length: 300 }, (_, n) => { const id = make(n); likes.setLike('golf', likes.whoHash({ account: id }), true); return id; });
+  const there = (ids) => { db.pragma('wal_checkpoint(TRUNCATE)'); const file = fs.readFileSync('data/sid.db'); return ids.filter((id) => file.includes(likes.whoHash({ account: id }))).length; };
+  assert.equal(there(all), 300);
+  const gone = all.filter((_, n) => n % 3 === 0); for (const id of gone) assert.equal(store.removeByOwner(id), true);
+  assert.deepEqual([there(gone), there(all)], [0, 200]);
+  assert.equal(db.pragma('secure_delete', { simple: true }), 0, 'and everything else is written as before');
 });
 
 test('counters that were wrong are mended at the next start', () => {

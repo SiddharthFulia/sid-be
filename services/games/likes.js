@@ -13,6 +13,7 @@ import crypto from 'crypto';
 import { db } from '../aiVideo/db.js';
 import logger from '../../helpers/logger.js';
 import { assertRoom } from '../diskRoom.js';
+import { overwriting } from '../overwriting.js';
 import { BoardError } from './boardStore.js';
 import { countTables, dayOf } from './countTables.js';
 import { PLAYABLE } from './playable.js';
@@ -71,7 +72,7 @@ export function setLike(game, who, on, now = Date.now()) {
     assertRoom(0, { message: 'The server is short of room and can not keep new likes right now.' });
     if (q.counts.all().reduce((n, c) => n + c.likes, 0) >= MOST_LIKES) throw new BoardError(409, 'FULL', 'No more likes can be kept right now.');
   }
-  return likeTx.immediate(game, who, on, now);
+  return overwriting(() => likeTx.immediate(game, who, on, now));
 }
 
 /**
@@ -81,24 +82,24 @@ export function setLike(game, who, on, now = Date.now()) {
  */
 export function moveLikes(from, to) {
   need();
-  return db.transaction(() => {
+  return overwriting(() => db.transaction(() => {
     if (!from.equals(to)) {
       q.moveLikes.run({ from, to });
       const at = new Date().toISOString();
       for (const line of q.dropAll.all(from)) takeBack(line, at); // what is left was liked in both places
     }
     return q.mine.all(to);
-  }).immediate();
+  }).immediate());
 }
 
 /** Every like of one person is gone, and the counters go down with them. Gives back how many it were. */
 export function forgetLikes(who) {
   need();
-  return db.transaction(() => {
+  return overwriting(() => db.transaction(() => {
     const at = new Date().toISOString(), lines = q.dropAll.all(who);
     for (const line of lines) takeBack(line, at);
     return lines.length;
-  }).immediate();
+  }).immediate());
 }
 
 /**
