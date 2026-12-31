@@ -732,6 +732,14 @@ async function runCloudEnhance(job) {
   });
 }
 
+// The library is open for the finished pictures. The photo somebody uploaded and the
+// words they wrote are not part of that: they are for the vault. The ids stand in the
+// open list, so asking for one picture gives them only for an hour, for the page that
+// waits for it.
+const OWN = ['sourceUrl', 'prompt', 'negativePrompt', 'logs'];
+const HOUR = 60 * 60_000;
+const withoutOwn = (row) => Object.fromEntries(Object.entries(row).filter(([name]) => !OWN.includes(name)));
+
 // FE polls this every 1.5s while the spinner is up
 export const getImageStatus = (req, res) => {
   try {
@@ -744,7 +752,8 @@ export const getImageStatus = (req, res) => {
     if (logs.length === 0 && row.logs) {
       try { const p = JSON.parse(row.logs); if (Array.isArray(p)) logs = p; } catch {}
     }
-    return success(res, { ...row, logs });
+    const mayBeOwn = req.vault || Date.now() - Date.parse(row.createdAt) < HOUR;
+    return success(res, { ...(mayBeOwn ? row : withoutOwn(row)), logs });
   } catch (err) {
     return error(res, 'Something went wrong on our side — please try again.', 500);
   }
@@ -773,6 +782,7 @@ export const getImageList = (req, res) => {
     // show public counts. Pass the same vault filter into getImageCounts.
     result.counts = getImageCounts(vault);
     result.visibility = effective;
+    if (!req.vault) result.items = result.items.map(withoutOwn);
     return success(res, result);
   } catch (err) {
     return error(res, 'Something went wrong on our side — please try again.', 500);
