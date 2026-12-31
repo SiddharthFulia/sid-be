@@ -1,10 +1,10 @@
-// A JSON parser with a limit and words of its own, for parts of the site that are
-// open to everybody. Mounted in app.js before the site's own body parser, which
-// takes up to 50 MB.
+// A JSON parser with a limit and words of its own. Those mounted in app.js stand before
+// the parser for everything (services/limits/bodies.js); the others are steps of a route.
+// `verify` may look at the bytes before they are read as JSON.
 
 import express from 'express';
 
-export const jsonBody = (limit, tooLarge, type = 'application/json') => [
-  express.json({ limit, type }),
+export const jsonBody = (limit, tooLarge, type = 'application/json', verify) => [
+  express.json({ limit, type, verify }),
   (err, _req, res, next) => (err.type === 'entity.too.large' ? res.status(413).json({ status: false, message: tooLarge, code: 'TOO_LARGE' }) : err.type === 'entity.parse.failed' ? res.status(400).json({ status: false, message: 'That request could not be read.', code: 'VALIDATION' }) : next(err)),
 ];
