@@ -23,7 +23,7 @@ const ALONE = ticks(5 * 60);          // after that a room gives way when all ar
 // Rooms for live games, and people in them, players and watchers: what the server can
 // take with every step on time. To be raised in .env (ROOMS_LIVE, ROOMS_LIVE_PEOPLE)
 // once `rooms` in /api/stats has shown how busy the loop really is.
-export const MOST_LIVE = { rooms: number(process.env.ROOMS_LIVE, 8), people: number(process.env.ROOMS_LIVE_PEOPLE, 50) };
+export const MOST_LIVE = { rooms: number(process.env.ROOMS_LIVE, 16), people: number(process.env.ROOMS_LIVE_PEOPLE, 100) };
 
 export const rooms = new Map();       // id -> room
 export const news = new Set();        // ids of rooms the lobby has to hear about

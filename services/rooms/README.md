@@ -135,7 +135,7 @@ gather, countdown (COUNTDOWN), playing, result, and again when all are ready.
   one also while they play against computers: once the match is over or has lasted 5 min.
 - One person is left: they win, if the match was really under way (10 s, or two moves). Else it is called off.
 - A game that throws ends its room and no other.
-- Limits: ROOMS_LIVE (8) rooms for live games with ROOMS_LIVE_PEOPLE (50) people in them, watchers included; who
+- Limits: ROOMS_LIVE (16) rooms for live games with ROOMS_LIVE_PEOPLE (100) people in them, watchers included; who
   has a seat in such a room can always sit down. 60 rooms in all, 2 of a browser, 6 of an address.
   ROOMS_CONNECTIONS (200) connections, 12 of an address; each costs nginx two of its worker_connections, which it
   has for all sites together. LIMITS.watchers. The names in CAPITALS are read from `.env`.
@@ -181,7 +181,17 @@ Clocks ("5+3": minutes, and seconds for every move), offering a draw and giving 
     POST   /api/admin/rooms/names    { name } -> { removed }  it becomes "Player", in history and in running rooms
 
 `hard` is for whoever wants to raise ROOMS_LIVE: the hardest ten seconds of every hour in which a live match ran, kept
-for two years (`hardest.js`). Hardest: closest to a limit, load against 0.45 or late99 against 25 ms.
+for two years (`hardest.js`), of the last 31 of the days asked for. Hardest: closest to a limit, load against 0.45 or
+late99 against 25 ms. Before raising it:
+
+- `load` is the loop alone. The computers of the table games think in another thread (`thinking`), so look at the whole
+  process as well (`top`) while somebody plays chess against the strongest computer.
+- Load figures measured on Windows prove little: it only looks 64 times a second who is at work, and the loop wakes
+  twice as often. A true 13 % showed as anything from 0 to 13 %. Linux counts exactly.
+- Measured on the real server on 2026-12-31: eight live rooms full of computer players, with one person's line in
+  each, took 0.04 to 0.05 of a core, 99 of 100 steps less than 1.9 ms late, 104 MB, and the API answered as fast as before.
+  What a person costs is more than that, their pictures and inputs: with 52 real lines in eight such rooms a fast PC
+  needed 0.18 of a core. So the hours in `hard` with many people decide, not this figure.
 
 `addresses` is false when nginx sends no X-Real-IP: then nothing is limited for an address. `/api/stats` doesn't say it.
 
@@ -191,3 +201,9 @@ Days and hours are UTC and belong to the end of a match. `controllers/admin/room
 
     node --test "tests/rooms/*.test.mjs"     tests/rooms/client.mjs is a player without a page
     node scripts/rooms-load.mjs              many rooms with players against a server of its own
+
+## 9. The way back
+
+`ROOMS=off` in `.env` and a restart of the API: no rooms, everything else as before. An older version of the server runs
+beside these tables too, it doesn't know them. But while one from before the rooms runs, ask no database questions in
+Settings: its `services/admin/dbExplorer.js` sends a sample row of every table to the AI outside, names of players included.
