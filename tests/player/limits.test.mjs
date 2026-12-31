@@ -1,0 +1,122 @@
+// How often somebody may try: to guess, to join, to save.
+import test, { beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+const { DAY, HOUR, MINUTE, PASS, address, browser, close, db, hashing, later, player } = await import('./stand.mjs');
+test.after(close);
+beforeEach(() => { db.prepare('DELETE FROM swarm_rate').run(); });
+const times = (n, f) => Promise.all(Array.from({ length: n }, (_, i) => f(i)));
+const inTurn = async (n, f) => { const all = []; for (let i = 0; i < n; i++) all.push(await f(i)); return all; };
+const count = (all) => all.reduce((sum, a) => ({ ...sum, [a.http]: (sum[a.http] ?? 0) + 1 }), {});
+
+test('ten wrong logins from one address, also when all come at once', async () => {
+  const ada = await player();
+  for (const [at, once] of [[address(), true], [address(), false]]) {
+    const b = browser({ from: at }), guess = (i) => b.login(ada.id, `a wrong guess ${i}`);
+    const all = await (once ? times(20, guess) : inTurn(20, guess));
+    assert.deepEqual(count(all), { 401: 10, 429: 10 }, `${once}`);
+    const no = await b.login(ada.id); assert.equal(no.code, 'RATE_LIMIT', 'then the right one has to wait as well');
+    assert.ok(no.retryAfterMs > 0 && no.retryAfterMs <= 15 * MINUTE); assert.match(no.message, /Try again in \d+ minutes\.|Try again in a minute\./);
+    assert.equal((await browser({ from: at }).login((await player()).id)).http, 429, 'for whatever ID');
+  }
+  assert.equal((await browser().login(ada.id)).code, 'RATE_LIMIT', 'twenty wrong ones for this ID: closed from everywhere');
+  assert.equal(await ada.who(), ada.id, 'who is logged in stays so');
+  assert.equal((await ada.post('/password', { old: PASS, password: 'calm otters float' })).http, 200, 'and strangers can\'t keep them from anything');
+  assert.equal((await browser().post('/recover', { id: ada.id, code: ada.code, password: 'third otters rest' })).http, 200, 'nor from the way back');
+  later(15 * MINUTE + 1000);
+  assert.equal((await browser().login(ada.id, 'third otters rest')).http, 200);
+});
+
+test('an ID that nobody has is closed the same way', async () => {
+  const at = (id) => inTurn(22, (i) => browser().login(id, `guess ${i}`)), ada = await player();
+  assert.deepEqual((await at('nobody.here')).map((a) => [a.http, a.message.split('. ')[0]]), (await at(ada.id)).map((a) => [a.http, a.message.split('. ')[0]]));
+});
+
+test('an own account doesn\'t give new guesses', async () => {
+  const ada = await player(), eve = await player(), b = browser();
+  const all = await inTurn(24, (i) => (i % 2 ? b.login(eve.id) : b.login(ada.id, `guess ${i}`)));
+  assert.equal(all.filter((a) => a.http === 401).length, 10);
+  assert.equal(all.at(-2).http, 429);
+});
+
+test('right logins are not counted as wrong, but sixty hashes in a quarter of an hour are enough', async () => {
+  const ada = await player(), b = browser(), all = await inTurn(62, () => b.login(ada.id));
+  assert.deepEqual(count(all), { 200: 60, 429: 2 });
+  assert.match(all.at(-1).message, /^There were many logins from here\./);
+});
+
+test('codes and own passwords are guesses too, and count together', async () => {
+  const ada = await player(), b = browser();
+  assert.deepEqual(count(await times(12, (i) => b.post('/recover', { id: ada.id, code: `ABCD-EFGH-JKMN-PQRS-TU${i}`, password: 'mine now, all of it' }))), { 401: 10, 429: 2 });
+  assert.equal((await b.login(ada.id)).http, 429);
+  const thief = browser({ cookie: ada.cookie });
+  const all = await inTurn(12, (i) => (i % 3 === 0 ? thief.post('/password', { old: `guess ${i}`, password: 'mine now, all of it' }) : i % 3 === 1 ? thief.ask('DELETE', '/player/me', { password: `guess ${i}` }) : thief.post('/code', { password: `guess ${i}` })));
+  assert.deepEqual(count(all), { 401: 10, 429: 2 });
+  const moved = await inTurn(2, () => { thief.from = address(); return thief.post('/code', { password: PASS }); });
+  assert.deepEqual(count(moved), { 429: 2 }, 'another address doesn\'t help with the same account');
+});
+
+test('one house with IPv6 is one visitor, and a made-up header is nobody', async () => {
+  const ada = await player();
+  const all = await inTurn(12, (i) => browser({ from: `2001:db8:1:${(i + 1).toString(16)}::${i + 1}` }).login(ada.id, `guess ${i}`));
+  assert.deepEqual(count(all), { 401: 10, 429: 2 });
+  const from = address();
+  assert.deepEqual(count(await inTurn(12, (i) => browser({ from }).ask('POST', '/player/login', { id: 'nobody.here', password: `guess ${i}` }, { headers: { 'x-forwarded-for': `203.0.113.${i}`, forwarded: `for=203.0.113.${i}`, 'cf-connecting-ip': `203.0.113.${i}` } }))), { 401: 10, 429: 2 });
+});
+
+test('twenty accounts an hour and sixty a day from one address, and only those that were made', async () => {
+  const from = address(), make = (id) => browser({ from }).join(id); let n = 0;
+  const some = (k) => inTurn(k, () => { n += 1; return make(`school${n}`); });
+  assert.deepEqual(count(await inTurn(30, () => make('player1'))), { 409: 30 });
+  assert.deepEqual(count(await some(21)), { 201: 20, 429: 1 });
+  assert.equal((await browser().join('elsewhere')).http, 201);
+  later(HOUR); assert.deepEqual(count(await some(21)), { 201: 20, 429: 1 });
+  later(HOUR); assert.deepEqual(count(await some(21)), { 201: 20, 429: 1 });
+  later(HOUR); const no = await make('onemore'); assert.equal(no.http, 429); assert.match(no.message, /^Many accounts were made from here today\. Try again in \d+ (hours|minutes)\.$/);
+  later(DAY); assert.equal((await make('onemore')).http, 201);
+});
+
+test('nobody can ask for every ID to find out who is here', async () => {
+  const b = browser(), all = await inTurn(125, () => b.join('player1'));
+  assert.deepEqual(count(all), { 409: 120, 429: 5 });
+});
+
+test('three hundred new accounts an hour for everybody', async () => {
+  assert.deepEqual(count(await inTurn(303, (i) => browser().join(`crowd${i}`))), { 201: 300, 429: 3 });
+  assert.equal((await browser().login('crowd5')).http, 200);
+});
+
+test('sixty writes a minute for an account, from all its browsers together', async () => {
+  const ada = await player(), phone = browser(); await phone.login(ada.id);
+  const all = await inTurn(62, (i) => [ada, phone][i % 2].put('/saves', { changes: [{ key: `codex.golf${i}.best`, value: '1', rev: 0 }] }));
+  assert.deepEqual(count(all), { 200: 60, 429: 2 });
+  assert.equal((await ada.get('/saves')).http, 200);
+  later(MINUTE); assert.equal((await ada.put('/results', { results: [{ game: 'golf', kind: 'strokes', value: 40, seconds: 60 }] })).http, 200);
+});
+
+test('three hundred requests a minute from one address', async () => {
+  const ada = await player();
+  const all = await inTurn(302, () => ada.get('/me'));     // and joining was one
+  assert.deepEqual(count(all), { 200: 299, 429: 3 });
+});
+
+test('two hashes at once and twenty waiting; the next one is told to come back, and that costs no guess', async () => {
+  let now = 0, most = 0, open; const gate = new Promise((r) => { open = r; });
+  hashing.before = async () => { now += 1; most = Math.max(most, now); await gate; now -= 1; };
+  const waiting = times(30, (i) => browser().login(`nobody${i}`, 'not this one')), busy = [];
+  while (busy.length < 1) { const b = browser(), a = await Promise.race([b.login('some.body', 'not this one'), new Promise((r) => { setTimeout(r, 300, null); })]); if (a) busy.push(a); }
+  assert.deepEqual([busy[0].http, busy[0].code], [503, 'BUSY']); assert.ok(busy[0].retryAfterMs > 0);
+  assert.equal((await browser().get('/me')).http, 200, 'everything else goes on');
+  open(); hashing.before = null;
+  const all = await waiting;
+  assert.equal(most, 2);
+  assert.ok(all.every((a) => [401, 503].includes(a.http)));
+  assert.ok(all.filter((a) => a.http === 401).length <= 22);
+  for (const b of [browser({ from: '10.200.0.1' })]) assert.deepEqual(count(await inTurn(11, (i) => b.login('nobody0', `guess ${i}`))), { 401: 10, 429: 1 });
+  const ada = browser(); assert.equal((await ada.join('afterwards')).http, 201); assert.equal((await ada.login('afterwards')).http, 200, 'the line is empty again');
+});
+
+test('the counters hold no address and no ID', async () => {
+  const ada = await player(); await ada.login(ada.id, 'not this one'); await browser().join(ada.id); await ada.put('/saves', { changes: [{ key: 'golf-best', value: '1', rev: 0 }] });
+  const text = db.prepare('SELECT bucket FROM swarm_rate').pluck().all().join('\n');
+  assert.match(text, /player:wrong:id:/); assert.ok(!text.includes(ada.from) && !text.includes(ada.id), text);
+});

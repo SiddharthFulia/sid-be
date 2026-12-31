@@ -1,0 +1,95 @@
+// Who may come in at all: only our own page, with a request that no foreign page can
+// send, and nothing broken or huge gets further than the door.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+const { PAGE, PASS, base, browser, close, player } = await import('./stand.mjs');
+test.after(close);
+
+const FOREIGN = ['https://evil.example', 'null', 'http://localhost.evil.example', 'https://www.siddharthfulia.com.evil.example', 'http://www.siddharthfulia.com', 'https://siddharthfulia.com.evil', 'http://localhost:3170.evil.example', 'http://localhost:3170/x', 'file://', ''];
+const ROUTES = [['GET', '/me'], ['GET', '/saves'], ['GET', '/results'], ['GET', '/export'], ['POST', '/login'], ['POST', '/join'], ['POST', '/recover'], ['POST', '/logout'], ['POST', '/password'], ['POST', '/code'], ['PATCH', '/me'], ['DELETE', '/me'], ['PUT', '/saves'], ['PUT', '/results']];
+
+test('a foreign page gets nothing, whatever it asks for', async () => {
+  const ada = await player();
+  for (const origin of [...FOREIGN, null]) for (const [method, path] of ROUTES) {
+    const a = await ada.ask(method, `/player${path}`, method === 'GET' ? undefined : {}, { origin });
+    assert.deepEqual([a.http, a.code, a.headers.get('access-control-allow-origin'), a.headers.get('access-control-allow-credentials')], [403, 'FORBIDDEN', null, null], `${origin} ${method} ${path}`);
+    assert.equal(a.data, null);
+  }
+  assert.equal(await ada.who(), ada.id, 'and nothing has happened');
+});
+
+test('our page is allowed by name, never everybody', async () => {
+  const ada = await player();
+  for (const [method, path] of ROUTES) {
+    const pre = await fetch(`${base}/player${path}`, { method: 'OPTIONS', headers: { origin: PAGE, 'access-control-request-method': method, 'access-control-request-headers': 'content-type,x-player' } });
+    assert.deepEqual([pre.status, pre.headers.get('access-control-allow-origin'), pre.headers.get('access-control-allow-credentials')], [204, PAGE, 'true']);
+    assert.ok(pre.headers.get('access-control-allow-methods').includes(method)); assert.match(pre.headers.get('access-control-allow-headers'), /X-Player/);
+  }
+  const a = await ada.get('/me');
+  assert.equal(a.headers.get('access-control-allow-origin'), PAGE); assert.match(a.headers.get('vary'), /Origin/);
+  for (const origin of FOREIGN) {
+    const pre = await fetch(`${base}/player/login`, { method: 'OPTIONS', headers: { origin, 'access-control-request-method': 'POST' } });
+    for (const name of ['origin', 'credentials', 'methods', 'headers']) assert.equal(pre.headers.get(`access-control-allow-${name}`), null, origin);
+  }
+});
+
+test('what a form or a picture on a foreign page could send is refused, even with our name on it', async () => {
+  const ada = await player();
+  for (const headers of [{ 'x-player': null }, { 'x-player': '0' }, { 'content-type': null }, { 'content-type': 'text/plain' }, { 'content-type': 'application/x-www-form-urlencoded' }, { 'content-type': 'multipart/form-data; boundary=x' }, { 'content-type': 'application/jsonp' }]) {
+    assert.equal((await ada.ask('POST', '/player/logout', undefined, { headers, raw: '{}' })).http, 403, JSON.stringify(headers));
+    assert.equal((await ada.ask('DELETE', '/player/me', undefined, { headers, raw: JSON.stringify({ password: PASS }) })).http, 403);
+  }
+  assert.equal(await ada.who(), ada.id);
+  assert.equal((await ada.ask('POST', '/player/logout', {}, { headers: { 'content-type': 'application/json; charset=utf-8' } })).http, 200);
+});
+
+test('other spellings of the address don\'t lead around the door', async () => {
+  const ada = await player();
+  for (const spelled of ['/API/player/me', '/api/PLAYER/me', '/api//player/me', '/api/%70layer/me', '/api/player//me', '/api/player/me/', '/api/x/../player/me', '/api/player%2Fme', '//api/player/me', '/api/./player/me']) {
+    const res = await fetch(base.slice(0, -4) + spelled, { headers: { origin: 'https://evil.example', cookie: `sid_player=${ada.cookie}`, 'x-real-ip': '10.9.9.9' } }), text = await res.text();
+    assert.ok(!text.includes(ada.id), spelled);
+  }
+});
+
+test('the other routes of the site keep the rules they had', async () => {
+  const res = await fetch(`${base}/health`, { headers: { origin: 'https://evil.example' } });
+  assert.equal(res.headers.get('access-control-allow-origin'), 'https://evil.example');
+  assert.equal(res.headers.get('access-control-allow-credentials'), null, 'and never with a cookie');
+});
+
+test('broken, empty and huge requests', async () => {
+  const ada = await player();
+  const send = (method, path, raw) => ada.ask(method, `/player${path}`, undefined, { raw });
+  for (const raw of ['{', '[', 'null', '5', '"text"', '[]', '{}', '{"changes":{}}', '{"changes":[null]}', '{"changes":[[]]}', '{"results":[null]}', '{"results":"x"}', '{"changes":[{"key":{"toString":1},"value":"x","rev":0}]}']) for (const [method, path] of ROUTES.filter(([m, p]) => m !== 'GET' && p !== '/logout')) {
+    const a = await send(method, path, raw);
+    assert.ok([400, 401].includes(a.http) || (path === '/me' && method === 'PATCH' && a.http === 200) || a.http === 429, `${method} ${path} ${raw}: ${a.http} ${a.text}`);
+    assert.doesNotMatch(a.text, /at .*\.js|node_modules|SQLITE/);
+  }
+  const other = await player(), big = (kb) => JSON.stringify({ id: 'x'.repeat(kb * 1024) });
+  for (const [method, path, kb] of [['POST', '/login', 5], ['POST', '/join', 5], ['PATCH', '/me', 5], ['PUT', '/saves', 1600], ['PUT', '/results', 210], ['POST', '/login', 1600]]) {
+    const a = await other.ask(method, `/player${path}`, undefined, { raw: big(kb) });
+    assert.deepEqual([a.http, a.code, a.headers.get('access-control-allow-origin')], [413, 'TOO_LARGE', PAGE], `${method} ${path}`);
+  }
+  assert.equal((await ada.get('/nothing')).http, 404);
+});
+
+// As on the real server. Its own process, since what is allowed is decided when it starts.
+test('in production only the real page comes in, over https, and the cookie never travels without it', async (t) => {
+  const app = pathToFileURL(path.join(path.dirname(fileURLToPath(import.meta.url)), '../../app.js')).href;
+  for (const [FRONTEND_URL, also] of [['https://www.siddharthfulia.com', null], ['http://localhost:3000', null], ['https://preview.example/', 'https://preview.example']]) {
+    const child = spawn(process.execPath, ['--input-type=module', '-e', `const { default: app } = await import(${JSON.stringify(app)}); const s = app.listen(0, '127.0.0.1', () => process.send(s.address().port));`], { stdio: ['ignore', 'ignore', 'inherit', 'ipc'], env: { ...process.env, NODE_ENV: 'production', FRONTEND_URL, CRONS: 'off' } });
+    t.after(() => child.kill());
+    const port = await new Promise((r) => child.once('message', r)), id = `live${port}`;
+    const ask = (method, where, origin, body) => fetch(`http://127.0.0.1:${port}/api/player${where}`, { method, headers: { origin, 'content-type': 'application/json', 'x-player': '1', 'x-real-ip': '10.8.0.1' }, body: body && JSON.stringify(body) });
+    for (const origin of ['http://localhost:3000', 'http://localhost:3170', 'http://127.0.0.1:4173', 'http://www.siddharthfulia.com', 'https://siddharthfulia.com', 'http://preview.example', 'null']) {
+      const a = await ask('GET', '/me', origin); assert.deepEqual([a.status, a.headers.get('access-control-allow-origin')], [403, null], origin); await a.text();
+    }
+    for (const origin of ['https://www.siddharthfulia.com', also].filter(Boolean)) assert.equal((await ask('GET', '/me', origin)).status, 200, origin);
+    const a = await ask('POST', '/join', 'https://www.siddharthfulia.com', { id, name: 'Ada', password: PASS });
+    assert.equal(a.status, 201); assert.match(a.headers.get('set-cookie'), /^sid_player=[\w-]{43}; Max-Age=15552000; Path=\/api; HttpOnly; SameSite=Strict; Secure$/);
+    child.kill();
+  }
+});
