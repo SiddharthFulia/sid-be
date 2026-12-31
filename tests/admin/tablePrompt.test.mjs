@@ -1,23 +1,71 @@
-// What the AI outside is told about our tables.
+// What the AI outside is told about our tables: their columns, and a row only of the
+// few that say nothing about any person. A new table is never on that list by itself.
 import '../ownFolder.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-process.env.GROQ_API_KEY = 'test';
+Object.assign(process.env, { GROQ_API_KEY: 'test', NODE_ENV: 'test', CRONS: 'off', ROOMS: 'off', VAULT_PASSWORD: 'a test password', VAULT_JWT_SECRET: 'a test session secret' });
+const { default: app } = await import('../../app.js');     // with it come the tables of every part of the server
 const { db } = await import('../../services/aiVideo/db.js');
 const { playTables } = await import('../../services/rooms/tables.js');
-const { askGroqForSql } = await import('../../services/admin/dbExplorer.js');
+const { askGroqForSql, browseTable, listTables, runSelect, vetSql } = await import('../../services/admin/dbExplorer.js');
+const { signVaultToken } = await import('../../services/auth/vault.js');
+playTables(db);
+db.exec('CREATE TABLE a_new_one (word TEXT)');
 
-test('it reads the columns of the rooms, and no row of them', async (c) => {
-  const rooms = playTables(db);
-  rooms.saveChar(Buffer.alloc(32, 7), { slot: 0, name: 'Quentin', look: {} });
-  rooms.saveMatch({ game: 'chess', options: {}, isOpen: false, startedAt: Date.now(), seconds: 9, winner: 0, note: 'Quentin gave up.', players: [{ seat: 0, name: 'Quentin', bot: 0, place: 1, score: 0 }] });
-  db.exec("CREATE TABLE a_sample (word TEXT); INSERT INTO a_sample VALUES ('Pineapple')");
-  const sent = [];
-  c.mock.method(globalThis, 'fetch', async (_, { body }) => { sent.push(body); return Response.json({ choices: [{ message: { content: '{"sql":"SELECT 1"}' } }] }); });
+const MAY = ['chess_puzzles', 'city_places', 'lab_copies'];
+const HIDDEN = ['player_secrets', 'player_sessions'];
+const real = globalThis.fetch;
+const sent = []; let reply = '{"sql":"SELECT 1"}';
+globalThis.fetch = async (url, options) => { if (String(url).startsWith('http://127.0.0.1')) return real(url, options); sent.push(options.body); return Response.json({ choices: [{ message: { content: reply } }] }); };
+test.after(() => setTimeout(() => process.exit(), 100).unref());
+
+const names = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '%\\_fts%' ESCAPE '\\'").pluck().all();
+
+test('it reads a row of three tables, and of no other', async () => {
+  db.pragma('foreign_keys = OFF'); db.pragma('ignore_check_constraints = ON');
+  const filled = [];
+  for (const name of names) {
+    const columns = db.prepare(`PRAGMA table_info("${name}")`).all(), text = columns.filter((c) => /TEXT|BLOB|^$/i.test(c.type));
+    const values = columns.map((c) => (text.includes(c) ? `Pine-${name}` : 1));
+    try { db.prepare(`INSERT OR REPLACE INTO "${name}" VALUES (${columns.map(() => '?')})`).run(values); if (text.length) filled.push(name); } catch { /* a table with rules of its own */ }
+  }
+  for (const name of ['a_new_one', 'player_accounts', 'player_saves', 'player_results', 'play_players', 'play_characters', 'chat_messages', 'swarm_memories', 'toolbox_work', 'qr_saves', 'scoreboard_lines', ...MAY]) assert.ok(filled.includes(name), name);
+  assert.ok(filled.length > 50, `only ${filled.length}`);
+
   await askGroqForSql('Who played?');
-  await askGroqForSql('Who played?', { focusTable: 'play_players' });
-  assert.equal(sent.length, 2);
-  assert.match(sent[0], /Pineapple/, 'the others have one');
-  for (const text of sent) { assert.match(text, /play_players/); assert.match(text, /bare/); assert.doesNotMatch(text, /Quentin/); }
+  for (const name of names) await askGroqForSql('Who played?', { focusTable: name });
+  assert.equal(sent.length, names.length + 1);
+  const seen = new Set(sent.flatMap((body) => [...body.matchAll(/Pine-(\w+)/g)].map((m) => m[1])));
+  assert.deepEqual([...seen].sort(), MAY);
+  for (const name of names.filter((n) => !HIDDEN.includes(n))) assert.ok(sent[0].includes(`TABLE ${name} (`), `the columns of ${name}`);
+  for (const body of sent) assert.doesNotMatch(body, /player_secrets|player_sessions|passHash|codeHash|tokenHash/);
+});
+
+test('the hashes of players don\'t exist for the database view', async () => {
+  for (const name of HIDDEN) {
+    assert.ok(names.includes(name), 'they are there');
+    assert.ok(!listTables({ force: true }).some((t) => t.name === name));
+    for (const spelled of [name, name.toUpperCase(), `"${name}"`, `main.${name}`]) assert.throws(() => browseTable(spelled), { status: 404 });
+    for (const sql of [`SELECT * FROM ${name}`, `select * from ${name.toUpperCase()}`, `SELECT hex(x) FROM "${name}"`, `SELECT * FROM [${name}]`, `SELECT * FROM \`${name}\``, `SELECT * FROM main.${name}`, `SELECT * FROM '${name}'`, `WITH t(a, b) AS (SELECT * FROM ${name}) SELECT a FROM t`, `SELECT (SELECT 1 FROM ${name}) FROM jobs`, `SELECT 1 UNION ALL SELECT 2 FROM\n${name[0].toUpperCase()}${name.slice(1)}`]) {
+      const { ok, reason } = vetSql(sql);
+      assert.deepEqual([ok, reason], [false, 'The logins of players can\'t be looked at here.'], sql);
+      assert.throws(() => runSelect(sql), { status: 403 }, sql);
+    }
+  }
+  // No other way to the same bytes: a table is only read when its name is written, and these two are not in this SQLite.
+  for (const name of ['sqlite_dbpage', 'sqlite_stat4']) assert.throws(() => runSelect(`SELECT * FROM ${name}`), /no such table/);
+  assert.equal(vetSql('SELECT name FROM player_accounts').ok, true, 'the rest stays as it was');
+  assert.equal(runSelect('SELECT COUNT(*) AS n FROM player_accounts').rows[0].n, 1);
+});
+
+test('over HTTP too, and when the model itself asks for them', async () => {
+  const server = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
+  const ask = async (method, path, body) => { const res = await fetch(`http://127.0.0.1:${server.address().port}/api/admin/db${path}`, { method, headers: { authorization: `Bearer ${signVaultToken()}`, 'content-type': 'application/json' }, body: body && JSON.stringify(body) }); return { http: res.status, text: await res.text() }; };
+  reply = '{"sql":"SELECT hex(passHash) AS h FROM player_secrets","explanation":"x"}';
+  const all = [await ask('GET', '/tables?refresh=1'), await ask('GET', '/tables/player_secrets'), await ask('POST', '/query', { sql: 'SELECT hex(tokenHash) FROM Player_Sessions' }), await ask('POST', '/ask', { question: 'Which passwords are there?' })];
+  assert.deepEqual(all.map((a) => a.http), [200, 404, 400, 400]);
+  assert.match(all[3].text, /Generated SQL was rejected/); for (const a of all) assert.ok(!a.text.includes(Buffer.from('Pine-player').toString('hex').toUpperCase()), a.text);
+  assert.doesNotMatch(all[0].text, /player_secrets|player_sessions/);
+  server.closeAllConnections(); server.close();
 });
