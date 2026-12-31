@@ -8,7 +8,8 @@ import crypto from 'crypto';
 import { promisify } from 'util';
 import { roomsFigures } from '../rooms/handover.js';
 import { bare } from '../rooms/shared/names.js';
-import { busy, invalid } from './errors.js';
+import { busy, hungUp, invalid } from './errors.js';
+import { oneHash } from './limits.js';
 
 const scrypt = promisify(crypto.scrypt);
 const COST = { N: 2 ** 15, r: 8, p: 3 };
@@ -41,38 +42,51 @@ export function checkPassword(password, { handle, name }, field = 'password') {
 // Each hash keeps a processor busy for a good part of a second and takes 32 MB, so
 // only two run at once. While people play a live game it is one: the server has two
 // processors, and the matches, which come behind the API, need one of them on time.
-// Whoever comes when the line is full is asked to try again.
-const IN_LINE = 20;
+// Whoever comes when the line is full is asked to try again. One address gets four of
+// its places, so that nobody can keep it full alone, and who hangs up leaves it.
+// `who` is a visitor (limits.js).
+const IN_LINE = 20, OF_ONE = 4;
 const atOnce = () => (roomsFigures()?.live > 0 ? 1 : 2);
 let running = 0;
 const line = [];
-async function inTurn(work) {
-  if (line.length || running >= atOnce()) {
-    if (line.length >= IN_LINE) throw busy();
-    await new Promise((go) => line.push(go));      // whoever ends lets the next one in
-  } else running += 1;
-  try { return await work(); } finally {
+const stand = (who) => new Promise((go, no) => {
+  const one = { ip: who.ip, go };      // whoever ends lets the next one go
+  line.push(one);
+  who.onGone(() => { if (line.includes(one)) { line.splice(line.indexOf(one), 1); no(hungUp()); } });
+});
+async function inTurn(work, who) {
+  const wait = line.length > 0 || running >= atOnce();
+  if (wait && (line.length >= IN_LINE || line.filter((one) => one.ip === who.ip).length >= OF_ONE)) throw busy();
+  oneHash(who);      // after that: to be told to come back costs nothing
+  if (wait) await stand(who); else running += 1;
+  try {
+    const done = await work();
+    // Nothing is changed for somebody who will never hear of it: no account whose
+    // restore code nobody has seen, no code that is used up for nothing.
+    if (who.isGone()) throw hungUp();
+    return done;
+  } finally {
     running -= 1;
-    while (line.length && running < atOnce()) { running += 1; line.shift()(); }
+    while (line.length && running < atOnce()) { running += 1; line.shift().go(); }
   }
 }
 
 const write = ({ N, r, p }) => `scrypt:${N}:${r}:${p}`;
 const read = (cost) => { const [, N, r, p] = cost.split(':').map(Number); return { N, r, p }; };
-const hash = (password, salt, cost) => inTurn(() => scrypt(tidy(password), salt, BYTES, { ...cost, maxmem: 256 * cost.N * cost.r }));
+const hash = (password, salt, cost, who) => inTurn(() => scrypt(tidy(password), salt, BYTES, { ...cost, maxmem: 256 * cost.N * cost.r }), who);
 
 /** What is kept of a new password. */
-export async function hashPassword(password) {
+export async function hashPassword(password, who) {
   const passSalt = crypto.randomBytes(SALT);
-  return { passHash: await hash(password, passSalt, COST), passSalt, passCost: write(COST) };
+  return { passHash: await hash(password, passSalt, COST, who), passSalt, passCost: write(COST) };
 }
 
 // Checked when there is nobody of that ID: it takes as long and is never right.
 const NOBODY = { passHash: crypto.randomBytes(BYTES), passSalt: crypto.randomBytes(SALT), passCost: write(COST) };
-export async function isPassword(password, account) {
+export async function isPassword(password, account, who) {
   const { passHash, passSalt, passCost } = account ?? NOBODY;
   const text = typeof password === 'string' && password.length <= MOST * 4 ? password : '';
-  const same = crypto.timingSafeEqual(await hash(text, passSalt, read(passCost)), passHash);
+  const same = crypto.timingSafeEqual(await hash(text, passSalt, read(passCost), who), passHash);
   return same && account !== undefined;
 }
 

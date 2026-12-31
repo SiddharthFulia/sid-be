@@ -49,8 +49,8 @@ const mustBe = (req, res) => { const player = whoIs(req, res); if (!player) thro
 const TOO_MUCH = 'That is too much at once.';
 const lookFirst = safely((req, res, next) => {
   store.need();
-  res.locals.who = visitor(req);
-  anyCall(res.locals.who.ip);
+  res.locals.who = visitor(req, res);
+  anyCall(res.locals.who);
   next();
 });
 const onlyLoggedIn = safely((req, res, next) => {
@@ -68,20 +68,20 @@ export const readers = [
 
 // ── The answers ─────────────────────────────────────────────────
 
-const answer = (what) => safely((req, res) => what(req, res, res.locals.who.ip));
+const answer = (what) => safely((req, res) => what(req, res, res.locals.who));
 // Asked again here: while a slow body came in, the session may have ended.
-const loggedIn = (what) => answer((req, res, ip) => what(req, res, { player: mustBe(req, res), ip }));
+const loggedIn = (what) => answer((req, res, who) => what(req, res, { player: mustBe(req, res), who }));
 const enter = (res, { account, token, code }, status = 200) => {
   setCookie(res, token, LIMITS.sessionDays);
   return success(res, { player: shown(account), ...(code ? { code } : {}) }, 'OK', status);
 };
 
-export const postJoin = answer(async (req, res, ip) => enter(res, await accounts.join(req.body ?? {}, ip), 201));
-export const postLogin = answer(async (req, res, ip) => {
+export const postJoin = answer(async (req, res, who) => enter(res, await accounts.join(req.body ?? {}, who), 201));
+export const postLogin = answer(async (req, res, who) => {
   const old = readCookie(req);
-  return enter(res, await accounts.login(req.body ?? {}, ip, old && tokenHash(old)));
+  return enter(res, await accounts.login(req.body ?? {}, who, old && tokenHash(old)));
 });
-export const postRecover = answer(async (req, res, ip) => enter(res, await accounts.recover(req.body ?? {}, ip)));
+export const postRecover = answer(async (req, res, who) => enter(res, await accounts.recover(req.body ?? {}, who)));
 export const postLogout = answer((req, res) => {
   const token = readCookie(req);
   if (token) store.logOut(tokenHash(token));
@@ -91,10 +91,10 @@ export const postLogout = answer((req, res) => {
 
 export const getMe = answer((req, res) => { const player = whoIs(req, res); return success(res, { player: player ? shown(player) : null }); });
 export const patchMe = loggedIn((req, res, { player }) => { writes(player.id); return success(res, { player: shown(accounts.changeProfile(player, req.body ?? {})) }); });
-export const postPassword = loggedIn(async (req, res, { player, ip }) => enter(res, await accounts.changePassword(player, req.body ?? {}, ip)));
-export const postCode = loggedIn(async (req, res, { player, ip }) => success(res, await accounts.changeCode(player, req.body ?? {}, ip)));
-export const deleteMe = loggedIn(async (req, res, { player, ip }) => {
-  await accounts.remove(player, req.body ?? {}, ip);
+export const postPassword = loggedIn(async (req, res, { player, who }) => enter(res, await accounts.changePassword(player, req.body ?? {}, who)));
+export const postCode = loggedIn(async (req, res, { player, who }) => success(res, await accounts.changeCode(player, req.body ?? {}, who)));
+export const deleteMe = loggedIn(async (req, res, { player, who }) => {
+  await accounts.remove(player, req.body ?? {}, who);
   clearCookie(res);
   return success(res, {});
 });

@@ -12,8 +12,8 @@ test('ten wrong logins from one address, also when all come at once', async () =
   const ada = await player();
   for (const [at, once] of [[address(), true], [address(), false]]) {
     const b = browser({ from: at }), guess = (i) => b.login(ada.id, `a wrong guess ${i}`);
-    const all = await (once ? times(20, guess) : inTurn(20, guess));
-    assert.deepEqual(count(all), once ? { 401: 10, 503: 10 } : { 401: 10, 429: 10 }, 'while the first ones are looked at, the others are only told to come back');
+    if (once) assert.deepEqual(count(await times(20, guess)), { 401: 6, 503: 14 }, 'while the first ones are looked at, the others are only told to come back');
+    assert.deepEqual(count(await inTurn(20, guess)), once ? { 401: 4, 429: 16 } : { 401: 10, 429: 10 });
     const no = await b.login(ada.id); assert.equal(no.code, 'RATE_LIMIT', 'then the right one has to wait as well');
     assert.ok(no.retryAfterMs > 0 && no.retryAfterMs <= 15 * MINUTE); assert.match(no.message, /Try again in \d+ minutes\.|Try again in a minute\./);
     assert.equal((await browser({ from: at }).login((await player()).id)).http, 429, 'for whatever ID');
@@ -32,7 +32,7 @@ test('a whole class logs in at the same moment from one address: nobody is told 
   while (left.length) {
     const now = left, all = await Promise.all(now.map((p) => browser({ from }).login(p.id)));
     assert.ok(all.every((a) => a.http === 200 || (a.code === 'BUSY' && a.retryAfterMs <= 5000)), JSON.stringify(count(all)));
-    left = now.filter((_, i) => all[i].http !== 200); rounds += 1; assert.ok(rounds <= 3);
+    left = now.filter((_, i) => all[i].http !== 200); rounds += 1; assert.ok(rounds <= 5);
   }
   const b = browser({ from }); assert.deepEqual(count(await inTurn(11, (i) => b.login('nobody.here', `guess ${i}`))), { 401: 10, 429: 1 }, 'and they have left nothing behind');
 });

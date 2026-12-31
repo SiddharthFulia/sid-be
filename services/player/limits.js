@@ -15,8 +15,12 @@ const SALT = process.env.VAULT_JWT_SECRET || 'dev-only-salt';
 // Also for an ID that nobody has: the answer must not tell the two apart.
 const idHash = (id) => crypto.createHmac('sha256', SALT).update(`player:${id}`).digest('hex').slice(0, 24);
 
-/** Who is asking, as far as the limits need it. */
-export const visitor = (req) => ({ ip: ipHash(req) });
+/** Who is asking, as far as the limits need it, and whether they are still there to hear the answer. */
+export const visitor = (req, res) => ({
+  ip: ipHash(req),
+  isGone: () => req.socket.destroyed,
+  onGone: (what) => { res.once('close', what); },
+});
 
 const waitWords = (ms) => { const n = Math.ceil(ms / MINUTE); return n < 2 ? 'in a minute' : n < 90 ? `in ${n} minutes` : `in ${Math.ceil(n / 60)} hours`; };
 const open = new Map();     // attempts that are being looked at, by rule
@@ -34,24 +38,25 @@ function count(rules, now = Date.now()) {
 }
 
 const WRONG = 'That was wrong many times.';
-const hashes = (ip) => [`hash:ip:${ip}`, 60, QUARTER, 'There were many logins from here.'];
+/** Each password that is computed, right or wrong. */
+export const oneHash = ({ ip }) => count([[`hash:ip:${ip}`, 60, QUARTER, 'There were many logins from here.']]);
 const wrongHere = (ip) => [`wrong:ip:${ip}`, 10, QUARTER, WRONG, true];
 
 /** A password for an ID, from somebody who is not logged in. */
-export const guessLogin = (ip, handle) => count([hashes(ip), wrongHere(ip), [`wrong:id:${idHash(handle)}`, 20, QUARTER, `${WRONG} A restore code still works.`, true]]);
+export const guessLogin = ({ ip }, handle) => count([wrongHere(ip), [`wrong:id:${idHash(handle)}`, 20, QUARTER, `${WRONG} A restore code still works.`, true]]);
 // A code can't be guessed, so there is no count for the ID here: it would only let
 // strangers lock somebody out of the one way back that is left.
-export const guessCode = (ip) => count([hashes(ip), wrongHere(ip)]);
+export const guessCode = ({ ip }) => count([wrongHere(ip)]);
 /** The own password again, from somebody who is logged in. Wrong logins of strangers don't count here. */
-export const guessOwn = (ip, playerId) => count([hashes(ip), wrongHere(ip), [`wrong:own:${playerId}`, 10, QUARTER, WRONG, true]]);
+export const guessOwn = ({ ip }, playerId) => count([wrongHere(ip), [`wrong:own:${playerId}`, 10, QUARTER, WRONG, true]]);
 
 /** A try to join, then the account itself, which is given back when none was made. A school or the phones of one provider share an address. */
-export const tryJoin = (ip) => count([[`try:ip:${ip}`, 120, HOUR, 'That was asked very often from here.']]);
-export const joins = (ip) => count([
+export const tryJoin = ({ ip }) => count([[`try:ip:${ip}`, 120, HOUR, 'That was asked very often from here.']]);
+export const joins = ({ ip }) => count([
   [`join:ip:${ip}`, 20, HOUR, 'Many accounts were made from here in the last hour.', true],
   [`join:ip:${ip}`, 60, DAY, 'Many accounts were made from here today.', true],
   ['join:all', 300, HOUR, 'Many people are joining right now.', true],
 ]);
 
-export const anyCall = (ip) => count([[`call:ip:${ip}`, 300, MINUTE, 'That was asked very often from here.']]);
+export const anyCall = ({ ip }) => count([[`call:ip:${ip}`, 300, MINUTE, 'That was asked very often from here.']]);
 export const writes = (playerId) => count([[`write:${playerId}`, 60, MINUTE, 'That was saved very often.']]);

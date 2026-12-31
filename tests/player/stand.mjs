@@ -36,10 +36,10 @@ export const address = () => { people += 1; return `10.${people >> 16}.${(people
 /** Somebody at a browser of their own. It keeps the cookie as a browser does. */
 export function browser(more = {}) {
   const me = { cookie: null, from: address(), set: null, ...more };
-  me.ask = async (method, path, body, { headers = {}, raw, origin = PAGE, cookie = me.cookie } = {}) => {
+  me.ask = async (method, path, body, { headers = {}, raw, origin = PAGE, cookie = me.cookie, signal } = {}) => {
     const all = { origin, 'x-real-ip': me.from, ...(method === 'GET' ? {} : { 'content-type': 'application/json', 'x-player': '1' }), ...(cookie ? { cookie: `other=1; sid_player=${cookie}` } : {}), ...headers };
     for (const name of Object.keys(all)) if (all[name] === null) delete all[name];
-    const res = await fetch(base + path, { method, headers: all, body: raw ?? (body === undefined ? undefined : JSON.stringify(body)) });
+    const res = await fetch(base + path, { method, headers: all, body: raw ?? (body === undefined ? undefined : JSON.stringify(body)), signal });
     me.set = res.headers.get('set-cookie');
     const [, token, age] = /^sid_player=([^;]*); Max-Age=(\d+)/.exec(me.set ?? '') ?? [];
     if (age !== undefined) me.cookie = age === '0' ? null : token;
@@ -55,6 +55,7 @@ export function browser(more = {}) {
   return me;
 }
 export const PASS = 'quiet otters swim';
+export const visitor = { ip: 'somebody', isGone: () => false, onGone() {} };
 let n = 0;
 /** A new account and the browser it was made in. */
 export async function player(extra) { n += 1; const me = browser(); me.id = `player${n}`; const a = await me.join(me.id, extra); if (a.http !== 201) throw new Error(a.text); return me; }

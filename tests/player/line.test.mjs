@@ -8,7 +8,7 @@ import { syncBuiltinESMExports } from 'node:module';
 // The process of the rooms is one of ours that only says how many live rooms there are.
 const rooms = Object.assign(new EventEmitter(), { pid: 1, connected: true, send: (_, done) => done?.(), kill() {} });
 child_process.fork = () => rooms; syncBuiltinESMExports();
-const { browser, close, hashing } = await import('./stand.mjs');
+const { address, browser, close, hashing, player, rowOf } = await import('./stand.mjs');
 const { roomsFigures, startRooms } = await import('../../services/rooms/handover.js');
 process.env.ROOMS = 'on'; startRooms();
 const playing = (live) => rooms.emit('message', { t: 'beat', figures: { live } });
@@ -32,4 +32,49 @@ test('two at once, one while a live match runs, two again after it, and everybod
 
   playing(1); hashing.before = null;
   assert.equal((await browser().login('nobody1', 'not this one')).http, 401, 'the line is empty again');
+  playing(0);
+});
+
+/** Passwords stop at a gate until it is opened. */
+function gate() {
+  let open; const shut = new Promise((r) => { open = r; }), me = { open: () => { hashing.before = null; open(); } };
+  hashing.before = () => shut;
+  return me;
+}
+const wait = (ms = 80) => new Promise((r) => { setTimeout(r, ms); });
+
+test('one address has four places in the line, and the rest is there for others', async () => {
+  const at = gate(), from = address(), guess = (i, b = browser({ from })) => b.login(`nobody${i}`, 'not this one');
+  const running = [guess(0, browser()), guess(1, browser())]; await wait();
+  const many = Array.from({ length: 12 }, (_, i) => guess(i));
+  const told = await Promise.all((await Promise.all(many.map((a) => Promise.race([a, wait(300)])))).filter(Boolean));
+  assert.deepEqual([told.length, ...new Set(told.map((a) => a.code))], [8, 'BUSY']);
+  const others = Array.from({ length: 16 }, (_, i) => guess(i, browser())); await wait();
+  assert.equal((await guess(99, browser())).code, 'BUSY', 'twenty in line: full for everybody');
+  at.open();
+  assert.deepEqual([...new Set((await Promise.all([...running, ...others])).map((a) => a.http))], [401]);
+  assert.equal((await Promise.all(many)).filter((a) => a.http === 401).length, 4);
+});
+
+test('who hangs up leaves the line, and no password is computed for them', async () => {
+  const n = hashing.n, at = gate(), running = [browser().login('nobody1', 'x'), browser().login('nobody2', 'x')]; await wait();
+  const bye = new AbortController(), gone = Array.from({ length: 20 }, (_, i) => browser().post('/login', { id: `nobody${i}`, password: 'x' }, { signal: bye.signal }).catch(() => 'gone'));
+  await wait(); assert.equal((await browser().login('nobody3', 'x')).code, 'BUSY');
+  bye.abort(); assert.deepEqual([...new Set(await Promise.all(gone))], ['gone']); await wait();
+  const ada = browser().login('nobody3', 'x'); await wait();
+  at.open(); assert.equal((await ada).http, 401, 'there is room for others at once');
+  await Promise.all(running); assert.equal(hashing.n - n, 3, 'the two that ran, and the one after');
+});
+
+test('an account whose maker has hung up is not made, and nothing else is changed for them', async () => {
+  const eve = await player(), after = async (f) => {
+    const at = gate(), bye = new AbortController(), asked = f({ signal: bye.signal }).catch(() => 'gone');
+    await wait(); bye.abort(); assert.equal(await asked, 'gone'); await wait(); at.open(); await wait();
+  };
+  await after((opts) => browser().post('/join', { id: 'half.made', name: 'Ada', password: 'quiet otters swim' }, opts));
+  assert.equal(rowOf('half.made'), undefined);
+  assert.equal((await browser().join('half.made')).http, 201, 'so the same ID can be asked for once more');
+  await after((opts) => browser().post('/recover', { id: eve.id, code: eve.code, password: 'other otters swim' }, opts));
+  assert.equal((await browser().login(eve.id)).http, 200);
+  assert.equal((await browser().post('/recover', { id: eve.id, code: eve.code, password: 'other otters swim' })).http, 200, 'the code is still good');
 });
