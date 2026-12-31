@@ -26,6 +26,7 @@ import {
 import { publishLipsyncJob, publishAudioJob } from '../../services/aiVideo/messageQueue.js';
 import { chatGroq } from '../../services/groq.js';
 import { listRecentLogs } from '../../services/aiVideo/logStore.js';
+import { listFor } from '../../services/auth/vaultOnly.js';
 
 // ─── Lip Sync ─────────────────────────────────────────────────────
 // POST /api/lipsync { audioDataUrl | audioUrl, portraitDataUrl | portraitUrl, model? }
@@ -84,8 +85,7 @@ export const getLipsyncStatus = (req, res) => {
   return success(res, { ...row, logs });
 };
 
-// No vault filter — lipsync isn't a gated lane. Anyone can see anyone's
-// generations (this is your personal box; no multi-tenant separation needed).
+// Faces and voices of people: the list is for the vault. Whoever made one has its id.
 export const getLipsyncList = (req, res) => {
   const status = req.query.status || undefined;
   const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
@@ -94,7 +94,7 @@ export const getLipsyncList = (req, res) => {
     status: status === 'all' ? undefined : status,
     page, limit, leftovers: !!req.vault,
   });
-  return success(res, result);
+  return success(res, listFor(req, result));
 };
 
 // ─── Bulk delete (Lip Sync) ───────────────────────────────────────
@@ -314,6 +314,7 @@ export const getAudioStatus = (req, res) => {
   return success(res, { ...row, logs, stems });
 };
 
+// Recordings and what was said in them: for the vault, like the lip sync list.
 export const getAudioList = (req, res) => {
   const status = req.query.status || undefined;
   const kind = req.query.kind || undefined;
@@ -323,7 +324,7 @@ export const getAudioList = (req, res) => {
     status: status === 'all' ? undefined : status,
     kind, page, limit, leftovers: !!req.vault,
   });
-  return success(res, result);
+  return success(res, listFor(req, result));
 };
 
 // ─── Bulk delete (Audio Studio) ───────────────────────────────────
@@ -614,10 +615,11 @@ Example 2 — surfer on big wave (4 shots):
 
 export const getCinemaStatus = (req, res) => {
   const row = getCinemaProject(req.params.projectId);
-  if (!row) return error(res, 'Not found', 404);
+  if (!row || (row.vault && !req.vault)) return error(res, 'Not found', 404);
   return success(res, row);
 };
 
+// For the vault. The page follows a plan of its own by the id.
 export const getCinemaList = (req, res) => {
   const status = req.query.status || undefined;
   const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
@@ -626,7 +628,7 @@ export const getCinemaList = (req, res) => {
     status: status === 'all' ? undefined : status,
     page, limit,
   });
-  return success(res, result);
+  return success(res, listFor(req, result));
 };
 
 // ─── Bulk delete (Cinema) ─────────────────────────────────────────
@@ -1129,6 +1131,7 @@ export const patchCinemaRender = (req, res) => {
 
 // GET /api/cinema/renders?projectId=&status=&page=&pageSize=
 // Paginated list of renders. Same contract every other library list uses.
+// For the vault, but whoever has the id of a plan may ask for the renders of that one.
 export const getCinemaRendersList = (req, res) => {
   try {
     const projectId = typeof req.query.projectId === 'string' && req.query.projectId
@@ -1139,7 +1142,7 @@ export const getCinemaRendersList = (req, res) => {
     const pageSize = parseInt(req.query.pageSize, 10) || parseInt(req.query.limit, 10) || 24;
     const vault    = req.vault ? 1 : 0;
     const result = listCinemaRenders({ projectId, status, page, pageSize, vault });
-    return success(res, result);
+    return success(res, projectId ? result : listFor(req, result));
   } catch (err) {
     logger.error('Cinema renders list failed', err.message);
     return error(res, 'Something went wrong on our side — please try again.', 500);
@@ -1190,9 +1193,11 @@ export const postCinemaRenderResume = async (req, res) => {
 // every combine row that's owned by a cinema_render — the user wants
 // to know "how much disk am I using just for Cinema, separately from
 // ad-hoc Build-tab combines". Returns counts + bytes + a per-render
-// breakdown so the FE library can highlight which rows contribute.
+// breakdown so the FE library can highlight which rows contribute. It names
+// every film, so without the vault it is as empty as the library itself.
 export const getCinemaDiskStats = (req, res) => {
   try {
+    if (!req.vault) return success(res, { total: { count: 0, bytes: 0 }, perRender: [] });
     const totalsRow = db.prepare(`
       SELECT
         COUNT(*) AS count,
@@ -1208,9 +1213,8 @@ export const getCinemaDiskStats = (req, res) => {
       SELECT cr.renderId, cr.projectId, cv.id AS combineId, cv.fileSize, cv.title, cv.createdAt
       FROM cinema_renders cr
       JOIN combined_videos cv ON cv.id = cr.combineJobId
-      WHERE cr.vault = 0 OR @vault = 1
       ORDER BY cv.createdAt DESC
-    `).all({ vault: req.vault ? 1 : 0 });
+    `).all();
 
     return success(res, {
       total: { count: Number(totalsRow?.count || 0), bytes: Number(totalsRow?.bytes || 0) },

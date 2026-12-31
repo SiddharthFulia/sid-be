@@ -1,7 +1,6 @@
 // Studio lanes (Tier 3) — /lipsync/*, /audio/*, /cinema/*.
-// maybeVault still applied so controllers can record auth state for
-// telemetry, but visibility decisions ignore vault state — these lanes
-// live in their own libraries, no NSFW gate.
+// Anybody may make something here and follow it by its id. The lists of what
+// everybody made are for the vault: without it they come back empty, not as a 401.
 
 import { Router } from 'express';
 import { limitAssist } from '../../middlewares/limitAssist.js';

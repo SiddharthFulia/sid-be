@@ -45,10 +45,9 @@ const ask = (query, vault = false) => {
   return body.data;
 };
 
-test('the public audio list hides an old failure, the vault and the filter show it', () => {
-  assert.deepEqual([ask({}).items.length, ask({}).total], [0, 0]);
-  assert.equal(ask({ status: 'all' }).total, 0);
-  assert.equal(ask({ status: 'failed' }).total, 1);
+test('a list without leftovers hides an old failure, the vault and the filter show it', () => {
+  assert.equal(listAudioJobs({ kind, leftovers: false }).total, 0);
+  assert.equal(listAudioJobs({ kind, leftovers: false, status: 'failed' }).total, 1);
   assert.equal(ask({}, true).total, 1);
   assert.equal(listAudioJobs({ kind }).total, 1);
 });
