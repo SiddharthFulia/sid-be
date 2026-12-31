@@ -91,7 +91,7 @@ export function moveLikes(from, to) {
   }).immediate();
 }
 
-/** Every like of one person is gone, for the day an account is deleted. Gives back how many it were. */
+/** Every like of one person is gone, and the counters go down with them. Gives back how many it were. */
 export function forgetLikes(who) {
   need();
   return db.transaction(() => {
@@ -100,6 +100,13 @@ export function forgetLikes(who) {
     return lines.length;
   }).immediate();
 }
+
+/**
+ * An account is deleted, and its likes with it. For removeAccount() and removeByOwner():
+ * called inside the transaction that deletes the account, either all is gone or nothing.
+ * While the tables are missing there is nothing to forget, and the account can still go.
+ */
+export const forgetPlayer = (id) => (q ? forgetLikes(whoHash({ account: id })) : 0);
 
 // ── Plays and time ──────────────────────────────────────────────
 

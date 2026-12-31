@@ -13,7 +13,7 @@ Object.assign(process.env, { VAULT_PASSWORD: 'a test password', VAULT_JWT_SECRET
 
 const { default: app } = await import('../../app.js');
 const { signVaultToken } = await import('../../services/auth/vault.js');
-const { forgetLikes, likedBy, moveLikes, whoHash } = await import('../../services/games/likes.js');
+const { forgetLikes, forgetPlayer, likedBy, moveLikes, setLike, whoHash } = await import('../../services/games/likes.js');
 const { ON_THE_PAGE, PLAYABLE } = await import('../../services/games/playable.js');
 const { MOST } = await import('../../services/games/fair.js');
 const { playTables } = await import('../../services/rooms/tables.js');
@@ -148,7 +148,6 @@ test('at most 10 new people a day like a game from one address, and 60 presses i
 
 test('logging in: the likes of the browser go to the account, and one that both had counts once', async () => {
   const browser = whoHash({ key: keyOf('jan') }), account = whoHash({ account: 7 });
-  const { setLike } = await import('../../services/games/likes.js');
   for (const g of ['reversi', 'checkers', 'chess']) await like('jan', g);
   now += DAY;
   for (const g of ['checkers', 'chess', 'wordle']) setLike(g, account, true);
@@ -164,6 +163,22 @@ test('logging in: the likes of the browser go to the account, and one that both 
   fits();
   assert.equal(forgetLikes(account), 4);
   assert.deepEqual([likedBy(account), lines('reversi'), (await counts()).games.checkers.likes], [[], 0, 1]);
+  fits();
+});
+
+test('an account that is deleted takes its likes with it, and nobody else loses one', async () => {
+  const [mine, other] = [whoHash({ account: 31 }), whoHash({ account: 32 })];
+  for (const g of ['tempest', 'masyu', 'play-tin-tanks']) setLike(g, mine, true);
+  setLike('tempest', other, true); await like('lea', 'tempest');
+  // The deleting fails halfway: the likes are still there.
+  assert.throws(() => db.transaction(() => { assert.equal(forgetPlayer(31), 3); throw new Error('halfway'); }).immediate(), /halfway/);
+  assert.deepEqual([likedBy(mine).length, lines('tempest')], [3, 3]);
+  fits();
+  assert.equal(db.transaction(() => forgetPlayer(31)).immediate(), 3);
+  const { games } = await counts();
+  assert.deepEqual([likedBy(mine), likedBy(other), games.tempest.likes, games.masyu?.likes ?? 0, games['play-tin-tanks']?.likes ?? 0], [[], ['tempest'], 2, 0, 0]);
+  assert.equal(forgetPlayer(31), 0, 'a second time there is nothing left');
+  assert.equal(forgetPlayer(99), 0, 'nor with somebody who never liked anything');
   fits();
 });
 
