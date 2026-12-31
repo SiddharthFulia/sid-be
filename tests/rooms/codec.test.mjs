@@ -53,16 +53,27 @@ test('the own arithmetic is right to a millionth', () => {
   for (let i = 0; i < 5000; i++) { const y = r() * 2 - 1, x = r() * 2 - 1; assert.ok(Math.abs(atan2(y, x) - Math.atan2(y, x)) < 1e-6); }
 });
 
-test('several inputs for one step, as when they come late together: a press counts, letting go does not', () => {
+test('several inputs for one step, as when they come late together: every press counts, letting go does not', () => {
   for (const held of [0, 1]) for (let n = 1; n <= 4; n++) for (let bits = 0; bits < 2 ** n; bits++) {
     const list = Array.from({ length: n }, (_, i) => (bits >> i) & 1), t = new Track({ b: 0 });
     t.push(1, { b: held });
     t.take(1);
     for (const b of list) t.push(2, { b });
-    const pressed = list.some((b, i) => b && !(i ? list[i - 1] : held)), { b, hit } = t.take(2);
-    assert.deepEqual([b, hit], [list.at(-1), pressed ? 1 : 0], `held before: ${held}, then ${list}`);
-    assert.equal(t.take(3).hit, 0);
+    const presses = list.filter((b, i) => b && !(i ? list[i - 1] : held)).length, hits = [];
+    for (let step = 2; step < 8; step++) hits.push(t.take(step).hit);
+    // One in each step from the first on, then none, and in the end the button is as it was left.
+    assert.deepEqual(hits, Array.from({ length: 6 }, (_, i) => (i < presses ? 1 : 0)), `held before: ${held}, then ${list}`);
+    assert.equal(t.now.b, list.at(-1));
   }
+});
+
+test('a flood of presses does not pile up: few of them wait, and all are used soon', () => {
+  const t = new Track({ b: 0 });
+  let hits = 0;
+  for (let i = 0; i < 1000; i++) t.push(1, { b: (i + 1) % 2 });
+  for (let step = 1; step <= 20; step++) hits += t.take(step).hit;
+  assert.equal(t.next.length, 0);
+  assert.ok(hits <= 17, `${hits} presses`);
 });
 
 test('an input holds until the next, presses count once, and what is over stays over', () => {
