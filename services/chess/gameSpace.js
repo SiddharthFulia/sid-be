@@ -7,7 +7,7 @@ import { db } from '../aiVideo/db.js';
 import { NoRoom, assertRoom } from '../diskRoom.js';
 import { MB, int } from '../editor/config.js';
 
-const MOST = int('CHESS_MOST_MB', 500) * MB;
+export const MOST = int('CHESS_MOST_MB', 500) * MB;
 const REST = 1024;   // the names, positions and dates of a game, and its places in the indexes
 
 const bytes = (text) => Buffer.byteLength(text || '');

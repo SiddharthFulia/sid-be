@@ -18,6 +18,7 @@ import {
   getPuzzleUsersList, postPuzzleUser, removePuzzleUser,
   getNextPuzzle, postAttempt, getStats, getGlobalStats,
 } from '../../controllers/chess/puzzles.js';
+import { OFTEN } from '../../services/chess/gameInput.js';
 import { hasOwners } from '../../services/chess/owners.js';
 
 const router = Router();
@@ -38,12 +39,12 @@ router.post('/chess/variant/play', postVariantPlay);
 // it still gets the 401 that opens the password prompt.
 const keyOrVault = (req, res, next) => (req.get('x-client-key') ? maybeVault : requireVault)(req, res, next);
 router.use(   '/chess/games',         (_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
-router.post(  '/chess/games',         perVisitor({ name: 'chess:save', most: 60, minutes: 10, what: 'At most 60 games can be saved' }), postSaveGame);
+router.post(  '/chess/games',         perVisitor({ name: 'chess:save', most: OFTEN.games, minutes: OFTEN.minutes, what: `At most ${OFTEN.games} games can be saved` }), postSaveGame);
 router.get(   '/chess/games',         maybeVault, getGames);
 router.get(   '/chess/games/:id',     maybeVault, getOneGame);
 // A change can make a short game as long as a new one, so it has a limit too.
-router.patch( '/chess/games/:id',     perVisitor({ name: 'chess:change', most: 120, minutes: 10, what: 'At most 120 changes to saved games can be made' }), maybeVault, patchGame);
-router.post(  '/chess/games/bulk',    perVisitor({ name: 'chess:bulk', most: 5, minutes: 10, all: 30, what: 'At most 5 files of games can be saved' }), postBulkSaveGames);
+router.patch( '/chess/games/:id',     perVisitor({ name: 'chess:change', most: OFTEN.changes, minutes: OFTEN.minutes, what: `At most ${OFTEN.changes} changes to saved games can be made` }), maybeVault, patchGame);
+router.post(  '/chess/games/bulk',    perVisitor({ name: 'chess:bulk', most: OFTEN.files, minutes: OFTEN.minutes, all: OFTEN.allFiles, what: `At most ${OFTEN.files} files of games can be saved` }), postBulkSaveGames);
 router.delete('/chess/games/:id',     keyOrVault, removeGame);
 
 // ECO opening database (lichess-org/chess-openings, CC0)
@@ -75,8 +76,7 @@ router.get(   '/chess/matches/lobby/live',  listLiveMatches);
 // (X-Client-Key); the rating of somebody else's stays as it is. DELETE-user sits
 // behind the vault so random visitors can't nuke other people's progress.
 router.get(   '/chess/puzzles/users',         getPuzzleUsersList);
-// Twenty, not five: a school class can share one address, and a name that is taken counts as a try.
-router.post(  '/chess/puzzles/users',         perVisitor({ name: 'chess:player', most: 20, minutes: 10, what: 'At most 20 puzzle players can be made' }), postPuzzleUser);
+router.post(  '/chess/puzzles/users',         perVisitor({ name: 'chess:player', most: OFTEN.players, minutes: OFTEN.minutes, what: `At most ${OFTEN.players} puzzle players can be made` }), postPuzzleUser);
 router.delete('/chess/puzzles/users/:id',     requireVault, removePuzzleUser);
 router.get(   '/chess/puzzles/next',          getNextPuzzle);
 router.post(  '/chess/puzzles/attempt',       maybeVault, postAttempt);

@@ -3,6 +3,9 @@
 // anything (portfolio src/lib/savedGames.js has the same numbers).
 
 export const LIMITS = { name: 80, pgn: 100_000, games: 500, upload: 5_000_000 };
+// How often one address may do it in so many minutes; `allFiles` is for everybody together.
+// Twenty players, not five: a school class can share one address, and a name that is taken counts as a try.
+export const OFTEN = { minutes: 10, games: 60, changes: 120, files: 5, allFiles: 30, players: 20 };
 
 const TEXTS = {
   name: LIMITS.name, pgn: LIMITS.pgn, movesUci: 20_000, fen: 200, startFen: 200,
