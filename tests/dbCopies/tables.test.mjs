@@ -82,7 +82,9 @@ test('whatever goes wrong, the deploy goes on', async () => {
   const F = newFolder('wrong', 40);
   let [code, log] = await run(F, { TEST_FREE_BYTES: '1000' }); assert.equal(code, 0); assert.match(log, /NOT made: no room/);
   // It takes too long: the deploy doesn't wait, and the copy is finished all the same.
-  [code, log] = await run(F, { COPIES_WAIT_SECONDS: '0.2' }); assert.equal(code, 0); assert.match(log, /still being written after 0.2 s/); assert.equal(F.names().length, 0);
+  const go = path.join(F.cwd, 'go');
+  [code, log] = await run(F, { COPIES_WAIT_SECONDS: '0.2', TEST_COPY_BEGINS_WITH: go }); assert.equal(code, 0); assert.match(log, /still being written after 0.2 s/); assert.equal(F.names().length, 0);
+  fs.writeFileSync(go, '');
   await until('the copy that was left alone', () => F.names().length === 1); assert.equal(contents(F.file(F.names()[0])).counts.much, 160);
   // The version before is making one: this waits for its turn, because PM2 will soon end that one.
   const two = newFolder('two', 40), night = two.copy(); await until('it writes', () => two.names(true).some((n) => n.endsWith('.part')));
