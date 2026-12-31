@@ -119,6 +119,24 @@ test('every entry is whole', () => {
   assert.deepEqual(wrong, []);
 });
 
+// The search of the page shows entries one by one, without the ones above and below.
+test('every sentence can be understood alone', () => {
+  const leans = /^(The same|It|They|This|These|Those|That|Else)\b|\b(one of them|such an? order|these orders)\b/;
+  // `service` may name who does the work, the sentences say what it is.
+  const names = /Cloudinary|Cobalt|ZSky|Telegram|RabbitMQ|CloudAMQP/;
+  const wrong = [], seen = new Map();
+  for (const e of entries) {
+    const name = e.tool_name || nameOf(e), said = `${e.what} ${e.limit || ''}`;
+    if (leans.test(e.what)) wrong.push(`${name} needs its neighbour: ${e.what}`);
+    if (names.test(said)) wrong.push(`${name} names a service: ${said}`);
+    // It can be read as "the owner gets nothing".
+    if (/none for the owner/.test(said)) wrong.push(`${name}: say "no limit for the owner"`);
+    if (seen.has(e.what)) wrong.push(`${name} says the same as ${seen.get(e.what)}`);
+    seen.set(e.what, name);
+  }
+  assert.deepEqual(wrong, []);
+});
+
 test('the sections and the way of a match', () => {
   assert.ok(sections.length >= 12 && sections.length <= 16, `${sections.length} sections`);
   assert.equal(new Set(sections.map((s) => s.id)).size, sections.length);
