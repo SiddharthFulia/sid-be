@@ -154,6 +154,18 @@ test('the host: options, seats, computer players, handing over, sending away', a
   a.kill(); b.kill();
 });
 
+test('whoever is refused a name reads why when they want a table', async () => {
+  const say = async (p, t, d) => { p.send(t, d); const no = await p.next('no'); return [no.code, no.say]; };
+  const none = await S.player({ name: '' }), wrong = await S.player({ name: 'admin' }), wish = { game: 'test-live', seats: 2, isOpen: true, watch: true };
+  assert.deepEqual(await say(none, 'open', wish), ['NAME', 'Choose a name first.']);
+  assert.deepEqual(await say(wrong, 'open', wish), ['NAME', 'This name is not free. Please take another one.']);
+  assert.deepEqual(await say(wrong, 'me', { name: 'x', look: {} }), ['NAME', 'A name has 2 to 14 letters.']);
+  assert.deepEqual(await say(wrong, 'open', wish), ['NAME', 'A name has 2 to 14 letters.'], 'the last one counts');
+  wrong.send('me', { name: 'Otter', look: {} }); wrong.send('open', wish);
+  await wrong.until(() => wrong.room);
+  none.kill(); wrong.kill();
+});
+
 test('watchers see the match, and take a seat only between matches', async () => {
   const { a, b } = await (await twoIn(S, 'test-live', { options: { seconds: 2 } })).begun();
   const c = await S.player({ name: '' });

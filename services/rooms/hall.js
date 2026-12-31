@@ -6,7 +6,7 @@ import { anyLook, cleanLook } from './shared/look.js';
 import { clock, exactTick } from './loop.js';
 import {
   afterMove, agreeDraw, answer, attempt, change, close, comeBack, enter, giveUp, inMatch, isAlone, isRefused, knock, leave, lineGone, liveIsFull, lobbyCard,
-  lookAfter, makeWay, maybeStart, newMember, newRoom, news, refuseBack, rooms, sitDown, standUp, stepRoom, tellRoom, withdraw,
+  lookAfter, makeWay, maybeStart, newMember, newRoom, news, noName, refuseBack, rooms, sitDown, standUp, stepRoom, tellRoom, withdraw,
 } from './room.js';
 import { Writer } from './shared/codec.js';
 import { cleanName } from './shared/names.js';
@@ -83,6 +83,7 @@ function out(conn) {
 function dress(conn, m) {
   const { name, why } = cleanName(m.name);
   conn.name = name || '';
+  conn.whyNot = m.name && why; // said when they want a seat
   conn.look = cleanLook(m.look);
   return why;
 }
@@ -127,7 +128,7 @@ const HEARD = {
   open(conn, m) {
     const wrong = wrongGame(conn, m.game);
     if (wrong) return wrong;
-    if (!conn.name) return ['NAME', 'Choose a name first.'];
+    if (!conn.name) return noName(conn);
     const live = GAMES[m.game].kind === 'live', gone = new Set();
     // The room they are in ends with them when nobody else is there.
     if (conn.room && isAlone(conn.room, conn.member)) gone.add(conn.room);
@@ -166,7 +167,7 @@ const HEARD = {
     if (room.closed) return ['GONE', 'This room is not there any more.'];
     const watch = m.watch === true;
     if (room.isOpen || room.opener.key === conn.key) enter(room, conn, watch);
-    else if (!watch && !conn.name) return ['NAME', 'Choose a name first.'];
+    else if (!watch && !conn.name) return noName(conn);
     else knock(room, conn, watch);
     return null;
   },
@@ -182,7 +183,7 @@ const HEARD = {
     if (!room) return ['GONE', 'You are in no room.'];
     if (!Number.isInteger(m.to) || m.to < -1 || m.to >= room.seats.length) return false;
     room.touched = clock.tick;
-    if (m.to >= 0) return me.name ? sitDown(room, me, m.to) : ['NAME', 'Choose a name first.'];
+    if (m.to >= 0) return me.name ? sitDown(room, me, m.to) : noName(me.conn);
     if (!room.watch) return ['SEATS', 'This room has no watchers.'];
     standUp(room, me);
     if (!room.closed) { tellRoom(room); maybeStart(room); }

@@ -129,8 +129,11 @@ export function newMember(room, fields) {
 
 const mayPlayNow = (room) => !inMatch(room) || room.info.late;
 
+/** No seat without a name, and when theirs was refused, the reason. */
+export const noName = (conn) => ['NAME', conn?.whyNot || 'Choose a name first.'];
+
 function whyNotWatch(room, conn, watch) {
-  if (!watch && !conn.name) return ['NAME', 'Choose a name first.'];
+  if (!watch && !conn.name) return noName(conn);
   if (!room.watch) return inMatch(room) ? ['BUSY', 'They are playing right now, and this room has no watchers.'] : ['SEATS', watch ? 'This room has no watchers.' : 'All seats are taken.'];
   if (room.members.filter((m) => m.seat < 0).length >= LIMITS.watchers) return ['SEATS', 'This room is full.'];
   return isLive(room) && crowded() ? ['FULL', 'Many people are here right now, so nobody else can watch. Please try again in a moment.'] : null;
