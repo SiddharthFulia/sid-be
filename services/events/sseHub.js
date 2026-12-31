@@ -50,17 +50,23 @@ export function registerSubscriber(jobId, res) {
   return unregister;
 }
 
+// A stream opens for whoever knows the id, and some ids stand in open lists. So it says how
+// far a job is and nothing of what is in it: no words, no photo, no address, no error. A
+// page takes an event as "something changed" and asks for the job itself, where it is
+// decided who sees what (services/auth/madeBy.js).
+const NEWS = ['status', 'phase', 'progress', 'progressStep', 'progressTotal', 'estimatedSeconds', 'finalized'];
+const newsOf = (data) => Object.fromEntries(NEWS.filter((name) => ['string', 'number', 'boolean'].includes(typeof data?.[name])).map((name) => [name, data[name]]));
+
 /**
  * Broadcast an event to every subscriber for a given jobId. `type` shows up
  * as the SSE `event:` frame so the FE can `addEventListener(type, …)`.
- * `data` becomes the `data:` JSON payload.
+ * Of `data` only the fields in NEWS go out.
  */
 export function broadcastJobEvent(jobId, type, data) {
   if (!jobId || !type) return;
   const set = subscribers.get(String(jobId));
   if (!set || set.size === 0) return;
-  const payload = safeStringify(data);
-  const frame = `event: ${type}\ndata: ${payload}\n\n`;
+  const frame = `event: ${type}\ndata: ${JSON.stringify(newsOf(data))}\n\n`;
   for (const res of set) {
     try {
       res.write(frame);
@@ -78,9 +84,4 @@ export function getHubStats() {
   let subs = 0;
   for (const set of subscribers.values()) subs += set.size;
   return { jobs: subscribers.size, subscribers: subs };
-}
-
-function safeStringify(data) {
-  try { return JSON.stringify(data ?? null); }
-  catch { return JSON.stringify({ error: 'unserializable event data' }); }
 }

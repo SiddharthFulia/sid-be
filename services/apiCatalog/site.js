@@ -12,6 +12,6 @@ export default [
   { at: 'GET /api/api-catalog', kind: 'meta/catalog', page: '/settings', query: ['category'], what: 'Lists what every visitor may call. Settings only asks for it if the server has no guide yet.' },
   { at: 'POST /api/auth/vault-login', kind: 'auth/vault', page: ['/ai/image', '/deepfake', '/settings'], limit: '10 wrong tries in 15 minutes for one address', body: ['password!'], what: 'Checks the password of the vault and gives the key for everything that only the owner may do.' },
   { at: 'GET /api/auth/vault-status', kind: 'auth/vault', page: ['/deepfake', '/settings'], who: 'vault', what: 'Says whether the key of the vault is still good.' },
-  { at: 'GET /api/events/job/:jobId', kind: 'events/sse', page: JOBS, what: 'Stays open and tells a page at once when its job moves on, so that the page need not keep asking.' },
+  { at: 'GET /api/events/job/:jobId', kind: 'events/sse', page: JOBS, what: 'Stays open and tells a page at once when its job moves on, so that the page need not keep asking. It says how far the job is, not what is in it.' },
   { at: 'GET /api/events/stats', kind: 'events/stats', who: 'vault', what: 'Counts the pages that are waiting for news of a job right now. No page calls it.' },
 ].map(entry('site'));

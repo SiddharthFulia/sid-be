@@ -82,7 +82,7 @@ test('the film studio keeps the number and says the id, so a shared page plays i
   assert.deepEqual((await get(`/cinema/render/${render.renderId}/logs`)).logs.map((l) => [l.jobId, l.shotIndex]), [[id, -1]]);
   assert.equal((await get('/cinema/list', vault)).items.find((p) => p.projectId === plan.projectId).outputUrl, open);
   assert.equal((await get('/cinema/disk-stats', vault)).perRender.find((r) => r.renderId === render.renderId).combineId, id);
-  assert.ok(heard.join('').includes(id)); assert.doesNotMatch(heard.join(''), new RegExp(`"combineJobId":${one.id}\\b|file/${one.id}"`));
+  assert.equal(heard.length, 2); assert.doesNotMatch(heard.join(''), /combineJobId|file/);
   assert.deepEqual(await raw('GET', open.slice(4)), [200, 'Beach']);
 });
 
