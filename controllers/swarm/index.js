@@ -1,6 +1,7 @@
 // HTTP side of the agent chat. The contract is services/swarm/README.md.
 
 import logger from '../../helpers/logger.js';
+import { SentFile } from '../../services/limits/readLarge.js';
 import { LIMITS } from '../../services/swarm/config.js';
 import { SwarmError, invalid } from '../../services/swarm/errors.js';
 import { takeMessage, takeApiCall, takeWrite, messageAllowance } from '../../services/swarm/rateLimit.js';
@@ -38,10 +39,11 @@ const IMAGE_SIGNATURES = [
 
 function readImage(dataUrl) {
   if (dataUrl === undefined || dataUrl === null || dataUrl === '') return null;
-  const match = typeof dataUrl === 'string' && /^data:image\/(?:png|jpe?g|webp|gif);base64,/.exec(dataUrl);
+  const sent = dataUrl instanceof SentFile;
+  const match = sent ? /^image\/(?:png|jpe?g|webp|gif);base64$/.exec(dataUrl.header) : typeof dataUrl === 'string' && /^data:image\/(?:png|jpe?g|webp|gif);base64,/.exec(dataUrl);
   if (!match) throw invalid('Images must be PNG, JPEG, WebP or GIF.');
-  if (dataUrl.length * 0.75 > LIMITS.imageBytes) throw new SwarmError(413, 'TOO_LARGE', 'That image is too large. The limit is 8 MB.');
-  const head = Buffer.from(dataUrl.slice(match[0].length, match[0].length + 64), 'base64');
+  if ((sent ? dataUrl.chars : dataUrl.length) * 0.75 > LIMITS.imageBytes) throw new SwarmError(413, 'TOO_LARGE', 'That image is too large. The limit is 8 MB.');
+  const head = sent ? dataUrl.bytes?.subarray(0, 48) ?? Buffer.alloc(0) : Buffer.from(dataUrl.slice(match[0].length, match[0].length + 64), 'base64');
   if (!IMAGE_SIGNATURES.some((is) => is(head))) throw invalid('That file is not a readable image.');
   return dataUrl;
 }
