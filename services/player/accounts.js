@@ -12,6 +12,7 @@ import { foldHandle, newFigure, newHandle, newName } from './rules.js';
 import { PlayerError } from './errors.js';
 import { likedBy, whoHash } from '../games/likes.js';
 import { exportOf } from '../ml/account.js';
+import { exportOf as marksAndRuns } from '../algo/account.js';
 
 // One sentence for a wrong password, a wrong code and an ID that nobody has.
 const wrong = (field) => new PlayerError(401, 'WRONG', field === 'code' ? 'This ID and this code don\'t belong together.' : field === 'old' ? 'That is not your password.' : 'This ID and this password don\'t belong together.', { field });
@@ -109,4 +110,5 @@ export const everything = (player) => ({
   results: store.resultsOf(player.id),
   likes: likesOf(player.id),
   machineLearning: exportOf(player.id),
+  algorithms: marksAndRuns(player),
 });
