@@ -3,20 +3,19 @@
 // Handlers offload heavy RK4 runs off the FE main thread. Everything is
 // stateless, no caching (results are exact-input-dependent — a 1e-9 nudge
 // on any param yields a genuinely different chaotic trajectory), and
-// public (no auth). Duration + dt are hard-capped so a single request
-// can't spin the event loop for minutes.
+// public (no auth). Duration + dt are hard-capped, and the calculating
+// is done in a thread (services/physics/jobs.js), one request after the
+// other, so nobody else waits for it.
 //
 //   POST /api/physics/pendulum/simulate  — { series }
 //   POST /api/physics/pendulum/phase     — { curves }
 //   POST /api/physics/pendulum/lyapunov  — { lyapunov, series: [{ t, sep }] }
 
-import { success, error } from '../../helpers/res_helper.js';
+import { error } from '../../helpers/res_helper.js';
+import { sendBytes } from '../../helpers/asBytes.js';
+import { gone } from '../../helpers/side.js';
 import logger from '../../helpers/logger.js';
-import {
-  stepRK4,
-  simulate as simulatePendulum,
-  phasePortrait,
-} from '../../services/physics/doublePendulum.js';
+import { sums } from '../../services/physics/jobs.js';
 
 // Hard limits — prevent runaway compute.
 const MAX_DURATION       = 60;    // seconds
@@ -75,16 +74,13 @@ export const postSimulate = async (req, res) => {
     if (duration > MAX_DURATION) return error(res, `duration must be <= ${MAX_DURATION}s`, 400);
     if (dt < MIN_DT)             return error(res, `dt must be >= ${MIN_DT}s`,             400);
 
-    const out = simulatePendulum(
-      normalizeParams(params),
-      normalizeState(initial),
-      { duration, dt },
-    );
+    const out = await sums.run('pendulum', [normalizeParams(params), normalizeState(initial), { duration, dt }], { signal: gone(res) });
     logger.info(
-      `physics.simulate points=${out.series.length} dur=${duration}s dt=${dt}s took ${Date.now() - started}ms`,
+      `physics.simulate points=${out.points} dur=${duration}s dt=${dt}s took ${Date.now() - started}ms`,
     );
-    return success(res, { ...out, duration, dt });
+    return sendBytes(res, out);
   } catch (err) {
+    if (err.code === 'GONE') return res.end();
     logger.error('physics.simulate failed', err.message);
     return error(res, err.message, 500);
   }
@@ -116,16 +112,13 @@ export const postPhase = async (req, res) => {
     if (duration > MAX_DURATION) return error(res, `duration must be <= ${MAX_DURATION}s`, 400);
     if (dt < MIN_DT)             return error(res, `dt must be >= ${MIN_DT}s`,             400);
 
-    const out = phasePortrait(
-      normalizeParams(params),
-      initials.map(normalizeState),
-      { duration, dt },
-    );
+    const out = await sums.run('phase', [normalizeParams(params), initials.map(normalizeState), { duration, dt }], { signal: gone(res) });
     logger.info(
-      `physics.phase curves=${out.curves.length} dur=${duration}s dt=${dt}s took ${Date.now() - started}ms`,
+      `physics.phase curves=${initials.length} dur=${duration}s dt=${dt}s took ${Date.now() - started}ms`,
     );
-    return success(res, { ...out, duration, dt });
+    return sendBytes(res, out);
   } catch (err) {
+    if (err.code === 'GONE') return res.end();
     logger.error('physics.phase failed', err.message);
     return error(res, err.message, 500);
   }
@@ -158,47 +151,15 @@ export const postLyapunov = async (req, res) => {
     if (duration > MAX_DURATION) return error(res, `duration must be <= ${MAX_DURATION}s`, 400);
     if (dt < MIN_DT)             return error(res, `dt must be >= ${MIN_DT}s`,             400);
 
-    const P = normalizeParams(params);
-    const s0 = normalizeState(initial);
-
-    // Reference trajectory + perturbed trajectory (θ₁ nudged by ε).
-    let a = { ...s0 };
-    let b = { ...s0, t1: s0.t1 + epsilon };
-
-    const sep0 = Math.hypot(a.t1 - b.t1, a.t2 - b.t2, a.w1 - b.w1, a.w2 - b.w2);
-    if (!(sep0 > 0)) return error(res, 'initial separation is zero (epsilon too small)', 400);
-
-    const steps = Math.max(1, Math.floor(duration / dt));
-    // Downsample the {t, sep} series to <= 2000 points to match the FE
-    // plot budget without dropping the endpoint (needed for λ).
-    const MAX_POINTS = 2000;
-    const stride = Math.max(1, Math.ceil((steps + 1) / MAX_POINTS));
-
-    const series = [{ t: 0, sep: sep0 }];
-    let sepEnd = sep0;
-    for (let i = 1; i <= steps; i++) {
-      a = stepRK4(a, P, dt);
-      b = stepRK4(b, P, dt);
-      const s = Math.hypot(a.t1 - b.t1, a.t2 - b.t2, a.w1 - b.w1, a.w2 - b.w2);
-      sepEnd = s;
-      if (i % stride === 0 || i === steps) {
-        series.push({ t: Number((i * dt).toFixed(6)), sep: s });
-      }
-    }
-
-    // Endpoint estimate. If separations went to zero (numerical underflow)
-    // or NaN, report null instead of ±Infinity.
-    let lyapunov = null;
-    if (Number.isFinite(sepEnd) && sepEnd > 0 && sep0 > 0) {
-      lyapunov = Math.log(sepEnd / sep0) / duration;
-      if (!Number.isFinite(lyapunov)) lyapunov = null;
-    }
+    const out = await sums.run('lyapunov', [normalizeParams(params), normalizeState(initial), { duration, dt, epsilon }], { signal: gone(res) });
+    if (!out) return error(res, 'initial separation is zero (epsilon too small)', 400);
 
     logger.info(
-      `physics.lyapunov lambda=${lyapunov} dur=${duration}s dt=${dt}s eps=${epsilon} took ${Date.now() - started}ms`,
+      `physics.lyapunov lambda=${out.lyapunov} dur=${duration}s dt=${dt}s eps=${epsilon} took ${Date.now() - started}ms`,
     );
-    return success(res, { lyapunov, series, duration, dt, epsilon });
+    return sendBytes(res, out);
   } catch (err) {
+    if (err.code === 'GONE') return res.end();
     logger.error('physics.lyapunov failed', err.message);
     return error(res, err.message, 500);
   }
