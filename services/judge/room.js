@@ -17,6 +17,7 @@ import { LANGUAGES, findVersion, commandsOf } from './languages.js'
 
 const VERSION = 1
 const PIECE = 64 * 1024
+const OLD = 90 * 86400e3      // a wall that nobody has renewed for so long is none any more (judge-setup.sh renew, once a day)
 const WALLS = ['kernel', 'network', 'readonly', 'apart', 'locked', 'held', 'limits']
 const PLACES = () => process.env.JUDGE_HOME ? [process.env.JUDGE_HOME] : ['/opt/sid-judge', join(homedir(), '.sid-judge')]
 
@@ -38,7 +39,8 @@ export function state() {
     const path = join(home, 'installed.json')
     try {
       const at = statSync(path).mtimeMs
-      if (kept.value && kept.path === path && kept.at === at) return kept.value
+      let looked = at; try { looked = statSync(join(home, 'looked')).mtimeMs } catch { /* set up just now */ }
+      if (kept.value && kept.path === path && kept.at === at && kept.value.looked === looked && Date.now() - looked < OLD) return kept.value
       const told = JSON.parse(readFileSync(path, 'utf8'))
       const languages = {}
       for (const l of LANGUAGES) {
@@ -47,7 +49,8 @@ export function state() {
       }
       const value = told.version !== VERSION ? no('The room is of another version than the server. The setup has to run once more.')
         : !told.ready ? no(told.why || 'The setup of the room is not finished.')
-          : { ok: true, why: null, languages, startMs: told.startMs || {}, mode: told.mode, socket: told.socket, gvisor: told.gvisor, at: told.at }
+          : Date.now() - looked > OLD ? no('The walls of the room have not been renewed for 90 days, so nothing runs in it. "judge-setup.sh renew" does that.')
+          : { ok: true, why: null, languages, startMs: told.startMs || {}, mode: told.mode, socket: told.socket, gvisor: told.gvisor, at: told.at, looked }
       kept = { path, at, looked: Date.now(), value }
       return value
     } catch (e) { if (e.code !== 'ENOENT') return no('What the setup wrote down cannot be read.') }
