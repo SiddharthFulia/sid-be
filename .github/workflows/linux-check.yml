@@ -1,0 +1,23 @@
+name: Tests on Linux
+
+# Runs on the kind of computer the server has. It deploys nothing.
+on:
+  push:
+    branches: ['linux-check*']
+
+permissions:
+  contents: read
+
+jobs:
+  neighbours:
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - run: npm ci --no-audit --no-fund
+      - run: node -v; free -m | head -2; nproc; lsblk -d -o NAME,ROTA,SIZE,MODEL | head -5
+      - name: Does a training disturb the rest of the server
+        run: node tests/ml/stress/neighbours.mjs
