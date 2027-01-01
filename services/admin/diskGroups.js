@@ -12,6 +12,7 @@ import path from 'path';
 import { DATA_DIR as EDITOR, LIMITS } from '../editor/config.js';
 import { DATA_DIR as TOOLBOX, LIMITS as TOOLS } from '../toolbox/config.js';
 import { DATA_DIR as ML } from '../ml/config.js';
+import { DATA_DIR as JUDGE } from '../judge/config.js';
 
 export function diskGroups({ app, home }) {
   const inApp = (...p) => path.posix.join(app, ...p);
@@ -27,6 +28,7 @@ export function diskGroups({ app, home }) {
     { id: 'ytdl', kind: 'data', label: 'YouTube downloads', paths: [inApp('data/yt-downloads')], note: 'Stays. Each file goes by itself two days after its download.' },
     { id: 'toolbox', kind: 'data', label: 'Files of the tools', paths: [TOOLBOX], note: `Stays. Results go by themselves after ${TOOLS.resultHours} hours.` },
     { id: 'ml', kind: 'data', label: 'Machine learning', paths: [ML], note: 'Stays. Data sets, runs and trained models of visitors. They go by themselves when nobody uses them, and no copy is made of them.' },
+    { id: 'judge', kind: 'data', label: 'Programs that wait for their turn', paths: [JUDGE], note: 'Stays. What visitors run on the algorithm pages. Everything in it goes by itself after an hour, and no copy is made of it.' },
     { id: 'data', kind: 'data', label: 'Other data of the site', paths: [inApp('data'), inApp('uploads'), inApp('public')], note: 'Stays. Pictures, faces and kept answers that the pages use.' },
 
     { id: 'app', kind: 'app', label: 'The app and its packages', paths: [inApp('node_modules'), app], note: 'Stays. The site runs from it.' },
@@ -67,7 +69,7 @@ export function openNames({ app, home }) {
     ...inside(EDITOR, 'media projects renders'),
     ...inside(app, 'python/venv/bin python/venv/lib'),
     ...inside(home, '.local/lib .nvm/versions'),
-    ...['sid-be', 'sid-be-consumer', 'sid-be-editor', 'face-service'].flatMap((n) => inside(path.posix.join(home, '.pm2/logs'), `${n}-out.log ${n}-error.log`)),
+    ...['sid-be', 'sid-be-consumer', 'sid-be-editor', 'sid-be-judge', 'face-service'].flatMap((n) => inside(path.posix.join(home, '.pm2/logs'), `${n}-out.log ${n}-error.log`)),
   ];
 }
 

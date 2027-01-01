@@ -67,5 +67,25 @@ module.exports = {
         NODE_ENV: 'production',
       },
     },
+
+    // The judge: runs the programs that visitors write in /algorithms, each in
+    // a closed room of its own, at the lowest priority (services/judge).
+    {
+      name:              'sid-be-judge',
+      script:            'workers/judge.js',
+      cwd:               '/home/ubuntu/sid-be',
+      exec_mode:         'fork',
+      instances:         1,
+      autorestart:       true,
+      watch:             false,
+      max_memory_restart: '700M',
+      // A press at work gets 8 s to finish on a deploy. Then it goes back into the line.
+      kill_timeout:      12000,
+      min_uptime:        '10s',
+      max_restarts:      10,
+      env: {
+        NODE_ENV: 'production',
+      },
+    },
   ],
 };
