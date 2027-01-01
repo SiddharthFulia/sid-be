@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 
 Object.assign(process.env, { ML_GPU_ON_MS: '600000', ML_GPU_SILENT_MS: '600000', ML_GPU_LOST_MS: '600000', ML_GPU_BUSY_MS: '700', ML_GPU_ROOM_MS: '6000', ML_PIECE_LATE_MS: '60000', ML_PIECE_FIRST_MS: '60000', ML_GUEST_AT_ONCE: '20', ML_GUEST_GPU_SECONDS_PER_DAY: '3600' });
 const { browser, close, db, lanes, sleep, tables, until, worker } = await import('./stand.mjs'), { feeder, madeFile, order } = await import('./file.mjs');
-const { doneIn } = await import('../../services/ml/place.js'), { LIMITS } = await import('../../services/ml/config.js'), { guestOwner } = await import('../../services/ml/who.js');
+const { doneIn } = await import('../../services/ml/place.js'), { addWork } = await import('../../services/ml/limits.js'), { LIMITS } = await import('../../services/ml/config.js'), { guestOwner } = await import('../../services/ml/who.js');
 after(close);
 
 const set = { model: 'linear-regression', where: 'gpu', data: { set: 'line', rows: 200 } }, pc = worker(), same = assert.deepEqual;
@@ -58,6 +58,11 @@ test('two at work at the same time use the day of everybody once, and each its o
   // Cleo's began before both, and was alone for thirty seconds.
   const c = await cleo.order({ ...set, seed: 3 }); Object.assign(await takes(c.id), { since: Date.now() - 130_000 });
   await result(c.id); near(used('all') - before, 130, 'after Cleo'); near(own(cleo), 130, 'Cleo');
+});
+
+test('two that were at work apart, and a third over both: only the time between them is new', () => {
+  const begin = Date.now() - 7_200_000, work = (from, to) => { const before = used('all'); addWork('guest:apart', '10.9.0.1', 'gpu', begin + from * 1000, begin + to * 1000); return used('all') - before; };
+  same([work(0, 10), work(50, 60), work(5, 55), work(0, 60)], [10, 10, 40, 0]);
 });
 
 test('a file goes on as long as the day of everybody lasts, however many were at work beside it', async () => {
