@@ -194,6 +194,8 @@ test('many at once, up to 200, and a person with everything', async () => {
   assert.equal(count('ml_datasets'), 5);
   const some = await ok('POST', '/delete', { kind: 'datasets', ids: [ids[0], ids[0], ids[1], store.newId()] });
   assert.deepEqual([some.deleted.datasets, some.deleted.runs, some.deleted.models, some.missing], [2, 1, 1, 1]);
+  const [{ at: _at, ...press }] = (await ok('GET', '/log')).items;
+  assert.deepEqual(press, { what: 'delete', kind: 'datasets', many: 2 }, 'the press is written down with how many really went');
   await until('it is wiped', () => remains(run.id) === 0);
   // A guest: with one at work, one in the line and the tables.
   const work = await me.slow({ steps: 1e6, ms: 1 }); await me.runs(work.id); await me.slow({ steps: 1 });
