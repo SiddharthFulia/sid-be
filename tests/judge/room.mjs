@@ -1,6 +1,6 @@
 // A room without walls, for the tests: it runs JavaScript and Python of this computer as they are. The programs in the
 // tests are our own. It has the same call as services/judge/room.js, and can be told to fail: a file `trouble.json`
-// beside the data says how ({ open, state, compiles, dies, built, door, lag }), and is read anew every time.
+// beside the data says how ({ open, after, state, compiles, dies, built, door, lag }), and is read anew every time.
 // compiled.txt beside it has a line for every time something was compiled.
 //
 // A program with the line `// straw 150` is not run at all. The room answers in its place, every test right and after 150 ms,
@@ -74,9 +74,9 @@ export async function open(order) {
   } catch (err) { leave(); throw err; }
 }
 async function opened({ lang, files, built, signal }) {
-  const { open: bad, built: wrong } = trouble();
+  const { open: bad, after = 0, built: wrong } = trouble();
   if (built && (wrong === 'bad' || String(built) !== Object.values(files).join())) throw Object.assign(new Error('not of this program'), { code: 'BAD_BUILT' });
-  if (bad) throw Object.assign(new Error('no room'), { code: bad });
+  if (bad) { await new Promise((ok) => setTimeout(ok, after)); throw Object.assign(new Error('no room'), { code: bad }); }
   if (signal?.aborted) throw new Error('stopped');
   const [, late] = /^\/\/ late (\d+)/m.exec(Object.values(files).join('\n')) ?? [];
   if (late) await new Promise((ok) => setTimeout(ok, +late));
