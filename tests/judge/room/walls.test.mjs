@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import { open, check } from '../../../services/judge/room.js'
 import { empty, left, once, run, skip, there, wait } from './help.mjs'
 
-const say = (code) => run({ code }).then(({ how, out, made }) => { assert.ok(made.ok, made.text || made.why); assert.equal(how.end, 'exit', JSON.stringify(how)); assert.equal(how.code, 0, how.stderr); return out.trim() })
+const say = (code) => run({ code }).then(({ how, out, made }) => { assert.ok(made.ok, made.text || made.detail); assert.equal(how.end, 'exit', JSON.stringify(how)); assert.equal(how.code, 0, how.stderr); return out.trim() })
 
 test('the room says that every wall stands', { skip }, async () => {
   const c = await check()
