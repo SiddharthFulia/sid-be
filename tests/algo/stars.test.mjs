@@ -94,6 +94,8 @@ test('a list that is asked again costs nothing, and a question nobody knows is r
   await me.star(SLUGS[40]);
   assert.equal((await me.get('/counts', again)).http, 200, 'a new number is a new answer');
   for (const slug of ['no-such-question', '__proto__', 'constructor', '%2e%2e']) assert.equal((await me.star(slug)).http, 404, slug);
+  // The website can be some minutes ahead of this server. Whoever stars one of its new questions just then reads why it isn't kept.
+  assert.match((await me.star('no-such-question')).message, /does not have this question.*try again/);
   assert.equal(one('SELECT COUNT(*) FROM algo_questions'), SLUGS.length);
 });
 
