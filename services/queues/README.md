@@ -1,0 +1,75 @@
+# The queues
+
+Whatever takes longer is ordered first and made later: by the PC with the graphics card, by the consumer, or by the
+editor's worker. Everything in this folder is about one promise: **no order is worked on twice, none is lost, and where it
+stands can be read in the database**, whatever the broker, the network or a restart does.
+
+| file | |
+|---|---|
+| `lanes.js` | the lines, and how each job's own row is written |
+| `table.js` | the tables `messages`, `message_lines`, `order_keys`, and what goes with a deleted job |
+| `messages.js` | the rules: into the line, claim, sign of life, end, give back, time over, the owner's two buttons |
+| `send.js` | to the broker, and again as long as it has not said that it has it |
+| `log.js`, `story.js`, `mine.js` | what became of an order, for the one who ordered |
+| `view.js`, `others.js` | the owner's view, with the lines that keep their state in a table of their own |
+
+## A message
+
+One row in `messages` for each job, known by its line and the number of the job (`UNIQUE (queue, key)`). However often the
+broker delivers it, it is the same row.
+
+    queued -> processing -> finished | failed | stopped
+    processing -> queued       given back, or nothing was heard for too long
+    failed | stopped -> queued only by the owner's "again", or when it is ordered once more
+
+The row of the message and the job's own row (`enhanced_images`, `jobs`, ...) change in one transaction. The pages read the
+job's own row. Where the two differ, a version without this table was running in between, and the job's own row is believed.
+
+**Claiming** is one `UPDATE` with the condition in it. Who has changed the row has the work, everybody else drops the
+message. Each claim gets a number (`attempt`) that only goes up, and a time until when it is believed without a word.
+`-progress` moves that time on, asking again does not.
+
+**A result counts once**, and only from the attempt that stands in the row. That holds also when its time was over, as long
+as nobody has begun anew. What comes too late or twice gets a 200 with `taken: false` and changes nothing.
+
+**Sending.** The row is there before anything is sent, and `due` stands in it until the broker has confirmed. So it is sent
+again after a broker that was away, after a process that ended in between, when its time is over, and when it waits for two
+minutes while the broker's queue is empty at two looks. One message too many does no harm.
+
+Without these tables (`services/dbCopies` makes them only when there is a good copy) everything runs as before: orders are
+sent, nobody claims, results are taken unless the job is finished.
+
+## The PC
+
+    POST /api/gpu-worker/claim      { queue, jobId, worker }           -> { claim: 'taken' | 'yours', attempt, until }
+                                                                          { claim: 'drop', why: finished | failed | stopped | other }
+                                                                          404 NO_JOB: it was deleted
+    POST /api/gpu-worker/give-back  { queue, jobId, worker, attempt }  -> { back }
+
+`queue` is the name here or at the broker. Results then name their `attempt`; `-progress` answers `over: true` when nobody
+waits for the work any more. A worker that doesn't claim goes on as before: its results count as long as nobody has claimed
+by name. `GET /gpu-worker/next-job?worker=` claims by itself.
+
+## The log of an order
+
+    GET /api/orders/:queue/:job/log?since=   -> { state, lines: [{ n, at, step, say, before?, part? }], end }
+
+With `Accept: text/event-stream` the same as it happens. Lines come from number `since` on, with it, because the last one may
+have gone on. Steps: received, line, taken, work, again, finished, failed, stopped. Only for the browser that ordered (the
+same key as with the order) and for the owner; everybody else hears the same as for an order that never was. What a worker
+says is cleaned of files, computers, keys and addresses. At most 200 lines, gone with the job.
+
+## The owner
+
+`/api/admin/queues/lines`, `/messages`, `/messages/:id`, `/live`, and `again` and `out` for one message: see the top of
+`controllers/admin/queues.js`. The lines of the agent chat, the editor, the tools and machine learning have a state, a claim
+and an attempt in tables of their own. They are shown there too (`own: true`) and are not written down twice.
+
+## Settings (env)
+
+| | |
+|---|---|
+| `ORDERS_AGAIN_MS` | 15000. So long a message may be on its way before it is sent once more |
+| `QUEUE_LOST_MS`, `QUEUE_LOOK_MS` | 120000 and 60000. After that a queue that is empty while messages wait is filled again |
+
+Tests: `node --test "tests/queues/*.test.mjs"`, with a made-up broker. `RABBITMQ_REAL` takes a real one.
