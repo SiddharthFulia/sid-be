@@ -44,8 +44,8 @@ if (!server) {
   for (const lang of ['c', 'python', 'js', 'csharp'].filter((l) => there.languages[l])) {
     const room = await make(lang, PROGRAMS[lang])
     for (const input of ['hello\n', 'hold 50\n', 'hello\n', 'hold 50\n']) {
-      const proc = room.start({ memory: 256, cpuMs: 5000, wallMs: 15000 }); await new Promise((yes) => setTimeout(yes, 100)); const before = await proc.lap({ cpuMs: 5000, wallMs: 15000 }); proc.write(input); proc.end(); const how = await proc.done
-      console.log(`  ${lang.padEnd(7)} ${input.trim().padEnd(8)} shown before ${mb(before.memory)}, in all ${mb(how.memory)}, whole ${mb(how.whole)}, rested ${how.rested}: ${(how.way || []).map(([t, m]) => `${Math.round(t)}:${mb(m)}`).join(' ')}`)
+      const proc = room.start({ memory: 256, cpuMs: 5000, wallMs: 15000 }); await new Promise((yes) => setTimeout(yes, 100)); const before = await proc.lap({ cpuMs: 5000, wallMs: 15000 }); await new Promise((yes) => setTimeout(yes, 50)); const idle = await proc.usage(); proc.write(input); proc.end(); const how = await proc.done
+      console.log(`  ${lang.padEnd(7)} ${input.trim().padEnd(8)} shown before ${mb(before.memory)}, waiting ${mb(idle.memory)}, in all ${mb(how.memory)}, whole ${mb(how.whole)}, rested ${how.rested}: ${(how.way || []).map(([t, m]) => `${Math.round(t)}:${mb(m)}`).join(' ')}`)
     }
     await room.close()
   }
