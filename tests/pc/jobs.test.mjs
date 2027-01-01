@@ -3,6 +3,7 @@ import '../ownFolder.mjs';
 import { test, beforeEach, afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { createPc } from '../../services/pc/index.js';
+import { signs } from '../../services/pc/signs.js';
 import { NAMES, program } from './fakePc.mjs';
 
 const START = Date.UTC(2027, 0, 1), KNOWS = ['logs', 'script'];
@@ -273,6 +274,53 @@ test('at once goes to the starter, overtakes everything but itself, and works wh
   windowIs(say, 'hangs', { log: [{ n: again.n, step: 'not-ours', program: 'script' }] });
   assert.deepEqual([logs[2].job.end, logs[2].job.code], ['failed', 'NOT_OURS']);
   assert.match(logs[2].job.say, /nothing was ended/);
+});
+
+test('ended at once it says no goodbye: it is stopped as soon as the starter has seen its end, and not when its line has been silent for long', async () => {
+  const { pc, logs, press, say } = made(), stand = () => { const { script, watcher, programs } = pc.view(); return [script.state, watcher, programs.some((p) => p.state !== 'stopped')]; };
+  let n = 0;
+  const force = async () => { press('stop', 'script', 'force'); [{ n }] = await ordersOf(pc, { ...S, after: n }); };
+  const starter = (window, ...steps) => windowIs(say, window, { log: steps.map((step) => ({ n, step, program: 'script' })) });
+  say(A);
+  windowIs(say, 'open');
+  await force();
+  starter('open', 'asked', 'cut');
+  assert.deepEqual(stand(), ['stopping', true, true]);
+  starter('open', 'stopped');
+  assert.deepEqual(stand(), ['stopped', false, false]);
+  starter('open', 'done');
+  const at = pc.view().script.since;
+  assert.deepEqual([logs[0].job.end, at, stand()], ['done', new Date(START).toISOString(), ['stopped', false, false]], 'the starter looks at the window once a second: what it says of it is from before');
+  assert.equal(signs.runs('pictures') || signs.runs('window'), false, 'the pages hear it, too');
+
+  mock.timers.tick(2000);
+  windowIs(say, 'none');
+  await force();
+  starter('none', 'done');
+  assert.deepEqual([logs[1].job.end, pc.view().script.since], ['done', at], 'a second press ends nothing and changes no time');
+
+  say(B);                                                            // opened by hand
+  assert.deepEqual(stand(), ['running', true, true]);
+  await force();
+  say({ ...A, id: 'c'.repeat(32) });                                 // and once more: quicker than the word about the one before
+  starter('open', 'cut', 'stopped', 'done');
+  assert.deepEqual([logs[2].job.end, stand()], ['done', ['running', true, true]], 'the new one is not meant');
+});
+
+test('a starter that is wrong about the end takes the line of the script from nobody', async () => {
+  const { pc, logs, press, say } = made();
+  say(A);
+  windowIs(say, 'none');                                             // it can't see that window, and so there is nothing to end for it
+  press('stop', 'script', 'force');
+  let [order] = await ordersOf(pc, { ...S, after: 0 });
+  windowIs(say, 'none', { log: [{ n: order.n, step: 'done', program: 'script' }] });
+  assert.deepEqual([logs[0].job.end, pc.view().script.state], ['done', 'running'], 'it speaks, so it runs');
+  press('stop', 'script', 'force');
+  [order] = await ordersOf(pc, { ...S, after: order.n });
+  windowIs(say, 'none', { log: [{ n: order.n, step: 'stopped', program: 'script' }, { n: order.n, step: 'done', program: 'script' }] });
+  assert.equal(pc.view().script.state, 'stopped');
+  assert.equal(say(A), true, 'a goodbye would be for good');
+  assert.deepEqual([pc.view().script.state, pc.view().watcher], ['running', true]);
 });
 
 test('without the starter nothing is ended that nobody could start again', async () => {

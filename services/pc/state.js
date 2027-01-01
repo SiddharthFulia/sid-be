@@ -52,7 +52,7 @@ const NEVER = { watcher: false, began: null, startsWithWindows: null, programs: 
 const steady = (was, is) => (was && is && Math.abs(Date.parse(was) - Date.parse(is)) < 5000 ? was : is);
 
 export function createState({ wall = Date.now, onChange = () => {} } = {}) {
-  let state = NEVER, log = [], window = null;
+  let state = NEVER, log = [], window = null, late = false;   // late: the starter saw the end, but it looks at the window once a second
   const lastLine = { script: { id: null, i: 0 }, starter: { id: null, i: 0 } };
   let atWork = [], count = 0;                                // { id, program, kind, progress, startedAt }
 
@@ -81,7 +81,9 @@ export function createState({ wall = Date.now, onChange = () => {} } = {}) {
         }
         state = { ...next, began: same ? steady(state.began, next.began) : next.began };
       } else {
-        window = from(WINDOWS, body?.window);
+        const seen = from(WINDOWS, body?.window);
+        if (seen === 'none') late = false;
+        window = late ? 'none' : seen;
         const gone = !alive && (window === 'none' || window === null);
         state = { ...(gone ? NEVER : state), startsWithWindows: next.startsWithWindows };
       }
@@ -95,7 +97,14 @@ export function createState({ wall = Date.now, onChange = () => {} } = {}) {
     },
     window: () => window,
     /** A script speaks, so there is a window, also when the starter has not seen it yet. */
-    opened() { if (window === 'none') window = 'open'; },
+    opened() { late = false; if (window === 'none') window = 'open'; },
+    /** The script has ended without a word of its own, and its programs with it. */
+    ended() {
+      state = { ...NEVER, startsWithWindows: state.startsWithWindows };
+      window = 'none';
+      late = true;
+      noteWork();
+    },
     /** Which script said it. */
     saidBy: () => lastLine.script.id,
     get: () => state,

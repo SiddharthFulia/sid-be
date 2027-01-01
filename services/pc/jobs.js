@@ -39,7 +39,7 @@ export function readPress(body) {
   return { do: verb, program, mode };
 }
 
-export function createJobs({ line, state, hangs, old, openJob, quietMs = 5 * MINUTE, mono = () => performance.now(), onChange = () => {} }) {
+export function createJobs({ line, state, hangs, old, openJob, quietMs = 5 * MINUTE, mono = () => performance.now(), onChange = () => {}, onGone = () => {} }) {
   let closed = false;
   const running = new Map();    // n -> { n, press, to, whole, before, names, log, taken, handed, timer }
   let pressed = [];             // when, in the last minute
@@ -124,6 +124,8 @@ export function createJobs({ line, state, hangs, old, openJob, quietMs = 5 * MIN
         line.drop(l.n);
         wait(r);
         if (HANDED.includes(l.step)) r.handed = true;
+        // Ended at once it can't say goodbye. The starter says "stopped" only when it has waited for the end of what it saw there.
+        if (r.whole && role === 'starter' && l.step === 'stopped') onGone(r.before);
         if (!ENDS.includes(l.step)) {
           const id = l.name ?? r.press.program, step = `${id} ${l.step}`;
           if (r.last !== step) r.log.line({ step: 'item', id, state: l.step, say: sentence(l.step, id) });      // both halves on the PC may say it

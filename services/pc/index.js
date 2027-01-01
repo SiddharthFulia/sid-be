@@ -15,7 +15,7 @@ import { createLine } from './line.js';
 import { createLogs } from './logs.js';
 import { signs } from './signs.js';
 import { createState } from './state.js';
-import { KINDS, SCRIPT, labelOf } from './words.js';
+import { KINDS, PROGRAMS, SCRIPT, labelOf } from './words.js';
 
 /** All of it, for the tests with times of their own. */
 export function createPc({ open = openJob, times = {}, mono, wall } = {}) {
@@ -31,7 +31,15 @@ export function createPc({ open = openJob, times = {}, mono, wall } = {}) {
   const hangs = () => line.on('starter') && state.window() === 'hangs';
   /** From before the script could be ended from here. */
   const old = () => (line.on(SCRIPT) && !line.can(SCRIPT, SCRIPT)) || (line.on('starter') && !line.can('starter', SCRIPT));
-  jobs = createJobs({ line, state, hangs, old, openJob: open, onChange: () => tell(), ...(times.quietMs && { quietMs: times.quietMs }), ...(mono && { mono }) });
+  /** The starter has ended the script, or seen it end. Another one that is there by now has nothing to do with it. */
+  function gone(id) {
+    if (!line.gone(id, SCRIPT)) return;
+    endedAt ??= now();
+    state.ended();
+    for (const name of ['window', ...PROGRAMS]) signs.over(name);
+    tell();
+  }
+  jobs = createJobs({ line, state, hangs, old, openJob: open, onChange: () => tell(), onGone: gone, ...(times.quietMs && { quietMs: times.quietMs }), ...(mono && { mono }) });
   const startedAt = () => (state.saidBy() === line.holder(SCRIPT)?.id ? state.get().began : null);
   const seenAt = () => iso(Math.max(line.holder(SCRIPT)?.seenAt ?? 0, line.holder('starter')?.seenAt ?? 0));
   const logs = createLogs({ ...clocks, startedAt, seenAt, wake: () => line.wake(), here: (role) => ({ on: line.on(role), can: line.can(role, 'logs'), quiet: line.quiet(role) }) });

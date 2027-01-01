@@ -120,6 +120,14 @@ export function createLine({ waitMs = 25_000, voidMs = 60_000, silentMs = 45_000
       waiting?.done([]);
       holder.seen = -Infinity;
     },
+    /** Somebody else has seen its end. Not for good, as a goodbye is: should it speak all the same, it is there again. */
+    gone(id, role) {
+      const { holder, waiting } = places[role];
+      if (!id || holder?.id !== id) return false;
+      waiting?.done([]);
+      holder.seen = -Infinity;
+      return true;
+    },
     /** This server ends: an open request would keep it waiting. */
     close() {
       closed = true;
