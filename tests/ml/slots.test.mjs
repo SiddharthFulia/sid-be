@@ -1,0 +1,140 @@
+// Two at work at the same time, and what a slow line may cost the others: nothing but the time its pieces take to learn.
+import test, { after, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+
+Object.assign(process.env, { ML_SERVER_SLOTS: '2', ML_AHEADS: '3', ML_PIECE_SLOW_MS: '1500', ML_PIECE_LATE_MS: '6000', ML_PIECE_FIRST_MS: '3000', ML_FEED_MS: '400', ML_GUEST_AT_ONCE: '4', ML_GPU_LOST_MS: '1500', ML_GPU_ON_MS: '5000' });
+const { browser, close, db, lanes, sleep, tables, until, worker } = await import('./stand.mjs');
+const { all, feeder, madeFile, order, same: sameModel } = await import('./file.mjs');
+const { meter } = await import('../../services/ml/slots.js');
+const { heldNow } = await import('../../services/ml/window.js');
+
+after(close);
+const same = (a, b, what) => assert.deepEqual(a, b, what), state = { free: 8 * 2 ** 30, late: 0 }, feeders = [];
+Object.assign(meter, { free: () => state.free, late: () => state.late });
+afterEach(async () => {
+  Object.assign(state, { free: 8 * 2 ** 30, late: 0 });
+  for (const f of feeders.splice(0)) f.stop();
+  for (const lane of Object.values(lanes)) { for (const run of lane.rows()) db.prepare('DELETE FROM ml_runs WHERE id = ?').run(run.id); for (const job of [...lane.jobs]) job.stop(); }
+  await until('all is quiet', () => Object.values(lanes).every((l) => !l.jobs.length && !l.rows().length));
+});
+const feed = (...given) => { const f = feeder(...given); feeders.push(f); return f; };
+const oneSlot = () => { state.free = 0; return until('one slot', () => lanes.server.slots() === 1); };
+const atWork = () => lanes.server.jobs.map((job) => job.run.id);
+
+test('two at the same time, a third waits, and /status says how many', async () => {
+  const people = [1, 2, 3].map(() => browser()), ids = [];
+  for (const p of people) ids.push((await p.slow({ ms: 20, steps: 5000 })).id);
+  await until('two are at work', () => atWork().length === 2);
+  const { server } = (await people[0].get('/status')).data, third = await people[2].run(ids[2]);
+  same([server.slots, server.running, server.waiting, third.status, third.position], [2, 2, 1, 'queued', 1]);
+  same(atWork(), ids.slice(0, 2));
+  await people[0].post(`/runs/${ids[0]}/stop`);
+  await until('the third has its turn', () => atWork().includes(ids[2]));
+  same((await people[0].run(ids[0])).status, 'stopped');
+});
+
+test('without room for a second one it gets none, and nobody is ended for it', async () => {
+  const [a, b, c] = [1, 2, 3].map(() => browser()), one = (await a.slow({ ms: 20, steps: 5000 })).id, two = (await b.slow({ ms: 20, steps: 5000 })).id, three = (await c.slow({ steps: 1 })).id;
+  await until('two are at work', () => atWork().length === 2);
+  for (const less of [{ free: 2 ** 30 }, { free: 8 * 2 ** 30, late: 80 }]) {
+    Object.assign(state, less);
+    await until('one slot', async () => (await a.get('/status')).data.server.slots === 1);
+    same(atWork().length, 2);
+  }
+  await b.post(`/runs/${two}/stop`);
+  await until('one is left', () => atWork().length === 1);
+  await sleep(1500);
+  same([atWork(), (await c.run(three)).status], [[one], 'queued']);
+  state.late = 0;
+  same((await c.ends(three)).status, 'done');
+});
+
+test('a slow line: while its pieces come somebody else has the slot, and it loses neither its turn nor a piece', async () => {
+  await oneSlot();                                                        // so that they are in each other's way
+  const slow = browser(), quick = [1, 2, 3].map(() => browser()), file = madeFile({ rows: 30_000 }), one = (await slow.order(order(file, { ms: 1 }))).id, f = feed(slow, one, file, { slow: 2500, atOnce: 1 });
+  await until('it is at work', () => atWork().includes(one));
+  const others = [], begun = Date.now();
+  for (const p of quick) others.push([p, (await p.slow({ ms: 20, steps: 20 })).id]);
+  for (const [p, id] of others) same((await p.ends(id)).status, 'done');
+  assert.ok(Date.now() - begun < 15_000, `${Date.now() - begun} ms for three short ones`);
+  same((await slow.run(one)).finishedAt, null);
+  const run = await slow.ends(one, 90_000);
+  same([run.status, run.code], ['done', null]);
+  await sameModel(slow, one, file);
+  same(new Set(f.sent).size, all(file).length);
+  assert.ok(run.pauses >= 1 && f.ears.of('queued').some((e) => e.why === 'late' && e.position === 1), JSON.stringify(f.ears.of('queued')));
+  same([lanes.server.slow.size, heldNow()], [0, 0]);
+});
+
+test('nobody else is there: a slow line keeps its slot', async () => {
+  const me = browser(), file = madeFile({ rows: 20_000 }), { id } = await me.order(order(file, { ms: 1 }));
+  feed(me, id, file, { slow: 2000, atOnce: 1 });
+  same([(await me.ends(id, 60_000)).status, (await me.run(id)).pauses], ['done', 0]);
+});
+
+test('three in the line send ahead, the fourth is not asked yet, and whoever is ready first begins first', async () => {
+  await oneSlot();
+  const busy = browser(), long = (await busy.slow({ ms: 20, steps: 5000 })).id, file = madeFile({ rows: 30_000 }), people = [1, 2, 3, 4].map(() => browser()), ids = [];
+  await until('the slot is taken', () => atWork().includes(long));
+  for (const p of people) ids.push((await p.order(order(file, { ms: 1 }))).id);
+  // The first one in the line listens, and its first piece isn't here yet.
+  let comes = false;
+  const fs = people.map((p, i) => feed(p, ids[i], file, i === 0 ? { only: () => comes } : {}));
+  await until('the two behind it are ready', () => ids.slice(1, 3).every((id) => lanes.server.aheadOf(id)?.window.ready()));
+  same(lanes.server.ahead.map((one) => one.id), ids.slice(0, 3));
+  const last = await people[3].run(ids[3]);
+  same([last.status, last.feed.want, fs[3].sent], ['queued', [], []]);
+  lanes.server.aheadOf(ids[0]).window.begun = true;
+  await busy.post(`/runs/${long}/stop`);
+  await until('the second one begins', () => atWork().some((id) => ids.slice(1).includes(id)));
+  same((await people[0].run(ids[0])).finishedAt, null);
+  comes = true;
+  for (const [i, p] of people.entries()) { same((await p.ends(ids[i], 90_000)).status, 'done'); await sameModel(p, ids[i], file); }
+});
+
+test('whoever pauses comes back into a line that is full', async () => {
+  const me = browser(), { queue } = lanes.server.numbers, run = await me.slow({ steps: 3 }), file = madeFile({ rows: 30_000 });
+  await me.ends(run.id);
+  await oneSlot();
+  const long = await browser().slow({ ms: 20, steps: 5000 }), { id } = await me.order(order(file, { ms: 1 }));
+  feed(me, id, file);
+  await me.post(`/runs/${id}/pause`);
+  same((await me.run(id)).status, 'paused');
+  lanes.server.numbers.queue = 2;
+  try {
+    for (let i = 0; i < 2; i++) await browser().slow({ steps: 1 });
+    const full = await browser().post('/runs', { model: 'test-slow', where: 'server', params: { steps: 1, ms: 1 }, data: null });
+    same([full.http, full.code], [503, 'QUEUE_FULL']);
+    const back = await me.post(`/runs/${id}/resume`, { print: file.print });
+    same([back.http, back.data?.run.id], [200, id], back.text);
+  } finally { lanes.server.numbers.queue = queue; }
+  same([tables().q.runById.get({ id }).finishedAt, !!long.id], [null, true]);
+});
+
+test('the card: as many as the PC says, one of them called at a time, and a run it does not know any more begins again', async () => {
+  const pc = worker(), people = [1, 2, 3].map(() => browser()), ids = [], set = { model: 'linear-regression', where: 'gpu', data: { set: 'line', rows: 200 } };
+  await pc.beat();
+  for (const p of people) ids.push((await p.order(set)).id);
+  const call = () => until('a run is called', async () => (await pc.get('/ml-next')).data?.runId), slots = async () => (await people[0].get('/status')).data.gpu.slots;
+  const first = await call();
+  same((await pc.get(`/ml-job/${first}`)).http, 200);
+  await pc.beat();
+  same([await slots(), (await pc.get('/ml-next')).data.runId], [1, null], 'an old worker takes one');
+  await pc.beat({ slots: 2, running: [first] });
+  const second = await call();
+  same((await pc.get(`/ml-job/${second}`)).http, 200);
+  await pc.beat({ slots: 9, running: [first, second] });
+  same([await slots(), (await pc.get('/ml-next')).data.runId, lanes.gpu.jobs.map((job) => job.run.id)], [2, null, [first, second]]);
+  // It has time for none: what is at work goes on.
+  await pc.beat({ slots: 0, running: [first, second] });
+  same([await slots(), (await pc.post('/ml-progress', { runId: first, step: 1, of: 3 })).http], [0, 200]);
+  await pc.post('/ml-stopped', { runId: second });
+  await sleep(300);
+  same((await pc.get('/ml-next')).data.runId, null);
+  // The worker was started anew and knows nothing of the first one.
+  const was = Date.now();
+  while (lanes.gpu.jobOf(first) && Date.now() - was < 10_000) { await pc.beat({ slots: 1, running: [] }); await sleep(200); }
+  assert.ok(Date.now() - was >= 1000, 'not at once: its first word may be on the way');
+  same([(await people[ids.indexOf(first)].run(first)).status, await call()], ['queued', first]);
+  await pc.beat({ off: true });
+});

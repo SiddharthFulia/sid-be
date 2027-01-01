@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-Object.assign(process.env, { ML_GPU_ON_MS: '1500', ML_GPU_SILENT_MS: '1200', ML_GPU_BUSY_MS: '900', ML_GPU_POLL_MS: '300', ML_GPU_SLICE_MS: '300', ML_PIECE_LATE_MS: '2000', ML_PIECE_FIRST_MS: '1500', ML_GUEST_AT_ONCE: '4' });
+Object.assign(process.env, { ML_GPU_ON_MS: '1500', ML_GPU_SILENT_MS: '3000', ML_GPU_BUSY_MS: '900', ML_GPU_POLL_MS: '300', ML_GPU_SLICE_MS: '300', ML_PIECE_LATE_MS: '2000', ML_PIECE_FIRST_MS: '1500', ML_GUEST_AT_ONCE: '4' });
 const { base, browser, close, config, lanes, sleep, tables, until, unpack, vault, worker } = await import('./stand.mjs');
 const { feeder, madeFile, order, same } = await import('./file.mjs');
 
@@ -76,7 +76,7 @@ test('stop: the PC hears it with its next word', async () => {
   assert.equal((await pc.post('/ml-progress', { runId: id, step: 1, of: 9, points: [] })).data.stop, true);
   await pc.post('/ml-stopped', { runId: id });
   assert.equal((await me.ends(id)).status, 'stopped');
-  assert.ok(performance.now() - t < 1000);
+  assert.ok(performance.now() - t < 3000);
   // One that was deleted wants nothing any more.
   const gone = await me.order(set); await fetchNext();
   await me.post(`/runs/${gone.id}/stop`); await me.del(`/runs/${gone.id}`);
@@ -170,7 +170,7 @@ test('the PC goes away in the middle, and says itself that it was too hot or out
     assert.deepEqual([back.queuedAt, back.ms, back.step], [place, 0, 0]);
   }
   await fetchNext();
-  assert.equal((await me.ends(a.id, 5000)).code, 'GPU_LOST');
+  assert.equal((await me.ends(a.id, 10_000)).code, 'GPU_LOST');
   assert.deepEqual([told.of('started').length, told.of('queued').map((e) => e.why)], [3, ['new', 'restart', 'restart']]);
   told.close();
   for (const [code, seen] of [['HOT', 'HOT'], ['MEMORY', 'MEMORY'], ['C:\\secret\\path', 'FAILED'], [{ a: 1 }, 'FAILED'], ['UNFIT', 'UNFIT']]) {

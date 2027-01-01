@@ -106,4 +106,4 @@ export default [
   entry('owner')(owner),
 ];
 /** For the section's own text. */
-export const ABOUT = `Training a model on the server, one at a time in a small process of its own with at most ${SERVER.memoryBytes / MB} MB and ${SERVER.runMs / MINUTE} minutes, or on the PC with the graphics card. What a visitor sends and trains belongs to their browser or account alone.`;
+export const ABOUT = `Training a model on the server, one or two at a time, each in a small process of its own with at most ${SERVER.memoryBytes / MB} MB and ${SERVER.runMs / MINUTE} minutes, or on the PC with the graphics card. What a visitor sends and trains belongs to their browser or account alone.`;

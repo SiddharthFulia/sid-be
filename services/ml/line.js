@@ -19,15 +19,15 @@ import { AGED_MS, LIMITS, PIECES } from './config.js';
 import { logLine } from './facts.js';
 import { Job, close } from './job.js';
 import { Arrivals, paces } from './pace.js';
-import { available, db, tables } from './schema.js';
+import { available, runsChanged, tables } from './schema.js';
 import { Diary } from './store.js';
 import { hangUp, note, quietFor, say } from './stream.js';
 import { Window } from './window.js';
 
 const GAP_MS = 50;                                      // between two runs
 const LOG = { ms: 20_000, atOnce: 25 };                 // so often a place in the line stands in the log of a run, and for so many runs in one step
-const FRESH_MS = 250;                                   // so long a look at the line is good when nothing was written
-const written = db.prepare('SELECT total_changes()').pluck();
+const FRESH_MS = 250;                                   // so long a look at the line is good when no run was changed: the waits get shorter by themselves
+const ROWS_MS = 2000;                                   // and so long who stands in it. Nothing but this section writes there (queries.js)
 const clamp = (v, low, high) => Math.min(high, Math.max(low, v));
 const arrivals = new Arrivals();                        // the same lines lead to both lanes
 /** The numbers in one piece, about. */
@@ -42,13 +42,15 @@ const wantsNothing = ({ pass, passes, part, parts }) => ({ want: [], pass, passe
 export class Lane {
   /**
    * numbers: SERVER or CARD. work: { free(): null or why nobody can start, slots(): how many may be at work right now, start(run) }.
-   * jobs: who is at work. closed: { why, at } when the owner of the site switched the place off: nobody new begins, and nobody is ended for it.
+   * jobs: who is at work. ahead: [{ id, window, … }] who sends pieces while they wait. slow: run → since when it makes room for others while its pieces come.
+   * closed: { why, at } when the owner of the site switched the place off: nobody new begins, and nobody is ended for it.
    */
-  constructor(name, numbers) { Object.assign(this, { name, numbers, work: null, jobs: [], ahead: null, served: new Map(), pace: paces[name], places: new Map(), logged: new Map(), blockedSince: null, called: null, resends: false, closed: null, seen: null }); }
+  constructor(name, numbers) { Object.assign(this, { name, numbers, work: null, jobs: [], ahead: [], slow: new Map(), served: new Map(), pace: paces[name], places: new Map(), logged: new Map(), blockedSince: null, called: null, resends: false, closed: null, seen: null }); }
 
   slots() { return this.work?.slots?.() ?? 1; }
   hasSlot() { return this.jobs.length < this.slots(); }
   jobOf(id) { return this.jobs.find((job) => job.run.id === id) ?? null; }
+  aheadOf(id) { return this.ahead.find((one) => one.id === id) ?? null; }
   /** null, or why nobody can begin: 'closed', 'off', 'busy', 'warm'. */
   blocked() { return this.closed ? 'closed' : this.work?.free() ?? null; }
 
@@ -70,16 +72,17 @@ export class Lane {
   order(rows = this.rows(), now = Date.now()) { return this.marked(rows, now).marks.map((m) => m.run); }
   /**
    * The line of this moment: { rows, list: in the fair order, marks, many: how many everybody has, and every address, at: id → its place, from 0,
-   * waits: [ms] or null, last: how long somebody waits who stands behind all }. Every write to the database makes it old.
+   * waits: [ms] or null, free and last: the same and for somebody who stands behind all, also while nobody can begin }. Every change of a run makes it old.
    */
   look() {
-    const mark = written.get(), now = Date.now();
-    if (this.seen?.mark === mark && now >= this.seen.now && now - this.seen.now < FRESH_MS) return this.seen;
-    const rows = tables().q.waiting.all({ lane: this.name }), { marks, many } = this.marked(rows, now), list = marks.map((m) => m.run);
-    return (this.seen = { mark, now, rows, marks, many, list, at: new Map(list.map((run, i) => [run.id, i])), ...this.waits(list) });
+    const mark = runsChanged(), now = Date.now(), before = this.seen?.mark === mark && now >= this.seen.now ? this.seen : null;
+    if (before && now - before.now < FRESH_MS) return before;
+    const kept = before && now - before.readAt < ROWS_MS, rows = kept ? before.rows : tables().q.waiting.all({ lane: this.name }), { marks, many } = this.marked(rows, now), list = marks.map((m) => m.run);
+    return (this.seen = { mark, now, readAt: kept ? before.readAt : now, rows, marks, many, list, at: new Map(list.map((run, i) => [run.id, i])), ...this.waits(list) });
   }
   rows() { return this.look().rows; }
-  ready(run) { return run.kind !== 'file' || (this.ahead?.id === run.id && this.ahead.window.ready()); }
+  /** Could it begin? With a file its next piece is here, and for one with a slow line all that has room: or it would only sit in the slot again. */
+  ready(run) { const window = run.kind === 'file' && this.aheadOf(run.id)?.window; return window === false || (!!window && window.ready() && (!this.slow.has(run.id) || window.full())); }
   /** Could somebody else begin if a slot were given back? Only then does anybody have to. */
   othersReady() { return !this.hasSlot() && this.rows().some((run) => this.ready(run)); }
 
@@ -103,24 +106,22 @@ export class Lane {
   sliceIsOver(run, since) { const { sliceMs } = this.numbers; return since > sliceMs && (since > 3 * sliceMs || this.rest(run) > sliceMs); }
   /** How long it keeps the slot from now on. */
   turn(run, since = 0) { const rest = this.rest(run), slice = Math.max(0, this.numbers.sliceMs - since); return run.kind !== 'file' || rest <= slice + this.numbers.sliceMs ? rest : slice; }
-  /** { waits: how long each of the list waits, in ms, last: and somebody behind all of them }. Both null when nobody can say. */
+  /** { free: how long each of the list waits, in ms, last: and somebody behind all of them }, as if everything went on from now. waits: the same, or null when nobody can begin: then nobody can say. */
   waits(list) {
-    if (this.blocked()) return { waits: null, last: null };
     const now = Date.now(), slots = Math.max(1, this.slots()), ends = this.jobs.map((job) => this.turn(job.run, now - job.since) + GAP_MS).sort((a, b) => a - b);
     // More at work than there may be right now: the first of them to end leave their slots to nobody.
-    const free = ends.length > slots ? ends.slice(ends.length - slots) : [...Array(slots - ends.length).fill(0), ...ends], next = () => free.indexOf(Math.min(...free));
-    const waits = list.map((run) => { const one = next(), at = free[one]; free[one] = at + this.turn(run) + GAP_MS; return Math.round(at); });
-    return { waits, last: Math.round(free[next()]) };
+    const at = ends.length > slots ? ends.slice(ends.length - slots) : [...Array(slots - ends.length).fill(0), ...ends], next = () => at.indexOf(Math.min(...at));
+    const free = list.map((run) => { const one = next(), from = at[one]; at[one] = from + this.turn(run) + GAP_MS; return Math.round(from); });
+    return { free, waits: this.blocked() ? null : free, last: Math.round(at[next()]) };
   }
-  /** How long a run would wait that stood here with this turn. It is in no line, or in the other one. */
+  /** How long a run would wait that stood here with this turn, once somebody can begin. It is in no line, or in the other one. */
   waitAs(run) {
-    const { marks, many, waits, last } = this.look();
-    if (!waits) return null;
+    const { marks, many, free, last } = this.look();
     const mine = this.mark(run, many.get(run.owner) ?? 0, many.get(`ip:${run.ipHash}`) ?? 0, Date.now()), at = marks.findIndex((m) => before(mine, m) < 0);
-    return at < 0 ? last : waits[at];
+    return at < 0 ? last : free[at];
   }
-  /** How long somebody would wait who came now. */
-  estimateFor(owner, ipHash = null) { return this.waitAs({ id: '~', owner, ipHash, queuedAt: Date.now() }); }
+  /** How long somebody would wait who came now, or null. */
+  estimateFor(owner, ipHash = null) { return this.blocked() ? null : this.waitAs({ id: '~', owner, ipHash, queuedAt: Date.now() }); }
   /** In how many ms a place in a full line gets free, about. */
   nextFreeMs() { const first = this.look().waits?.[0] ?? null; return first === null ? 120_000 : clamp(first, 5000, 600_000); }
   placeOf(id) {
@@ -128,9 +129,9 @@ export class Lane {
     return i === undefined ? { position: 0, inLine: list.length, estimateMs: null } : { position: i + 1, inLine: list.length, estimateMs: waits?.[i] ?? null };
   }
   shown(run) {
-    const job = this.jobOf(run.id);
+    const job = this.jobOf(run.id), ahead = this.aheadOf(run.id);
     if (run.status === 'running' && job) return { ms: Math.round(job.ms()), step: job.step, feed: job.shownFeed() };
-    const feed = run.kind !== 'file' ? null : this.ahead?.id === run.id ? { ...this.ahead.window.shown(), until: null } : wantsNothing(run);
+    const feed = run.kind !== 'file' ? null : ahead ? { ...ahead.window.shown(), until: null } : wantsNothing(run);
     if (run.status === 'queued' || run.status === 'feeding') return { ...this.placeOf(run.id), feed };
     return run.finishedAt ? {} : { feed };
   }
@@ -144,7 +145,7 @@ export class Lane {
       for (const job of [...this.jobs]) job.beat();
       const blocked = this.blocked(), now = Date.now();
       this.blockedSince = blocked === 'off' || blocked === 'busy' ? this.blockedSince ?? now : null;
-      if (this.closed) { if (this.ahead) this.forget(this.ahead.id); this.called = null; } else { this.tooLong(this.look().list, now); this.lookAhead(this.look().list, now); }
+      if (this.closed) { for (const { id } of [...this.ahead]) this.forget(id); this.called = null; } else { this.tooLong(this.look().list, now); this.lookAhead(this.look().list, now); }
       if (!blocked) this.fill();
       this.tellPlaces();
     } catch (err) { logger.error(`Machine learning: the line of the ${this.name}`, err.code ?? err.message); } finally { this.inTick = false; }
@@ -158,60 +159,64 @@ export class Lane {
       this.forget(run.id);
     }
   }
-  /** The first run with a file in the line gets a small window, so that its pieces are here when its turn comes. */
+  /** The first few runs with a file in the line get a small window, so that their pieces are here when their turn comes. A line to somebody's home is slower than any training, so several of them send at the same time. */
   lookAhead(list, now) {
-    const { q } = tables();
-    if (this.ahead && !list.some((run) => run.id === this.ahead.id)) this.forget(this.ahead.id);
-    const files = list.filter((run) => run.kind === 'file');
+    const first = [], files = list.filter((run) => run.kind === 'file');
     // Whoever hasn't been there for a minute isn't asked for pieces first: the next one begins without waiting for that.
-    while (files.length && this.ahead?.id !== files[0].id && quietFor(files[0].id, files[0].queuedAt) > 6 * PIECES.awayMs) this.pause(files.shift(), 'away');
-    const [first] = files;
-    if (!first) return;
-    if (this.ahead && this.ahead.id !== first.id) this.forget(this.ahead.id);
-    if (!this.ahead) this.open(first, new Window({ parts: first.parts, passes: first.passes, d: first.columns, max: PIECES.aheadBytes, at: [first.pass, first.part] }));
-    const { window } = this.ahead;
-    q.setStatus.run({ id: first.id, from: 'queued', status: 'feeding' });
+    while (files.length && first.length < PIECES.aheads) { const run = files.shift(); if (!this.aheadOf(run.id) && quietFor(run.id, run.queuedAt) > 6 * PIECES.awayMs) this.pause(run, 'away'); else first.push(run); }
+    for (const { id } of [...this.ahead]) if (!first.some((run) => run.id === id)) this.forget(id);
+    first.forEach((run, i) => this.lookAt(run, now, { next: i === 0, others: first.length + files.length > 1 }));
+  }
+  /** next: it is the first one. others: somebody stands behind it, or before. */
+  lookAt(run, now, { next, others }) {
+    const { q } = tables(), one = this.aheadOf(run.id) ?? this.open(run, new Window({ parts: run.parts, passes: run.passes, d: run.columns, max: PIECES.aheadBytes, at: [run.pass, run.part] })), { window } = one;
+    q.setStatus.run({ id: run.id, from: 'queued', status: 'feeding' });
     if (!window.want().length) return;
-    if (now - this.ahead.toldAt > PIECES.feedMs) this.tellFeed();
-    if (window.ready()) return;
-    if (quietFor(first.id, this.ahead.at) > PIECES.awayMs) { this.forget(first.id); this.pause(first, 'away'); return; }
-    // An empty slot waits for the first byte for 5 seconds, and for a slow piece only when nobody stands behind it.
-    const empty = this.hasSlot() && !this.work.free(), waits = now - Math.max(window.since, this.ahead.at);
-    if (waits < (empty && !window.begun ? PIECES.firstMs : PIECES.lateMs)) return;
-    if (window.arriving() && !(empty && files.length > 1)) return;
+    if (now - one.toldAt > PIECES.feedMs) this.tellFeed(one);
+    // A slow line may fill its window in peace, but not for ever, and nobody waits for a visitor who is gone.
+    if (window.ready()) { if (this.slow.has(run.id) && (quietFor(run.id, one.at) > PIECES.awayMs || now - Math.max(window.since, one.at) > PIECES.endMs)) this.slow.delete(run.id); return; }
+    if (quietFor(run.id, one.at) > PIECES.awayMs) { this.forget(run.id); this.pause(run, 'away'); return; }
+    // An empty slot waits for the first byte of the next one for 5 seconds. Somebody slow is not late: whoever is ready sooner begins sooner. But nobody needs longer for a piece than one may take.
+    const waits = now - Math.max(window.since, one.at);
+    if (waits < (window.arriving() ? PIECES.endMs : next && !window.begun && this.hasSlot() && !this.work.free() ? PIECES.firstMs : PIECES.lateMs)) return;
+    if (window.arriving() && !others) return;
     // It goes to the end of the line, and the third time it pauses. Whoever never sent anything pauses at once.
-    const late = window.begun ? first.late + 1 : PIECES.lates;
-    this.forget(first.id);
-    if (late >= PIECES.lates) { this.pause(first, 'late'); return; }
-    q.again.run({ id: first.id, at: now, late, attempt: first.attempt, pauses: 0 });
-    note(new Diary(first.id), 'run.queued', { ...this.placeOf(first.id), where: this.name, why: 'late' });
+    const late = window.begun ? run.late + 1 : PIECES.lates;
+    this.forget(run.id);
+    if (late >= PIECES.lates) { this.pause(run, 'late'); return; }
+    q.again.run({ id: run.id, at: now, late, attempt: run.attempt, pauses: 0 });
+    note(new Diary(run.id), 'run.queued', { ...this.placeOf(run.id), where: this.name, why: 'late' });
   }
   open(run, window) {
-    this.ahead = { id: run.id, window, at: Date.now(), toldAt: 0 };
-    window.changed = () => { clearImmediate(this.soon); this.soon = setImmediate(() => { this.tellFeed(); if (this.hasSlot()) this.tick(); }); };
-    this.tellFeed();
+    const one = { id: run.id, window, at: Date.now(), toldAt: 0, wish: null, soon: null };
+    this.ahead.push(one);
+    window.changed = () => { clearImmediate(one.soon); one.soon = setImmediate(() => { if (!this.ahead.includes(one)) return; this.tellFeed(one); if (this.hasSlot()) this.tick(); }); };
+    this.tellFeed(one);
+    return one;
   }
   /** Its window is gone: whoever sends stops at once, and hears when something is wanted again. */
-  close(id, window) { window.close(); const run = tables().q.runById.get({ id }); if (run && !run.finishedAt) say(id, 'run.feed', wantsNothing(run)); }
-  /** A run that gave the slot back keeps what was sent ahead, when it is the next one with a file again. */
+  close(id, window) { this.slow.delete(id); window.close(); const run = tables().q.runById.get({ id }); if (run && !run.finishedAt) say(id, 'run.feed', wantsNothing(run)); }
+  /** A run that gave the slot back keeps what was sent ahead, when it is one of the next ones with a file again. */
   hand(id, window) {
-    const first = this.look().list.find((run) => run.kind === 'file');
-    if (this.ahead || this.closed || first?.id !== id) { this.close(id, window); return; }
-    this.open(first, window);
+    const first = this.look().list.filter((run) => run.kind === 'file').slice(0, PIECES.aheads), run = first.find((one) => one.id === id);
+    if (this.closed || !run) { this.close(id, window); return; }
+    for (const one of [...this.ahead]) if (!first.some((r) => r.id === one.id)) this.forget(one.id);
+    this.open(run, window);
   }
-  tellFeed() {
-    if (!this.ahead) return;
-    const shown = this.ahead.window.shown(), wish = JSON.stringify(shown.want);
-    if (wish === this.ahead.wish && Date.now() - this.ahead.toldAt < PIECES.feedMs) return;
-    Object.assign(this.ahead, { wish, toldAt: Date.now() });
-    say(this.ahead.id, 'run.feed', { ...shown, until: null });
+  tellFeed(one) {
+    const shown = one.window.shown(), wish = JSON.stringify(shown.want);
+    if (wish === one.wish && Date.now() - one.toldAt < PIECES.feedMs) return;
+    Object.assign(one, { wish, toldAt: Date.now() });
+    say(one.id, 'run.feed', { ...shown, until: null });
   }
-  forget(id) { if (this.ahead?.id === id) { const { window } = this.ahead; this.ahead = null; tables().q.setStatus.run({ id, from: 'feeding', status: 'queued' }); this.close(id, window); } if (this.called?.id === id) this.called = null; }
+  /** It sends nothing ahead any more, and nobody waits for the PC to fetch it. */
+  forget(id) { const one = this.aheadOf(id); if (one) { this.ahead = this.ahead.filter((other) => other !== one); tables().q.setStatus.run({ id, from: 'feeding', status: 'queued' }); this.close(id, one.window); } if (this.called?.id === id) this.called = null; }
 
   /** Whoever's turn it is begins, as long as there is a slot. The PC fetches its run later: then one is called at a time. */
   fill() {
     while (this.hasSlot()) {
-      const next = this.look().list.find((run) => this.ready(run)), many = this.jobs.length;
+      // When nobody is, the slot is better used by one with a slow line than by nobody.
+      const { list } = this.look(), next = list.find((run) => this.ready(run)) ?? list.find((run) => this.slow.has(run.id) && this.aheadOf(run.id)?.window.ready()), many = this.jobs.length;
       if (next) this.work.start(next);
       if (this.jobs.length === many) return;
     }
@@ -220,8 +225,8 @@ export class Lane {
   begin(run, { workerId = null } = {}) {
     const { q } = tables();
     q.start.run({ id: run.id, at: Date.now(), workerId });
-    const window = this.ahead?.id === run.id ? this.ahead.window : run.kind === 'file' ? new Window({ parts: run.parts, passes: run.passes, d: run.columns, max: PIECES.windowBytes, at: [run.pass, run.part] }) : null;
-    if (this.ahead?.id === run.id) this.ahead = null;
+    const ahead = this.aheadOf(run.id), window = ahead ? ahead.window : run.kind === 'file' ? new Window({ parts: run.parts, passes: run.passes, d: run.columns, max: PIECES.windowBytes, at: [run.pass, run.part] }) : null;
+    if (ahead) this.ahead = this.ahead.filter((one) => one !== ahead);
     this.called = null;
     this.places.delete(run.id);
     const job = new Job(this, q.runById.get({ id: run.id }), this.numbers, window), { pauses, attempt } = job.run;
@@ -230,12 +235,11 @@ export class Lane {
     this.seen = null;
     return job;
   }
-  /** From Job: the slot is free. */
-  free(job, status = null) {
+  /** From Job: the slot is free. turn: it only makes room, or had to end through no fault of its own, and doesn't stand behind the others for it. */
+  free(job, status = null, { turn = false } = {}) {
     this.jobs = this.jobs.filter((one) => one !== job);
     this.seen = null;
-    this.served.delete(job.run.owner);
-    this.served.set(job.run.owner, Date.now());
+    if (!turn) { this.served.delete(job.run.owner); this.served.set(job.run.owner, Date.now()); }
     if (this.served.size > 1000) this.served.delete(this.served.keys().next().value);
     if (status === 'done' && !job.file) this.pace.learn(job.run.model, job.run.ops, job.before);
     // Not from one whose visitor was away or too late: that says nothing about the next one.
@@ -267,7 +271,7 @@ export class Lane {
     if (due.length) tables().own.transaction(() => { for (const [id, position] of due) { this.logged.set(id, { position, at: now }); logLine(new Diary(id), 'line', { position, inLine: list.length }); } })();
   }
   /** The window in which a piece of this run may have a place, or null. */
-  windowOf(id) { return this.jobOf(id)?.window ?? (this.ahead?.id === id ? this.ahead.window : null); }
+  windowOf(id) { return this.jobOf(id)?.window ?? this.aheadOf(id)?.window ?? null; }
 }
 
 export const lanes = {};
@@ -275,12 +279,15 @@ let timer = null;
 /** `every`: ms between two looks. Nothing of this runs while nobody waits or trains. */
 export function addLane(lane) { lanes[lane.name] = lane; }
 const busy = () => Object.values(lanes).some((lane) => lane.jobs.length || lane.rows().length);
-const EVERY = Math.min(1000, PIECES.lateMs / 10, PIECES.awayMs / 5);
+const EVERY = Math.min(1000, PIECES.lateMs / 10, PIECES.awayMs / 5), hooks = [];
+/** Called after each look at both lines: place.js. */
+export const onLook = (then) => { hooks.push(then); };
+const tickAll = () => { for (const lane of Object.values(lanes)) lane.tick(); for (const then of hooks) then(); };
 export function look() {
   if (!available()) return;
-  for (const lane of Object.values(lanes)) lane.tick();
+  tickAll();
   if (timer || !busy()) return;
-  timer = setInterval(() => { for (const lane of Object.values(lanes)) lane.tick(); if (!busy()) { clearInterval(timer); timer = null; } }, EVERY);
+  timer = setInterval(() => { tickAll(); if (!busy()) { clearInterval(timer); timer = null; } }, EVERY);
   timer.unref();
 }
 export const lookSoon = () => { setImmediate(look); };
@@ -303,7 +310,7 @@ export function letGoOfDeleted() {
   hangUp((id) => !q.runById.get({ id }));
   for (const lane of Object.values(lanes)) {
     for (const job of [...lane.jobs]) if (!q.runById.get({ id: job.run.id })) job.gone();
-    for (const one of [lane.ahead, lane.called]) if (one && !q.runById.get({ id: one.id })) lane.forget(one.id);
+    for (const one of [...lane.ahead, lane.called]) if (one && !q.runById.get({ id: one.id })) lane.forget(one.id);
   }
   lookSoon();
 }

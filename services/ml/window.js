@@ -1,4 +1,4 @@
-// The pieces of a large file that are in memory: of the run at work, and of the next one in line. Nobody else has any.
+// The pieces of a large file that are in memory: of the runs at work, and of the next few in line. Nobody else has any.
 //
 // A window is a row of places, one for each of the next pieces. A place is as large as a piece can be, so what is
 // here and on its way can never be more than places × that size, however much is sent and however fast. A piece
@@ -24,7 +24,7 @@ export class Window {
     all.add(this);
   }
 
-  /** From the 16 MB of the next in line to the 64 MB of a run at work, and back. What no longer has a place goes. */
+  /** From the smaller window of somebody in line to the one of a run at work, and back. What no longer has a place goes. */
   resize(max) {
     this.places = Math.max(1, Math.min(PIECES.most, Math.floor(max / this.size)));
     this.max = this.places * this.size;
@@ -52,6 +52,8 @@ export class Window {
   /** Is the next piece on its way, and did some of it come in the last seconds? */
   arriving() { const one = this.coming.get(this.next); return !!one && one.alive(); }
   ready() { return this.next >= this.end || this.here.has(this.next); }
+  /** Nothing more has room. */
+  full() { return !this.want().length; }
 
   /** A place for a piece that is about to be read. Who tries again takes over: the connection of before is lost. why(): the error for whoever loses it. */
   reserve(pass, part, why) {
