@@ -130,7 +130,9 @@ function makeAgent(arena, { params, way, rng }) {
   };
   me.run = (until) => { while (me.moves < until) me.round(); };
   me.act = act;
-  me.measure = () => {                                                // doubt of the policy on the last states, and how far the critic is off
+  me.measure = (again = false) => {                                   // doubt of the policy on the last states, and how far the critic is off
+    if (me.measured === me.rounds && !again) return;                  // no round since the last time: the same numbers
+    me.measured = me.rounds;
     const { X, n, goal } = me.batch, p = chances(b, X, n);
     let h = 0;
     for (let i = 0; i < n * k; i++) if (p[i] > 0) h -= p[i] * Math.log2(p[i]);
@@ -199,7 +201,7 @@ function* train({ data, params, way, rng, look }) {
     } : {})) return state();
   }
   const end = state();
-  me.measure();                                                        // the last numbers belong to the weights that come back
+  me.measure(true);                                                    // the last numbers belong to the weights that come back
   if (!look) { yield frame('done', {}); return end; }
   for (const f of P.watch(60, true)) if (yield frame(...f)) return end;
   const { reward, solved } = scoreOf(end, 50);                         // what comes back are the kept weights, so the last numbers are theirs too
@@ -290,9 +292,10 @@ export default {
   where: ['browser'],
   seconds: 12,
   cost({ params: { moves, agents, hidden, epochs, study, stretch, episodes }, way, look }) {
-    const { inputs, cells = 0, k, d, most } = widest, n = way === 'reinforce' || way === 'baseline' ? episodes * most : SIDE * stretch, weights = hidden * (2 * inputs + k + 5) + k + 1, all = weights + 2 * hidden * cells;
-    const passes = way === 'ppo' ? epochs : way === 'actor' ? 1 + study / 4 : 1, steps = moves / Math.min(n, 8 * 20) * (way === 'ppo' ? 4 * epochs : passes);
-    return { ops: agents * (moves * (4000 + 20 * hidden + passes * (1500 + 15 * weights)) + steps * 8 * all) + (look ? 2e9 : 2e8), bytes: 4e6 + agents * (400 * all + n * 8 * (3 * d + 2 * inputs + 30 * hidden / (way === 'ppo' ? 4 : 1) + 40)) };
+    // How often each move goes through a net: forward when it is made, there and back when it is learned. The factors are measured, in all six worlds.
+    const ask = { reinforce: 1, baseline: 2, actor: 3, ppo: 3 }[way], learn = { reinforce: 1, baseline: 2, actor: 1 + study, ppo: 2 * epochs }[way], whole = way === 'reinforce' || way === 'baseline';
+    const { inputs, cells = 0, k, d, most } = widest, n = whole ? episodes * most : SIDE * stretch, all = hidden * (2 * inputs + k + 5 + 2 * cells) + k + 1, batch = whole ? 60 * episodes : way === 'ppo' ? n / 4 : n;
+    return { ops: agents * Math.max(moves, whole ? n / 2 : 0) * (46 * ask * (hidden + 8) + learn * (16 * (hidden + 4) + 1250 / batch)) + 9e7 + (look ? 1.4e8 : 0), bytes: 5.2e7 + agents * (200 * all + n * 8 * (3 * d + 2 * inputs + 18 * hidden / (way === 'ppo' ? 4 : 1) + 40)) + (look ? 1.5e7 : 0) };
   },
   grads({ params, way, rng }) {
     const arena = arenaOf(null, worlds), b = build(arena, 6, rng), n = 24, S = new Float64Array(n * arena.d), { actor } = b;
