@@ -14,6 +14,7 @@
 // { ownerHash, vault }, as in gameStore.js. No player leaves this file with its owner.
 
 import { db } from '../aiVideo/db.js';
+import { look } from '../database/threads.js';
 import { GameRefused } from './gameInput.js';
 import { NOT_NOW, hasOwners, isTheirs } from './owners.js';
 
@@ -91,19 +92,23 @@ export const insertPuzzlesTx = db.transaction((rows) => {
   return inserted;
 });
 
+const COUNT = 'SELECT COUNT(*) AS c FROM chess_puzzles';
 export function puzzlesCount() {
-  return db.prepare('SELECT COUNT(*) AS c FROM chess_puzzles').get().c;
+  return db.prepare(COUNT).get().c;
 }
+/** Nobody has imported the library yet. */
+export const noPuzzles = () => !db.prepare('SELECT 1 FROM chess_puzzles LIMIT 1').get();
 
 // ── User management ────────────────────────────────────────────────
 // `mine`: made by the browser that asks. The vault doesn't make them one's own.
-export function listPuzzleUsers(who) {
+export async function listPuzzleUsers(who) {
   const owner = hasOwners('puzzles') ? 'ownerHash' : 'NULL AS ownerHash';
-  return db.prepare(`
+  const [users] = await look([`
     SELECT id, name, rating, solved_count, created_at, last_active_at, ${owner}
     FROM chess_puzzle_users
     ORDER BY last_active_at DESC NULLS LAST, created_at DESC
-  `).all().map(({ ownerHash, ...user }) => ({ ...user, mine: isTheirs(ownerHash, { ownerHash: who?.ownerHash }) }));
+  `]);
+  return users.map(({ ownerHash, ...user }) => ({ ...user, mine: isTheirs(ownerHash, { ownerHash: who?.ownerHash }) }));
 }
 
 const rowOf = (id) => db.prepare('SELECT * FROM chess_puzzle_users WHERE id = ?').get(id);
@@ -146,8 +151,9 @@ function bumpLastActive(userId) {
 //
 // SQL note: `ORDER BY RANDOM() LIMIT 1` is correct for this load (one
 // row out of ~100k); SQLite scans the rating-index range then sorts
-// the bucket. No detectable pattern client-side.
-export function pickNextPuzzle({ userId, difficulty }) {
+// the bucket. No detectable pattern client-side. Sorting the bucket takes
+// some milliseconds, so a thread does it.
+export async function pickNextPuzzle({ userId, difficulty }) {
   const user = getPuzzleUser(userId);
   if (!user) return null;
   const bracket = DIFFICULTY_BRACKETS[difficulty] || DIFFICULTY_BRACKETS.easy;
@@ -156,7 +162,7 @@ export function pickNextPuzzle({ userId, difficulty }) {
 
   // Pull one puzzle in the bracket, not yet SOLVED by this user.
   // (We let the user retry failed puzzles by filtering only on success=1.)
-  const row = db.prepare(`
+  const [row] = await look([`
     SELECT p.*
     FROM chess_puzzles p
     WHERE p.rating BETWEEN ? AND ?
@@ -166,14 +172,14 @@ export function pickNextPuzzle({ userId, difficulty }) {
       )
     ORDER BY RANDOM()
     LIMIT 1
-  `).get(minRating, maxRating, userId);
+  `, [minRating, maxRating, userId], 'get']);
 
   if (!row) {
     // Bracket dry — relax max upward in 200-rating chunks until we find one.
     // Beats showing "no puzzles available" because the user is on the
     // hard-rating frontier of the imported subset.
     for (let bump = 200; bump <= 1500; bump += 200) {
-      const widened = db.prepare(`
+      const [widened] = await look([`
         SELECT p.* FROM chess_puzzles p
         WHERE p.rating BETWEEN ? AND ?
           AND p.puzzle_id NOT IN (
@@ -181,7 +187,7 @@ export function pickNextPuzzle({ userId, difficulty }) {
             WHERE user_id = ? AND success = 1
           )
         ORDER BY RANDOM() LIMIT 1
-      `).get(minRating, maxRating + bump, userId);
+      `, [minRating, maxRating + bump, userId], 'get']);
       if (widened) return widened;
     }
     return null;
@@ -242,22 +248,19 @@ export function recordAttempt({ userId, puzzleId, success, attemptsUsed, viewedS
   return { user: getPuzzleUser(userId), ratingDelta: delta };
 }
 
-function listRecentAttempts(userId, limit = 10) {
-  return db.prepare(`
-    SELECT a.*, p.rating AS puzzle_rating, p.themes
-    FROM chess_puzzle_attempts a
-    LEFT JOIN chess_puzzles p ON p.puzzle_id = a.puzzle_id
-    WHERE a.user_id = ?
-    ORDER BY a.created_at DESC
-    LIMIT ?
-  `).all(userId, Math.min(Math.max(parseInt(limit, 10) || 10, 1), 100));
-}
+const RECENT = `
+  SELECT a.*, p.rating AS puzzle_rating, p.themes
+  FROM chess_puzzle_attempts a
+  LEFT JOIN chess_puzzles p ON p.puzzle_id = a.puzzle_id
+  WHERE a.user_id = ?
+  ORDER BY a.created_at DESC
+  LIMIT ?
+`;
 
-export function getPuzzleStats(userId, who) {
+export async function getPuzzleStats(userId, who) {
   const user = getPuzzleUser(userId);
   if (!user) return null;
-  const totalAvailable = puzzlesCount();
-  const recent = listRecentAttempts(userId, 10);
+  const [{ c: totalAvailable }, recent] = await look([COUNT, [], 'get'], [RECENT, [userId, 10]]);
   // Mark last_active for the dropdown's "active recently" sort. Others only look.
   if (playsFor(userId, who)) bumpLastActive(userId);
   return {
@@ -270,34 +273,44 @@ export function getPuzzleStats(userId, who) {
   };
 }
 
-export function getGlobalPuzzleStats() {
-  const totalPuzzles = puzzlesCount();
-  const totalUsers   = db.prepare(`SELECT COUNT(*) AS c FROM chess_puzzle_users`).get().c;
-  const totalAttempts = db.prepare(`SELECT COUNT(*) AS c FROM chess_puzzle_attempts`).get().c;
-  const totalSolved   = db.prepare(`SELECT COUNT(*) AS c FROM chess_puzzle_attempts WHERE success = 1`).get().c;
-  const ratingBuckets = db.prepare(`
-    SELECT
-      SUM(CASE WHEN rating <  1200 THEN 1 ELSE 0 END) AS beginner,
-      SUM(CASE WHEN rating BETWEEN 1200 AND 1599 THEN 1 ELSE 0 END) AS club,
-      SUM(CASE WHEN rating BETWEEN 1600 AND 1999 THEN 1 ELSE 0 END) AS intermediate,
-      SUM(CASE WHEN rating BETWEEN 2000 AND 2399 THEN 1 ELSE 0 END) AS advanced,
-      SUM(CASE WHEN rating >= 2400              THEN 1 ELSE 0 END) AS master
-    FROM chess_puzzles
-  `).get();
-  const topThemes = db.prepare(`
-    SELECT theme, COUNT(*) AS n FROM (
-      SELECT TRIM(value) AS theme
-      FROM chess_puzzles, json_each('["' || REPLACE(themes, ' ', '","') || '"]')
-      WHERE themes IS NOT NULL AND themes != ''
-    )
-    GROUP BY theme ORDER BY n DESC LIMIT 8
-  `).all().map(r => ({ theme: r.theme, count: r.n }));
+// ── The library as a whole ─────────────────────────────────────────
+// To go through all themes takes a tenth of a second. It is done in a thread, and
+// only again when puzzles have come or gone.
+let library = { of: null, ratingBuckets: null, topThemes: null };
+
+export async function getGlobalPuzzleStats() {
+  const [puzzles, users, attempts, solved] = await look(
+    ['SELECT COUNT(*) AS c, MAX(rowid) AS last FROM chess_puzzles', [], 'get'],
+    ['SELECT COUNT(*) AS c FROM chess_puzzle_users', [], 'get'],
+    ['SELECT COUNT(*) AS c FROM chess_puzzle_attempts', [], 'get'],
+    ['SELECT COUNT(*) AS c FROM chess_puzzle_attempts WHERE success = 1', [], 'get'],
+  );
+  const of = `${puzzles.c} ${puzzles.last}`;
+  if (library.of !== of) {
+    const [ratingBuckets, themes] = await look([`
+      SELECT
+        SUM(CASE WHEN rating <  1200 THEN 1 ELSE 0 END) AS beginner,
+        SUM(CASE WHEN rating BETWEEN 1200 AND 1599 THEN 1 ELSE 0 END) AS club,
+        SUM(CASE WHEN rating BETWEEN 1600 AND 1999 THEN 1 ELSE 0 END) AS intermediate,
+        SUM(CASE WHEN rating BETWEEN 2000 AND 2399 THEN 1 ELSE 0 END) AS advanced,
+        SUM(CASE WHEN rating >= 2400              THEN 1 ELSE 0 END) AS master
+      FROM chess_puzzles
+    `, [], 'get'], [`
+      SELECT theme, COUNT(*) AS n FROM (
+        SELECT TRIM(value) AS theme
+        FROM chess_puzzles, json_each('["' || REPLACE(themes, ' ', '","') || '"]')
+        WHERE themes IS NOT NULL AND themes != ''
+      )
+      GROUP BY theme ORDER BY n DESC LIMIT 8
+    `]);
+    library = { of, ratingBuckets, topThemes: themes.map((r) => ({ theme: r.theme, count: r.n })) };
+  }
   return {
-    totalPuzzles,
-    totalUsers,
-    totalAttempts,
-    totalSolved,
-    ratingBuckets,
-    topThemes,
+    totalPuzzles: puzzles.c,
+    totalUsers: users.c,
+    totalAttempts: attempts.c,
+    totalSolved: solved.c,
+    ratingBuckets: library.ratingBuckets,
+    topThemes: library.topThemes,
   };
 }

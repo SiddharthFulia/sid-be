@@ -21,7 +21,7 @@ import {
   createPuzzleUser, deletePuzzleUser,
   pickNextPuzzle, getPuzzleById,
   recordAttempt, getPuzzleStats, getGlobalPuzzleStats,
-  puzzlesCount,
+  noPuzzles,
   POINTS,
 } from '../../services/chess/puzzleStore.js';
 
@@ -46,9 +46,9 @@ const LOSS_MESSAGES = [
 function pick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
 
 // ── Users ─────────────────────────────────────────────────────────
-export const getPuzzleUsersList = (req, res) => {
+export const getPuzzleUsersList = async (req, res) => {
   try {
-    return success(res, { items: listPuzzleUsers(whoAsks(req)) });
+    return success(res, { items: await listPuzzleUsers(whoAsks(req)) });
   } catch (err) {
     logger.error('chess puzzle users list failed', err.message);
     return error(res, err.message);
@@ -95,21 +95,21 @@ export const removePuzzleUser = (req, res) => {
 };
 
 // ── Puzzle fetch ──────────────────────────────────────────────────
-export const getNextPuzzle = (req, res) => {
+export const getNextPuzzle = async (req, res) => {
   try {
     const userId = parseInt(req.query.userId, 10);
     const difficulty = String(req.query.difficulty || 'easy').toLowerCase();
     if (!Number.isFinite(userId)) return error(res, 'userId is required', 400);
     if (!DIFFICULTIES.has(difficulty)) return error(res, 'difficulty must be easy | medium | hard', 400);
 
-    if (puzzlesCount() === 0) {
+    if (noPuzzles()) {
       return error(res, 'puzzle library not imported yet — run scripts/import-lichess-puzzles.mjs', 503);
     }
 
     const user = getPuzzleUser(userId);
     if (!user) return error(res, 'user not found', 404);
 
-    const row = pickNextPuzzle({ userId, difficulty });
+    const row = await pickNextPuzzle({ userId, difficulty });
     if (!row) return error(res, 'no fresh puzzles left in this bracket — try a different difficulty', 404);
 
     // Shape the response in camelCase. Don't leak the full solution moves
@@ -196,11 +196,11 @@ export const postAttempt = (req, res) => {
 };
 
 // ── Stats ─────────────────────────────────────────────────────────
-export const getStats = (req, res) => {
+export const getStats = async (req, res) => {
   try {
     const userId = parseInt(req.query.userId, 10);
     if (!Number.isFinite(userId)) return error(res, 'userId required', 400);
-    const stats = getPuzzleStats(userId, whoAsks(req));
+    const stats = await getPuzzleStats(userId, whoAsks(req));
     if (!stats) return error(res, 'user not found', 404);
     return success(res, stats);
   } catch (err) {
@@ -210,9 +210,9 @@ export const getStats = (req, res) => {
 };
 
 // ── Global stats (admin + FE banner) ──────────────────────────────
-export const getGlobalStats = (_req, res) => {
+export const getGlobalStats = async (_req, res) => {
   try {
-    return success(res, getGlobalPuzzleStats());
+    return success(res, await getGlobalPuzzleStats());
   } catch (err) {
     logger.error('chess puzzle global stats failed', err.message);
     return error(res, err.message);
