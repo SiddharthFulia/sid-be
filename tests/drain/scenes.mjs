@@ -1,0 +1,273 @@
+// Moments a random restart does not hit often enough. Each scene gets the running server and
+// gives back a list of what is wrong, empty when all is well.
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { Cut, Refused, openMatch } from './work.mjs';
+
+const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
+const MIX = ['join', 'drawing', 'room', 'chat', 'prepare', 'tool', 'learn', 'video', 'audio', 'picture'];
+
+/** Orders of these kinds, a moment to get going, then `act`, then everything counted. */
+async function around(S, t, tag, names, lead, act) {
+  const b = t.book(tag);
+  S.calm();
+  for (const k of names) b.give(k);
+  await sleep(lead);
+  await act(b);
+  await b.settle(75_000, t.say);
+  await b.close();
+  const bad = t.faults(b.orders);
+  return { bad: bad.map(t.tellFault), orders: b.orders };
+}
+
+/** Open tabs: each has ordered three things and listens to all of them, and comes back a second after its line broke, as EventSource does. */
+async function tabs(S, n) {
+  const streams = [], stop = new AbortController();
+  let on = true;
+  for (let i = 0; i < n; i += 1) {
+    const v = S.visitor();
+    const chat = await v.say('POST', '/api/swarm/messages', { text: `a slow answer please, take your time mark-tab-${Date.now()}-${i}` });
+    const learn = await v.say('POST', '/api/ml/runs', { model: 'test-slow', where: 'server', data: null, params: { steps: 1000, ms: 20 } }, { headers: { 'x-player': '1' } });
+    const video = await v.say('POST', '/api/ai-video/generate', { prompt: `A red kite, mark-tab-${i}`, provider: 'optimized', mode: 'preview' });
+    for (const url of [`/api/swarm/runs/${chat.run.runId}/events?after=0`, `/api/ml/runs/${learn.run.id}/events?after=0`, `/api/events/job/${video.jobId}`]) streams.push({ v, url, cut: 0, back: 0 });
+  }
+  const listen = async (s) => {
+    while (on) {
+      let whole = false;
+      try {
+        const res = await fetch(S.base + s.url, { headers: s.v.headers({ accept: 'text/event-stream' }), signal: stop.signal });
+        // 404 and 204 tell a page that there is nothing more to hear: that is an end, not a loss.
+        if (res.status === 404 || res.status === 204) { s.back ||= s.cut ? Date.now() : 0; return; }
+        if (res.status !== 200) throw new Error(String(res.status));
+        if (s.cut && !s.back) s.back = Date.now();
+        for await (const part of res.body) void part;
+        whole = true;
+      } catch { /* cut */ }
+      if (!on) return;
+      if (!s.cut) s.cut = Date.now(); else if (whole && s.back) return;
+      await sleep(1000);
+    }
+  };
+  const all = streams.map(listen);
+  return async () => { on = false; stop.abort(); await Promise.all(all); return { back: streams.filter((s) => s.cut).map((s) => (s.back ? s.back - s.cut : Infinity)) }; };
+}
+
+export const scenes = {
+  /** Somebody presses the button twice, and a third time while the new one begins. */
+  async twice(S, t) {
+    const { bad } = await around(S, t, 'tw', MIX, 2500, async () => {
+      const first = S.restart('normal', { hold: 15_000 });
+      await sleep(400);
+      await Promise.all([first, S.restart('plain')]);
+      await sleep(300);
+      await S.restart('normal', { hold: 15_000 });
+    });
+    return bad;
+  },
+
+  /** "Force it now" in the middle of a normal restart. */
+  async forced(S, t) {
+    const { bad } = await around(S, t, 'fo', MIX, 2500, async () => {
+      const force = { now: false }, going = S.restart('normal', { hold: 60_000, force });
+      await sleep(900); force.now = true;
+      await going;
+    });
+    return bad;
+  },
+
+  /** The broker is gone, work comes in, the server restarts, the broker comes back. */
+  async broker(S, t) {
+    if (!S.broker && !S.rabbit) return ['no broker to take away'];
+    const { bad } = await around(S, t, 'br', ['video', 'chat'], 800, async (b) => {
+      const back = S.broker ? await S.broker.away() : await S.rabbit.away();
+      await sleep(600);
+      for (const k of ['video', 'picture', 'lipsync', 'audio', 'mesh', 'download', 'chat']) b.give(k);
+      await sleep(2500);
+      await S.restart('normal', { hold: 10_000 });
+      for (const k of ['picture', 'audio', 'chat']) b.give(k);
+      await sleep(3000);
+      await back();
+    });
+    return bad;
+  },
+
+  /** The disk is full for a while, and the server restarts meanwhile. */
+  async disk(S, t) {
+    const { bad, orders } = await around(S, t, 'di', ['join', 'cobalt', 'tool', 'prepare', 'chat'], 1200, async (b) => {
+      S.free(0);
+      for (const k of ['join', 'cobalt', 'tool', 'prepare', 'room', 'drawing', 'chat']) b.give(k);
+      await sleep(1500);
+      await S.restart('normal', { hold: 15_000 });
+      await sleep(1500);
+      S.free(null);
+      for (const k of ['join', 'tool', 'chat']) b.give(k);
+    });
+    const later = orders.slice(-3).filter((o) => t.verdict(o) !== 'once').map((o) => `after there is room again ${o.kind} ended as "${t.verdict(o)}"`);
+    return [...bad, ...later];
+  },
+
+  /** Work that kills its process every time. It must not go round for ever, and the others must get their turn. */
+  async poison(S, t) {
+    const words = [], file = path.join(S.run, 'poison'), died = path.join(S.run, 'died'), wrong = [];
+    const b = t.book('po');
+    fs.rmSync(died, { force: true }); S.calm();
+    const bad = ['drawing', 'room', 'chat'].map((k) => b.give(k, { poison: true }));
+    for (const o of bad) words.push(o.kind === 'room' ? `room_${o.v.mark.replace(/-/g, '_')}` : o.v.mark);
+    fs.writeFileSync(file, words.join('\n'));
+    await sleep(6000);
+    for (const k of ['join', 'audio', 'chat', 'tool', 'learn']) b.give(k);
+    await b.settle(90_000, t.say);
+    fs.rmSync(file, { force: true });
+    await b.close();
+    const deaths = fs.existsSync(died) ? fs.readFileSync(died, 'utf8').trim().split('\n') : [];
+    bad.forEach((o, i) => {
+      const n = deaths.filter((d) => d.startsWith(`${words[i]} `)).length, v = t.verdict(o);
+      if (!n && v !== 'line broke') wrong.push(`  ${o.kind}: it never killed anything, so this proved nothing (${v})`);
+      if (n > 3) wrong.push(`  ${o.kind} ended its process ${n} times, three at most were agreed`);
+      if (!['told', 'line broke'].includes(v)) wrong.push(`${t.tellFault(o)}; it ended its process ${n} times`);
+      else t.say(`  ${o.kind} ended its process ${n} times, then: ${o.say.slice(0, 100)}`);
+    });
+    wrong.push(...t.faults(b.orders.filter((o) => !o.poison)).map(t.tellFault));
+    return wrong;
+  },
+
+  /** A new version comes while everybody works: the same steps as .github/workflows/deploy.yml. */
+  async deploy(S, t) {
+    const { bad } = await around(S, t, 'de', MIX, 2500, async () => { await S.restart('deploy', { hold: 15_000 }); });
+    return bad;
+  },
+
+  /** A file half sent: the page goes on with the next piece after a restart of each kind. */
+  async half(S, t) {
+    const wrong = [], bytes = fs.readFileSync(S.clips.one);
+    for (const how of ['normal', 'force', 'crash']) {
+      const v = S.visitor();
+      try {
+        const begun = await v.say('POST', '/api/editor/media', { name: 'clip.mp4', bytes: bytes.length, type: 'video/mp4', fingerprint: `${v.key}` }), size = begun.media.chunkBytes, all = Math.ceil(bytes.length / size);
+        const piece = (i) => v.say('PUT', `/api/editor/media/${begun.media.id}/chunks/${i}`, Buffer.from(bytes.subarray(i * size, (i + 1) * size)), { headers: { 'content-type': 'application/octet-stream' } });
+        await piece(0);
+        const late = all > 1 ? piece(1).catch((err) => err) : null;
+        await S.restart(how, { hold: 8000 });
+        await late;
+        const again = await v.say('POST', '/api/editor/media', { name: 'clip.mp4', bytes: bytes.length, type: 'video/mp4', fingerprint: `${v.key}` });
+        if (again.media.id !== begun.media.id) wrong.push(`  ${how}: the upload began again from nothing`);
+        for (let i = 0; i < all; i += 1) if (!again.received.includes(i)) await v.say('PUT', `/api/editor/media/${again.media.id}/chunks/${i}`, Buffer.from(bytes.subarray(i * size, (i + 1) * size)), { headers: { 'content-type': 'application/octet-stream' } });
+        await v.say('POST', `/api/editor/media/${again.media.id}/complete`);
+        let status; for (const end = Date.now() + 60_000; Date.now() < end; await sleep(400)) { const r = await v.ask('GET', `/api/editor/media/${again.media.id}`).catch(() => null); status = (r?.data?.media ?? r?.data)?.status; if (['ready', 'failed'].includes(status)) break; }
+        if (status !== 'ready') wrong.push(`  ${how}: the file ended as "${status}"`);
+      } catch (err) { wrong.push(`  ${how}: ${err instanceof Refused ? 'refused, ' : err instanceof Cut ? 'line broke, ' : ''}${err.message.slice(0, 200)}`); }
+    }
+    // A whole upload in one request, cut in the middle: its half must not stay on the disk.
+    const folder = path.join(S.home, 'data', 'combine-uploads'), v = S.visitor(), before = fs.readdirSync(folder).length;
+    const slow = new ReadableStream({ async start(c) { const e = new TextEncoder(); c.enqueue(e.encode('--x\r\nContent-Disposition: form-data; name="file"; filename="clip.mp4"\r\nContent-Type: video/mp4\r\n\r\n')); for (let i = 0; i < 40; i += 1) { try { c.enqueue(new Uint8Array(20_000)); } catch { return; } await sleep(250); } try { c.enqueue(e.encode('\r\n--x--\r\n')); c.close(); } catch { /* gone */ } } });
+    const sent = fetch(`${S.base}/api/combine/upload`, { method: 'POST', duplex: 'half', headers: v.headers({ 'content-type': 'multipart/form-data; boundary=x' }), body: slow }).then((r) => r.status, () => 'cut');
+    await sleep(1500);
+    await S.restart('force');
+    const what = await sent;
+    await sleep(1500);
+    const left = fs.readdirSync(folder).length - before;
+    if (what === 'cut' && left > 0) wrong.push(`  ${left} half upload(s) stay on the disk after a force restart`);
+    return wrong;
+  },
+
+  /** 200 pages that listen to runs, all cut at once: every one has to be back and to hear the end. */
+  async streams(S, t) {
+    const wrong = [], b = t.book('st'), v = S.visitor();
+    S.calm();
+    const run = await v.say('POST', '/api/swarm/messages', { text: `a slow answer please, take your time ${v.mark = `mark-${t.PORT}st-1`}` }), id = run.run.runId;
+    const pages = Array.from({ length: 200 }, (_, i) => ({ i, ended: false, back: 0, cuts: 0, longest: 0, last: 0, refused: 0 }));
+    let on = true;
+    const listen = async (p) => {
+      for (let wait = 1000; on && !p.ended;) {
+        const from = Date.now();
+        try {
+          const res = await fetch(`${S.base}/api/swarm/runs/${id}/events?after=${p.last}`, { headers: v.headers({ 'x-real-ip': `10.77.${p.i % 40}.${(p.i / 40) | 0}` }) });
+          if (res.status !== 200) { p.refused += 1; await res.body?.cancel(); await sleep(wait); continue; }
+          if (p.gone) { p.back += 1; p.longest = Math.max(p.longest, Date.now() - p.gone); p.gone = 0; }
+          let text = '';
+          for await (const part of res.body) {
+            text += Buffer.from(part).toString('utf8');
+            for (let at; (at = text.indexOf('\n\n')) >= 0; text = text.slice(at + 2)) { const f = text.slice(0, at), n = /^id: (\d+)/m.exec(f)?.[1]; if (n) p.last = Number(n); if (/"run\.(done|failed|stopped)"/.test(f) || /^event: end/m.test(f)) p.ended = true; }
+            if (p.ended) break;
+          }
+        } catch { /* cut */ }
+        if (!p.ended && on) { p.cuts += 1; p.gone ||= from > Date.now() - 50 ? from : Date.now(); await sleep(wait); }
+      }
+    };
+    const all = Promise.all(pages.map(listen));
+    await sleep(2500);
+    await S.restart('normal', { hold: 1500 });
+    await Promise.race([all, sleep(90_000)]);
+    on = false;
+    const ended = pages.filter((p) => p.ended).length, back = pages.filter((p) => p.cuts && p.back).length, cut = pages.filter((p) => p.cuts).length, longest = pages.map((p) => p.longest).sort((x, y) => x - y);
+    t.say(`  200 streams: ${cut} were cut, ${back} came back by themselves after ${(longest[100] / 1000).toFixed(1)} s as a rule and ${(longest.at(-1) / 1000).toFixed(1)} s at most, ${ended} heard the end`);
+    if (cut < 180) wrong.push(`  only ${cut} of 200 streams were open when the server went, so this proved nothing`);
+    if (ended < 200) wrong.push(`  only ${ended} of 200 pages heard the end of the run`);
+    await b.close();
+    return wrong;
+  },
+
+  /** 24 people in three arenas of eight, and 24 in one: eight play, sixteen watch. */
+  async match(S, t) {
+    const wrong = [];
+    for (const how of ['normal', 'crash']) {
+      const v = S.visitor(), rooms = [];
+      try {
+        for (let i = 0; i < 2; i += 1) rooms.push(await openMatch(S, v, { game: 'tin-tanks', seats: 6 }));
+        rooms.push(await openMatch(S, v, { game: 'ribbon-arena', seats: 8, watchers: 16 }));
+      } catch (err) { wrong.push(`  ${how}: the match did not begin: ${err.message.split('\n')[0]}`); continue; }
+      await sleep(1500);
+      await S.restart(how, { hold: 6000 });
+      for (const end = Date.now() + 30_000; Date.now() < end && !rooms.every((m) => m.all.every((p) => p.back > 0 && !p.busy)); await sleep(200));
+      const states = await Promise.all(rooms.map((m) => m.look())), people = rooms.flatMap((m) => m.all), back = people.filter((p) => p.back).length;
+      t.say(`  ${how}: ${back} of ${people.length} people are back, the last after ${(Math.max(...rooms.map((m) => m.longest)) / 1000).toFixed(1)} s`);
+      states.forEach((s, i) => { if (s.state !== 'done') wrong.push(`  ${how}: room ${i + 1}: ${s.state}, ${s.say}`); });
+      await Promise.all(rooms.map((m) => m.close()));
+    }
+    return wrong;
+  },
+
+  /**
+   * How long is the site away? For three kinds of visitors, one after the other: callers who come on
+   * a new connection each time, as behind a proxy that keeps none; three connections that stay open
+   * and are always in use, which a server that waits for them never sees end; and three open tabs
+   * that listen to several streams at once: a chat, a training and a video from the PC.
+   */
+  async away(S, t) {
+    const wrong = [], KINDS = { 'a new connection for each call': null, 'connections that stay open': () => S.keepers(3), 'tabs that listen to three streams': () => tabs(S, 3) };
+    for (const how of ['normal', 'force']) for (const [who, begin] of Object.entries(KINDS)) {
+      const gaps = [], refused = [], back = [];
+      for (let i = 0; i < 3; i += 1) {
+        await sleep(1200); S.calm();
+        const stop = await begin?.();
+        await sleep(600); S.pulse();
+        await S.restart(how, { hold: 15_000 });
+        await sleep(500);
+        const p = S.pulse();
+        if (stop) await sleep(3500);
+        const k = await stop?.();
+        gaps.push(Math.max(p.gap, k?.gap ?? 0)); refused.push(p.refused); if (k?.back) back.push(...k.back);
+      }
+      gaps.sort((x, y) => x - y); back.sort((x, y) => x - y);
+      const say = `${how}, ${who}`, lost = back.filter((ms) => ms === Infinity).length;
+      t.say(`  ${say}: away for ${(gaps[1] / 1000).toFixed(1)} s as a rule, ${(gaps[2] / 1000).toFixed(1)} s at most, ${Math.round(refused.reduce((x, y) => x + y) / 3)} calls refused (20 come in a second)${back.length ? `; ${back.length - lost} of ${back.length} streams came back, after ${(back[back.length >> 1] / 1000).toFixed(1)} s as a rule` : ''}`);
+      if (gaps[2] > 5000) wrong.push(`  ${say}: away for ${(gaps[2] / 1000).toFixed(1)} s, 5 were agreed`);
+      if (lost) wrong.push(`  ${say}: ${lost} streams did not come back by themselves`);
+    }
+    return wrong;
+  },
+
+  /** The same with one page open that listens to a job, as in life. */
+  async page(S, t) {
+    const v = S.visitor(), stop = new AbortController();
+    const { jobId } = await v.say('POST', '/api/ai-video/generate', { prompt: 'A red kite', provider: 'optimized', mode: 'preview' });
+    fetch(`${S.base}/api/events/job/${jobId}`, { headers: v.headers(), signal: stop.signal }).then(async (r) => { for await (const _ of r.body) void _; }).catch(() => {});
+    await sleep(800); S.pulse();
+    await S.restart('normal', { hold: 15_000 });
+    await sleep(400); stop.abort();
+    const p = S.pulse();
+    t.say(`  away for ${(p.gap / 1000).toFixed(1)} s, ${p.refused} calls refused`);
+    return p.gap > 5000 ? [`  away for ${(p.gap / 1000).toFixed(1)} s with one page open, 5 were agreed`] : [];
+  },
+};
