@@ -76,6 +76,8 @@ function bestMove(now) {
   for (const name of PLACES) {
     const lane = lanes[name], other = lanes[otherThan(name)], gone = LATER[lane.blocked()] === Infinity;
     if (LATER[other.blocked()] === Infinity || other.rows().length >= other.numbers.queue) continue;
+    // Right after a start nobody is moved because the PC hasn't spoken yet.
+    if (lane.work.isUnknown?.()) continue;
     const { list, free } = lane.look();
     for (let i = 0; i < list.length; i++) {
       const run = list[i];

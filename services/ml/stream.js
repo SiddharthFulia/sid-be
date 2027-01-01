@@ -2,7 +2,7 @@
 // at this moment (the place in the line, the pieces that are wanted) goes to them and is not written down.
 
 import logger from '../../helpers/logger.js';
-import { LIMITS } from './config.js';
+import { LIMITS, PIECES } from './config.js';
 import { MlError } from './errors.js';
 import { eventsAfter, kindOf } from './store.js';
 
@@ -26,7 +26,10 @@ const wentNow = (id) => { left.delete(id); left.set(id, Date.now()); if (left.si
 export const isComing = (id) => { if (!ears.has(id)) wentNow(id); };
 // No place for its page right now (openFor). Until that comes back, and half a minute longer, the run is asked for nothing: it is neither late nor away.
 const sentAway = (id, ms) => { wentNow(id); left.set(id, Date.now() + ms + 30_000); };
-export const isSentAway = (id) => !ears.has(id) && (left.get(id) ?? 0) > Date.now();
+/** For a while after a start: a run from before it, made at `at`. Its page has to find this server again, and may have been told to wait before it sends. That costs nobody the turn. */
+export const isFromBefore = (at) => at < begun && Date.now() - begun < PIECES.backMs;
+/** at: when the run was made. Nobody has listened to it since the start, or its page was told to come later. */
+export const isSentAway = (id, at = Infinity) => !ears.has(id) && ((left.get(id) ?? 0) > Date.now() || (!left.has(id) && isFromBefore(at)));
 /** How long nobody has listened to a run that somebody could listen to since `from`. */
 export const quietFor = (id, from) => (ears.has(id) ? 0 : Date.now() - Math.max(left.get(id) ?? 0, from, begun));
 const tell = (id, event) => { for (const hear of [...(ears.get(id) ?? [])]) hear(event); };

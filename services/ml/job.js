@@ -13,7 +13,7 @@ import { afterRun } from './pictures.js';
 import { tables } from './schema.js';
 import { Diary, addModel, dropEvents, dropGiven, endsAt, eventsAfter, inOne, modelIdOf, newId, showRun, sizeOf, wipeSoon, withLarge } from './store.js';
 import { write } from './large.js';
-import { note, quietFor, say } from './stream.js';
+import { isFromBefore, note, quietFor, say } from './stream.js';
 import { asJson } from './thin.js';
 
 const day = (at = Date.now()) => new Date(at).toISOString().slice(0, 10);
@@ -164,6 +164,8 @@ export class Job {
   lookAtWait(now) {
     if (!this.waitingSince || this.leaving) return;
     const waits = this.waits(now), comes = this.window.arriving();
+    // After a restart its page may not be back yet: then somebody else goes first, and it keeps its turn.
+    if (!this.window.begun && !comes && isFromBefore(this.run.createdAt)) { if (waits > PIECES.firstMs && this.lane.othersReady()) this.leave('restart'); return; }
     // While a piece is visibly arriving and nobody else could go, there is nothing to win by letting go.
     if (waits > PIECES.lateMs && !comes) this.leave('late');
     else if (waits > PIECES.awayMs && !comes && quietFor(this.run.id, this.since) > PIECES.awayMs) this.leave('away');

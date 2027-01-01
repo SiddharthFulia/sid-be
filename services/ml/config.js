@@ -155,6 +155,7 @@ export const CARD = {
   memoryBytes:    int('ML_GPU_MEMORY_MB', 3072) * MB,
   temperature:    int('ML_GPU_TEMPERATURE', 83),
   onMs:           int('ML_GPU_ON_MS', 60 * SECOND),                      // after a beat
+  knownMs:        int('ML_GPU_KNOWN_MS', 30 * SECOND),                   // after a start: so long a PC that hasn't said anything yet may still be there. It beats every 20 seconds
   silentMs:       int('ML_GPU_SILENT_MS', 45 * SECOND),                  // a run without a word from the worker is lost
   packBytes:      int('ML_GPU_PACK_MB', 40) * MB,                        // larger sample sets are made on the PC
   makeMs:         60 * SECOND,
@@ -188,6 +189,7 @@ export const PIECES = {
   lates:          3,                                                     // in a row, then the run pauses
   forgiven:       32,                                                    // pieces learned since the last time it was late
   awayMs:         int('ML_AWAY_MS', 10 * SECOND),
+  backMs:         int('ML_BACK_MS', 60 * SECOND),                        // after a start: so long nobody from before it is late or away, whoever isn't there yet is passed over
   keepMs:         int('ML_KEEP_MS', 30 * SECOND),
   feedMs:         int('ML_FEED_MS', 5 * SECOND),                         // the same wish is said again
   pausedMs:       int('ML_PAUSED_MS', 3 * DAY),

@@ -24,7 +24,8 @@ const CALL_MS = 60_000;
 const PLACE = '<what was kept>';                          // where it goes into a head, see jobPack
 const gpu = new Lane('gpu', CARD);
 gpu.resends = true;
-const pc = { at: 0, workerId: null, temperature: null, memoryFree: null, memoryTotal: null, busy: null, warm: false, models: null, sets: [], slots: 1 };
+const begun = Date.now();
+const pc = { at: 0, known: false, workerId: null, temperature: null, memoryFree: null, memoryTotal: null, busy: null, warm: false, models: null, sets: [], slots: 1 };
 const isOn = () => pc.at > 0 && Date.now() - pc.at < CARD.onMs;
 /** What a visitor and the owner see of the PC. */
 export const card = () => (isOn() ? { on: true, busy: gpu.jobs.length ? 'ml' : pc.busy, temperature: pc.temperature, warm: pc.warm, memoryFree: pc.memoryFree, memoryTotal: pc.memoryTotal, models: pc.models, seenAt: pc.at }
@@ -33,6 +34,8 @@ export const card = () => (isOn() ? { on: true, busy: gpu.jobs.length ? 'ml' : p
 gpu.work = {
   free: () => (!isOn() ? 'off' : pc.busy === 'other' ? 'busy' : pc.warm ? 'warm' : null),
   slots: () => pc.slots,
+  /** It has said nothing since this server began: is it off, or does its next word come in a moment? */
+  isUnknown: () => !pc.known && Date.now() - begun < CARD.knownMs,
   /** Called once, and again after a minute if nobody came. One at a time: the next one when the PC has fetched it. */
   start(run) {
     if (gpu.called && Date.now() - gpu.called.at < CALL_MS && (gpu.called.id === run.id || gpu.rows().some((r) => r.id === gpu.called.id && gpu.could(r)))) return;
@@ -50,6 +53,7 @@ const who = (v) => { const id = text(v, 80); if (!id) throw new MlError(400, 'VA
 
 export function beat(body) {
   const workerId = who(body.workerId), before = gpu.work.free(), { slots } = pc, now = Date.now();
+  pc.known = true;
   if (body.off === true) { if (pc.workerId === workerId) pc.at = 0; lookSoon(); return { ok: true }; }
   Object.assign(pc, { at: Date.now(), workerId, temperature: number(body.temperature), memoryFree: number(body.memoryFree), memoryTotal: number(body.memoryTotal), busy: ['ml', 'other'].includes(body.busy) ? body.busy : null, warm: body.warm === true, models: names(body.models), sets: names(body.sets) ?? [],
     slots: body.slots === undefined || body.slots === null ? 1 : Math.min(CARD.slots, Math.max(0, Math.floor(number(body.slots) ?? 1))) });
