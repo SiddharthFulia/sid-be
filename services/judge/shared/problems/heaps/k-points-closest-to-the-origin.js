@@ -6,6 +6,7 @@ const clearCuts = (points) => { const d = points.map(square).sort((a, b) => a - 
 const map = (points, tone = {}, lit = []) => ({ points: [...points, [0, 0]], tone: { ...tone, kept: [points.length] }, lines: lit.map((i) => [points.length, i, 'now']) })
 export default {
   level: 'medium',
+  sections: ['sorting', 'geometry'],
   call: {
     name: 'nearestPoints',
     takes: {

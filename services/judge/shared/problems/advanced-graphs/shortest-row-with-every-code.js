@@ -5,6 +5,7 @@ const fullRow = (got, drums, k) => typeof got === 'string' && got.length === dru
 const sizes = (most) => upTo(25).map((i) => { const drums = i + 2; let k = 1; while (k < 16 && drums ** (k + 1) <= most) k++; return { drums, k } }).filter(({ drums, k }) => drums ** k <= most)
 export default {
   level: 'hard',
+  sections: ['advanced-strings'],
   call: {
     name: 'drumExercise',
     takes: {

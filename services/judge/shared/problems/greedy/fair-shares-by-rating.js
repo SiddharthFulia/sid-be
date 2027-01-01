@@ -2,6 +2,7 @@
 const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + i)
 export default {
   level: 'hard',
+  sections: ['arrays'],
   call: {
     name: 'fewestTreats',
     takes: { points: { type: 'int[]', label: 'Points of the dogs', min: 0, max: 1000000, least: 1, upTo: 20000, most: 9 } },

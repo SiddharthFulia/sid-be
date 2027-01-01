@@ -5,6 +5,7 @@ const upwards = (list) => [...list].sort((a, b) => a - b)
 const mostWins = (mine, theirs) => { const other = upwards(theirs); return upwards(mine).reduce((k, m) => (m > other[k] ? k + 1 : k), 0) }
 export default {
   level: 'medium',
+  sections: ['two-pointers'],
   call: {
     name: 'bestLineup',
     takes: {

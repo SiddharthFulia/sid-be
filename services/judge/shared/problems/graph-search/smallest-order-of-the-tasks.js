@@ -10,6 +10,7 @@ function reachable(n, rules) {
 }
 export default {
   level: 'medium',
+  sections: ['heaps'],
   call: {
     name: 'smallestOrder',
     takes: {

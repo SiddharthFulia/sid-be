@@ -9,6 +9,7 @@ function herd(motherOf) {
 }
 export default {
   level: 'easy',
+  sections: ['tree-techniques', 'graph-search'],
   call: {
     name: 'countGenerations',
     takes: { motherOf: { type: 'int[]', label: 'Mother of each elephant', min: -1, max: 49999, least: 1, upTo: 50000, most: 10 } },

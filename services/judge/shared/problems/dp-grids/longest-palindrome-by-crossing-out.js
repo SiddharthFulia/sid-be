@@ -2,6 +2,7 @@
 const upTo = (n) => Array.from({ length: Math.max(0, n) }, (_, i) => i)
 export default {
   level: 'medium',
+  sections: ['strings'],
   call: {
     name: 'longestMirror',
     takes: { string: { type: 'string', label: 'Beads on the string', least: 1, upTo: 1000, most: 7, letters: 'a-z', lettersSay: 'only small letters from a to z' } },

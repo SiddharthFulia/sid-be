@@ -2,6 +2,7 @@
 const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + i)
 export default {
   level: 'easy',
+  sections: ['search-trees'],
   call: {
     name: 'placeFor',
     takes: {

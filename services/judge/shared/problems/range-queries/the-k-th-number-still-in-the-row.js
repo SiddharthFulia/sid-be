@@ -3,6 +3,7 @@ const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a +
 const list = (xs) => (xs.length < 2 ? `${xs[0] ?? ''}` : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`)
 export default {
   level: 'hard',
+  sections: ['binary-search'],
   call: {
     name: 'takenBooks',
     takes: {

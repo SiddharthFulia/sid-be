@@ -2,6 +2,7 @@
 const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + i)
 export default {
   level: 'medium',
+  sections: ['arrays', 'sorting'],
   call: {
     name: 'sortBelt',
     takes: { belt: { type: 'int[]', label: 'Belt', min: 0, max: 2, least: 1, upTo: 100000, most: 10 } },

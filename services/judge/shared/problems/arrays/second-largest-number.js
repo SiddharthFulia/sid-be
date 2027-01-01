@@ -2,6 +2,7 @@
 const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + i)
 export default {
   level: 'easy',
+  sections: ['sorting'],
   call: {
     name: 'silverScore',
     takes: { scores: { type: 'int[]', label: 'Scores', min: 0, max: 1000000, least: 1, upTo: 100000, most: 8 } },

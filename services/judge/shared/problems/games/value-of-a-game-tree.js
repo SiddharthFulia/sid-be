@@ -9,6 +9,7 @@ const onlyEnds = (cells) => { const kids = kidsOf(cells); return cells.map((v, i
 const longWay = (n) => [0, ...Array.from({ length: n - 2 }, () => [null, 0]).flat(), 3, 8]
 export default {
   level: 'easy',
+  sections: ['binary-trees', 'backtracking'],
   call: {
     name: 'coinsForAda',
     takes: { root: { type: 'tree', label: 'Tree, level by level', min: -1000000, max: 1000000, least: 1, upTo: 100000, most: 12 } },

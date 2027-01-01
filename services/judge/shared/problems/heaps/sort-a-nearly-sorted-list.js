@@ -4,6 +4,7 @@ const places = (n) => `${n} ${n === 1 ? 'place' : 'places'}`
 const rightPlaces = (nums) => { const to = []; range(0, nums.length).sort((a, b) => nums[a] - nums[b] || a - b).forEach((from, place) => { to[from] = place }); return to }
 export default {
   level: 'easy',
+  sections: ['sorting'],
   call: {
     name: 'putInOrder',
     takes: {

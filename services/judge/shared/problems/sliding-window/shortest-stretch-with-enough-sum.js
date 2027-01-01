@@ -2,6 +2,7 @@
 const total = (xs) => xs.reduce((a, b) => a + b, 0)
 export default {
   level: 'medium',
+  sections: ['arrays'],
   call: {
     name: 'fewestDays',
     takes: {

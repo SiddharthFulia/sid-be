@@ -1,6 +1,7 @@
 // Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
 export default {
   level: 'easy',
+  sections: ['greedy'],
   call: {
     name: 'fewestToAdd',
     takes: { log: { type: 'string', label: 'Brackets', least: 0, upTo: 100000, most: 10, letters: '()', lettersSay: 'only the round brackets ( and\u00a0)' } },

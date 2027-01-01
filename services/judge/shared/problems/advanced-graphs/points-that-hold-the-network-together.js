@@ -2,6 +2,7 @@
 const upTo = (k) => Array.from({ length: k }, (_, i) => i)
 export default {
   level: 'hard',
+  sections: ['graph-search'],
   call: {
     name: 'indispensableRooms',
     takes: {

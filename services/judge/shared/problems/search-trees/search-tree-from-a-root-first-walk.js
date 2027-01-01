@@ -26,6 +26,7 @@ const treeOf = (values) => {
 const upTo = (n) => Array.from({ length: n }, (_, i) => i)
 export default {
   level: 'medium',
+  sections: ['binary-trees'],
   call: {
     name: 'drawTree',
     takes: { values: { type: 'int[]', label: 'Numbers as they were read', min: 0, max: 1000000000, least: 0, upTo: 50000, most: 10 } },

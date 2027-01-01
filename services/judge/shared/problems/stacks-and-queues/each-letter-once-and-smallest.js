@@ -3,6 +3,7 @@ const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a +
 const AZ = 'abcdefghijklmnopqrstuvwxyz'
 export default {
   level: 'hard',
+  sections: ['strings', 'greedy'],
   call: {
     name: 'smallestOnce',
     takes: { letters: { type: 'string', label: 'Letters on the shirts', least: 0, upTo: 100000, most: 10, letters: 'a-z', lettersSay: 'only small letters from a to z' } },

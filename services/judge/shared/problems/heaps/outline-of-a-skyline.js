@@ -2,6 +2,7 @@
 const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + i)
 export default {
   level: 'hard',
+  sections: ['geometry'],
   call: {
     name: 'skyline',
     takes: { buildings: { type: 'int[][]', label: 'Buildings: left, right, height', min: 0, max: 1000000000, least: 1, upTo: 50000, most: 5 } },

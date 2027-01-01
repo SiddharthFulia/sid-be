@@ -38,7 +38,7 @@ function fewestMoves(now, goal) {
   for (let i = 0; i <= now.length; i++) {
     const need = i < now.length ? (Number(goal[i]) - Number(now[i]) + 10) % 10 : 0;
     const step = (need - before + 10) % 10;
-    count[step]++;                                               //@ count
+    count[step]++;                                               //@ count close
     sum += step;
     before = need;
   }

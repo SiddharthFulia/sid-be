@@ -3,6 +3,7 @@ const letters = (n) => (n === 1 ? '1 letter' : `${n} letters`)
 const hears = (stream) => [...stream].map((x) => ['hear', x])
 export default {
   level: 'medium',
+  sections: ['advanced-strings', 'design'],
   call: {
     kind: 'class',
     name: 'Door',

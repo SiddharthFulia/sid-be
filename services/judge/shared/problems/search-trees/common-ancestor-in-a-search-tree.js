@@ -28,6 +28,7 @@ const misplaced = (cells) => {
 }
 export default {
   level: 'easy',
+  sections: ['tree-techniques'],
   call: {
     name: 'lastSharedHut',
     takes: {

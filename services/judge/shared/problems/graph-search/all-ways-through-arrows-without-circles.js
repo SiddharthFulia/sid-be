@@ -10,6 +10,7 @@ const runsInCircle = (n, slopes) => {
 }
 export default {
   level: 'medium',
+  sections: ['backtracking'],
   call: {
     name: 'allRuns',
     takes: {

@@ -15,7 +15,8 @@ const isPrime = (n) => {
 }
 const primeUpTo = (n) => { let p = BigInt(n); while (p > 2n && !isPrime(p)) p--; return p }
 export default {
-  level: 'hard',
+  level: 'very hard',
+  sections: ['numbers'],
   call: {
     name: 'isHugePrime',
     takes: { digits: { type: 'string', label: 'The number', least: 1, upTo: 18, most: 4, letters: '0-9', lettersSay: 'only digits from 0 to 9' } },

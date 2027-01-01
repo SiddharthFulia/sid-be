@@ -3,6 +3,7 @@ const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a +
 const name = ([r, c]) => `(${r}, ${c})`
 export default {
   level: 'medium',
+  sections: ['dp-grids'],
   call: {
     name: 'waysForTheWire',
     takes: {

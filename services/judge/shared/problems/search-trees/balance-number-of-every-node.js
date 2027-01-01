@@ -12,6 +12,7 @@ const treeFrom = (sorted, top) => {
 }
 export default {
   level: 'easy',
+  sections: ['binary-trees'],
   call: {
     name: 'leanOfEachNode',
     takes: { root: { type: 'tree', label: 'Tree, level by level', min: 0, max: 1000, least: 0, upTo: 50000, most: 11 } },

@@ -2,6 +2,7 @@
 const some = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`
 export default {
   level: 'hard',
+  sections: ['two-pointers'],
   call: {
     name: 'howFar',
     takes: {

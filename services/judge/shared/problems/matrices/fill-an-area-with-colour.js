@@ -2,6 +2,7 @@
 const corridor = (n) => Array.from({ length: n }, (_, r) => Array.from({ length: n }, (_, c) => (r % 2 === 0 || c === (r % 4 === 1 ? n - 1 : 0) ? 1 : 2)))
 export default {
   level: 'easy',
+  sections: ['graph-search', 'backtracking'],
   call: {
     name: 'fillArea',
     takes: {

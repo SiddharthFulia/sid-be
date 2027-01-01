@@ -4,6 +4,7 @@ const total = (list) => list.reduce((a, b) => a + b, 0)
 const people = (x) => (x === 1 ? '1 person' : `${x} people`)
 export default {
   level: 'hard',
+  sections: ['range-queries'],
   call: {
     kind: 'class',
     name: 'DutyRoster',

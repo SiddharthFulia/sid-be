@@ -3,6 +3,7 @@ const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a +
 const inOrder = (xs) => [...xs].sort((a, b) => a - b)
 export default {
   level: 'easy',
+  sections: ['sorting'],
   call: {
     name: 'mergeInto',
     takes: {

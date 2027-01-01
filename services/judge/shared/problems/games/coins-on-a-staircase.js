@@ -2,7 +2,7 @@
 const oddOnes = (coins) => coins.flatMap((c, i) => (i % 2 ? [] : [{ step: i + 1, coins: c }]))
 const xorOdd = (coins) => oddOnes(coins).reduce((x, s) => x ^ s.coins, 0)
 export default {
-  level: 'hard',
+  level: 'very hard',
   call: {
     name: 'canLenaWin',
     takes: { coins: { type: 'int[]', label: 'Coins, from step 1 up', min: 0, max: 1000000000, least: 1, upTo: 100000, most: 5 } },

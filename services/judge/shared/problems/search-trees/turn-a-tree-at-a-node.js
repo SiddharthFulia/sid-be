@@ -19,6 +19,7 @@ const treeFrom = (sorted, top) => {
 const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + i)
 export default {
   level: 'easy',
+  sections: ['binary-trees'],
   call: {
     name: 'turnRight',
     takes: {

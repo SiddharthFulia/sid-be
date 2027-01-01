@@ -1,6 +1,7 @@
 // Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
 export default {
   level: 'medium',
+  sections: ['offline-methods'],
   call: {
     name: 'mostMoney',
     takes: { repairs: { type: 'int[][]', label: 'Repairs, last day and pay', min: 1, max: 1000000, least: 0, upTo: 50000, most: 7 } },

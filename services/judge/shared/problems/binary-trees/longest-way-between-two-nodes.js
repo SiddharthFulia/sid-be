@@ -8,6 +8,7 @@ function deep(n) {
 }
 export default {
   level: 'medium',
+  sections: ['tree-techniques'],
   call: {
     name: 'longestWay',
     takes: { root: { type: 'tree', label: 'Tree, level by level', min: -1000, max: 1000, least: 0, upTo: 20000, most: 11 } },

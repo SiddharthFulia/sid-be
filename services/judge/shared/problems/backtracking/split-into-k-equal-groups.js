@@ -4,6 +4,7 @@ const range = (n) => Array.from({ length: n }, (_, i) => i)
 const HARD = [77, 57, 38, 85, 38, 100, 57, 53, 94, 79, 41, 90, 76, 80, 77, 46]
 export default {
   level: 'hard',
+  sections: ['dp-advanced'],
   call: {
     name: 'canBalance',
     takes: {

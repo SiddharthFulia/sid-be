@@ -2,6 +2,7 @@
 const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + i)
 export default {
   level: 'medium',
+  sections: ['two-pointers', 'linked-lists'],
   call: {
     name: 'doubleKey',
     takes: { keys: { type: 'int[]', label: 'Numbers on the keys', min: 1, max: 99999, least: 2, upTo: 100000, most: 8, stays: true } },
