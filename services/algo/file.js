@@ -43,6 +43,7 @@ export const TABLES = {
 export const INDEXES = {
   algo_people_history: 'algo_people(seen) WHERE guest = 1 AND runs > 0',
   algo_people_guests: 'algo_people(seen) WHERE guest = 1',
+  algo_people_texts: 'algo_people(guest, seen) WHERE texts > 0',
   algo_texts_person: 'algo_texts(person, print)',
   algo_judged_day: 'algo_judged(day)',
   algo_newest_person: 'algo_newest(person, at)',
