@@ -31,6 +31,7 @@ import { refuse } from "../../helpers/refuse.js";
 import { endingOf, roomStorage, withRoom } from "../../middlewares/uploads.js";
 import { NoRoom } from "../../services/diskRoom.js";
 import { closing } from "../../services/care/work/atwork.js";
+import { cutOff } from "../../services/care/work/requests.js";
 import { program } from "../../services/care/work/programs.js";
 import { mayReadFile, signFileLink } from "../../services/auth/vault.js";
 import { listFor } from "../../services/auth/vaultOnly.js";
@@ -503,7 +504,7 @@ async function renderEdit(req, res) {
     logger.error(`[edit/process] failed: ${e.message}`);
     try { fs.unlinkSync(out); } catch (_) {}
     if (e instanceof NoRoom) return refuse(res, e.status, e.code, e.message);
-    if (closing()) return refuse(res, 503, "RESTARTING", "The server is restarting. Please try again in a minute.");
+    if (closing()) return cutOff(res);
     return error(res, "The video could not be rendered. Try again, or with other clips.", 500);
   }
 }
