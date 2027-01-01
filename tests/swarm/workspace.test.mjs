@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import jwt from 'jsonwebtoken';
 import { startStack } from './stack.mjs';
+import { inTable } from '../limits/rates.mjs';
 
 const stack = await startStack();
 test.after(() => stack.close());
@@ -89,6 +90,7 @@ test('a document that repeats the search words is found quickly', async () => {
 test('one address cannot fill the disk or the queue', async () => {
   const ip = '198.51.99.1';
   await stack.person({ ip }).call('POST', '/documents', { title: 'A', content: 'x'.repeat(100) });
+  await inTable(stack.api);
   stack.db.prepare("UPDATE swarm_rate SET count = 31457280 WHERE bucket LIKE 'bytes:ip:%' AND count = 100").run();
   const r = await stack.person({ ip }).call('POST', '/documents', { title: 'B', content: 'more' });
   assert.equal(r.status, 429); assert.equal(r.code, 'RATE_DAY');
@@ -112,11 +114,13 @@ test('rate limits per minute, per day and per address', async () => {
 
   const q = stack.person();
   await q.watch((await q.say('hi')).run.runId);
+  await inTable(stack.api);
   stack.db.prepare("UPDATE swarm_rate SET count = 25 WHERE bucket LIKE 'msg:ws:%:86400000:%' AND count = 1").run();
   const d = await q.call('POST', '/messages', { text: 'more' });
   assert.equal(d.code, 'RATE_DAY'); assert.ok(d.retryAfterMs <= 86_400_000);
   assert.equal((await q.call('GET', '/status')).data.limits.remainingToday, 0);
 
+  await inTable(stack.api);
   stack.db.prepare("UPDATE swarm_rate SET count = 50 WHERE bucket LIKE 'msg:ip:%:86400000:%' AND count = 1").run();
   assert.equal((await stack.person({ ip: q.ip }).call('POST', '/messages', { text: 'new key, same address' })).code, 'RATE_DAY');
 });
