@@ -5,7 +5,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { spawn } from 'node:child_process';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const GB = 1024 ** 3, MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
 export const disk = { free: 500 * GB };
@@ -71,6 +72,13 @@ export function wrongNumbers() {
 export const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
 export async function until(what, test, ms = 30_000) {
   for (const end = performance.now() + ms; ;) { const v = await test(); if (v) return v; if (performance.now() > end) throw new Error(`timed out: ${what}\n${log.slice(-10).join('\n')}`); await sleep(15); }
+}
+/** A second server with an environment of its own: { child, base }. End it with child.kill('SIGKILL'). */
+export async function second(more) {
+  const env = { ...process.env, ...more }; delete env.NODE_TEST_CONTEXT; delete env.ALGO_PORT;
+  const child = spawn(process.execPath, [fileURLToPath(import.meta.url)], { env, stdio: ['ignore', 'pipe', 'inherit'] });
+  let out = ''; child.stdout.on('data', (d) => { out += d; });
+  return { child, base: await until('the second server is up', () => /at (http\S+)\n/.exec(out)?.[1]) };
 }
 export const PAGE = 'http://localhost:3170', PASS = 'quiet otters swim';
 let people = 0;
