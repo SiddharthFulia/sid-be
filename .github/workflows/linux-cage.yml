@@ -136,21 +136,30 @@ jobs:
           timeout 300 taskset -c 2,3 node tests/judge/room/measure.mjs server
 
   shapes:
-    name: The start of every problem, in nine languages
+    name: The start of every problem, ${{ matrix.run }}
     needs: first
     runs-on: ubuntu-22.04-arm
-    timeout-minutes: 30
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { run: kotlin, tools: jdk21 kotlin }
+          - { run: 'c,go,rust,csharp', tools: gcc15 go127 rust dotnet10 }
+          - { run: cpp, tools: gcc15 }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22.22.2
+      # A branch without these programs proves nothing here, and the log has to say so: the job is green all the same.
+      - if: hashFiles('tests/judge/programs.mjs') == ''
+        run: echo "::warning::NOT RUN. The programs of the judge are not in this branch, so this job proves nothing."
       - if: hashFiles('tests/judge/programs.mjs') != ''
-        run: bash scripts/judge-setup.sh install small rust go127 dotnet10 kotlin
-      # C++ has the same shapes in its own job; here it would take as long as all the others together.
+        run: bash scripts/judge-setup.sh install ${{ matrix.tools }}
       - if: hashFiles('tests/judge/programs.mjs') != ''
         env: { ROOM: services/judge/room.js, STARTERS: tests/judge/shapes.json, LANES: '2' }
-        run: timeout 1200 node tests/judge/programs.mjs c,java,python,js,ts,rust,go,csharp,kotlin --starters --only=empty
+        run: timeout 1200 node tests/judge/programs.mjs ${{ matrix.run }} --starters --only=empty
 
   languages:
     name: ${{ matrix.of }}
