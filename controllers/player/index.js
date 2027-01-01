@@ -12,6 +12,7 @@ import * as store from '../../services/player/store.js';
 import { anyCall, hasGrown, roomToday, visitor, writes } from '../../services/player/limits.js';
 import { clearCookie, readCookie, setCookie } from '../../services/player/door.js';
 import { tokenHash } from '../../services/player/passwords.js';
+import { whoIs } from '../../services/player/session.js';
 import { LIMITS, checkChanges, checkResults } from '../../services/player/rules.js';
 import { PlayerError } from '../../services/player/errors.js';
 import { BoardError } from '../../services/games/boardStore.js';
@@ -22,19 +23,6 @@ import { countsFor, press } from '../games/counts.js';
 
 const { shown } = accounts;
 const say = (res, status, code, message, more = {}) => refuse(res, status, code, message, { ...more, error: { code, ...(more.field ? { field: more.field } : {}) } });
-
-/**
- * What the cookie of this browser stands for, or undefined. A cookie that stands for
- * nothing is left alone: another tab may have got a new one just now, and an answer
- * that clears the old one would clear that. Only logging out and deleting do it.
- */
-function whoIs(req, res) {
-  const token = readCookie(req);
-  if (!token) return undefined;
-  const hash = tokenHash(token), now = Date.now(), account = store.bySession(hash, now);
-  if (account && store.renew(account, hash, now)) setCookie(res, token, LIMITS.sessionDays);
-  return account;
-}
 
 const safely = (what) => async (req, res, next) => {
   try {
