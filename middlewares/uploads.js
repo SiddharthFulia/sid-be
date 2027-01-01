@@ -57,7 +57,7 @@ export const roomStorage = ({ destination, filename }) => ({
 /**
  * Lets an upload in when there is room for what it announces, and holds that room
  * until the answer is out. `copies`: how often the files will lie on the disk.
- * `refused` hears of a file that found no room.
+ * `refused` hears of a file that found no room. The answer waits for what it does, so that what it removes is gone by then.
  */
 export const withRoom = (receive, { maxBytes = Infinity, copies = 1, floor, message, refused } = {}) => (req, res, next) => {
   const no = async (status, code, words) => {
@@ -65,9 +65,12 @@ export const withRoom = (receive, { maxBytes = Infinity, copies = 1, floor, mess
     await drain(req);
     refuse(res, status, code, words);
   };
-  const stop = (err) => {
+  const stop = async (err) => {
     if (err?.code === 'ENOSPC') err = new NoRoom(message);
-    if (err instanceof NoRoom) { refused?.(req, err); return no(err.status, err.code, err.message); }
+    if (err instanceof NoRoom) {
+      try { await refused?.(req, err); } catch (e) { logger.warn(`[uploads] after a refused file: ${e.message}`); }
+      return no(err.status, err.code, err.message);
+    }
     if (err?.code === 'LIMIT_FILE_SIZE' && maxBytes < Infinity) return no(413, 'TOO_LARGE', `That file is too large. The limit is ${Math.round(maxBytes / MB)} MB.`);
     return next(err);
   };
