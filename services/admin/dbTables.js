@@ -150,10 +150,9 @@ export function browseTable(name, { limit = 50, offset = 0, orderBy = '', order 
 
   if (large && off + cap > LARGE) throw refuse(`Only the first ${LARGE.toLocaleString('en')} rows of this table can be looked at. Sort it the other way round for the last ones.`, can);
 
-  // One at a time: of a file in a row only its size is told, and hundreds of them together can be gigabytes.
-  const rows = some(cap, ro.prepare(
+  const rows = ro.prepare(
     `SELECT * FROM ${quoteIdent(name)}${orderClause} LIMIT ? OFFSET ?`,
-  ).iterate(cap, off));
+  ).all(cap, off).map(coerceRowForJson);
 
   return {
     name,
@@ -188,14 +187,14 @@ export function runSelect(sql) {
   }
   let rows;
   try {
-    rows = some(200, stmt.iterate());
+    rows = stmt.all();
   } catch (e) {
     const err = new Error(`SQL execution failed: ${e.message}`);
     err.status = 400;
     throw err;
   }
   const durationMs = Date.now() - started;
-  const safeRows = rows;
+  const safeRows = (rows || []).slice(0, 200).map(coerceRowForJson);
   const columns = safeRows.length ? Object.keys(safeRows[0])
     : (stmt.columns?.() || []).map(c => c.name).filter(c => !HIDDEN_COLUMNS.includes(c));
   return {
@@ -258,7 +257,6 @@ function truncateRowForPrompt(row) {
 // JSON-safe row coercion for the REST response. BLOBs become a tiny
 // {kind:'blob', bytes:N} marker so a row with a 50MB BLOB doesn't try
 // to serialize as a base64 string.
-const some = (many, rows) => { const out = []; for (const row of rows) { out.push(coerceRowForJson(row)); if (out.length === many) break; } return out; };
 function coerceRowForJson(row) {
   const out = {};
   for (const [k, v] of Object.entries(row || {})) {
