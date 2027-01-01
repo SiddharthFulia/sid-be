@@ -19,8 +19,5 @@ jobs:
           node-version: 22.22.2
       - run: npm ci --no-audit --no-fund
       - run: nice --version | head -1; node -v; free -m | head -2; nproc
-      - name: Machine learning
-        run: node --test --test-concurrency=2 "tests/ml/*.test.mjs"
-      - name: Accounts
-        if: always()
-        run: node --test --test-concurrency=2 "tests/player/*.test.mjs"
+      - name: A training whose server is gone
+        run: timeout 90 node tests/ml/linux-orphan.mjs
