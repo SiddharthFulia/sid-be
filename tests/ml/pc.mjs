@@ -22,7 +22,9 @@ await beat();
 async function work(runId) {
   const res = await ask('GET', `/ml-job/${runId}?workerId=${workerId}`);
   if (res.status !== 200) return;
-  const { head, X, y, n, d } = unpack(Buffer.from(await res.arrayBuffer()), { rows: 2e7 }), { default: model } = await import(where(head.model)), base2 = { params: head.params, way: head.way, seed: head.seed };
+  const buf = Buffer.from(await res.arrayBuffer()), order = JSON.parse(buf.toString('utf8', 8, 8 + buf.readUInt32LE(4)));
+  // Without numbers: a file, a set that is made here, or a model that needs none.
+  const bare = ['file', 'none'].includes(order.data.kind) || order.data.make, { head, X, y, n, d } = bare ? { head: order, n: order.n, d: order.d } : unpack(buf, { rows: 2e7 }), { default: model } = await import(where(head.model)), base2 = { params: head.params, way: head.way, seed: head.seed };
   let stop = false, back = false, run, points = [], views = null, last = 0, sending = Promise.resolve();
   const report = async (frame, now = false) => {
     if (frame.values) points.push({ step: frame.step, ...frame.values });
@@ -62,7 +64,7 @@ for (;;) {
     const { runId } = await (await ask('GET', '/ml-next')).json().then((a) => a.data ?? {});
     if (!runId) { await sleep(Number(process.env.PC_ASK_MS) || 500); hot = Math.max(45, hot - 1); continue; }
     busy = 'ml'; await beat();
-    await work(runId).catch((err) => post('/ml-failed', { runId, code: err.code === 'input' ? 'UNFIT' : 'FAILED', message: err.message }));
+    await work(runId).catch((err) => { console.error('The pretended PC:', err); return post('/ml-failed', { runId, code: err.code === 'input' ? 'UNFIT' : 'FAILED', message: err.message }); });
     busy = null; await beat();
   } catch { await sleep(1000); }
 }

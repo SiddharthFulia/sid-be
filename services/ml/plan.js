@@ -45,13 +45,13 @@ async function ofSet(model, { set: id, rows: asked, seed, noise }, lane) {
   // A few rows of it tell the same as all. Real sets have as many as they have.
   let n = rows;
   if (!set.only) {
-    const few = friendly(() => makeSet(id, { rows: Math.min(rows, Math.max(300, model.needs?.rows?.[0] ?? 1)), seed: seed ?? undefined, options: noise === null ? {} : { noise } }));
-    n = Math.max(rows, 0); if (few.n < Math.min(rows, 300)) n = few.n;
+    const wish = Math.min(rows, Math.max(300, model.needs?.rows?.[0] ?? 1)), few = friendly(() => makeSet(id, { rows: wish, seed: seed ?? undefined, options: noise === null ? {} : { noise } }));
+    if (few.n !== wish) n = few.n;
     const { problemWith } = await core(), problem = problemWith(model, few);
     if (problem) throw unfit(problem);
     if (n > (model.needs?.rows?.[1] ?? Infinity)) throw unfit(`This model takes at most ${many(model.needs.rows[1])} rows, here are ${many(n)}.`);
   }
-  return { kind: 'set', setId: id, options: JSON.stringify({ rows, seed: seed ?? 1, noise: noise ?? null }), rows: n, columns: set.features, classes: set.classes || 0 };
+  return { kind: 'set', setId: id, options: JSON.stringify({ rows: n, seed: seed ?? 1, noise: noise ?? null }), rows: n, columns: set.features, classes: set.classes || 0 };
 }
 const friendly = (work) => { try { return work(); } catch (err) { if (err.friendly || err.code === 'input') throw unfit(err.message); throw err; } };
 

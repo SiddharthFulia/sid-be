@@ -27,7 +27,7 @@ export function close(run, { status, code = null, note: why = null, result = nul
     if (!notKept) addModel(run.id, state);
   }
   inOne(() => {
-    q.finish.run({ id: run.id, status, code, scores: scores && JSON.stringify(scores), step, ms: Math.round(ms), bytes: sizeOf(run.id), at, endsAt: endsAt(run.owner, at) });
+    q.finish.run({ id: run.id, status, code, scores: scores && JSON.stringify(scores), step, ms: Math.round(ms), memory: Math.round(memory ?? 0), temperature: temperature ?? null, bytes: sizeOf(run.id), at, endsAt: endsAt(run.owner, at) });
     q.addDay.run({ day: day(at), model: run.model, lane: run.lane, ending: code ?? status, ms: Math.round(ms), waitedMs: Math.max(0, (run.startedAt ?? at) - run.createdAt), memory: Math.round(memory ?? 0), temperature: temperature ?? null });
   });
   const line = q.runById.get({ id: run.id });
