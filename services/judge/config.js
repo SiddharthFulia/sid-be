@@ -2,6 +2,7 @@
 // GET /api/judge/languages tells the page most of them. README.md has them as a table.
 
 import crypto from 'node:crypto';
+import os from 'node:os';
 import path from 'node:path';
 import { int } from '../editor/config.js';
 
@@ -15,7 +16,7 @@ const mine = (name, guest, account) => ({ guest: int(`JUDGE_GUEST_${name}`, gues
 export const LIMITS = {
   perMinute:      mine('PER_MINUTE', 12, 20),
   perDay:         mine('PER_DAY', 300, 800),
-  seconds:        mine('SECONDS_PER_DAY', 15 * 60, 30 * 60),             // of the processor's time in a day
+  seconds:        mine('SECONDS_PER_DAY', 15 * 60, 30 * 60),             // in a day. What costs how much: PRESS.clock
   atOnce:         mine('AT_ONCE', 3, 4),                                 // waiting or running
 
   // One address can be a school
@@ -25,6 +26,8 @@ export const LIMITS = {
   ipAtOnce:       int('JUDGE_IP_AT_ONCE', 60),
   ipCalls:        int('JUDGE_IP_CALLS_PER_MINUTE', 900),
   streamsPerIp:   int('JUDGE_STREAMS_PER_IP', 80),
+  ipTold:         int('JUDGE_IP_TOLD_PER_MINUTE', 400),                  // how many streams may be opened
+  ipBytes:        int('JUDGE_IP_MB_PER_MINUTE', 24) * MB,                // programs in and results out, together
 
   // Everybody together
   allSeconds:     int('JUDGE_ALL_SECONDS_PER_DAY', 14 * 3600),
@@ -40,7 +43,10 @@ export const LIMITS = {
 
 // One press at work
 export const PRESS = {
-  slots:          int('JUDGE_SLOTS', 2),
+  // Measured: with two cores one press after the other is ready sooner than two at once, and the time it shows is always the
+  // same. Each place needs two cores.
+  slots:          int('JUDGE_SLOTS', os.availableParallelism() < 4 ? 1 : 2),
+  nice:           int('JUDGE_NICE', 10),                                 // how far the judge and its rooms step back: 0 not at all, 19 the most
   attempts:       3,                                                     // a restart in the middle of it, or trouble with the room, is one
   wholeMs:        int('JUDGE_WHOLE_MS', 60 * SECOND),                    // of the clock for all tests together. What the compiler may take stands in languages.js
   timeMs:         { least: 100, usual: 1000, most: 10 * SECOND },        // what an order may ask for one test
@@ -52,12 +58,16 @@ export const PRESS = {
   fence:          { part: 0.5, ms: int('JUDGE_FENCE_MS', 700), startMs: int('JUDGE_START_MS', 4 * SECOND), perMb: 250, wall: 3, most: 60 * SECOND },
   // These start within a few ms. So each test has a process of its own, and its memory is its own. All others keep one for all tests.
   apart:          new Set(['c', 'cpp', 'rust', 'go']),
+  // A program that has its input and does nothing only holds the slot. When it used less than this part of the processor for so
+  // long it is ended, and the press with it.
+  idle:           { ms: int('JUDGE_IDLE_MS', 2 * SECOND), part: 0.02 },
+  clock:          int('JUDGE_CLOCK_PERCENT', 10) / 100,                  // a press costs its processor's time, or this much of the time it had the slot, whichever is more
   makeMs:         int('JUDGE_MAKE_MS', 20 * SECOND),                     // our own part of one test: making the input, or the right answer
   ownMs:          { one: int('JUDGE_OWN_MS', SECOND), all: int('JUDGE_OWN_ALL_MS', 3 * SECOND) },   // and to check inputs of a visitor and answer them. It counts as their time
   shown:          2000,                                                  // letters of an input or an answer that go to the page
-  printed:        4000,
-  errorChars:     2000,
-  compilerChars:  6000,
+  // What is kept and sent of it, in bytes of JSON (short.js): all tests together, what the first one that isn't right printed,
+  // what each other one printed, a text of an error, one of a compiler, and the most a result ever has.
+  result:         { all: 64 * KB, first: 16 * KB, other: 3 * KB, error: 2 * KB, compiler: 8 * KB, most: 112 * KB },
 };
 
 // When the second slot is used
@@ -74,11 +84,14 @@ export const KEEP = {
   sameMs:         int('JUDGE_SAME_MS', 20 * MINUTE),                     // the same program with the same tests gets the same result
   awayMs:         int('JUDGE_AWAY_MS', 30 * SECOND),                     // a Run nobody listens to leaves the line. A Submit stays: its result goes into the history
   waitMs:         int('JUDGE_WAIT_MS', 30 * MINUTE),
+  fileBytes:      int('JUDGE_FILE_MB', 200) * MB,                        // above this nothing new is taken. At three quarters of it the oldest results go before their hour is over
   answers:        64 * MB,                                               // right answers in the memory of the judge
 };
 
 // Nobody is overtaken by new people for longer than this (order.js).
 export const AGED_MS = int('JUDGE_AGED_MS', 2 * MINUTE);
+/** How much earlier a slow one has to come to go before a quick one, in times of what it takes longer (order.js). 0: only who came first counts. */
+export const QUICK = int('JUDGE_QUICK', 8);
 /** So many from one address have their turn together; the next ones count as their second press (order.js). */
 export const ADDRESS_ROUND = int('JUDGE_ADDRESS_ROUND', 8);
 
