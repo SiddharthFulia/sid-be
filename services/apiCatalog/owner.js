@@ -17,6 +17,9 @@ const settings = [
   { at: 'POST /api/admin/queues/purge', part: 'queues', service: QUEUE, body: ['queue!'], what: 'Empties one queue of orders. The orders in it are lost.' },
   { at: 'GET /api/admin/workers', part: 'workers', what: 'Lists the programs on the PC with the graphics card and when each one was last heard of.' },
 
+  { at: 'GET /api/admin/care/work', part: 'care', what: 'Lists what the server works on right now, how far it is, what a restart would do to it, what waits and which requests are open.' },
+  { at: 'GET /api/admin/care/work/live', part: 'care', limit: 'one look a second, however many watch', what: 'Sends the same as it changes, for as long as somebody watches.' },
+
   { at: 'GET /api/admin/cloudinary/usage', part: 'cloud', service: CLOUD, keep: 60, what: 'Says how much room pictures and videos take in the picture store.' },
   { at: 'GET /api/admin/cloudinary/resources', part: 'cloud', service: CLOUD, limit: '100 in one answer', query: ['type=video', 'prefix=ai-videos', 'max:number=30', 'next'], what: 'Lists the files in the picture store.' },
   { at: 'POST /api/admin/cloudinary/delete', part: 'cloud', service: CLOUD, limit: '50 at once', body: ['publicIds!:array', 'resourceType=video'], what: 'Deletes the picked files from the picture store.' },
