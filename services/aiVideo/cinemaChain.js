@@ -27,27 +27,28 @@
 // fallback / for the "Resume" button when the user manually clicks it.
 
 import fs from 'fs/promises';
-import { spawn } from 'child_process';
 import path from 'path';
 import os from 'os';
 
 import logger from '../../helpers/logger.js';
 import { getCinemaRender, updateCinemaRender } from './cinemaRenderStore.js';
 import { getCinemaProject, updateCinemaProject } from './cinemaStore.js';
-import { createInflightJob, getInflightJob } from './storage.js';
+import { addInflightJob, getInflightJob } from './storage.js';
 import { getLocalVideo } from './videoStore.js';
 import { uploadSourceImage } from './cloudinaryStore.js';
 import { publishJob } from './messageQueue.js';
 import { appendLog, tagJobsToRender } from './logStore.js';
 import { db } from './db.js';
-import { createCombine, updateCombine } from '../ffmpeg/combineStore.js';
+import { createCombine, getCombine } from '../ffmpeg/combineStore.js';
+import { failCombine, isMade, makeCombine } from '../ffmpeg/combineJob.js';
+import { begin, define } from '../care/work/long.js';
+import { program } from '../care/work/programs.js';
 import {
   compileContinuityPrompt,
   calculateContinuityRisk,
   extractAndChooseContinuityFrame,
   CONTINUITY_MODEL_DEFAULTS,
 } from './cinematicContinuityDirector.js';
-import { combineVideos } from '../ffmpeg/combine.js';
 
 // Per-mode model + steps + (worker-side) duration / resolution caps.
 // Same map the /api/ai-video/generate controller uses — duplicated here
@@ -107,7 +108,7 @@ async function extractLastFrameToDataUrl(videoUrl) {
     //   -update 1     overwrite the single output image each frame
     //   -q:v 2        high quality JPEG
     await new Promise((resolve, reject) => {
-      const proc = spawn('ffmpeg', [
+      const proc = program('ffmpeg', [
         '-y',
         '-sseof', '-0.1',
         '-i', mp4Path,
@@ -269,27 +270,35 @@ async function queueNextShot({ render, project, shotIndex, frameUrl, frameTime }
         ? (CONTINUITY_MODEL_DEFAULTS[effectiveModel]?.steps ?? overrides.steps)
         : overrides.steps);
 
-  const job = await createInflightJob({
-    provider: role,
-    originalProvider: provider,
-    prompt: composedPrompt,
-    model: effectiveModel,
-    duration: project.durationPerShot || 5,
-    resolution: project.resolution    || '720p',
-    aspectRatio: project.aspectRatio  || '16:9',
-    steps: effectiveSteps,
-    style: 'cinematic',
-    audio: true,
-    imageUrl: startImageUrl,
-    generateCaption: false,
-    withMusic: perShotMusic,
-    musicPrompt: perShotMusic ? action : '',
-    seed: lockedSeed,
-    motionStrength,
-    negativePrompt,
-    continuityFrameTime: Number.isFinite(frameTime) ? frameTime : null,
-    vault: render.vault ? 1 : 0,
-  });
+  // The job and its place in the film are written in one step: a server that stops in between
+  // would order the same shot once more.
+  const job = db.transaction(() => {
+    const made = addInflightJob({
+      provider: role,
+      originalProvider: provider,
+      prompt: composedPrompt,
+      model: effectiveModel,
+      duration: project.durationPerShot || 5,
+      resolution: project.resolution    || '720p',
+      aspectRatio: project.aspectRatio  || '16:9',
+      steps: effectiveSteps,
+      style: 'cinematic',
+      audio: true,
+      imageUrl: startImageUrl,
+      generateCaption: false,
+      withMusic: perShotMusic,
+      musicPrompt: perShotMusic ? action : '',
+      seed: lockedSeed,
+      motionStrength,
+      negativePrompt,
+      continuityFrameTime: Number.isFinite(frameTime) ? frameTime : null,
+      vault: render.vault ? 1 : 0,
+    });
+    const shotJobIds = [...getCinemaRender(render.renderId).shotJobIds];
+    shotJobIds[shotIndex] = made.videoId;
+    updateCinemaRender(render.renderId, { shotJobIds });
+    return made;
+  }).immediate();
 
   // Director log line. Lands in the unified-by-render stream so the
   // user sees what the director did per shot.
@@ -323,242 +332,130 @@ async function queueNextShot({ render, project, shotIndex, frameUrl, frameTime }
   return job;
 }
 
-// runCombineAsync — spawn the existing combineVideos helper exactly the
-// way controllers/combine does. Updates the combined_videos row + the
-// cinema_renders row to completed when the ffmpeg pass finishes.
-async function runCombineAsync({ render, project, combineId, sourceUrls }) {
-  try {
-    const result = await combineVideos(combineId, sourceUrls, {
-      // Explicit renderId on every combine log so the unified stream
-      // catches them even if the cache hasn't seen this combineId yet.
-      onLog:      (line) => appendLog(String(combineId), 'combine', line, render.renderId),
-      onProgress: (pct)  => updateCombine(combineId, { progress: pct }),
+const now = () => new Date().toISOString();
+const OVER = new Set(['completed', 'failed', 'cancelled']);
+
+// The film out of all its shots. `before`: the joined video that stood in the row when this work began. Another one
+// was made by an earlier attempt at the same work, and is ended or used instead of being made a second time.
+async function joinShots(render, project, before) {
+  const { renderId, projectId } = render;
+  let id = render.combineJobId && render.combineJobId !== before ? render.combineJobId : null;
+  if (!id) {
+    const videoIds = render.shotJobIds.filter(Boolean);
+    if (videoIds.length < 2) throw new Error(`Combine needs ≥2 source videos; got ${videoIds.length}`);
+    const sources = videoIds.map((videoId, i) => {
+      const url = getLocalVideo(videoId)?.videoUrl;
+      if (!url) throw new Error(`Could not resolve videoUrl for ${videoId}`);
+      return { url, title: `Shot ${i + 1}` };
     });
-    updateCombine(combineId, {
-      status:      'completed',
-      progress:    100,
-      strategy:    result.strategy,
-      outputPath:  result.outputPath,
-      fileSize:    result.sizeBytes,
-      title:       `Cinema · ${(project.masterPrompt || project.projectId).slice(0, 60)}`,
-      completedAt: new Date().toISOString(),
-    });
-    updateCinemaRender(render.renderId, {
-      status: 'completed',
-      phase:  'done',
-      finalDownloadHref: `/api/combine/file/${combineId}`,
-      completedAt: new Date().toISOString(),
-    });
-    // Also flip the parent cinema_projects row so it shows up in the
-    // Cinema Library (StudioLibrary queries cinema_projects with
-    // status=completed). Without this, finished renders stay invisible
-    // even though disk-stats counts them.
-    updateCinemaProject(project.projectId, {
-      status: 'completed',
-      outputUrl: `/api/combine/file/${combineId}`,
-      completedAt: new Date().toISOString(),
-    });
-    appendLog(combineId, 'combine', `Cinema render ${render.renderId} complete · ${(result.sizeBytes / 1024 / 1024).toFixed(1)} MB`);
-    logger.info(`Cinema render ${render.renderId} complete → /api/combine/file/${combineId}`);
-  } catch (err) {
-    const message = err?.message || String(err);
-    updateCombine(combineId, {
-      status: 'failed',
-      error:  message.slice(0, 800),
-      completedAt: new Date().toISOString(),
-    });
-    updateCinemaRender(render.renderId, {
-      status: 'failed',
-      phase:  'failed',
-      error:  `Combine: ${message}`,
-      completedAt: new Date().toISOString(),
-    });
-    updateCinemaProject(project.projectId, {
-      status: 'failed',
-      error:  `Combine: ${message}`.slice(0, 800),
-      completedAt: new Date().toISOString(),
-    });
-    appendLog(combineId, 'combine', `Failed: ${message}`);
-    logger.error(`Cinema combine failed for render ${render.renderId}: ${message}`);
+    updateCinemaRender(renderId, { phase: 'combining', status: 'combining' });
+    id = createCombine({ sources, title: titleOf(project), vault: render.vault ? 1 : 0 }).id;
+    updateCinemaRender(renderId, { combineJobId: id });
   }
+  // Under the lane 'combine' its lines show up in the log of the whole film.
+  tagJobsToRender(renderId, [String(id)]);
+  if (!isMade(getCombine(id))) {
+    try { await makeCombine(id, { renderId, title: titleOf(project) }); } catch (err) { throw Object.assign(err, { combineId: id }); }
+  }
+  const made = { status: 'completed', completedAt: now() }, href = `/api/combine/file/${id}`;
+  updateCinemaRender(renderId, { ...made, phase: 'done', finalDownloadHref: href });
+  // The library of the cinema lists projects that are completed.
+  updateCinemaProject(projectId, { ...made, outputUrl: href });
+  appendLog(id, 'combine', `Cinema render ${renderId} complete · ${((getCombine(id).fileSize ?? 0) / 1024 / 1024).toFixed(1)} MB`);
+  logger.info(`Cinema render ${renderId} complete → ${href}`);
 }
+const titleOf = (project) => `Cinema · ${(project.masterPrompt || project.projectId).slice(0, 60)}`;
 
-// triggerCombine — last shot just finished. Create a combined_videos
-// row + spawn the ffmpeg pass. Vault flag inherits from the render
-// (which in turn inherited from the parent project on the FE side).
-async function triggerCombine(render, project) {
-  const videoIds = render.shotJobIds.filter(Boolean);
-  if (videoIds.length < 2) {
-    updateCinemaRender(render.renderId, {
-      status: 'failed',
-      error:  `Combine needs ≥2 source videos; got ${videoIds.length}`,
-      completedAt: new Date().toISOString(),
-    });
-    return;
-  }
-  // Resolve each videoId to its Cloudinary URL via the videos table.
-  const sources = [];
-  for (const videoId of videoIds) {
-    const row = getLocalVideo(videoId);
-    if (!row?.videoUrl) {
-      updateCinemaRender(render.renderId, {
-        status: 'failed',
-        error:  `Could not resolve videoUrl for ${videoId}`,
-        completedAt: new Date().toISOString(),
-      });
-      return;
-    }
-    sources.push({ url: row.videoUrl, title: `Shot ${sources.length + 1}` });
-  }
-
-  updateCinemaRender(render.renderId, { phase: 'combining', status: 'combining' });
-
-  const title = `Cinema · ${(project.masterPrompt || project.projectId).slice(0, 60)}`;
-  const combine = createCombine({
-    sources,
-    title,
-    vault: render.vault ? 1 : 0,
-  });
-  updateCinemaRender(render.renderId, { combineJobId: combine.id });
-  updateCombine(combine.id, { status: 'processing', progress: 0 });
-  // Tag the combine's id under lane='combine' so its ffmpeg log lines
-  // show up in the unified-by-render stream too.
-  tagJobsToRender(render.renderId, [String(combine.id)]);
-
-  // Fire-and-forget — combine runs in the background; the worker
-  // callback returns immediately and the render row gets updated when
-  // ffmpeg finishes.
-  runCombineAsync({ render, project, combineId: combine.id, sourceUrls: sources.map(s => s.url) })
-    .catch(err => logger.error(`Cinema chain combine error: ${err?.message || err}`));
-}
-
-// advanceFromShotCompletion — called when a video in some cinema_render
-// just finished. Drives the next step (extract → upload → queue next
-// shot, OR trigger combine on the last one). Errors flip the render
-// to failed with a useful message.
-async function advanceFromShotCompletion(render, completedShotIndex, completedJobId) {
-  const project = getCinemaProject(render.projectId);
-  if (!project) {
-    updateCinemaRender(render.renderId, {
-      status: 'failed',
-      error:  `Parent project ${render.projectId} not found`,
-      completedAt: new Date().toISOString(),
-    });
-    return;
-  }
-
-  const isLast = completedShotIndex === render.shotCount - 1;
-  if (isLast) {
-    await triggerCombine(render, project);
-    return;
-  }
-
+// The picture a shot ends with: five from its last second, and the one nearest to -0.4 s is taken. The very last
+// one is often the worst. If that way fails, the last one after all.
+async function lastPicture(render, videoId, videoUrl) {
   try {
-    const completedVideo = getLocalVideo(completedJobId);
-    if (!completedVideo?.videoUrl) {
-      throw new Error(`Could not resolve videoUrl for completed shot ${completedShotIndex + 1}`);
-    }
-
-    updateCinemaRender(render.renderId, { phase: 'extracting' });
-    // ─── Multi-frame continuity extraction (§7) ──────────────────────
-    // Old behaviour grabbed the literal last frame, which is often
-    // the worst frame (model-tail mutation, motion blur). New: pull
-    // 5 candidates spread across the last 1s, pick the one nearest
-    // -0.4s (chooseContinuityFrame). Future scorer can swap in
-    // blur-detection without changing the chain.
-    let frameDataUrl;
-    let frameTime = null;
+    const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'cinema-mp4-')), file = path.join(folder, 'in.mp4');
     try {
-      // Director module accepts a local path or URL; we need a path
-      // so we download once + run ffprobe + ffmpeg against it.
-      const tmpMp4Dir = await fs.mkdtemp(path.join(os.tmpdir(), 'cinema-mp4-'));
-      const localMp4 = path.join(tmpMp4Dir, 'in.mp4');
-      try {
-        const resp = await fetch(completedVideo.videoUrl, { signal: AbortSignal.timeout(VIDEO_DOWNLOAD_TIMEOUT_MS) });
-        if (!resp.ok) throw new Error(`HTTP ${resp.status} downloading mp4 for frame extract`);
-        const buf = Buffer.from(await resp.arrayBuffer());
-        await fs.writeFile(localMp4, buf);
-        const chosen = await extractAndChooseContinuityFrame(localMp4);
-        if (chosen?.dataUrl) {
-          frameDataUrl = chosen.dataUrl;
-          frameTime = chosen.time;
-          appendLog(completedJobId, 'video',
-            `[director] continuity frame chosen at -${(chosen.time ?? 0.4).toFixed(2)}s (of ${chosen.candidateCount} candidates)`,
-            render.renderId);
-        }
-      } finally {
-        fs.rm(tmpMp4Dir, { recursive: true, force: true }).catch(() => {});
+      const resp = await fetch(videoUrl, { signal: AbortSignal.timeout(VIDEO_DOWNLOAD_TIMEOUT_MS) });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status} downloading mp4 for frame extract`);
+      await fs.writeFile(file, Buffer.from(await resp.arrayBuffer()));
+      const chosen = await extractAndChooseContinuityFrame(file);
+      if (chosen?.dataUrl) {
+        appendLog(videoId, 'video', `[director] continuity frame chosen at -${(chosen.time ?? 0.4).toFixed(2)}s (of ${chosen.candidateCount} candidates)`, render.renderId);
+        return { dataUrl: chosen.dataUrl, time: chosen.time };
       }
-    } catch (extractErr) {
-      logger.warn(`Multi-frame extract failed renderId=${render.renderId}: ${extractErr.message} — falling back to legacy last-frame`);
-      appendLog(render.renderId, 'video',
-        `[director] multi-frame extract failed (${extractErr.message}); using legacy last-frame`,
-        render.renderId);
-    }
-    // Fallback: legacy single-last-frame path if the new helper
-    // returned nothing usable.
-    if (!frameDataUrl) {
-      frameDataUrl = await extractLastFrameToDataUrl(completedVideo.videoUrl);
-    }
-
-    updateCinemaRender(render.renderId, { phase: 'uploading' });
-    const uploadResult = await uploadSourceImage(frameDataUrl);
-    const frameUrl = uploadResult?.url;
-    if (!frameUrl) throw new Error('Cloudinary upload returned no URL');
-
-    const nextShotIndex = completedShotIndex + 1;
-    updateCinemaRender(render.renderId, {
-      phase: 'rendering',
-      status: 'rendering',
-      currentShotIndex: nextShotIndex,
-    });
-
-    const nextJob = await queueNextShot({
-      render,
-      project,
-      shotIndex: nextShotIndex,
-      frameUrl,
-      frameTime,
-    });
-
-    const nextJobIds = [...render.shotJobIds];
-    nextJobIds[nextShotIndex] = nextJob.videoId;
-    updateCinemaRender(render.renderId, { shotJobIds: nextJobIds });
-
-    logger.info(`Cinema chain advanced ${render.renderId}: shot ${nextShotIndex + 1}/${render.shotCount} queued as ${nextJob.videoId}`);
+    } finally { fs.rm(folder, { recursive: true, force: true }).catch(() => {}); }
   } catch (err) {
-    const message = err?.message || String(err);
-    const stack   = err?.stack ? err.stack.split('\n').slice(0, 6).join('\n  ') : 'no stack';
-    updateCinemaRender(render.renderId, {
-      status: 'failed',
-      error:  message.slice(0, 800),
-      completedAt: new Date().toISOString(),
-    });
-    appendLog(render.renderId, 'video',
-      `[director] advance failed: ${message}`,
-      render.renderId);
-    logger.error(`Cinema chain advance failed for render ${render.renderId}: ${message}\n  ${stack}`);
+    logger.warn(`Multi-frame extract failed renderId=${render.renderId}: ${err.message} — falling back to legacy last-frame`);
+    appendLog(render.renderId, 'video', `[director] multi-frame extract failed (${err.message}); using legacy last-frame`, render.renderId);
   }
+  return { dataUrl: await extractLastFrameToDataUrl(videoUrl), time: null };
 }
 
-// Public entry — called from the worker callback. Async, fire-and-forget
-// from the caller's perspective (the worker doesn't wait on the chain
-// to advance; it just acks the completion and moves to the next job).
+async function orderNextShot(render, project, shotIndex, videoId) {
+  const url = getLocalVideo(videoId)?.videoUrl, { renderId } = render;
+  if (!url) throw new Error(`Could not resolve videoUrl for completed shot ${shotIndex}`);
+  updateCinemaRender(renderId, { phase: 'extracting' });
+  const { dataUrl, time } = await lastPicture(render, videoId, url);
+  updateCinemaRender(renderId, { phase: 'uploading' });
+  // Named after the shot it comes from, so a second time takes the place of the first.
+  const frameUrl = (await uploadSourceImage(dataUrl, { id: `last-of-${videoId}` }))?.url;
+  if (!frameUrl) throw new Error('Cloudinary upload returned no URL');
+  // Somebody may have cancelled the film meanwhile.
+  const current = getCinemaRender(renderId);
+  if (!current || OVER.has(current.status)) return;
+  updateCinemaRender(renderId, { phase: 'rendering', status: 'rendering', currentShotIndex: shotIndex });
+  const job = await queueNextShot({ render: current, project, shotIndex, frameUrl, frameTime: time });
+  logger.info(`Cinema chain advanced ${renderId}: shot ${shotIndex + 1}/${render.shotCount} queued as ${job.videoId}`);
+}
+
+// A shot has come: the next one is ordered, or the film is joined. The film and the shot are the name of this
+// work, and what stood behind the shot when it began tells later whether it was done already.
+//   args { renderId, videoId, next, combine }   next: the job of the shot after it, combine: the joined video
+define('film', {
+  queue: 'films',
+  over(_ref, { renderId, videoId, next }) {
+    const render = getCinemaRender(renderId), at = render?.shotJobIds.indexOf(videoId) ?? -1;
+    if (at < 0 || OVER.has(render.status)) return true;
+    return at < render.shotCount - 1 && (render.shotJobIds[at + 1] ?? null) !== next;
+  },
+  async run(_ref, { renderId, videoId, combine }) {
+    const render = getCinemaRender(renderId), at = render?.shotJobIds.indexOf(videoId) ?? -1;
+    if (at < 0) return;
+    const project = getCinemaProject(render.projectId);
+    if (!project) throw new Error(`Parent project ${render.projectId} not found`);
+    if (at === render.shotCount - 1) await joinShots(render, project, combine);
+    else await orderNextShot(render, project, at + 1, videoId);
+  },
+  fail(_ref, message, err, { renderId }) {
+    const render = getCinemaRender(renderId);
+    if (!render) return;
+    const over = { status: 'failed', completedAt: now() };
+    const film = err?.combineId ?? render.combineJobId, joined = film && getCombine(film);
+    if (joined && !OVER.has(joined.status)) {
+      failCombine(film, message ? RESTARTED : err.message);
+      updateCinemaProject(render.projectId, { ...over, error: `Combine: ${message ? RESTARTED : err.message}`.slice(0, 800) });
+    }
+    const words = message ? RESTARTED : `${err.combineId ? 'Combine: ' : ''}${err.message}`;
+    updateCinemaRender(renderId, { ...over, phase: 'failed', error: words.slice(0, 800) });
+    appendLog(renderId, 'video', `[director] advance failed: ${words}`, renderId);
+  },
+  // A film whose last shot is there and behind it nothing. That also happens when the server was stopped in the
+  // moment between taking a shot and going on with its film.
+  unfinished: () => db.prepare(`SELECT renderId, updatedAt FROM cinema_renders WHERE status NOT IN ('completed', 'failed', 'cancelled')`).all().flatMap(({ renderId, updatedAt }) => {
+    const render = getCinemaRender(renderId), at = render.shotJobIds.findLastIndex(Boolean);
+    if (at < 0 || !getLocalVideo(render.shotJobIds[at])?.videoUrl) return [];       // not begun, or the PC has it
+    return [{ ...work(render, render.shotJobIds[at]), at: Date.parse(updatedAt) }];
+  }),
+});
+const RESTARTED = 'The server was restarted in the middle of this film. Its finished shots are kept: press Resume to go on.';
+const work = (render, videoId) => ({
+  ref: `${render.renderId}:${videoId}`,
+  args: { renderId: render.renderId, videoId, next: render.shotJobIds[render.shotJobIds.indexOf(videoId) + 1] ?? null, combine: render.combineJobId ?? null },
+});
+
+// Public entry: the PC has handed in a video. If a film waits for it, it goes on. Whoever calls this doesn't wait.
 export function notifyCinemaChainOfCompletion(completedJobId) {
-  if (!completedJobId) return;
   const render = findRenderForCompletedVideo(completedJobId);
   if (!render) return;
-  // Defer to next tick so the calling controller can finish its own
-  // updates (recordVideo + removeInflightJob) before we start chasing
-  // them — eliminates a race where advanceFromShotCompletion reads a
-  // stale videos table.
-  setImmediate(() => {
-    const completedShotIndex = render.shotJobIds.indexOf(completedJobId);
-    if (completedShotIndex === -1) return;
-    advanceFromShotCompletion(render, completedShotIndex, completedJobId).catch(err =>
-      logger.error(`Cinema chain unhandled error: ${err?.message || err}`)
-    );
-  });
+  const { ref, args } = work(render, completedJobId);
+  begin('film', ref, args);
 }
 
 // notifyCinemaChainOfFailure — called when a shot fails terminally
