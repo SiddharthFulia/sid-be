@@ -108,7 +108,9 @@ export async function tidy(now = Date.now()) {
 export async function close() {
   while (going) await new Promise((r) => { setTimeout(r, 5); });
   clearTimeout(cutting); cutting = null;
-  db?.close(); db = null; q = null;
+  if (!db) return;
+  db.close(); db = null; q = null;
+  await side.run('end').catch(() => {});
   side.end();
 }
 
