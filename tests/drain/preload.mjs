@@ -85,6 +85,13 @@ const note = (child, what) => {
 if (isMainThread) {
   const { spawn, fork } = childProcess;
   childProcess.spawn = (...args) => { taste(args[0], args[1]); return note(spawn(...args), /ff(mpeg|probe)/.test(String(args[0])) ? 'tool' : 'other'); };
+  // Whether the job the owner looks at is still at work is asked of scripts/care.sh. The scene `watched` answers in its place.
+  const { execFile } = childProcess, busy = path.join(run, 'care-busy.json');
+  childProcess.execFile = (file, args, ...rest) => {
+    if (args?.[0] !== 'scripts/care.sh' || args[1] !== 'state' || args[2] !== 'busy' || !fs.existsSync(busy)) return execFile(file, args, ...rest);
+    setTimeout(() => rest.at(-1)(null, fs.readFileSync(busy, 'utf8'), ''), 20);
+    return { stdin: null };
+  };
   childProcess.fork = (file, ...rest) => note(fork(file, ...rest), /mlRun/.test(String(file)) ? 'deaf' : 'node');
   // What the button for a restart by force does in the API before the script kills everything: writing down what is at work.
   // Its children have this file too, and it isn't meant for them.

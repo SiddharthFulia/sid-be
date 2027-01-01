@@ -194,6 +194,130 @@ export const scenes = {
     return [...wrong, ...t.faults(b.orders).map(t.tellFault)];
   },
 
+  /**
+   * The owner has the log of a job open on the Server tab while the API restarts, and presses buttons for the PC all the
+   * while; the PC has its long question open. The log has to end in order, come back by itself and go on without a gap
+   * and without a line twice. An order has to reach the PC once, or the log of the press says that nothing was done there.
+   */
+  async watched(S, t) {
+    const wrong = [], owner = S.visitor(), vault = owner.vault(), folder = path.join(S.home, 'data', 'care');
+    if ((await owner.ask('GET', '/api/admin/care/pc', undefined, vault)).http !== 200) { t.say('  this version has no Server tab yet'); return wrong; }
+    S.calm();
+    const { fakePc } = await import('../pc/fakePc.mjs'), stamp = () => new Date().toISOString();
+    for (const how of ['normal', 'plain', 'force', 'crash']) {
+      // The job on the Server tab, written by the script, which lives on while the API restarts.
+      const id = `${stamp().replace(/[-:.]/g, '')}-restart-${Math.random().toString(16).slice(2, 10).padEnd(8, '0')}`, file = path.join(folder, `${id}.jsonl`);
+      let written = 0, on = true;
+      const write = (line) => { fs.appendFileSync(file, `${JSON.stringify({ at: stamp(), ...line })}\n`); written += 1; };
+      fs.mkdirSync(folder, { recursive: true });
+      write({ step: 'start', say: 'Restart', kind: 'restart', ids: ['all'], by: 'script' });
+      fs.writeFileSync(path.join(S.run, 'care-busy.json'), JSON.stringify({ busy: { id } }));
+      const writer = setInterval(() => write({ step: 'item', say: `line ${written + 1}` }), 100);
+
+      // The page, by the rules of care/follow.js there: on again after 0.3 s when it had heard something, else after 2 s.
+      const page = { n: 0, seen: [], ends: [], codes: [], gone: 0, longest: 0, over: null };
+      const reading = (async () => {
+        while (on && !page.over) {
+          let heard = false;
+          try {
+            const res = await fetch(`${S.base}/api/admin/care/jobs/${id}/events?after=${page.n}`, { headers: { ...vault.headers, accept: 'text/event-stream' } });
+            if (!res.ok) { page.codes.push(res.status); await res.body?.cancel(); } else {
+              if (page.gone) { page.longest = Math.max(page.longest, Date.now() - page.gone); page.gone = 0; }
+              let text = '';
+              try {
+                for await (const part of res.body) {
+                  text += Buffer.from(part).toString();
+                  for (let i; (i = text.indexOf('\n\n')) >= 0; text = text.slice(i + 2)) {
+                    const line = /^data: (.*)$/m.exec(text.slice(0, i)); if (!line) continue;
+                    const d = JSON.parse(line[1]); page.seen.push(d.n); page.n = Math.max(page.n, d.n); heard = true;
+                    if (d.end) page.over = d;
+                  }
+                }
+                page.ends.push('in order');
+              } catch { page.ends.push('broken'); }
+            }
+          } catch { /* nobody there */ }
+          if (!page.gone) page.gone = Date.now();
+          if (!page.over) await sleep(heard ? 300 : 2000);
+        }
+      })();
+
+      // The PC, with the waits of remote.py: 2, 4, 8 s after no answer, at once after a quiet one.
+      const pc = fakePc(S.base, S.token), had = [], line = { heard: 0, answers: [], gone: 0, longest: 0 };
+      let off = null;
+      const listening = (async () => {
+        for (let tries = 0; on;) {
+          const from = Date.now(); off = new AbortController();
+          // A question that stays open for a moment is one the server has taken.
+          const taken = () => { if (line.gone) { line.longest = Math.max(line.longest, from - line.gone); line.gone = 0; } }, soon = setTimeout(taken, 400);
+          try {
+            const a = await pc.ask({ signal: off.signal });
+            if (a.status !== 200) throw new Error(`${a.status} ${a.code}`);
+            if (a.orders?.length) taken();
+            for (const o of a.orders ?? []) { had.push(o); await pc.step(o, 'asked').catch(() => {}); await pc.step(o, 'done').catch(() => {}); }
+            if (a.orders?.length) tries = 0; else if (Date.now() - from < 5000) { line.gone ||= Date.now(); await sleep(2000 * 2 ** Math.min(tries++, 3)); } else tries = 0;
+          } catch (err) { if (!on) return; clearTimeout(soon); line.answers.push(err.message.slice(0, 40)); line.gone ||= from; await sleep(2000 * 2 ** Math.min(tries++, 3)); } finally { clearTimeout(soon); }
+        }
+      })();
+
+      // The owner, who presses something else every 0.3 s. The second key ends with the process, so the password is asked for again.
+      let key = null;
+      const open = async () => { key = (await owner.say('POST', '/api/admin/care/open', { password: S.pass }, vault)).key; };
+      await sleep(600); await open();
+      const presses = [], names = ['comfyui', 'pictures', 'sound', 'downloads', 'sentinel', 'learning'];
+      const pressing = (async () => {
+        for (let i = 0; i < 18 && on; i += 1) {
+          const press = { program: names[i % 6], do: ['restart', 'stop', 'start'][Math.floor(i / 6)], mode: 'normal' };
+          const go = async () => { const r = await owner.ask('POST', '/api/admin/care/pc', press, { headers: { ...vault.headers, 'x-care-key': key }, ms: 8000 }); return { http: r.http, code: r.body?.code ?? r.code, job: r.data?.job?.id ?? r.data?.job }; };
+          presses.push(press);
+          void (async () => {
+            try { Object.assign(press, await go()); if (press.http === 403) { await open(); Object.assign(press, await go(), { again: true }); } } catch (err) { press.http ??= 0; press.cut = err.message.slice(0, 60); }
+          })();
+          await sleep(300);
+        }
+      })();
+
+      // Whether the server answers an ordinary call, every 50 ms, each on a line of its own.
+      const door = { longest: 0, good: Date.now() }, knock = setInterval(async () => { try { const r = await fetch(`${S.base}/api/health`, { headers: { connection: 'close' }, signal: AbortSignal.timeout(3000) }); await r.arrayBuffer(); if (r.ok) { const now = Date.now(); door.longest = Math.max(door.longest, now - door.good); door.good = now; } } catch { /* away */ } }, 50);
+      await sleep(1200);
+      await S.restart(how, { hold: 8000 });
+      await pressing;
+      await sleep(6500);                                  // the PC may be in its longest pause
+      clearInterval(writer); clearInterval(knock);
+      write({ end: 'done', freedBytes: null, code: null, say: 'Done.' });
+      for (const end = Date.now() + 8000; !page.over && Date.now() < end;) await sleep(50);
+      on = false; off?.abort(); await Promise.race([Promise.all([reading, listening]), sleep(3000)]);
+      fs.rmSync(path.join(S.run, 'care-busy.json'), { force: true });
+
+      // The log
+      const twice = page.seen.length - new Set(page.seen).size, missing = Array.from({ length: written }, (_, i) => i + 1).filter((n) => !page.seen.includes(n));
+      if (page.over?.end !== 'done') wrong.push(`  ${how}: the log on the page did not come to its end (${JSON.stringify(page.over)})`);
+      if (twice) wrong.push(`  ${how}: ${twice} lines of the log were sent twice`);
+      if (missing.length) wrong.push(`  ${how}: ${missing.length} of ${written} lines of the log are missing, the first is number ${missing[0]}`);
+      if (['normal', 'plain'].includes(how) && page.ends[0] !== 'in order') wrong.push(`  ${how}: the stream of the log broke instead of ending`);
+      if (page.ends.length < 2) wrong.push(`  ${how}: the stream was not cut, so this proved nothing`);
+      t.say(`  ${how}: the log of ${written} lines, ${missing.length} missing, ${twice} twice, back after ${(page.longest / 1000).toFixed(1)} s (${page.ends.join(', ')}${page.codes.length ? `, refused ${page.codes.join(' ')}` : ''})`);
+
+      // The orders
+      const sum = { once: 0, 'told that nothing was done': 0, 'told that nobody knows': 0, 'not taken, and the owner hears so at once': 0, 'no answer to the press': 0 };
+      for (const p of presses) {
+        const n = had.filter((o) => o.program === p.program && o.do === p.do && o.mode === p.mode).length, what = `${how}: ${p.do} ${p.program}`;
+        if (n > 1) wrong.push(`  ${what}: the PC got it ${n} times`);
+        if (p.http !== 202) { if (n && p.http) wrong.push(`  ${what}: refused with ${p.http} ${p.code}, and the PC got it all the same`); sum[p.http ? 'not taken, and the owner hears so at once' : 'no answer to the press'] += 1; continue; }
+        const log = await owner.ask('GET', `/api/admin/care/jobs/${p.job}/events?after=0`, undefined, { ...vault, ms: 10_000 }).catch((err) => ({ text: err.message })), last = [...(log.text ?? '').matchAll(/^data: (.*)$/gm)].map((m) => JSON.parse(m[1])).findLast((l) => l.end);
+        if (!last) { wrong.push(`  ${what}: its log never ends: ${(log.text ?? '').slice(-120)}`); continue; }
+        const nothing = /nothing (was|has been) done/i.test(last.say);
+        if (last.end === 'done' && n === 1) sum.once += 1;
+        else if (!n && nothing) sum['told that nothing was done'] += 1;
+        else if (n === 1 && !nothing) sum['told that nobody knows'] += 1;
+        else wrong.push(`  ${what}: the PC got it ${n} times, and its log ends with ${last.end}: "${last.say}"`);
+      }
+      t.say(`  ${how}: ${presses.length} presses: ${Object.entries(sum).filter(([, n]) => n).map(([k, n]) => `${n} ${k}`).join(', ')}. The PC listened again after ${(line.longest / 1000).toFixed(1)} s (${line.answers.join(', ') || 'never refused'}). Ordinary calls went unanswered for ${(door.longest / 1000).toFixed(1)} s`);
+      await S.hands.ready?.(`${S.base}/api/health`);
+    }
+    return wrong;
+  },
+
   /** A file half sent: the page goes on with the next piece after a restart of each kind. */
   async half(S, t) {
     const wrong = [], bytes = fs.readFileSync(S.clips.one);
