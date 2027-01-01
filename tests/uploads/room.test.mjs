@@ -48,3 +48,16 @@ test('a program that writes by itself is stopped when the disk runs low', async 
   free -= 15 * MB; await new Promise((r) => { setTimeout(r, 1200); }); assert.equal(room.low, null);   // its own room
   free -= 6 * MB; await once(child, 'close'); assert.ok(room.low instanceof NoRoom); room.release();
 });
+
+test('who found no room reads so when what had come of it is gone, and also when removing it fails', async () => {
+  const { default: express } = await import('express'), { withRoom } = await import('../../middlewares/uploads.js');
+  let gone, works; const app = express();
+  app.post('/', withRoom((_req, _res, next) => next(), { refused: async () => { await new Promise((r) => { setTimeout(r, 80); }); gone = true; if (!works) throw new Error('made up'); } }));
+  const server = app.listen(0, '127.0.0.1'); await once(server, 'listening');
+  free = GB;
+  for (works of [true, false]) {
+    gone = false; const r = await fetch(`http://127.0.0.1:${server.address().port}/`, { method: 'POST', body: 'x' });
+    assert.deepEqual([r.status, (await r.json()).code, gone], [507, 'DISK_FULL', true]);
+  }
+  server.closeAllConnections(); server.close(); free = 500 * GB;
+});
