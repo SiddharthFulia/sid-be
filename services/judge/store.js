@@ -39,6 +39,7 @@ const SCHEMA = `
     stop       INTEGER NOT NULL DEFAULT 0,
     again      INTEGER NOT NULL DEFAULT 0,       -- 1: its result may be given to the same program once more
     cpuMs      INTEGER NOT NULL DEFAULT 0,
+    kept       INTEGER NOT NULL DEFAULT 0,       -- 1: it goes into the history of its visitor
     told       INTEGER NOT NULL DEFAULT 0,       -- 1: its time is counted, 2: the history of its visitor has it too
     saved      TEXT                              -- its name in there
   ) WITHOUT ROWID;
@@ -57,7 +58,7 @@ const SCHEMA = `
     DELETE FROM results WHERE id = OLD.id;
   END;`;
 
-const LIGHT = 'id, owner, ip, status, code, kind, lang, version, slug, same, guess, queuedAt, startedAt, finishedAt, attempt, turn, judge, stop, again, cpuMs, told, saved';
+const LIGHT = 'id, owner, ip, status, code, kind, lang, version, slug, same, guess, queuedAt, startedAt, finishedAt, attempt, turn, judge, stop, again, cpuMs, kept, told, saved';
 const ACTIVE = "status IN ('queued', 'running')";
 
 let open = null;
@@ -72,7 +73,7 @@ export function tables() {
   db.pragma('journal_size_limit = 16777216');
   db.exec(SCHEMA);
   const q = Object.fromEntries(Object.entries({
-    add: `INSERT INTO runs (id, owner, ip, status, kind, lang, version, slug, same, guess, queuedAt, finishedAt) VALUES (@id, @owner, @ip, @status, @kind, @lang, @version, @slug, @same, @guess, @queuedAt, @finishedAt)`,
+    add: `INSERT INTO runs (id, owner, ip, status, kind, lang, version, slug, same, guess, kept, queuedAt, finishedAt) VALUES (@id, @owner, @ip, @status, @kind, @lang, @version, @slug, @same, @guess, @kept, @queuedAt, @finishedAt)`,
     addOrder: 'INSERT INTO orders (id, body) VALUES (@id, @body)',
     addResult: 'INSERT INTO results (id, body) VALUES (@id, @body) ON CONFLICT (id) DO UPDATE SET body = @body',
     one: `SELECT ${LIGHT} FROM runs WHERE id = @id`,
@@ -118,7 +119,7 @@ const step = (fn) => { const { db, q } = tables(); return db.transaction(() => f
 /** A new one, in the line or, with a result, over already. */
 export function add(run, order, result = null) {
   step((q) => {
-    q.add.run({ slug: null, finishedAt: null, status: 'queued', ...run });
+    q.add.run({ slug: null, kept: 0, finishedAt: null, status: 'queued', ...run });
     if (result) q.addResult.run({ id: run.id, body: JSON.stringify(result) });
     // Also one that is over keeps its order until the history has it.
     q.addOrder.run({ id: run.id, body: JSON.stringify(order) });

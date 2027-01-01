@@ -1,0 +1,198 @@
+// The judge: takes the next press out of the line, as long as there is a free slot, and sees it through to its result.
+// It runs in a process of its own (workers/judge.js). What is waiting stands in the file (store.js), so it can end at any
+// time: what it had at work comes again, with its old place in the line.
+
+import fs from 'node:fs';
+import os from 'node:os';
+import logger from '../../helpers/logger.js';
+import { receive } from './broker.js';
+import { BEAT_MS, PRESS, ROOM } from './config.js';
+import { numbered, stoppedResult } from './events.js';
+import { Maker } from './maker.js';
+import { order as inOrder } from './order.js';
+import { Broken, Refused, Stopped, press } from './press.js';
+import * as store from './store.js';
+import { callApi } from './wire.js';
+
+const LOOK_MS = 1000;                                  // nobody has to say that there is work: it is found within this time
+const AGAIN_MS = 30_000;                               // a room that isn't right is looked at again after this
+
+/** The lowest priority for this process and everything it starts from now on: the API and the site come first. */
+export function stepBack(nice = 10) {
+  let ids = [0];
+  try { ids = fs.readdirSync('/proc/self/task').map(Number); } catch { /* not Linux */ }
+  for (const id of ids) try { os.setPriority(id, nice); } catch { /* a thread that has just ended */ }
+}
+
+/** How many cores were at work since the last question. */
+function meter() {
+  const read = () => os.cpus().reduce((sum, { times }) => { const all = Object.values(times).reduce((a, b) => a + b, 0); return { busy: sum.busy + all - times.idle, all: sum.all + all }; }, { busy: 0, all: 0 });
+  let was = read(), own = process.cpuUsage(), at = Date.now();
+  return () => {
+    const now = read(), mine = process.cpuUsage(own), ms = Math.max(1, Date.now() - at), cores = os.cpus().length;
+    const busy = now.all > was.all ? ((now.busy - was.busy) / (now.all - was.all)) * cores : 0;
+    was = now; own = process.cpuUsage(); at = Date.now();
+    return { busy, own: (mine.user + mine.system) / 1000 / ms };
+  };
+}
+
+/** What a visitor may choose: every language with the versions that are set up, the usual one marked. */
+const offer = (LANGUAGES, { languages: here = {} }) => LANGUAGES.map(({ id, name, standard, versions }) => {
+  const there = versions.filter((v) => here[id]?.includes(v.id)), usual = there.find((v) => v.id === standard) ?? there[0];
+  return { id, name, ready: there.length > 0, versions: there.map((v) => ({ id: v.id, name: v.name, ...(v.standard && { standard: v.standard }), default: v === usual })) };
+});
+
+/** rooms: { state, check, open, sweep }, room.js. languages: languages.js. */
+export function startJudge({ rooms, languages, slots: many = Math.min(PRESS.slots, os.cpus().length), exitMs = 8000 }) {
+  const name = `${process.pid}-${store.newId().slice(0, 8)}`, slots = Array.from({ length: Math.max(1, many) }, () => ({ maker: new Maker(), at: null }));
+  let fit = false, why = 'The judge has just started.', list = [], second = false, lag = 0, broke = 0, stopping = false, looking = false;
+  const used = meter(), timers = [];
+
+  // ── What it says ──
+
+  const hello = () => wire.send({ type: 'hello', runs: slots.filter((s) => s.at).map(({ at }) => ({ id: at.run.id, events: at.events })) });
+  const beat = () => {
+    const state = rooms.state();
+    if (fit && !state.ok) { fit = false; why = state.why; lookAtRoom(); }
+    if (fit) list = offer(languages, state);
+    store.beat(name, { slots: !fit ? 0 : second ? slots.length : 1, most: slots.length, ok: fit, why: fit ? null : why, languages: list });
+  };
+
+  // ── One press ──
+
+  async function work(slot, run) {
+    const at = { run, events: [], stop: new AbortController(), why: null, begunAt: Date.now() }, { id, turn } = run;
+    slot.at = at;
+    const tell = (event) => { const e = numbered(turn, { ...event, ...(event.type === 'compiling' && turn > 1 && { again: true }), at: Date.now() }); at.events.push(e); wire.send({ type: 'event', id, event: e }); };
+    // The same program with the same tests may have got its result while this one waited.
+    const over = (end, last) => {
+      const mine = store.end(id, name, end);
+      if (mine) { broker.settle(id, end.code === 'BROKEN' ? 'failed' : 'done'); tell(last); }
+      return mine;
+    };
+    const done = (result, more = {}) => over({ status: 'done', result, ...more }, { type: 'done', ...result });
+    try {
+      const same = store.sameResult(run.same);
+      if (same) { done({ ...same, same: true }); return; }
+      const order = store.orderOf(id);
+      if (!order) { over({ status: 'failed', code: 'BROKEN' }, { type: 'failed', code: 'BROKEN' }); return; }
+      const { file } = languages.find((l) => l.id === run.lang);
+      const { result, cpuMs } = await press({ order: { ...order, file }, rooms, maker: slot.maker, tell, signal: at.stop.signal });
+      broke = 0;
+      // Its time depends on the moment, so a program that was too slow may try again.
+      done(result, { cpuMs, again: result.verdict !== 'time' });
+      if (!['compile', 'time'].includes(result.verdict)) store.learn(run, result.took);
+    } catch (err) {
+      const cpuMs = err.cpuMs ?? 0;
+      if (err instanceof Stopped && at.why === 'visitor') {
+        const tests = at.events.filter((e) => e.type === 'test').map(({ seq, type, n, at: _, ...test }) => test);
+        done(stoppedResult(run, tests, at.events[0]?.total), { cpuMs });
+      } else if (err instanceof Stopped) store.giveBack(id, name, { free: true, cpuMs });
+      else if (err instanceof Refused) over({ status: 'failed', code: 'INPUT', result: { message: err.message }, cpuMs }, { type: 'failed', code: 'INPUT', message: err.message });
+      else {
+        logger.error('[judge] a press broke', err instanceof Broken ? `${err.message} ${String(err.detail ?? '').slice(0, 300)}` : err.stack);
+        broke += 1;
+        if (broke >= 2 || err.message === 'NO_ROOM') lookAtRoom();
+        if (run.attempt >= PRESS.attempts) over({ status: 'failed', code: 'BROKEN', cpuMs }, { type: 'failed', code: 'BROKEN' });
+        else store.giveBack(id, name, { cpuMs });
+      }
+    } finally {
+      slot.at = null;
+      hello();                                         // what went back into the line isn't at work any more
+      look();
+    }
+  }
+
+  // ── Who is next ──
+
+  /** The second one only while nobody else on this machine notices. */
+  const mayBegin = () => { const busy = slots.filter((s) => s.at).length; return fit && !stopping && busy < slots.length && (busy === 0 || second); };
+  function look() {
+    if (looking) return;
+    looking = true;
+    try {
+      while (mayBegin()) {
+        const { waiting, running, served } = store.line();
+        const next = inOrder(waiting.filter((r) => !r.stop), { running, served })[0];
+        if (!next) break;
+        if (next.attempt >= PRESS.attempts) { store.endWaiting(next.id, 'failed', 'BROKEN'); broker.settle(next.id, 'failed'); continue; }
+        if (!store.claim(next.id, name)) continue;
+        work(slots.find((s) => !s.at), store.runOf(next.id)).catch((err) => logger.error('[judge] a press could not be ended', err.code ?? err.message));
+      }
+    } catch (err) { logger.error('[judge] the line could not be read', err.code ?? err.message); } finally { looking = false; }
+  }
+
+  function checkStops() {
+    const at = slots.filter((s) => s.at);
+    if (!at.length) return;
+    const stops = store.stops();
+    for (const { at: { run, stop, why: because }, at: one } of at) {
+      if (because) continue;
+      // Deleted: nobody wants it any more.
+      if (!stops.has(run.id)) { one.why = 'gone'; stop.abort(); } else if (stops.get(run.id)) { one.why = 'visitor'; stop.abort(); }
+    }
+  }
+
+  // ── The room ──
+
+  let checking = null, again = null;
+  function lookAtRoom() {
+    checking ??= (async () => {
+      try {
+        const { ok, missing = [] } = await rooms.check(), state = rooms.state();
+        fit = ok && state.ok;
+        why = state.why ?? (missing.length ? 'The place where programs run is not ready.' : null);
+        if (!fit) logger.error(`[judge] no room, nothing runs: ${missing.map((m) => `${m.wall} ${String(m.detail ?? '').slice(0, 300)}`).join(', ') || state.why}`);
+        broke = 0;
+      } catch (err) { fit = false; why = 'The place where programs run is not ready.'; logger.error('[judge] the room could not be checked', err.code ?? err.message); }
+      beat();
+      clearTimeout(again);
+      if (!fit && !stopping) { again = setTimeout(lookAtRoom, AGAIN_MS); again.unref(); }
+    })().finally(() => { checking = null; look(); });
+    return checking;
+  }
+
+  // ── Begin ──
+
+  const back = store.takeBack(name);
+  if (back) logger.info(`[judge] ${back} cut off by a restart, back in the line`);
+  const wire = callApi({
+    came: hello,
+    hear: (m) => {
+      if (m.type === 'look') look();
+      else if (m.type === 'stop') checkStops();
+      else if (m.type === 'lag') lag = m.ms;
+    },
+  });
+  const broker = receive({ heard: look, isOver: (id) => { const run = store.runOf(id); return !run || run.finishedAt ? (run?.code === 'BROKEN' ? 'failed' : 'done') : null; } });
+  const every = (ms, what) => { timers.push(setInterval(() => { try { what(); } catch (err) { logger.error('[judge] ', err.code ?? err.message); } }, ms)); };
+  every(BEAT_MS, beat);
+  every(LOOK_MS, () => { checkStops(); look(); });
+  every(ROOM.lookMs, () => {
+    const { busy, own } = used(), at = slots.filter((s) => s.at).length;
+    // A program takes one core at most, so what is above that is somebody else.
+    second = os.freemem() / 1048576 > ROOM.freeMb && Math.max(0, busy - own - at) < ROOM.othersBusy && lag < ROOM.lagMs;
+    if (second) look();
+  });
+  for (const { maker } of slots) maker.warm();
+  const ready = lookAtRoom();
+
+  return {
+    name, ready, look,
+    busy: () => slots.filter((s) => s.at).length,
+    /** Nothing new, a moment for what is at work, and the rest goes back into the line. */
+    async stop() {
+      if (stopping) return;
+      stopping = true;
+      const until = Date.now() + exitMs;
+      while (slots.some((s) => s.at) && Date.now() < until) await new Promise((ok) => setTimeout(ok, 20));
+      for (const { at } of slots) if (at && !at.why) { at.why = 'ending'; at.stop.abort(); }
+      for (const end = Date.now() + 2500; slots.some((s) => s.at) && Date.now() < end;) await new Promise((ok) => setTimeout(ok, 20));
+      timers.forEach(clearInterval);
+      await broker.close();
+      wire.close();
+      for (const { maker } of slots) maker.close();
+      store.closeTables();
+    },
+  };
+}
