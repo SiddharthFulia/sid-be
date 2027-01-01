@@ -84,7 +84,7 @@ export class Lane {
   }
   rows() { return this.look().rows; }
   /** Could it begin? With a file its next piece is here, and for one with a slow line all that has room: or it would only sit in the slot again. */
-  ready(run) { const window = run.kind === 'file' && this.aheadOf(run.id)?.window; return window === false || (!!window && window.ready() && (!this.slow.has(run.id) || window.full())); }
+  ready(run) { if (this.work?.holds?.(run)) return false; const window = run.kind === 'file' && this.aheadOf(run.id)?.window; return window === false || (!!window && window.ready() && (!this.slow.has(run.id) || window.full())); }
   /** When nobody is ready, the slot is better used by one with a slow line than by nobody. */
   could(run) { return this.ready(run) || (this.slow.has(run.id) && !!this.aheadOf(run.id)?.window.ready()); }
   /** Could somebody else begin if a slot were given back? Only then does anybody have to. */
@@ -176,7 +176,7 @@ export class Lane {
     for (const run of list) {
       const begun = run.startedAt !== null, blocked = this.blockedSince !== null && now - Math.max(this.blockedSince, run.queuedAt) > (this.numbers.busyMs ?? Infinity);
       if (!blocked && (begun || now - run.createdAt < this.numbers.waitMs)) continue;
-      if (blocked && run.kind === 'file' && run.pass + run.part > 0) this.pause(run, 'card'); else close(run, { status: 'failed', code: 'WAITED' });
+      if (blocked && run.kind === 'file' && run.pass + run.part > 0) this.pause(run, 'card'); else { close(run, { status: 'failed', code: 'WAITED' }); if (run.workerId) tables().q.awaits.run({ id: run.id, workerId: run.workerId }); }
       this.forget(run.id);
     }
   }

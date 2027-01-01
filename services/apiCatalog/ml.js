@@ -89,7 +89,7 @@ const pc = [
     what: 'Says how far a training on the graphics card is, and hears whether it should stop or give back its place.' },
   { at: 'POST /api/gpu-worker/ml-keep', body: ['runId!', 'keep!:object', 'release:boolean'], limit: `${LIMITS.workerJson / MB} MB as JSON, ${LIMITS.keepBytes / MB} MB as bytes`,
     what: 'Keeps what a training on a large file has learned up to now, so that it can go on after a break.' },
-  { at: 'POST /api/gpu-worker/ml-complete', body: ['runId!', 'result!:object', 'state:object'], limit: `${LIMITS.workerJson / MB} MB as JSON, a model of ${LIMITS.stateBytes / MB} MB as bytes`,
+  { at: 'POST /api/gpu-worker/ml-complete', body: ['runId!', 'attempt:number', 'result!:object', 'state:object'], limit: `${LIMITS.workerJson / MB} MB as JSON, a model of ${LIMITS.stateBytes / MB} MB as bytes`,
     what: 'Takes the scores and the model of a finished training from the PC with the graphics card.' },
   { at: 'POST /api/gpu-worker/ml-stopped', body: ['runId!', 'result:object', 'state:object'],
     what: 'Takes what a training had learned when it was stopped on the graphics card.' },

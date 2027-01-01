@@ -26,6 +26,7 @@ export function close(run, { status, code = null, note: why = null, early = null
   if (!q.runById.get({ id: run.id })) { log?.take(); return; }           // deleted while its model was written
   let notKept = tooLarge ? 'TOO_LARGE' : null;
   dropGiven(run.id);
+  if (run.finishedAt) p.dropFailed.run({ id: run.id });                  // only the result of a PC that was away comes after an end
   p.setResult.run({ id: run.id, result, curves: curves && JSON.stringify(curves), note: why });
   if (state) {
     notKept = state.bytes > LIMITS.stateBytes ? 'TOO_LARGE' : roomLeft(run.owner, 'models', state.bytes);
@@ -258,12 +259,13 @@ export class Job {
     }
     this.lane.free(this);
   }
-  async end({ model = null, ...how }) {
+  /** isStill(): asked when everything is written and only the line is missing. false: meanwhile something else became of this run. */
+  async end({ model = null, isStill = () => true, ...how }) {
     if (!this.over()) return;
     this.lane.slow.delete(this.run.id);
     this.window?.close();
     let written = false;
-    const last = (more) => { written = true; close(this.run, { curves: this.curves.shown(), step: this.step, ms: this.before, memory: this.memory, temperature: this.temperature, diary: this.diary, log: this.log, ...how, ...more }); };
+    const last = (more) => { written = true; if (!isStill()) { this.log.take(); return; } close(this.run, { curves: this.curves.shown(), step: this.step, ms: this.before, memory: this.memory, temperature: this.temperature, diary: this.diary, log: this.log, ...how, ...more }); };
     try {
       // When its model can't be written a run still has its result.
       if (model) await withLarge('states', model, (id) => last({ state: { id, bytes: model.length } })).catch((err) => { if (written) throw err; logger.warn('Machine learning: a trained model could not be kept', err.code ?? err.message); });
@@ -272,13 +274,13 @@ export class Job {
     this.lane.free(this, how.status);
   }
   /** result: thinned already. state: packed JSON or null. */
-  done({ result, state = null, tooLarge = false }) {
+  done({ result, state = null, tooLarge = false, isStill }) {
     const scores = result.scores ? { test: result.scores.test ?? null, train: result.scores.train ?? null } : null;
     const user = this.stopping || result.stopped === 'user';
     if (this.file && !this.ended && !user && !result.stopped && this.last !== undefined) this.learnedTo(this.last + 1);    // nobody asks for one after the last
     // Kept beside the result, because a list of runs must not read all their results for it: 50 large ones take 200 ms.
     const early = !user && ['time', 'memory'].includes(result.stopped) ? result.stopped : null;
-    return this.end({ status: user ? 'stopped' : 'done', early, result: asJson(result, LIMITS.resultBytes), model: state, tooLarge, scores, tested: result.held?.rows ?? 0 });
+    return this.end({ status: user ? 'stopped' : 'done', early, result: asJson(result, LIMITS.resultBytes), model: state, tooLarge, scores, tested: result.held?.rows ?? 0, isStill });
   }
   /** note: a sentence that may be shown, only for UNFIT. */
   failed(code, words = null) { if (this.stopping) this.end({ status: 'stopped' }); else this.end({ status: 'failed', code: ENDS[code] ? code : 'FAILED', note: code === 'UNFIT' && words ? String(words).slice(0, 300) : null }); }

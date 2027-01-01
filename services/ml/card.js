@@ -21,11 +21,12 @@ import { plain, thin } from './thin.js';
 import { Window } from './window.js';
 
 const CALL_MS = 60_000;
+const WAITS = new Set(['queued', 'feeding']);
 const PLACE = '<what was kept>';                          // where it goes into a head, see jobPack
 const gpu = new Lane('gpu', CARD);
 gpu.resends = true;
 const begun = Date.now();
-const pc = { at: 0, known: false, workerId: null, temperature: null, memoryFree: null, memoryTotal: null, busy: null, warm: false, models: null, sets: [], slots: 1 };
+const pc = { at: 0, known: false, workerId: null, temperature: null, memoryFree: null, memoryTotal: null, busy: null, warm: false, models: null, sets: [], running: [], slots: 1 };
 const isOn = () => pc.at > 0 && Date.now() - pc.at < CARD.onMs;
 /** What a visitor and the owner see of the PC. */
 export const card = () => (isOn() ? { on: true, busy: gpu.jobs.length ? 'ml' : pc.busy, temperature: pc.temperature, warm: pc.warm, memoryFree: pc.memoryFree, memoryTotal: pc.memoryTotal, models: pc.models, seenAt: pc.at }
@@ -34,6 +35,8 @@ export const card = () => (isOn() ? { on: true, busy: gpu.jobs.length ? 'ml' : p
 gpu.work = {
   free: () => (!isOn() ? 'off' : pc.busy === 'other' ? 'busy' : pc.warm ? 'warm' : null),
   slots: () => pc.slots,
+  /** It was lost to us, but the PC says that it still works on it: then nobody else gets it, and the next one goes first. */
+  holds: (run) => run.workerId !== null && run.workerId === pc.workerId && pc.running.includes(run.id),
   /** It has said nothing since this server began: is it off, or does its next word come in a moment? */
   isUnknown: () => !pc.known && Date.now() - begun < CARD.knownMs,
   /** Called once, and again after a minute if nobody came. One at a time: the next one when the PC has fetched it. */
@@ -55,7 +58,7 @@ export function beat(body) {
   const workerId = who(body.workerId), before = gpu.work.free(), { slots } = pc, now = Date.now();
   pc.known = true;
   if (body.off === true) { if (pc.workerId === workerId) pc.at = 0; lookSoon(); return { ok: true }; }
-  Object.assign(pc, { at: Date.now(), workerId, temperature: number(body.temperature), memoryFree: number(body.memoryFree), memoryTotal: number(body.memoryTotal), busy: ['ml', 'other'].includes(body.busy) ? body.busy : null, warm: body.warm === true, models: names(body.models), sets: names(body.sets) ?? [],
+  Object.assign(pc, { at: Date.now(), workerId, temperature: number(body.temperature), memoryFree: number(body.memoryFree), memoryTotal: number(body.memoryTotal), busy: ['ml', 'other'].includes(body.busy) ? body.busy : null, warm: body.warm === true, models: names(body.models), sets: names(body.sets) ?? [], running: names(body.running) ?? [],
     slots: body.slots === undefined || body.slots === null ? 1 : Math.min(CARD.slots, Math.max(0, Math.floor(number(body.slots) ?? 1))) });
   // A worker that was started anew knows nothing of the runs of before. One it names is alive, however long its step takes.
   const running = names(body.running);
@@ -72,10 +75,10 @@ export function nextRun() {
 
 // ── The PC takes a run ──────────────────────────────────────────
 
-/** One of the runs this PC works on, or "over". Every word about it is a sign of life. */
-function mine(id, workerId) {
+/** One of the runs this PC works on, or "over". Every word about it is a sign of life. attempt: which start of the run it means, when it says so. */
+function mine(id, workerId, attempt = null) {
   const job = gpu.jobOf(id), me = who(workerId);
-  if (job?.workerId !== me) throw over();
+  if (job?.workerId !== me || (attempt !== null && attempt !== job.run.attempt)) throw over();
   job.heard = Date.now();
   return job;
 }
@@ -96,6 +99,8 @@ function adopt(job, workerId) {
 function lost(job) {
   logger.warn('Machine learning: the PC went away in the middle of a run');
   again(job);
+  // Perhaps only its network is away. In the table, so that it holds over a restart of this server too.
+  tables().q.awaits.run({ id: job.run.id, workerId: job.workerId });
 }
 /** The PC was closed or went away, and nothing was wrong with this run: it begins again at its old turn. With a file it goes on from what was kept. */
 function again(job) {
@@ -119,7 +124,7 @@ export async function takeJob(id, workerId) {
 async function jobPack(job) {
   const { run } = job, { p } = tables(), input = p.input.get({ id: run.id }), model = await modelOf(run.model);
   const head = {
-    runId: run.id, model: run.model, way: run.way, params: JSON.parse(run.params), seed: run.seed, look: !!run.look, task: model?.task ?? null,
+    runId: run.id, attempt: run.attempt, model: run.model, way: run.way, params: JSON.parse(run.params), seed: run.seed, look: !!run.look, task: model?.task ?? null,
     n: run.rows, d: run.columns, classes: run.classes || null, columns: null, target: null, budget: { ms: job.left(), memory: CARD.memoryBytes, temperature: CARD.temperature },
   };
   const none = new Float32Array(0), bare = (data, more = {}) => pack({ ...head, ...more, data }, none);
@@ -146,7 +151,7 @@ async function jobPack(job) {
 // ── While it works ──────────────────────────────────────────────
 
 /** The same, and what the PC wrote into the log of this run. */
-const heardFrom = (body) => { const job = mine(body.runId, body.workerId); job.log.hear(body.log, body.now); return job; };
+const heardFrom = (body) => { const job = mine(body.runId, body.workerId, number(body.attempt)); job.log.hear(body.log, body.now); return job; };
 /** A piece of a file: { pack }, or { wait: true } when none came in time. */
 export async function pieceFor(id, pass, part, workerId) {
   const job = mine(id, workerId);
@@ -159,9 +164,18 @@ export async function pieceFor(id, pass, part, workerId) {
   if (body) return { pack: body };
   throw job.ended ? over() : new MlError(409, 'GIVE_BACK', 'Somebody else waits. Send what was learned.');
 }
+/**
+ * A run over a table this PC was at work on when it went away for too long. It goes on without us, and its result counts as long as
+ * the run is where it was left then: nobody has begun it again, moved, stopped or deleted it. One with a file goes on from what was kept.
+ */
+function awaited({ runId, workerId, attempt }) {
+  const run = !gpu.jobOf(runId) && ID.test(runId) ? tables().q.runById.get({ id: runId }) : null;
+  return run?.lane === 'gpu' && run.kind !== 'file' && run.workerId === workerId && run.attempt === attempt && (run.finishedAt ? ['GPU_LOST', 'WAITED'].includes(run.code) : WAITS.has(run.status)) ? run : null;
+}
 const words = (v) => (typeof v === 'string' ? v.slice(0, 2000) : v && typeof v === 'object' ? plain(v) : undefined);
 const object = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
 export function progress(body) {
+  if (awaited(body)) throw new MlError(410, 'LOST', 'You were away for too long. Train on, its result still counts.');
   const job = heardFrom(body), step = number(body.step) ?? 0, of = number(body.of) ?? 0, memory = number(body.memory) ?? 0, temperature = number(body.temperature);
   const { parts, left } = framesIn(job.run.look ? body.frames : null, LIMITS.eventBytes / 2, job.framesLeft);
   job.framesLeft = left;
@@ -194,13 +208,23 @@ export async function keep(body) {
 const ended = (body) => { const run = ID.test(body.runId) && tables().q.runById.get({ id: body.runId }); return !!run?.finishedAt; };
 /** What came twice is as good as what came once. */
 const endOf = (act) => async (body) => { who(body.workerId); if (!gpu.jobOf(body.runId) && ended(body)) return { ok: true }; await act(heardFrom(body), body); return { ok: true }; };
-export const complete = endOf(async (job, body) => {
+async function finish(job, body, more) {
   if (!object(body.result)) throw new MlError(400, 'VALIDATION', 'result is missing');
   const { packed, size } = object(body.state) ? await packedOf(body.state) : { packed: null, size: 0 }, tooLarge = size > LIMITS.stateBytes;
   if (number(body.memory)) job.memory = Math.max(job.memory ?? 0, body.memory);
   if (number(body.temperature)) job.temperature = Math.max(job.temperature ?? -99, body.temperature);
-  await job.done({ result: thin(body.result), state: tooLarge ? null : packed, tooLarge });
-});
+  await job.done({ result: thin(body.result), state: tooLarge ? null : packed, tooLarge, ...more });
+}
+const inTime = endOf(finish);
+async function late(run, body) {
+  const job = new Job(gpu, run, CARD, null, { adopted: true }), ms = Math.min(CARD.runMs, Math.max(0, number(body.ms) ?? run.ms));
+  // Its time counts for its owner once: not again when it was counted at the loss.
+  if (run.finishedAt) job.before = ms; else Object.assign(job, { before: 0, since: Date.now() - ms });
+  await finish(job, body, { isStill: () => { if (!awaited(body)) return false; gpu.forget(run.id); return true; } });
+  if (!ended(body)) throw over();
+  return { ok: true };
+}
+export const complete = async (body) => { who(body.workerId); const run = awaited(body); return run ? late(run, body) : inTime(body); };
 export const failed = endOf((job, body) => (body.code === 'CLOSED' ? again(job) : job.failed(text(body.code, 20) ?? 'FAILED', text(body.message, 300))));
 export const stopped = endOf((job) => job.stopped());
 

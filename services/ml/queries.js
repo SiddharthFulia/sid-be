@@ -70,6 +70,8 @@ export const OF_SERVER = {
   start: `UPDATE ml_runs SET status = 'running', attempt = attempt + 1, startedAt = coalesce(startedAt, @at), workerId = @workerId WHERE id = @id`,
   progress: `UPDATE ml_runs SET phase = @phase, step = @step, steps = @steps, ms = @ms, memory = max(memory, @memory), temperature = max(coalesce(temperature, @temperature), @temperature) WHERE id = @id`,
   kept: 'UPDATE ml_runs SET pass = @pass, part = @part, bytes = @bytes WHERE id = @id',
+  // The PC was away for too long, but may still come with the result of this very start (card.js, awaited()).
+  awaits: "UPDATE ml_runs SET workerId = @workerId WHERE id = @id AND (status = 'queued' OR code IN ('GPU_LOST', 'WAITED'))",
   // Back into the line: what it has is kept. late and attempt are counted by whoever asks for it.
   again: `UPDATE ml_runs SET status = 'queued', queuedAt = @at, late = @late, attempt = @attempt, pauses = pauses + @pauses, workerId = NULL, why = NULL, until = NULL WHERE id = @id`,
   // queuedAt: who was only away when it was their turn keeps their place, see resume() in runs.js.

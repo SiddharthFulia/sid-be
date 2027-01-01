@@ -15,6 +15,8 @@ export const PRIVATE = {
   addEvent: 'INSERT INTO events (id, seq, at, type, body) VALUES (@id, @seq, @at, @type, @body)',
   events: 'SELECT seq, at, type, body FROM events WHERE id = @id AND seq > @after ORDER BY seq LIMIT @limit',
   eventsSize: 'SELECT COALESCE(MAX(seq), 0) AS seq, COALESCE(SUM(octet_length(body)), 0) AS bytes FROM events WHERE id = @id',
+  // The result came after all: whoever reads the events must not take this one for the end.
+  dropFailed: "DELETE FROM events WHERE id = @id AND type = 'run.failed'",
   // A few at a time, see dropEvents() in store.js.
   dropSome: 'DELETE FROM events WHERE id = @id AND seq IN (SELECT seq FROM events WHERE id = @id ORDER BY seq LIMIT @many)',
   dropProgress: "DELETE FROM events WHERE id = @id AND seq IN (SELECT seq FROM events WHERE id = @id AND seq <= @upTo AND type = 'run.progress' ORDER BY seq LIMIT @many)",
