@@ -52,6 +52,11 @@ export async function startStand(settings = {}) {
     for (const dir of WHERE) if (fs.existsSync(path.join(S.cwd, dir))) look(dir);
     return found;
   };
+  /** Waits until a part of an upload lies on the disk. One that is over before that never gets there, so it says at once how it ended. */
+  S.lands = (up, before) => {
+    const over = (how) => { throw new Error(`the upload was over before a part of it was on the disk: ${how}`); };
+    return Promise.race([S.until('a part on the disk', () => Object.keys(S.disk()).length > Object.keys(before).length), up.answer.then((r) => over(JSON.stringify(r)), (err) => over(`${err.code} ${err.message}`))]);
+  };
   /** Says how much is free from now on, and waits until the server knows. */
   S.free = (bytes) => new Promise((done) => { S.api.once('message', done); S.api.send({ freeBytes: bytes }); });
   return S;

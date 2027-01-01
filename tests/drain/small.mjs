@@ -19,6 +19,10 @@ const FILES = { 'sid-be': 'server.js', 'sid-be-consumer': 'consumers/index.js', 
 const PASS = 'a password of the tests', TOKEN = 'a token of the tests';
 // The tests of this folder run side by side on a PC where others need ports too: 4170 to 4174 are ours, one for each file.
 const over = (child) => !child || child.exitCode !== null || child.signalCode !== null;
+/** Windows lets go of the folder of a process a little after its end, on a full PC after more than ten seconds. rmSync does not try again for that one. */
+export async function clear(folder) {
+  for (const last = Date.now() + 60_000; ;) { try { fs.rmSync(folder, { recursive: true, force: true, maxRetries: 5 }); return; } catch (err) { if (Date.now() > last) throw err; await sleep(200); } }
+}
 export const ended = (child) => (over(child) ? Promise.resolve(child?.exitCode ?? null) : new Promise((r) => { child.once('exit', (code) => r(code)); }));
 
 export async function startSmall({ port, env: more = {}, broker: withBroker = true } = {}) {
@@ -56,7 +60,7 @@ export async function startSmall({ port, env: more = {}, broker: withBroker = tr
     if (name === 'sid-be') {
       await S.until('the API', async () => { if (over(child)) throw new Error('it ended'); return (await fetch(`${S.base}/health`)).ok; });
       S.db ??= new Database(path.join(home, 'data', 'sid.db'));
-    } else await S.until(name, () => S.care(`process-${name}.json`)?.pid === child.pid);
+    } else await S.until(name, () => { if (over(child)) throw new Error(`it ended with ${child.exitCode ?? child.signalCode}`); return S.care(`process-${name}.json`)?.pid === child.pid; });
     return child;
   };
   S.signal = (name, signal) => { S.children[name].send({ signal }); };
@@ -104,8 +108,7 @@ export async function startSmall({ port, env: more = {}, broker: withBroker = tr
     S.db?.close();
     for (const name of Object.keys(S.children)) if (!over(S.children[name])) await S.kill(name);
     await broker?.close();
-    // Windows lets go of the folder of a process a little after its end. rmSync does not try again for that one.
-    for (let i = 0; ; i += 1) { try { fs.rmSync(home, { recursive: true, force: true, maxRetries: 5 }); break; } catch (err) { if (i > 50) throw err; await sleep(200); } }
+    await clear(home);
   };
   return S;
 }
