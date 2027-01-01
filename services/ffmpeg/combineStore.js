@@ -72,7 +72,12 @@ export function updateCombine(id, patch) {
   return getCombine(id);
 }
 
+/** Those that are being made in this process (combineJob.js), to be ended when their row goes. */
+export const making = new Map();
+export const DELETED = new Error('This film was deleted while it was being made.');
+
 export function deleteCombine(id) {
   const r = db.prepare('DELETE FROM combined_videos WHERE id = ?').run(id);
+  if (r.changes) making.get(String(id))?.abort(DELETED);
   return r.changes > 0;
 }

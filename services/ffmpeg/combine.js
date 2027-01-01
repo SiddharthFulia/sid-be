@@ -18,7 +18,7 @@ import { NoRoom, holdRoom } from '../diskRoom.js';
 import { sizeOf } from '../editor/storage.js';
 import { downloadPublic } from '../swarm/safeFetch.js';
 import { program } from '../care/work/programs.js';
-import { inTurn, isFree } from './turn.js';
+import { endWhenStuck, inTurn, isFree } from './turn.js';
 
 export const NO_ROOM = 'The server has no room for new videos right now. Your film was not joined.';
 
@@ -34,10 +34,12 @@ const downloadTo = (url, dest) => downloadPublic(url, dest, { kind: 'video', max
 
 // Run ffmpeg + collect stderr (where it writes progress lines). Resolves
 // on exit 0 with the stderr text, rejects with the same text on non-zero.
-function runFfmpeg(args, { onProgress, room }) {
+function runFfmpeg(args, { onProgress, room, signal }) {
   return new Promise((resolve, reject) => {
-    const proc = program('ffmpeg', args);
+    signal?.throwIfAborted();
+    const proc = program('ffmpeg', args), is = endWhenStuck(proc), end = () => proc.kill('SIGKILL');
     room.watch(proc);
+    signal?.addEventListener('abort', end, { once: true });
     let stderr = '';
     proc.stderr.on('data', (chunk) => {
       const text = String(chunk);
@@ -53,7 +55,10 @@ function runFfmpeg(args, { onProgress, room }) {
     });
     proc.on('error', reject);
     proc.on('close', (code) => {
-      if (room.low) reject(room.low);
+      signal?.removeEventListener('abort', end);
+      if (signal?.aborted) reject(signal.reason);
+      else if (room.low) reject(room.low);
+      else if (is.stuck) reject(is.stuck);
       else if (code === 0) resolve(stderr);
       else reject(new Error(stderr.slice(-1200) || `ffmpeg exit ${code}`));
     });
@@ -88,7 +93,8 @@ async function probeDuration(filePath) {
 // onLog(line)       — emits high-level progress messages
 // onProgress(pct)   — emits 0..100 as the concat advances
 // who               — whose film it is, for sharing the two places (turn.js)
-export async function combineVideos(jobId, sources, { onLog, onProgress, who = `film:${jobId}` } = {}) {
+// signal            — ends it: the film was deleted
+export async function combineVideos(jobId, sources, { onLog, onProgress, who = `film:${jobId}`, signal } = {}) {
   if (!Array.isArray(sources) || sources.length < 2) {
     throw new Error('combineVideos needs at least 2 sources');
   }
@@ -98,10 +104,11 @@ export async function combineVideos(jobId, sources, { onLog, onProgress, who = `
   fs.mkdirSync(tmpDir, { recursive: true });
   let room;
   try {
-    const localPaths = await fetchSources(sources, { tmpDir, onLog });
+    const localPaths = await fetchSources(sources, { tmpDir, onLog, signal });
     room = holdRoom(localPaths.reduce((n, p) => n + sizeOf(p), 0), { message: NO_ROOM });   // the film is about as large as its parts
-    const made = await join(localPaths, { tmpDir, outputPath: partPath, room, onLog, onProgress, who });
+    const made = await join(localPaths, { tmpDir, outputPath: partPath, room, onLog, onProgress, who, signal });
     await fs.promises.rename(partPath, outputPath);
+    if (signal?.aborted) { fs.rmSync(outputPath, { force: true }); throw signal.reason; }
     return { ...made, outputPath };
   } catch (err) {
     try { fs.rmSync(partPath, { force: true }); } catch {}   // half a video
@@ -113,10 +120,11 @@ export async function combineVideos(jobId, sources, { onLog, onProgress, who = `
 }
 
 // ── Step 1: download remote sources to disk ────────────────────────
-async function fetchSources(sources, { tmpDir, onLog }) {
+async function fetchSources(sources, { tmpDir, onLog, signal }) {
   onLog?.('Resolving sources…');
   const localPaths = [];
   for (let i = 0; i < sources.length; i++) {
+    signal?.throwIfAborted();
     const src = sources[i];
     const isUrl = /^https?:\/\//i.test(src);
     if (isUrl) {
@@ -132,7 +140,7 @@ async function fetchSources(sources, { tmpDir, onLog }) {
   return localPaths;
 }
 
-async function join(localPaths, { tmpDir, outputPath, room, onLog, onProgress, who }) {
+async function join(localPaths, { tmpDir, outputPath, room, onLog, onProgress, who, signal }) {
   // ── Step 2: measure total duration for progress ────────────────────
   onLog?.('Probing durations…');
   const durations = [];
@@ -157,7 +165,7 @@ async function join(localPaths, { tmpDir, outputPath, room, onLog, onProgress, w
       '-c', 'copy',
       outputPath,
     ], {
-      room,
+      room, signal,
       onProgress: (seconds) => {
         if (totalSeconds > 0) onProgress?.(Math.min(100, Math.floor((seconds / totalSeconds) * 100)));
       },
@@ -166,7 +174,7 @@ async function join(localPaths, { tmpDir, outputPath, room, onLog, onProgress, w
     onLog?.(`Done · ${(size / 1024 / 1024).toFixed(1)} MB · fast path`);
     return { outputPath, sizeBytes: size, strategy: 'copy' };
   } catch (err) {
-    if (err instanceof NoRoom) throw err;
+    if (err instanceof NoRoom || signal?.aborted) throw err;
     onLog?.(`Fast path failed (${err.message.split('\n')[0].slice(0, 120)}) — falling back to re-encode`);
   }
 
@@ -190,11 +198,11 @@ async function join(localPaths, { tmpDir, outputPath, room, onLog, onProgress, w
     '-movflags', '+faststart',
     outputPath,
   ], {
-    room,
+    room, signal,
     onProgress: (seconds) => {
       if (totalSeconds > 0) onProgress?.(Math.min(100, Math.floor((seconds / totalSeconds) * 100)));
     },
-  }));
+  }), signal);
   const size = fs.statSync(outputPath).size;
   onLog?.(`Done · ${(size / 1024 / 1024).toFixed(1)} MB · re-encode path`);
   return { outputPath, sizeBytes: size, strategy: 'reencode' };
