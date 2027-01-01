@@ -1122,6 +1122,8 @@ ask_api() {   # a path: what the API on this machine answers, into OUT
 # Health is fine with a database that can't be read, this list isn't. If a version has no such list any
 # more, that is no fault: only an answer like 500, or none, is.
 reads_database() { ask_api /api/chess/matches/lobby/live || [[ $OUT == HTTP/1.?' '[1-4]* ]]; }
+# Nothing was restarted, so one that answers late is only busy.
+is_well() { local i; for i in 1 2 3; do if ask_api /api/health && reads_database; then return 0; fi; if (( i < 3 )); then sleep 2; fi; done; return 1; }
 # An answer alone says little: the old process may still have the port. Its age has to fit as well.
 answers() {   # the second it was restarted
   ask_api /api/health || return 1
@@ -1369,7 +1371,7 @@ do_deploy() {
   fi
   running_version || VERSION=''
   # If what lies there runs and answers, a later deploy went well, and what was kept is only old.
-  if [[ -n $half ]] && ! { [[ $VERSION == "$OLD" ]] && ask_api /api/health && reads_database; }; then
+  if [[ -n $half ]] && ! { [[ $VERSION == "$OLD" ]] && is_well; }; then
     OLD=$half
     line look 'An earlier try broke off in the middle. This one goes on from the version before it.'
   else

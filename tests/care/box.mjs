@@ -120,6 +120,7 @@ exec perl -MFcntl=:flock -e 'my ($fd, $wait) = @ARGV; open(my $f, "<&=", $fd) or
     const server = http.createServer((req, res) => {
       const me = JSON.parse(fs.readFileSync(at('/pm2.json'), 'utf8')).find((p) => p.name === 'sid-be');
       if (me.status !== 'online' || me.how === 'dead' || (me.how === 'dies' && Date.now() - me.since > 1500)) { req.socket.destroy(); return; }
+      if (fs.existsSync(at('/busy'))) { fs.rmSync(at('/busy')); req.socket.destroy(); return; }      // once too busy for an answer
       const good = me.how !== 'no-db' || req.url === '/api/health';
       res.writeHead(good ? 200 : 500, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ status: good, data: { uptime: (Date.now() - (me.how === 'old' ? me.before : me.since)) / 1000 } }));
