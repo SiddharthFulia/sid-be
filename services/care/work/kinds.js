@@ -38,7 +38,7 @@ export const KINDS = {
   // Children of the API
   learning: { where: 'learning', label: 'A model that learns', normal: 'finishes', force: 'begins-again' },
   file: { where: 'learning', label: 'A model that learns from a large file', normal: 'goes-on', force: 'goes-on' },
-  match: { where: 'rooms', label: 'Matches of /play', normal: 'goes-on', force: 'ends' },
+  match: { where: 'rooms', label: 'Matches of /play', normal: 'goes-on', force: 'goes-on' },
   // The PC with the graphics card. It keeps its work until this server has the result
   ...Object.fromEntries(Object.entries({
     video: 'A video', image: 'A picture', lipsync: 'A lip sync', sounds: 'Sound', model: 'A 3D model', face: 'A face in a video', fetch: 'A download',
