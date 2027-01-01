@@ -129,7 +129,10 @@ function ofOthers(queue, since) {
 const AT_PC = { video: 'video', image: 'picture', lipsync: 'lipsync', audio: 'sound', mesh: 'model3d', deepfake: 'face', room: 'room', download: 'download', live: 'live', learning: 'training' };
 /** Where the owner's day begins. At most two days ago, otherwise midnight in UTC. */
 export const dayOf = (since, now = Date.now()) => (Number.isFinite(since) && since <= now && since >= now - 2 * DAY ? since : Math.floor(now / DAY) * DAY);
-const linesNow = (since) => NAMES.map((queue) => ({ ...(Object.hasOwn(OTHERS, queue) ? ofOthers(queue, since) : ofMessages(queue, since)), kind: AT_PC[queue] ?? null }));
+/** Can it be emptied? Not what the editor, the tools and machine learning keep for themselves. */
+export const canEmpty = (queue) => Object.hasOwn(LANES, queue) || queue === 'agents';
+export const lineNow = (queue, since) => ({ ...(Object.hasOwn(OTHERS, queue) ? ofOthers(queue, since) : ofMessages(queue, since)), kind: AT_PC[queue] ?? null, can: canEmpty(queue) ? ['empty'] : [] });
+const linesNow = (since) => NAMES.map((queue) => lineNow(queue, since));
 /** `messages`: whether the table is there. `pc`: whether it is on, when it last spoke, and for each `kind` whether its program runs. */
 export async function lines(since) { await askBroker(); return { lines: linesNow(since), since, messages: !!table(), pc: signs.look() }; }
 

@@ -6,13 +6,15 @@
 //   GET  /admin/queues/live?since=&queue=&state=&q=     -> text/event-stream: first { whole: true, lines, since, messages, items, next },
 //                                                          then what changed, at most once a second: { lines, items, gone }
 //   POST /admin/queues/messages/:id/again | /out        -> { message }
+//   POST /admin/queues/lines/:queue/empty               -> { out, left, removed, line }: orders taken out, those that wait all the
+//                                                          same, messages the broker threw away (null: it didn't say)
 
 import { refuse } from '../../helpers/refuse.js';
 import { success } from '../../helpers/res_helper.js';
 import { again, out } from '../../services/queues/messages.js';
-import { sendAgain } from '../../services/queues/send.js';
-import { NAMES, STATES, dayOf, lines, one, page, watch } from '../../services/queues/view.js';
-import { stopForOwner } from '../../services/swarm/queue.js';
+import { emptyLine, givenUp, sendAgain } from '../../services/queues/send.js';
+import { NAMES, STATES, canEmpty, dayOf, lineNow, lines, one, page, watch } from '../../services/queues/view.js';
+import { stopForOwner, stopWaiting } from '../../services/swarm/queue.js';
 
 const BEAT_MS = 15_000, MOST_WAITING = 1024 * 1024;
 const text = (v) => (typeof v === 'string' && v && v.length <= 200 ? v : null);
@@ -38,11 +40,22 @@ const press = (doing, sorry) => (req, res) => {
   const done = was.own ? doing === out && stopForOwner(was.job) : doing(Number(id));
   if (done === null) return gone(res);
   if (!done) return refuse(res, 409, 'NOT_NOW', sorry);
+  if (doing === out && !was.own) givenUp(was.queue, was.job);      // a film waits for its shots
   sendAgain();
   return success(res, { message: one(id) });
 };
 export const postAgain = press(again, 'Only one that failed or was taken out can be tried again.');
 export const postOut = press(out, 'Only one that waits or is at work can be taken out.');
+
+/** Everything that waits in a line. What somebody works on goes on. */
+export async function postEmpty(req, res) {
+  quiet(res);
+  const { queue } = req.params;
+  if (!NAMES.includes(queue)) return refuse(res, 404, 'NO_LINE', 'There is no such line.');
+  if (!canEmpty(queue)) return refuse(res, 409, 'NOT_NOW', 'This line can not be emptied from here.');
+  const done = { left: 0, removed: null, ...(queue === 'agents' ? stopWaiting() : await emptyLine(queue)) };
+  return success(res, { ...done, line: lineNow(queue, sinceOf(req)) });
+}
 
 export async function getLive(req, res) {
   const filter = filterOf(req, res);

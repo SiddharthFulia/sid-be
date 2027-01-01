@@ -61,9 +61,12 @@ says is cleaned of files, computers, keys and addresses. At most 200 lines, gone
 
 ## The owner
 
-`/api/admin/queues/lines`, `/messages`, `/messages/:id`, `/live`, and `again` and `out` for one message: see the top of
-`controllers/admin/queues.js`. The lines of the agent chat, the editor, the tools and machine learning have a state, a claim
-and an attempt in tables of their own. They are shown there too (`own: true`) and are not written down twice.
+`/api/admin/queues/lines`, `/messages`, `/messages/:id`, `/live`, `again` and `out` for one message, and `lines/:queue/empty`:
+see the top of `controllers/admin/queues.js`. Emptying takes every order that waits out of the line in one step, and then the
+messages out of the broker. What is at work goes on. What is ordered between the two is sent afterwards.
+
+The lines of the agent chat, the editor, the tools and machine learning have a state, a claim and an attempt in tables of their
+own. They are shown there too (`own: true`) and are not written down twice.
 
 ## Settings (env)
 

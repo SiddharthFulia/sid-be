@@ -133,6 +133,18 @@ export function stopForOwner(runId) {
   return true;
 }
 
+const waits = db.prepare("SELECT runId, workspaceId FROM swarm_runs WHERE status = 'queued'");
+const stopOne = db.transaction(({ runId, workspaceId }) => getRunRow(runId)?.status === 'queued' && stopRun(workspaceId, runId).closed);
+/** The same for every answer that waits. One that begins in this very moment goes on. Gives how many were stopped, and how many wait all the same. */
+export function stopWaiting() {
+  const all = waits.all(), stopped = all.filter((run) => {
+    const closed = stopOne.immediate(run);
+    if (closed) dispatch({ runId: run.runId, ...closed.event });
+    return closed;
+  });
+  return { out: stopped.length, left: all.filter((run) => getRunRow(run.runId)?.status === 'queued').length };
+}
+
 // ── Lifecycle ──────────────────────────────────────────────────
 
 let timer = null;

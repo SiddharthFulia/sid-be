@@ -20,6 +20,7 @@ test('no sentence goes through a whole table, with 30,000 messages and as many o
     for (const queue of ['', 'mesh', 'agents', 'export', 'media', 'tool', 'learning']) for (const state of ['', 'queued', 'failed']) for (const q of ['', 'run_1']) await owner(`/messages?queue=${queue}&state=${state}&q=${q}`);
     await owner('/lines'); for (const queue of ['mesh', 'agents']) await s.call('GET', `/api/orders/${queue}/${queue === 'mesh' ? id : 'run_5'}/log`, undefined, vault());
     const a = (await s.pc('POST', '/claim', { queue: 'mesh', jobId: id, worker: 'w' })).data; await s.pc('POST', '/mesh-progress', { jobId: id, attempt: a.attempt, message: 'on' }); await s.pc('POST', '/mesh-complete', { jobId: id, attempt: a.attempt, glbUrl: 'https://x.test/a.glb' });
+    for (const queue of ['mesh', 'agents']) assert.equal((await s.call('POST', `/api/admin/queues/lines/${queue}/empty`, {}, vault())).code, 200);
     await sleep(17_000);                                    // one round of the look
     const said = fs.readFileSync(path.join(s.home, 'sql.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((q) => /^\s*(SELECT|UPDATE|DELETE|WITH)/i.test(q) && !/sqlite_master/.test(q));
     assert.ok(said.length > 40, `${said.length} sentences`);

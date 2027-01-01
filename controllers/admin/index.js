@@ -8,7 +8,7 @@
 //   POST /api/admin/disk-stats/measure — measures the rest of the disk
 //   GET  /api/admin/queues         — RabbitMQ queue depths via channel.checkQueue
 //   GET  /api/admin/workers        — worker_heartbeats table (if it exists)
-//   POST /api/admin/queues/purge   — channel.purgeQueue(name) for one whitelisted queue
+//   POST /api/admin/queues/purge   — empties one whitelisted queue at the broker, with its orders
 //
 // All RabbitMQ calls open a short-lived connection + channel on demand and
 // close them cleanly in a finally — we don't reuse the long-lived publisher
@@ -26,6 +26,8 @@ import { getAllWorkerStatuses, isWorkerOnline } from '../../services/aiVideo/job
 import { signs } from '../../services/pc/signs.js';
 import { listTables } from '../../services/admin/dbExplorer.js';
 import { listAllQueues } from '../../services/rabbitmq/managementApi.js';
+import { laneOf } from '../../services/queues/lanes.js';
+import { emptyLine } from '../../services/queues/send.js';
 import { diskUsage, room } from '../../services/admin/diskUsage.js';
 import { ownerFigures } from '../../services/dbCopies/index.js';
 
@@ -440,6 +442,10 @@ export const postPurgeQueue = async (req, res) => {
   if (!KNOWN_QUEUES.includes(queue)) {
     return error(res, `queue must be one of: ${KNOWN_QUEUES.join(', ')}`, 400);
   }
+
+  // With orders in the database: without them in it, the messages would only be sent again.
+  const lane = laneOf(queue);
+  if (lane) { const { out, removed } = await emptyLine(lane, queue); return success(res, { purged: removed ?? 0, queue, out }); }
 
   let connection = null;
   let channel = null;

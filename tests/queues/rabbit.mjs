@@ -6,6 +6,7 @@
 //      'before'   the line breaks, nothing was done
 //      'drop'     it is done, and the line breaks before the answer
 //      'swallow'  it is done, and the answer never comes
+//      'later'    it is done 400 ms later, and what comes meanwhile goes before it
 
 import net from 'node:net';
 
@@ -108,11 +109,14 @@ export async function startRabbit(port = 0) {
         if (!ch.open) continue;
         const wrong = hooks.map((h) => (h.op === m.op || h.op === '*') && h.fn(m)).find(Boolean);
         if (wrong === 'before') { socket.destroy(); return; }
-        try {
-          const result = ops[m.op](ch, m);
-          if (wrong === 'drop') { socket.destroy(); return; }
-          if (m.id && wrong !== 'swallow') ch.say({ id: m.id, result: result ?? {} });
-        } catch (err) { if (!err.code) throw err; close(ch); ch.say({ closed: err.code, text: err.message }); }
+        const act = () => {
+          try {
+            const result = ops[m.op](ch, m);
+            if (wrong === 'drop') { socket.destroy(); return; }
+            if (m.id && wrong !== 'swallow') ch.say({ id: m.id, result: result ?? {} });
+          } catch (err) { if (!err.code) throw err; close(ch); ch.say({ closed: err.code, text: err.message }); }
+        };
+        if (wrong === 'later') setTimeout(act, 400); else act();
       }
     });
     socket.on('error', () => {});
