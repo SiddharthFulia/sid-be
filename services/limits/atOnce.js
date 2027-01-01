@@ -3,7 +3,7 @@
 // took 2.6 GB. So a large body asks here before it is read, and gives back when it is answered.
 // Small ones pass uncounted: nobody's camera or chat waits for the films of others.
 //
-// Of the really large ones, two are under way at a time and one of each visitor. While one is read and passed on it is
+// Of the really large ones that come as JSON, two are under way at a time and one of each visitor. While one is read and passed on it is
 // in memory about three times over, and PM2 restarts the API at 1 GB. The others wait unread, in line, but only for a
 // moment: somebody with a slow connection can't keep the next one waiting for longer than that. Nobody reads from those
 // in line, so that one of them has left is only noticed when the turn comes, and until then counts.
@@ -54,8 +54,8 @@ const sizeOf = (req, limit) => {
   return Number.isFinite(said) ? said : limit;
 };
 
-/** A step before a parser with this `limit`. */
-export const holdMemory = (limit) => async function countMemory(req, res, next) {
+/** A step before a parser with this `limit`. `line`: the really large ones go two at a time. */
+export const holdMemory = (limit, { line: waits = false } = {}) => async function countMemory(req, res, next) {
   const bytes = sizeOf(req, limit);
   if (bytes <= AT_ONCE.uncounted) return next();
   if (bytes > limit) return next();         // the parser refuses it unread, in its own words
@@ -69,6 +69,6 @@ export const holdMemory = (limit) => async function countMemory(req, res, next) 
   held.set(who, mine);
   total += bytes;
   res.once('close', () => give(who, bytes));
-  if (bytes > AT_ONCE.large && !await turn(who, res)) return undefined;
+  if (waits && bytes > AT_ONCE.large && !await turn(who, res)) return undefined;
   return next();
 };
