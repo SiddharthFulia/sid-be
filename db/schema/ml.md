@@ -26,9 +26,15 @@ against the indexes).
 | `ml_room` | owner with something in here | bytes and counts, kept by triggers so that no sum walks through a table. The row with owner `''` is everybody together |
 | `ml_gone` | id whose numbers are to be cleared | written by the trigger of the delete, in the same step. New things stand here for ten minutes before they have their line |
 | `ml_days` | day, model, place and end | counts, times, memory, temperature for the owner's page. Nobody's work, stays 400 days |
+| `ml_places` | place that takes no new runs | `server` or `gpu`, since when, and the owner's note. No line: it is open |
+| `ml_owner_log` | press of the owner | when, what (`stop`, `delete`, `on`, `off`), which kind, how many. No names, no ids. The last 1000 |
 
 Indexes: `(owner, createdAt, id)` for lists in pages, `(owner, model, …)` and `(datasetId, …)` for the filters, and small ones
 over the few runs that wait, work or pause (partial, `WHERE status IN …`).
+
+For the owner's lists (`OWNERS` in `schema.js`), made one by one after the start so that nobody waits for them: runs by time, state, model,
+place, size, duration and name; data sets and models by time, size and name, models also by model; `ml_room` by size, number of runs and kind of person.
+All of them begin with the filter and end with `(value, id)`, the key of a page.
 
 ## data/ml/private.db
 

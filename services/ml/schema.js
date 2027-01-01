@@ -259,3 +259,40 @@ export function tables() {
   return open;
 }
 export { db };
+
+// ── For the owner's page (ownerTables.js) ───────────────────────
+// Apart from SCHEMA, because visitors need none of it: as long as one of these is missing only the lists of the owner wait.
+// Each is made by itself after the start, with a pause for everybody else in between.
+/** 'feeding' is a run in the line whose first pieces come already. To the owner it waits. The words are the same in the index and in the question (ownerLists.js). */
+export const STATE = "(CASE status WHEN 'feeding' THEN 'queued' ELSE status END)";
+export const OWNERS = [
+  `CREATE TABLE IF NOT EXISTS ml_owner_log (
+    id         INTEGER PRIMARY KEY,
+    at         INTEGER NOT NULL,
+    what       TEXT    NOT NULL,                -- delete, stop, off, on
+    kind       TEXT    NOT NULL,                -- runs, datasets, models, people, or the place. Never a name or a number of anything
+    many       INTEGER NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS ml_places (
+    place      TEXT    PRIMARY KEY NOT NULL,    -- has a line while it takes no new runs
+    why        TEXT,
+    at         INTEGER NOT NULL
+  ) WITHOUT ROWID`,
+  'CREATE INDEX IF NOT EXISTS idx_ml_runs_new      ON ml_runs(createdAt, id)',
+  `CREATE INDEX IF NOT EXISTS idx_ml_runs_state    ON ml_runs(${STATE}, createdAt, id)`,
+  'CREATE INDEX IF NOT EXISTS idx_ml_runs_slug     ON ml_runs(model, createdAt, id)',
+  'CREATE INDEX IF NOT EXISTS idx_ml_runs_lane     ON ml_runs(lane, createdAt, id)',
+  'CREATE INDEX IF NOT EXISTS idx_ml_runs_bytes    ON ml_runs(bytes, id)',
+  'CREATE INDEX IF NOT EXISTS idx_ml_runs_ms       ON ml_runs(ms, id)',
+  'CREATE INDEX IF NOT EXISTS idx_ml_runs_name     ON ml_runs(name COLLATE NOCASE, id) WHERE name IS NOT NULL',
+  'CREATE INDEX IF NOT EXISTS idx_ml_datasets_new   ON ml_datasets(createdAt, id)',
+  'CREATE INDEX IF NOT EXISTS idx_ml_datasets_bytes ON ml_datasets(bytes, id)',
+  'CREATE INDEX IF NOT EXISTS idx_ml_datasets_name  ON ml_datasets(name COLLATE NOCASE, id)',
+  'CREATE INDEX IF NOT EXISTS idx_ml_models_new    ON ml_models(createdAt, id)',
+  'CREATE INDEX IF NOT EXISTS idx_ml_models_slug   ON ml_models(model, createdAt, id)',
+  'CREATE INDEX IF NOT EXISTS idx_ml_models_bytes  ON ml_models(bytes, id)',
+  'CREATE INDEX IF NOT EXISTS idx_ml_models_name   ON ml_models(name COLLATE NOCASE, id) WHERE name IS NOT NULL',
+  'CREATE INDEX IF NOT EXISTS idx_ml_room_bytes    ON ml_room(bytes, owner)',
+  'CREATE INDEX IF NOT EXISTS idx_ml_room_runs     ON ml_room(runs, owner)',
+  'CREATE INDEX IF NOT EXISTS idx_ml_room_kind     ON ml_room(substr(owner, 1, 1), bytes, owner)',
+];
