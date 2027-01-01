@@ -13,7 +13,7 @@ import { stopCopies } from '../dbCopies/index.js';
 import { stopEditor } from '../editor/devWorker.js';
 import * as metrics from '../metrics/apiMetrics.js';
 import * as ml from '../ml/index.js';
-import { roomsFigures, stopRooms } from '../rooms/handover.js';
+import { askRooms, roomsFigures, stopRooms } from '../rooms/handover.js';
 import { closeRelay } from '../sentinel/relay.js';
 import { stopSwarm } from '../swarm/queue.js';
 import { scheduleNext } from '../ytdl/runner.js';
@@ -21,7 +21,7 @@ import { takePart } from './restart.js';
 import { beginClosing, beginEnd, ending } from './work/atwork.js';
 import { resume } from './work/long.js';
 import { endPrograms } from './work/programs.js';
-import { endAll, openWork } from './work/requests.js';
+import { endAll, endStreams, openWork } from './work/requests.js';
 import { inApi } from './work/view.js';
 
 const int = (key, or) => { const n = parseInt(process.env[key] ?? '', 10); return n >= 0 ? n : or; };
@@ -37,6 +37,7 @@ export function beginAndEnd(server) {
     here: inApi,
     rest: () => ml.restMl?.(true),
     goOn: () => { ml.restMl?.(false); takeUp(); },
+    save: () => askRooms('save'),
     back: { match: () => roomsFigures() !== null },
   });
   part.follow();
@@ -62,6 +63,7 @@ export function beginAndEnd(server) {
     const closed = new Promise((r) => { server.close(r); });
     closeChatStreams();
     closeMlStreams();
+    endStreams();
     closeRelay();
     const rooms = stopRooms();           // the next API starts its own, and those read what these write down
     // close() waits for connections on which somebody always asks again. So each one ends with its next answer (requests.js).
