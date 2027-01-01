@@ -119,12 +119,13 @@ export const isTight = () => tight;
 export async function tidy(now = Date.now()) {
   await ready();
   const sum = { guests: 0, histories: 0, codes: 0, lines: 0 };
-  for (let round = 0, more = true; more && round < 5000; round++) {
-    const done = await side.run('tidy', [now]);
+  for (let round = 0, more = true; more && round < 20_000; round++) {
+    const from = performance.now(), done = await side.run('tidy', [now]);
     hear(done);
     for (const k of Object.keys(sum)) sum[k] += done[k];
     ({ more, tight } = done);
-    if (more) await new Promise((r) => { setTimeout(r, 30); });
+    // At least half of the time belongs to who writes.
+    if (more) await new Promise((r) => { setTimeout(r, Math.max(30, performance.now() - from)); });
   }
   return sum;
 }
