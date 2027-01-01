@@ -26,7 +26,7 @@ const requests = new Set(['cut', 'keep', 'upload', 'piece', 'result', 'answer'])
 const goesOn = (kind) => KINDS[kind].force === 'goes-on' || KINDS[kind].normal === 'goes-on';
 /** What is true of an item when its process has ended without it. */
 const without = ({ kind }, mode) => {
-  if (KINDS[kind].force === 'ends' && (mode === 'force' || KINDS[kind].normal !== 'goes-on')) return 'cut';
+  if (KINDS[kind].force === 'ends') return 'cut';
   return mode !== 'force' && ['messages', 'editor', 'learning'].includes(KINDS[kind].where) ? 'gave-back' : 'kept';
 };
 
@@ -66,8 +66,8 @@ let me = null;
 const isThere = (pid) => { try { process.kill(pid, 0); return true; } catch (err) { return err.code === 'EPERM'; } };
 
 class Part {
-  constructor(name, { here = atWork, rest = () => {}, goOn = () => {}, back = {} }) {
-    Object.assign(this, { name, here, rest, goOn, back, since: new Date().toISOString(), job: null, items: [], timer: null, told: '' });
+  constructor(name, { here = atWork, rest = () => {}, goOn = () => {}, save = async () => {}, back = {} }) {
+    Object.assign(this, { name, here, rest, goOn, save, back, since: new Date().toISOString(), job: null, items: [], timer: null, told: '' });
     const before = get(`process-${name}.json`);
     /** The process before this one is gone for certain, so what it had in its hands belongs to nobody. */
     this.alone = !before || !isThere(before.pid);
@@ -196,6 +196,7 @@ class Part {
  * For each of the three processes, when it starts.
  *   here()        what is at work in it, [{ id, kind, ref, at, progress }]
  *   rest()        nothing new begins; goOn() takes that back
+ *   save()        before a restart by force: what can still be written down in a second
  *   back          { kind: () => true when it goes on again } for what neither signs in nor stands in a table
  */
 export function takePart(name, more = {}) {
@@ -221,5 +222,7 @@ export async function affected({ job, mode = 'force', names = Object.values(HOME
   }
   const shown = all.map(shape);
   tell(job, { step: 'affected', items: shown });
+  // The last thing, so that what is saved is as new as can be.
+  if (names.includes(me?.name)) await Promise.race([me.save().catch((err) => logger.warn(`Before the restart: ${err.message}`)), new Promise((r) => { setTimeout(r, 1500); })]);
   return shown;
 }
