@@ -4,16 +4,19 @@
 import { QUEUES, RUN } from '../services/swarm/config.js';
 import { assertTopology } from '../services/swarm/queue.js';
 import { executeRun, releaseActiveRuns } from '../services/swarm/executor.js';
+import { sendSoon } from '../services/swarm/runs.js';
 
 export default {
   queue:    QUEUES.runs,
   dlx:      QUEUES.dlx,
   failed:   QUEUES.failed,
   prefetch: RUN.concurrency,
+  mostMs:   RUN.timeoutMs + 60_000,
   setup:    assertTopology,
   work:     ({ runId }) => (typeof runId === 'string' && /^[\w-]{1,100}$/.test(runId) ? ['chat', runId] : null),
 
-  async handle({ runId }, { publish, replyTo, redelivered }) {
+  // The message says that there is work. Which run that is gets decided when a place is free (claimRun).
+  async handle({ runId: asked }, { publish, replyTo, redelivered, began }) {
     const send = ({ runId: id, ...event }) => {
       if (replyTo) publish(replyTo, Buffer.from(JSON.stringify(event)), { correlationId: id, contentType: 'application/json' });
     };
@@ -21,10 +24,11 @@ export default {
       persistent: true, contentType: 'application/json', messageId: id, correlationId: id, replyTo, ...extra,
     });
 
-    const { next, retryInMs, released } = await executeRun(runId, { send, redelivered });
-    if (next) enqueue(QUEUES.runs, next);
+    const { runId, next, retryInMs, released } = await executeRun(asked, { send, redelivered, any: true, began });
+    // released = shutting down: a message for that run, which the next consumer takes up at once.
+    const now = next || (released && runId);
+    if (now) { try { enqueue(QUEUES.runs, now); } catch { sendSoon(now); } }       // the line is down: the API sends it with its next look
     if (retryInMs) enqueue(QUEUES.retry, runId, { expiration: String(Math.round(retryInMs)) });
-    return { ack: !released };   // released = shutting down: leave it unacknowledged so the broker redelivers it
   },
 
   shutdown: releaseActiveRuns,

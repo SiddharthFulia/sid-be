@@ -11,27 +11,31 @@ import { claimRun, finishRun, heartbeat, stopRequested, releaseRun, appendEvent,
 const active = new Map();   // runId → AbortController
 const DELTA_MS = 90;
 const MAX_CAPACITY_WAIT_MS = 10 * 60_000;
+const GRACE_MS = 2_000;                 // after a stop: so long a tool may take to notice it
 
 /**
- * @param {string} runId
+ * @param {string} asked                        the run the message names
  * @param {object} opts
  * @param {(event: object) => void} opts.send   live delivery; stored events are already in SQLite
  * @param {boolean} [opts.redelivered]          the broker says a previous runner lost this message
- * @returns {Promise<{ next?: string|null, retryInMs?: number }>}  next = run to publish now
+ * @param {boolean} [opts.any]                  the message only says that there is work: take the run whose turn it is
+ * @param {(runId: string) => void} [opts.began]  which one that is
+ * @returns {Promise<{ runId?: string, next?: string|null, retryInMs?: number, released?: boolean }>}  next = run to publish now
  */
-export async function executeRun(runId, { send, redelivered = false }) {
-  if (active.has(runId)) return {};
-  const run = claimRun(runId, { redelivered });
+export async function executeRun(asked, { send, redelivered = false, any = false, began = () => {} }) {
+  const run = claimRun(asked, { redelivered, any });
   if (!run) return {};
-  if (run.waitMs) return { retryInMs: run.waitMs };
+  if (run.waitMs) return { runId: asked, retryInMs: run.waitMs };
+  const { runId, attempt } = run;
+  began(runId);
 
   const deliver = (event) => { try { send({ runId, ...event }); } catch (err) { logger.warn(`[swarm] live event lost: ${err.message}`); } };
   let over = false;
   const close = (result) => {
     over = true;
-    const closed = finishRun(runId, result);
+    const closed = finishRun(runId, result, attempt);
     if (closed?.event) deliver(closed.event);
-    return { next: closed?.next || null };
+    return { runId, next: closed?.next || null };
   };
   if (run.exhausted) return close({ status: 'failed', error: 'This one kept getting interrupted. Please send it again.', errorCode: 'INTERRUPTED' });
 
@@ -75,29 +79,34 @@ export async function executeRun(runId, { send, redelivered = false }) {
   const stopNow = (reason) => { if (!controller.signal.aborted) controller.abort(new StoppedError(reason)); };
   const flusher = setInterval(flush, DELTA_MS);
   const watcher = setInterval(() => { try { if (stopRequested(runId)) stopNow('person'); } catch { /* database busy, next tick */ } }, 300);
-  const beater = setInterval(() => { try { heartbeat(runId, answer); } catch { /* next tick */ } }, RUN.heartbeatMs);
+  const beater = setInterval(() => { try { if (!heartbeat(runId, attempt, answer)) stopNow('lost'); } catch { /* next tick */ } }, RUN.heartbeatMs);
   const limit = setTimeout(() => stopNow('timeout'), RUN.timeoutMs);
+  // A tool that doesn't notice a stop must not hold its place, or after a few of them nobody is answered any more.
+  const cutOff = new Promise((_, no) => { controller.signal.addEventListener('abort', () => { setTimeout(no, GRACE_MS, controller.signal.reason).unref(); }, { once: true }); });
+  cutOff.catch(() => {});
   const done = (status, extra = {}) => ({ status, imageUrl, usage: { ...usage, ms: Date.now() - started }, elapsedMs: Date.now() - started, ...extra });
 
   try {
-    emit('run.started', { attempt: run.attempt });
+    emit('run.started', { attempt: attempt - run.given });
     const all = threadOf(run.chatId);
     const at = all.findIndex((m) => m.messageId === run.userMessageId);
     if (at === -1) return close({ status: 'stopped' });
     const input = JSON.parse(run.input);
-    const text = await orchestrate({
+    const text = await Promise.race([cutOff, orchestrate({
       workspaceId: run.workspaceId, message: all[at].content, history: all.slice(0, at),
       imageUrl: input.imageUrl, docIds: input.docIds || [], ctx,
-    });
+    })]);
     answer = text;
     flush();
     logger.info(`[swarm] ${runId} done in ${Date.now() - started}ms, ${usage.calls} calls, ${usage.tokens} tokens, ${usage.agents} specialists`);
     return close(done('done', { content: text }));
   } catch (err) {
     const reason = controller.signal.aborted ? controller.signal.reason?.reason : null;
+    if (reason === 'lost') { over = true; return {}; }      // somebody else has it, or the chat is gone
     if (reason === 'shutdown') {
-      releaseRun(runId);                       // the unacknowledged message comes back after the restart
-      return { released: true };
+      over = true;
+      releaseRun(runId, attempt);
+      return { runId, released: true };
     }
     if (reason === 'person') return close(done('stopped', { content: answer.trim() || null }));
     if (reason === 'timeout') {
@@ -109,9 +118,9 @@ export async function executeRun(runId, { send, redelivered = false }) {
       const waited = Date.now() - run.createdAt;
       if (waited + err.retryInMs < MAX_CAPACITY_WAIT_MS && getRunRow(runId)) {
         const retryInMs = Math.min(err.retryInMs, 90_000);
-        releaseRun(runId);
+        if (!releaseRun(runId, attempt, retryInMs)) return {};
         emit('run.waiting', { retryInMs, reason: 'The models are busy. This continues by itself.' });
-        return { retryInMs };
+        return { runId, retryInMs };
       }
       return close(done('failed', { error: 'The free model allowance is used up for now. Please try again later.', errorCode: 'CAPACITY' }));
     }
@@ -120,7 +129,7 @@ export async function executeRun(runId, { send, redelivered = false }) {
     return close(done('failed', { error: 'Something went wrong while working on this. Please try again.', errorCode: 'FAILED' }));
   } finally {
     clearInterval(flusher); clearInterval(watcher); clearInterval(beater); clearTimeout(limit);
-    active.delete(runId);
+    if (active.get(runId) === controller) active.delete(runId);
   }
 }
 
