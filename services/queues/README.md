@@ -125,5 +125,7 @@ ended on a day is counted beside them. They stand `apart`: without `queue` the l
 | `ORDERS_AGAIN_MS` | 15000. So long a message may be on its way before it is sent once more |
 | `ORDER_WAIT_MS` | 20000. So long a repeat waits for the first |
 | `QUEUE_LOST_MS`, `QUEUE_LOOK_MS` | 120000 and 60000. After that a queue that is empty while messages wait is filled again |
+| `SWARM_CONCURRENCY`, `QUEUE_PLACES_KEEPALIVE`, `FILMS_AT_ONCE` | 3, 2 and 2, see "Several at a time" |
+| `FILMS_QUIET_MS` | 300000. So long ffmpeg may come no further before it is ended |
 
 Tests: `node --test "tests/queues/*.test.mjs"`, with a made-up broker. `RABBITMQ_REAL` takes a real one.
