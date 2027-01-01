@@ -9,6 +9,7 @@ import { availableParallelism, homedir } from 'node:os'
 import { join } from 'node:path'
 import { open } from '../../../services/judge/room.js'
 import { once, skip, there, wait } from '../room/help.mjs'
+import { inGroups } from './groups.mjs'
 
 const no = skip || (process.env.JUDGE_TEST_BREAK ? false : 'changes the room, so only on a computer for tests')
 const system = there.mode === 'system', home = process.env.JUDGE_HOME || (system ? '/opt/sid-judge' : join(homedir(), '.sid-judge'))
@@ -18,10 +19,7 @@ const mine = `/run/user/${process.getuid?.()}`, env = { ...process.env, LC_ALL: 
 const as = (word, args, input) => spawnSync(system ? 'sudo' : word, system ? ['-n', 'env', 'LC_ALL=C', word, ...args] : args, { encoding: 'utf8', input, env })
 const files = { 'main.py': 'print("ran")' }
 
-function inside() {
-  const all = spawnSync('find', ['/sys/fs/cgroup', '-path', '*sidjudge.slice*', '-name', 'cgroup.procs'], { encoding: 'utf8' }).stdout.split('\n').filter(Boolean)
-  return all.flatMap((f) => { try { return readFileSync(f, 'utf8').split('\n').filter(Boolean) } catch { return [] } })
-}
+const inside = () => inGroups('cgroup.procs').map(([, pid]) => pid)
 const called = (what) => execFileSync('ps', ['-eo', 'pid=,args='], { encoding: 'utf8' }).split('\n').map((x) => x.trim().match(/^(\d+) (.*)$/)).filter((m) => m && what.test(m[2])).map((m) => m[1])
 /** Whatever belongs to a room, by its group and, for one that got out of the group, by its name. */
 const still = () => [...new Set([...inside(), ...called(/^\/gvisor\/runsc |^runsc-(sandbox|gofer) |^\[gvisor_sentry\]|bin\/warden\.py$|^\S*bwrap --unshare/)])]

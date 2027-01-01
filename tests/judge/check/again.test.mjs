@@ -3,12 +3,13 @@
 // It ends processes of rooms and changes the warden, so it is only for a computer that is thrown away afterwards (JUDGE_TEST_BREAK=1).
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync, spawn, spawnSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { open } from '../../../services/judge/room.js'
 import { once, skip, there, wait } from '../room/help.mjs'
+import { inGroups } from './groups.mjs'
 
 const no = skip || (process.env.JUDGE_TEST_BREAK ? false : 'ends rooms by force, so only on a computer for tests')
 const system = there.mode === 'system', home = process.env.JUDGE_HOME || (system ? '/opt/sid-judge' : join(homedir(), '.sid-judge'))
@@ -16,8 +17,7 @@ const command = (word, args) => execFileSync(system ? 'sudo' : word, system ? ['
 
 /** Every process in the group of the rooms, as the kernel keeps it. Names don't matter here. */
 function inside() {
-  const files = spawnSync('find', ['/sys/fs/cgroup', '-path', '*sidjudge.slice*', '-name', 'cgroup.procs'], { encoding: 'utf8' }).stdout.split('\n').filter(Boolean)
-  return files.flatMap((f) => { try { return readFileSync(f, 'utf8').split('\n').filter(Boolean) } catch { return [] } })
+  return inGroups('cgroup.procs').map(([, pid]) => pid)
 }
 async function gone(ms = 6000) { const until = Date.now() + ms; while (inside().length && Date.now() < until) await wait(25); return inside() }
 const pids = (what) => { const all = new Set(inside()); return execFileSync('ps', ['-eo', 'pid=,args='], { encoding: 'utf8' }).split('\n').map((x) => x.trim().match(/^(\d+) (.*)$/)).filter((m) => m && all.has(m[1]) && what.test(m[2])).map((m) => m[1]) }
