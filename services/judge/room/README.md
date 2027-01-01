@@ -42,6 +42,8 @@ the setup). After 90 days without a look at that list, no room opens.
 
 - Time is the smaller one of the processor time of the whole room and the time on the clock. Memory is what the program holds at its highest. Both are read
   from the server's kernel by the warden. Nothing that comes out of a room is believed.
+- gVisor keeps the memory of a program in one file in memory, and that is what counts (`shmem`). gVisor's own heap (`anon`) is left out: it grows by about
+  8 MB and falls again, whatever the program does, so the same program would be told 8 MB more or less from room to room. The limit of the kernel holds both.
 - Why the smaller one: every system call of a program goes to gVisor and back. On one processor core that is two changes of process, about 30 µs, and
   printing one line is one system call in Java, Go, Rust, C#, JavaScript and with `endl`. With two cores both sides wait busily for each other and it takes
   5 µs, but the processor time counts both. So a room has two cores, the clock is right when nobody else is there, and the processor time when somebody is.
