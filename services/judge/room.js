@@ -77,7 +77,8 @@ class Wire {
   constructor(path) {
     this.parts = []; this.size = 0; this.on = {}; this.gone = null
     this.socket = connect(path)
-    this.socket.on('data', (piece) => { this.parts.push(piece); this.size += piece.length; this.read() })
+    this.ended = new Promise((yes) => this.socket.once('close', () => { clearTimeout(this.late); yes() }))
+    this.socket.on('data', (piece) => { if (this.gone) return; this.parts.push(piece); this.size += piece.length; this.read() })
     this.over = (e) => { if (this.gone) return; this.gone = e || new Error('The connection to the room ended.'); this.socket.destroy(); this.on.gone?.(this.gone) }
     this.socket.on('error', this.over); this.socket.on('close', () => this.over())
   }
@@ -104,7 +105,11 @@ class Wire {
     }
   }
 
-  end() { this.gone ||= new Error('closed'); this.socket.destroy() }
+  // Says goodbye. The warden hangs up when everything in its room is gone, and `ended` comes only then. One that doesn't is left behind after 5 seconds.
+  end() {
+    this.gone ||= new Error('closed'); this.parts = []; this.size = 0
+    if (!this.late && !this.socket.destroyed) { this.late = setTimeout(() => this.socket.destroy(), 5000); this.socket.end() }
+  }
 }
 
 // ── a room ──────────────────────────────────────────────────────────────────
@@ -118,6 +123,23 @@ function pair() {
   for (let i = n - 2; i >= 0; i -= 2) if (!taken.has(i)) { taken.add(i); return [i, i + 1] }
   return null
 }
+
+// systemd lets only so many wardens in at once (MaxConnections in judge-setup.sh, twice as many as here) and turns the next one away, which would look as if
+// the room were broken. A room that was closed still counts until its warden is gone: some 70 ms, more when it was still opening. So who opens rooms and
+// closes them faster than that waits for a place here.
+const MOST = 4, queue = []
+let places = MOST
+async function place(signal) {
+  if (places > 0) { places--; return }
+  await new Promise((yes, fail) => {
+    const mine = () => { clearTimeout(late); signal?.removeEventListener('abort', off); yes() }
+    const away = (e) => { clearTimeout(late); signal?.removeEventListener('abort', off); queue.splice(queue.indexOf(mine), 1); fail(e) }, off = () => away(signal.reason)
+    const late = setTimeout(() => away(new RoomError('Too many rooms are open at the same time.', 'TOO_MANY')), 30000)
+    signal?.addEventListener('abort', off, { once: true }); queue.push(mine)
+  })
+}
+const giveBack = () => { const next = queue.shift(); if (next) next(); else places++ }
+
 const number = (x, least, most, name) => { const n = Number(x); if (!Number.isFinite(n) || n < least || n > most) throw new RoomError(`${name} has to be between ${least} and ${most}.`, 'BAD_LIMIT'); return n }
 
 /** A new, empty, locked room. Fails with NO_ROOM when a wall is missing, with NO_LANGUAGE when the version isn't installed. */
@@ -148,8 +170,10 @@ export function builtKey({ lang, version, files, who = '' }) {
 
 async function openRaw({ socket, v, files, same, built, signal, flags, talk, pin = true }) {
   signal?.throwIfAborted()
+  await place(signal)
+  if (signal?.aborted) { giveBack(); throw signal.reason }
   let cores = pin === true ? pair() : pin || null      // a list of cores or none at all: only to be measured
-  const wire = new Wire(socket)
+  const wire = new Wire(socket); wire.ended.then(giveBack)      // the place is free again when the warden has hung up
   const give = () => { if (pin === true && cores) taken.delete(cores[0]); cores = null }
   const stop = () => { give(); wire.end() }
   try {
@@ -171,7 +195,7 @@ const broken = (detail, more = {}) => hide({ end: 'broken', code: null, signal: 
 
 class Room {
   constructor(wire, v, signal, stop, ready) {
-    Object.assign(this, { wire, v, signal, stop, ready, proc: null, closed: false, compiled: !v.compile })
+    Object.assign(this, { wire, gone: wire.ended, v, signal, stop, ready, proc: null, closed: false, compiled: !v.compile })
     this.abort = () => { this.proc?.kill(); setTimeout(() => this.close(), 1500).unref() }
     signal?.addEventListener('abort', this.abort, { once: true })
     wire.on = { gone: (e) => this.over(e.message), '!': (x) => this.over(x.why) }
@@ -219,6 +243,7 @@ class Room {
     return (this.proc = new Proc(this, job, own << 20, onOut))
   }
 
+  /** Ends everything in the room and comes back at once. `await room.gone`: now nothing of it is left. */
   async close() {
     if (this.closed) return
     this.closed = true
@@ -229,8 +254,7 @@ class Room {
 
 class Proc {
   constructor(room, job, limit, onOut) {
-    // What belongs to the program: all that is held, less what the empty program of this version holds. About one room in fifty is 8 MB off, because
-    // gVisor takes a piece more or less for itself: nobody should decide anything on less than 16 MB (tests/judge/room/help.mjs, near). A program that is
+    // What belongs to the program: all that is held, less what the empty program of this version holds. A program that is
     // faster than the look of the warden is asked by gVisor's own count, where that is exact: a large runtime gets its memory in pieces of 2 MB and
     // touches little of them.
     const base = room.v.base || { held: 0, rss: 0 }, exact = (room.v.reserve ?? room.v.lang.reserve) <= 16
