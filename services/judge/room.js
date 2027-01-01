@@ -18,7 +18,7 @@ import { LANGUAGES, findVersion, commandsOf } from './languages.js'
 const VERSION = 1
 const PIECE = 64 * 1024
 const OLD = 90 * 86400e3      // a wall that nobody has renewed for so long is none any more (judge-setup.sh renew: the button or the switch of the owner)
-const WALLS = ['kernel', 'network', 'readonly', 'apart', 'locked', 'held', 'limits']
+const WALLS = ['kernel', 'network', 'readonly', 'apart', 'locked', 'held', 'limits', 'service']
 const PLACES = () => process.env.JUDGE_HOME ? [process.env.JUDGE_HOME] : ['/opt/sid-judge', join(homedir(), '.sid-judge')]
 
 // What only the log and the setup may see: the inner reason, gVisor's own words, where the door is. It can be read by its name, but it doesn't come
@@ -76,8 +76,8 @@ class Wire {
     this.parts = []; this.size = 0; this.on = {}; this.gone = null
     this.socket = connect(path)
     this.socket.on('data', (piece) => { this.parts.push(piece); this.size += piece.length; this.read() })
-    const over = (e) => { if (this.gone) return; this.gone = e || new Error('The connection to the room ended.'); this.on.gone?.(this.gone) }
-    this.socket.on('error', over); this.socket.on('close', () => over())
+    this.over = (e) => { if (this.gone) return; this.gone = e || new Error('The connection to the room ended.'); this.socket.destroy(); this.on.gone?.(this.gone) }
+    this.socket.on('error', this.over); this.socket.on('close', () => this.over())
   }
 
   send(kind, content) { if (!this.gone) { this.socket.cork(); for (const b of frame(kind, content)) this.socket.write(b); this.socket.uncork() } }
@@ -94,8 +94,11 @@ class Wire {
     for (;;) {
       if (this.want === undefined) { if (this.size < 5) return; const head = this.take(5); this.kind = String.fromCharCode(head[0]); this.want = head.readUInt32BE(1) }
       if (this.size < this.want) return
+      if (this.gone) return
       const body = this.want ? this.take(this.want) : Buffer.alloc(0); this.want = undefined
-      this.on[this.kind]?.(this.kind === 'w' || this.kind === 'a' ? body : JSON.parse(body.toString('utf8')))
+      let content = body
+      try { if (this.kind === 'a' && body.length !== 4) throw new Error('short'); if (this.kind !== 'w' && this.kind !== 'a') content = JSON.parse(body.toString('utf8')) } catch { this.over(new Error('The room says something that cannot be read.')); return }
+      this.on[this.kind]?.(content)
     }
   }
 
