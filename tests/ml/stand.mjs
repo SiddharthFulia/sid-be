@@ -53,7 +53,7 @@ export const lieIn = (bytes) => files().filter((f) => { try { return fs.readFile
 
 export const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
 /** Waits for the thing itself: how long it takes says more about the computer than about the server. */
-export async function until(what, test, ms = 30_000) {
+export async function until(what, test, ms = 60_000) {
   for (const end = performance.now() + ms; ;) { const v = await test(); if (v) return v; if (performance.now() > end) throw new Error(`timed out: ${what}\n${log.slice(-10).join('\n')}`); await sleep(15); }
 }
 export const PAGE = 'http://localhost:3170', PASS = 'quiet otters swim';
@@ -86,7 +86,7 @@ export function browser(more = {}) {
   me.order = async (order) => { const a = await me.post('/runs', { where: 'server', data: null, ...order }); if (a.http !== 202) throw new Error(a.text); return a.data.run; };
   me.slow = (params = {}, more) => me.order({ model: 'test-slow', params, ...more });
   me.run = async (id) => { const a = await me.get(`/runs/${id}`); return a.data?.run ?? null; };
-  me.ends = (id, ms) => until(`the end of a run`, async () => { const r = await me.run(id); return r?.finishedAt ? r : null; }, ms);
+  me.ends = async (id, ms) => { let r = null; try { return await until('the end of a run', async () => { r = await me.run(id); return r?.finishedAt ? r : null; }, ms); } catch (err) { throw new Error(`it is ${r?.status} ${r?.why ?? ''}, position ${r?.position}, step ${r?.step}\n${err.message}`); } };
   me.runs = (id, ms) => until(`a run works`, async () => { const r = await me.run(id); if (r?.finishedAt) throw new Error(`over already: ${r.status} ${r.code}`); return r?.status === 'running' && r.step > 0 ? r : null; }, ms);
   me.save = async (name = 'Mine', X = Float64Array.from({ length: 60 }, (_, i) => i % 7), columns = [{ name: 'a', kind: 'number' }, { name: 'b', kind: 'number' }, { name: 'c', kind: 'number' }]) => {
     const a = await me.post('/datasets', bytes({ columns, name, source: 'made' }, X)); if (a.http !== 201) throw new Error(a.text); return a.data.dataset;
@@ -132,9 +132,9 @@ export async function second({ folder = fs.mkdtempSync(path.join(os.tmpdir(), 's
   return out;
 }
 /** The PC with the graphics card. */
-export const worker = (token = process.env.GPU_WORKER_TOKEN, workerId = 'the-pc') => {
+export const worker = (token = process.env.GPU_WORKER_TOKEN, workerId = 'the-pc', to = base) => {
   const ask = async (method, url, body) => {
-    const res = await fetch(`${base}/gpu-worker${url}`, { method, headers: { 'content-type': 'application/json', ...(token && { authorization: `Bearer ${token}` }), 'x-worker-id': workerId }, body: body && JSON.stringify({ workerId, ...body }) });
+    const res = await fetch(`${to}/gpu-worker${url}`, { method, headers: { 'content-type': 'application/json', ...(token && { authorization: `Bearer ${token}` }), 'x-worker-id': workerId }, body: body && JSON.stringify({ workerId, ...body }) });
     const buf = Buffer.from(await res.arrayBuffer()); let json = null; try { json = JSON.parse(buf); } catch { /* bytes */ }
     return { http: res.status, headers: res.headers, buf, ...json };
   };

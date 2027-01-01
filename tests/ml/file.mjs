@@ -34,6 +34,7 @@ export function feeder(me, id, file, { slow = 0, only = () => true, atOnce = 3, 
   const next = () => { for (const [pass, part] of out.want) { if (going.size >= atOnce || out.stopped) return; const key = `${pass}/${part}`; if (!going.has(key) && !sent.includes(key) && only(pass, part)) put([pass, part]); } };
   out.ears = me.listen(id, after, { onEvent: (e) => { if (e.type !== 'run.feed') return; for (const k of [...sent]) if (e.want.some(([p, q]) => `${p}/${q}` === k)) sent.splice(sent.indexOf(k), 1); out.want = e.want; out.most = Math.max(out.most ?? 0, e.window.bytes); next(); } });
   out.stop = () => { out.stopped = true; out.ears.close(); };
+  out.next = next;
   return out;
 }
 
