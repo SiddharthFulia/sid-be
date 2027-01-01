@@ -103,7 +103,10 @@ test('deploy: what goes wrong before anything was changed', async () => {
   assert.equal(room.code, 'NO_ROOM');
   assert.match(room.say, /^There is too little room: 400 KB are free, and 300 MB are needed\./);
   b.sh('rm "$R/bin/stat"');
-  b.sh('echo 99999 >"$R/home/ubuntu/.pm2/pm2.pid"');
+  // PM2 could not write its number on a full disk, or an old one stands there: it is found all the same.
+  const sees = () => JSON.parse(b.care(['state', 'quick']).out).processes?.length;
+  for (const number of ['', '99999', '104']) { b.put(`${b.home}/.pm2/pm2.pid`, number); assert.equal(sees(), 4, number); }
+  b.process(7, ['PM2 v5.4.3: God Daemon (/home/somebody/.pm2)']);
   assert.equal((await b.job('deploy')).code, 'NOT_READY');
   assert.deepEqual([head(), pids(b), packages(b), left(b), does(b, 'startOrRestart')], [id, was, ['one'], CLEAN, []]);
 });

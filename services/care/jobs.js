@@ -5,6 +5,10 @@
 //   others        { at, step, say, bytes?, ok?, died?, … }      died: the words for a job that breaks off after this line
 //   last line     { at, end: 'done' | 'failed', freedBytes, code, say }
 //
+// After a restart the lines { step: 'affected' | 'item' | 'settled' } come from the programs themselves
+// (services/care/restart.js). From the line 'after' on the job has let go of the lock and only waits
+// for them, twelve minutes at most. What one of them still writes behind the end doesn't count.
+//
 // The number of a line is its place in the file, from 1. Lines that are no JSON (cut off on a full
 // disk) don't count. A job without a last line is at work, or it died: a job of the script while it
 // holds the lock, one of the API while this process has it open. A number of a process is never believed.
@@ -17,12 +21,16 @@ import logger from '../../helpers/logger.js';
 import { ask } from './script.js';
 
 export const ID = /^\d{8}T\d{9}Z-[a-z-]{2,20}-[0-9a-f]{8}$/;
-const KEEP = 50, DIED = 'It broke off without a word about how. What stands above was done.';
+const KEEP = 50, AFTER_MS = 12 * 60_000, DIED = 'It broke off without a word about how. What stands above was done.';
 const folder = () => path.join(process.cwd(), 'data', 'care');
 const fileOf = (id) => path.join(folder(), `${id}.jsonl`);
 const mine = new Map();                                    // id -> { lines, open }, jobs of this process
 
-const parse = (text) => text.split('\n').slice(0, -1).flatMap((l) => { try { const line = JSON.parse(l); return line && typeof line === 'object' ? [line] : []; } catch { return []; } });
+const parse = (text) => {
+  const lines = text.split('\n').slice(0, -1).flatMap((l) => { try { const line = JSON.parse(l); return line && typeof line === 'object' ? [line] : []; } catch { return []; } });
+  const end = lines.findIndex((l) => l.end);
+  return end < 0 ? lines : lines.slice(0, end + 1);
+};
 const timeOf = (id) => id.replace(/^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)(\d{3})Z.*$/, '$1-$2-$3T$4:$5:$6.$7Z');
 const kindOf = (id) => id.slice(20, -9);
 
@@ -40,7 +48,9 @@ export const atWork = () => { asking ??= ask(['state', 'busy'], { timeout: 15_00
 const ended = (lines) => (lines.at(-1)?.end ? lines.at(-1) : null);
 async function isAlive(id, lines) {
   if (lines[0]?.by === 'api') return !!mine.get(id)?.open;
-  return (await atWork())?.id === id;
+  if ((await atWork())?.id === id) return true;
+  const after = lines.findLast((l) => l.step === 'after');
+  return !!after && Date.now() - Date.parse(after.at) < AFTER_MS;
 }
 /** The last line, also for a job that never wrote one, or null while it is at work. Gives the lines anew. */
 export async function look(id) {
@@ -72,6 +82,11 @@ export async function prepare() {
   await fsp.appendFile(path.join(folder(), 'lock'), '', { mode: 0o600 });
   if ((await fsp.stat(room).catch(() => null))?.size !== 1_048_576) await fsp.writeFile(room, Buffer.alloc(1_048_576), { mode: 0o600 });
 }
+
+/** A word for a job of the script that is at work: 'written', the list of what is at work is there, or 'force', wait no longer. */
+export const tellScript = (word, id) => fsp.writeFile(path.join(folder(), `${word}.${id}`), '', { mode: 0o600 });
+/** The job that waits right now until what is at work has ended, and can still be forced. */
+export const waiting = async () => { try { return JSON.parse(await fsp.readFile(path.join(folder(), 'restart.json'), 'utf8')).job; } catch { return null; } };
 
 async function ids() {
   let names = [];

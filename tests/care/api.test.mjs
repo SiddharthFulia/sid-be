@@ -99,7 +99,7 @@ test('an order that is not on the list is refused before anything runs', async (
   const before = b.calls().length;
   for (const body of [{}, [], 'x', null, { kind: 'rm' }, { kind: '__proto__' }, { kind: 'toString' }, { kind: 'clean' }, { kind: 'clean', ids: [] }, { kind: 'clean', ids: 'pip-cache' }, { kind: 'clean', ids: ['pip-cache', 'pip-cache'] },
     { kind: 'clean', ids: ['../../etc'] }, { kind: 'clean', ids: ['--force'] }, { kind: 'clean', ids: [['pip-cache']] }, { kind: 'clean', ids: [1] }, { kind: 'clean', ids: ['constructor'] }, { kind: 'restart' }, { kind: 'restart', ids: ['sshd'] }, { kind: 'restart', ids: ['sid-be', 'face-service'] }, { kind: 'deploy', ids: ['x'] }, { kind: 'deploy', again: 'yes' },
-    { kind: 'trash', ids: ['notes'] }, { kind: 'trash', ids: ['../notes'] }, { kind: 'untrash', ids: [] }, { kind: 'empty-trash', ids: ['x'] }, { kind: 'clean', ids: ['pip-cache'], mode: 'x' }]) {
+    { kind: 'trash', ids: ['notes'] }, { kind: 'trash', ids: ['../notes'] }, { kind: 'untrash', ids: [] }, { kind: 'empty-trash', ids: ['x'] }, { kind: 'clean', ids: ['pip-cache'], mode: 'x' }, { kind: 'clean', ids: ['pip-cache'], mode: 'force' }, { kind: 'deploy', mode: 'force' }]) {
     assert.equal((await call('/jobs', { body, key })).status, 400, JSON.stringify(body));      // eslint-disable-line no-await-in-loop
   }
   assert.equal((await call('/jobs', { body: { kind: 'clean', ids: ['x'.repeat(20_000)] }, key })).status, 413);
@@ -214,4 +214,36 @@ test('a job that broke off says what its last line has laid down for that', asyn
   const { lines, text } = await events(id);
   assert.deepEqual([lines.at(-1).code, lines.at(-1).say], ['DIED', 'The PC has it, what it did is not known.']);
   assert.ok(!text.includes('died"'));
+});
+
+test('a restart by force, and one that waits and is forced then', async () => {
+  const told = () => b.calls().filter((c) => c.startsWith('kill ')).map((c) => c.split(' ')[1]);
+  for (const p of b.programs()) b.process(p.pid, ['node', p.name]);
+  const { data: { job } } = await call('/jobs', { body: { kind: 'restart', ids: ['sid-be-editor'], mode: 'force' }, key });
+  assert.equal(job.mode, 'force');
+  assert.equal((await events(job.id)).lines.at(-1).end, 'done');
+  assert.deepEqual(told(), ['-STOP', '-KILL', '-KILL']);
+  assert.deepEqual([(await call(`/jobs/${job.id}/force`, { body: {}, key })).code, (await call('/jobs/x/force', { body: {}, key })).code, (await call(`/jobs/${job.id}/force`, { body: {} })).code], ['TOO_LATE', 'NO_JOB', 'CARE_KEY']);
+
+  b.put('/takes-part'); b.put('/left', '3');
+  const { pid } = b.programs().find((p) => p.name === 'sid-be-consumer');
+  b.process(pid, ['node', 'sid-be-consumer']);
+  b.put(`${b.app}/data/care/process-sid-be-consumer.json`, JSON.stringify({ pid, since: 'x', ending: false }));
+  const waits = (await call('/jobs', { body: { kind: 'restart', ids: ['sid-be-consumer'] }, key })).data.job;
+  let answer;
+  for (let i = 0; i < 100 && answer?.status !== 202; i++) { await new Promise((r) => { setTimeout(r, 200); }); answer = await call(`/jobs/${waits.id}/force`, { body: {}, key }); }      // eslint-disable-line no-await-in-loop
+  assert.equal(answer.data.job.id, waits.id);
+  const { lines } = await events(waits.id);
+  assert.deepEqual([lines.at(-1).end, lines.some((l) => l.step === 'force')], ['done', true]);
+  assert.deepEqual(told().slice(3), ['-USR2', '-STOP', '-KILL', '-KILL']);
+});
+
+test('a job that only listens to what was interrupted is still at work, and what comes behind its end does not count', async () => {
+  const id = `${new Date().toISOString().replace(/[-:.]/g, '')}-restart-0a0b0c0d`, at = new Date().toISOString();
+  const write = (...all) => fs.appendFileSync(b.file(id), all.map((l) => `${JSON.stringify({ at, ...l })}\n`).join(''));
+  write({ step: 'start', say: 'x', kind: 'restart', ids: ['all'], mode: 'normal', by: 'script' }, { step: 'after', say: 'What was interrupted goes on by itself.' });
+  const now = async () => (await call('/jobs')).data.jobs.find((j) => j.id === id);
+  assert.deepEqual([(await now()).end, (await call()).data.busy], [null, null]);
+  write({ end: 'done', freedBytes: null, code: null, say: 'Everything runs again.' }, { step: 'item', id: 'late', state: 'done' });
+  assert.deepEqual([(await now()).end, (await events(id)).lines.length], ['done', 3]);
 });
