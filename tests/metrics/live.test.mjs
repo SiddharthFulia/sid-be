@@ -112,7 +112,7 @@ test('the answer stays under 60 KB, also when everything is busy', async () => {
   for (const e of API_CATALOG) for (let m = 0; m < 60; m++) for (let i = 0; i < 12; i++) counted(e.method, e.endpoint, 200, 123, NOON - m * MIN);
   const now = live(all, NOON);
   assert.ok(now.endpoints.length > 300);
-  assert.ok(now.endpoints[0].minutes);
+  assert.ok(now.endpoints.slice(0, 15).every((e) => e.minutes), 'the busiest keep their minutes');
   forget();
   for (const e of API_CATALOG) for (let m = 0; m < 60; m++) for (let i = 0; i < 12; i++) counted(e.method, e.endpoint, 200, 123, Date.now() - m * MIN);
   const text = await (await fetch(`${at}/api/admin/api-live`, owner)).text();
