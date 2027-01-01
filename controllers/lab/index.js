@@ -4,9 +4,9 @@ import { NoRoom } from '../../services/diskRoom.js';
 import { CounterOff, MOST_WEEKS, copiesByWeek, countCopy } from '../../services/lab/copies.js';
 
 // No table, or no room on the disk: said in a sentence. Everything else is a fault and goes to the error handler.
-const orSay = (what) => (req, res) => {
+const orSay = (what) => async (req, res) => {
   try {
-    return what(req, res);
+    return await what(req, res);
   } catch (err) {
     if (err instanceof CounterOff || err instanceof NoRoom) return refuse(res, err.status, err.code, err.message);
     throw err;
@@ -19,7 +19,7 @@ export const postCopy = orSay((req, res) => {
   return res.status(204).end();
 });
 
-export const getCopies = orSay((req, res) => {
+export const getCopies = orSay(async (req, res) => {
   const weeks = Number.parseInt(req.query.weeks, 10);
-  return success(res, copiesByWeek(weeks >= 1 && weeks <= MOST_WEEKS ? weeks : 12));
+  return success(res, await copiesByWeek(weeks >= 1 && weeks <= MOST_WEEKS ? weeks : 12));
 });

@@ -11,7 +11,8 @@ const { createMatch, joinMatch } = await import('../../services/chess/matchStore
 const { createPuzzleUser } = await import('../../services/chess/puzzleStore.js');
 const { createJob } = await import('../../services/ytdl/store.js');
 const { HIDDEN_COLUMNS } = await import('../../services/admin/dbContextConstants.js');
-const { askGroqForSql, browseTable, listTables, runSelect, vetSql } = await import('../../services/admin/dbExplorer.js');
+const { askGroqForSql, vetSql } = await import('../../services/admin/dbExplorer.js');
+const { browseTable, listTables, runSelect } = await import('../../services/admin/dbTables.js');   // what the thread does
 
 const hash = ownerHash('chess', 'a-key-of-some-browser-0001');
 createGame({ name: 'A game' }, hash);
