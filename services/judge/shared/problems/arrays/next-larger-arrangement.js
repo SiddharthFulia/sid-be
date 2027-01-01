@@ -2,6 +2,7 @@
 const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + i)
 export default {
   level: 'medium',
+  sections: ['two-pointers'],
   call: {
     name: 'nextArrangement',
     takes: { cards: { type: 'int[]', label: 'Cards of today', min: 0, max: 1000000, least: 1, upTo: 20000, most: 7 } },

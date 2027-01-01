@@ -8,6 +8,7 @@ function oneOutermost(inside) {
 }
 export default {
   level: 'medium',
+  sections: ['offline-methods'],
   call: {
     name: 'foldersAbove',
     takes: {

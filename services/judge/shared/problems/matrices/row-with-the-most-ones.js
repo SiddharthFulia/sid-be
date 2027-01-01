@@ -2,6 +2,7 @@
 const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + i)
 export default {
   level: 'easy',
+  sections: ['binary-search'],
   call: {
     name: 'fullestRow',
     takes: { plan: { type: 'string[]', label: 'Rows of seats', least: 1, upTo: 1000, most: 7 } },

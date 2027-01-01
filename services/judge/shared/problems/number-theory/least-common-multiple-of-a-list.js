@@ -4,6 +4,7 @@ const common = (a, b) => (b ? common(b, a % b) : a)
 const MOST = 999999999999999
 export default {
   level: 'easy',
+  sections: ['numbers'],
   call: {
     name: 'terraceLength',
     takes: { boards: { type: 'int[]', label: 'Boards', min: 1, max: 1000000, least: 1, upTo: 100000, most: 5 } },

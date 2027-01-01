@@ -3,6 +3,7 @@ const nodesOf = (n) => Array.from({ length: n }, (_, i) => i)
 const list = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}` : String(xs[0]))
 export default {
   level: 'medium',
+  sections: ['advanced-graphs'],
   call: {
     name: 'whoReachesWhom',
     takes: {

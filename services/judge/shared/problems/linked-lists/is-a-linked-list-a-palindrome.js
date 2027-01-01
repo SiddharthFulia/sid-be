@@ -3,6 +3,7 @@ const from = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + 
 const mirrored = (half, middle = []) => [...half, ...middle, ...[...half].reverse()]
 export default {
   level: 'easy',
+  sections: ['two-pointers'],
   call: {
     name: 'readsSameBothWays',
     takes: { head: { type: 'list', label: 'Linked list', min: 0, max: 1000, least: 0, upTo: 100000, most: 7, stays: true } },

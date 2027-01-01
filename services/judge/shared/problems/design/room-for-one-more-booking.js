@@ -2,6 +2,7 @@
 const name = ([a, b]) => `${a} to ${b}`
 export default {
   level: 'medium',
+  sections: ['search-trees'],
   call: {
     kind: 'class',
     name: 'HallPlan',

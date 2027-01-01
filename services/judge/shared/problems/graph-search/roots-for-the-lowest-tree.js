@@ -13,6 +13,7 @@ function walkFrom(near, start) {
 }
 export default {
   level: 'medium',
+  sections: ['tree-techniques'],
   call: {
     name: 'lowestRoots',
     takes: {

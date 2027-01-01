@@ -3,6 +3,7 @@ const upTo = (n) => Array.from({ length: Math.max(0, n) }, (_, i) => i)
 const letters = (n) => (n === 1 ? '1 letter' : `${n} letters`)
 export default {
   level: 'hard',
+  sections: ['strings'],
   call: {
     name: 'couldBe',
     takes: {

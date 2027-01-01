@@ -16,7 +16,6 @@ import * as store from './store.js';
 import { callApi } from './wire.js';
 
 const LOOK_MS = 1000;                                  // nobody has to say that there is work: it is found within this time
-const AGAIN_MS = 30_000;                               // a room that isn't right is looked at again after this
 const TIDY_MS = 20_000;
 const isRoomy = () => os.freemem() / MB > ROOM.freeMb;
 
@@ -53,6 +52,7 @@ export function startJudge({ rooms, languages, slots: many = PRESS.slots, exitMs
   const name = `${process.pid}-${store.newId().slice(0, 8)}`, slots = Array.from({ length: Math.max(2, many) }, () => ({ maker: new Maker(), at: null }));
   let fit = false, why = 'The judge has just started.', list = [], second = false, roomy = isRoomy(), lag = 0, working = 0, nth = 0, gaveWay = 0, broke = 0, stopping = false, looking = false;
   const used = meter(), timers = [], atTheGate = new Map();                  // at → enter
+  const refused = new Map();                           // id → how often its room didn't open
   const built = PRESS.keepBuilt ? new Built({ alive: (id) => Boolean(store.runOf(id)) }) : null;
 
   // ── What it says ──
@@ -101,6 +101,7 @@ export function startJudge({ rooms, languages, slots: many = PRESS.slots, exitMs
     // The same program with the same tests may have got its result while this one waited.
     const over = (end) => {
       const mine = store.end(id, name, end);
+      refused.delete(id);
       if (mine) { broker.settle(id, end.code === 'BROKEN' ? 'failed' : 'done'); wire.send({ type: 'over', id }); }
       return mine;
     };
@@ -125,9 +126,13 @@ export function startJudge({ rooms, languages, slots: many = PRESS.slots, exitMs
       else {
         logger.error('[judge] a press broke', err instanceof Broken ? `${err.message} ${String(err.detail ?? '').slice(0, 300)}` : err.stack);
         broke += 1;
-        if (broke >= 2 || err.message === 'NO_ROOM') lookAtRoom();
-        if (run.attempt >= PRESS.attempts) over({ status: 'failed', code: 'BROKEN', cpuMs });
-        else store.giveBack(id, name, { cpuMs });
+        // Its room didn't open: it was never begun, and that may be because others have only just left theirs. Too many at the
+        // same moment says nothing about the room either.
+        const full = err.message === 'TOO_MANY', out = full || err.message === 'NO_ROOM', times = (refused.get(id) ?? 0) + 1, free = out && times <= PRESS.refused;
+        if (out) { if (refused.size > 1000) refused.clear(); refused.set(id, times); }
+        if (full) broke -= 1; else if (broke >= 2 || out) lookAtRoom();
+        if (!free && run.attempt >= PRESS.attempts) over({ status: 'failed', code: 'BROKEN', cpuMs });
+        else store.giveBack(id, name, { free, cpuMs });
       }
     } finally {
       slot.at = null;
@@ -141,7 +146,7 @@ export function startJudge({ rooms, languages, slots: many = PRESS.slots, exitMs
   // ── Who is next ──
 
   /** The second one only while nobody else on this machine notices. To prepare one needs nothing but memory. */
-  const mayBegin = () => { const busy = slots.filter((s) => s.at).length; return fit && !stopping && busy < slots.length && (busy === 0 || (many > 1 ? second : roomy)); };
+  const mayBegin = () => { const busy = slots.filter((s) => s.at).length; return fit && !checking && !stopping && busy < slots.length && (busy === 0 || (many > 1 ? second : roomy)); };
   /** The next one was chosen while the one before still runs. When somebody else stands before it by now, it goes back. */
   function giveWay() {
     const at = slots.map((s) => s.at).find((one) => one && !one.working && !one.why);
@@ -183,18 +188,27 @@ export function startJudge({ rooms, languages, slots: many = PRESS.slots, exitMs
   // ── The room ──
 
   let checking = null, again = null;
+  /** One that only didn't open just now is tried again a few times. Meanwhile nobody new begins, and no program runs without its walls: every room looks for itself. */
+  async function lookedAt() {
+    for (let i = 0; ; i++) {
+      const { ok, missing = [] } = await rooms.check(), state = rooms.state(), fine = ok && state.ok;
+      if (fine || stopping || i >= ROOM.tryMs.length || !state.ok || missing.some((m) => m.wall !== 'room')) return { fine, missing, state };
+      await new Promise((go) => setTimeout(go, ROOM.tryMs[i]));
+    }
+  }
   function lookAtRoom() {
     checking ??= (async () => {
       try {
-        const { ok, missing = [] } = await rooms.check(), state = rooms.state();
-        fit = ok && state.ok;
+        const { fine, missing, state } = await lookedAt();
+        fit = fine;
         why = state.why ?? (missing.length ? 'The place where programs run is not ready.' : null);
         if (!fit) logger.error(`[judge] no room, nothing runs: ${missing.map((m) => `${m.wall} ${String(m.detail ?? '').slice(0, 300)}`).join(', ') || state.why}`);
         broke = 0;
       } catch (err) { fit = false; why = 'The place where programs run is not ready.'; logger.error('[judge] the room could not be checked', err.code ?? err.message); }
-      beat();
       clearTimeout(again);
-      if (!fit && !stopping) { again = setTimeout(lookAtRoom, AGAIN_MS); again.unref(); }
+      if (!fit && !stopping) { again = setTimeout(lookAtRoom, ROOM.againMs); again.unref(); }
+      // When that can't be written down right now the next beat says it.
+      try { beat(); } catch (err) { logger.error('[judge] ', err.code ?? err.message); }
     })().finally(() => { checking = null; look(); });
     return checking;
   }

@@ -3,6 +3,7 @@ const name = (x) => (x === ' ' ? 'space' : x)
 const LETTERS = Array.from({ length: 95 }, (_, i) => String.fromCharCode(32 + i))
 export default {
   level: 'easy',
+  sections: ['strings'],
   call: {
     name: 'firstSingle',
     takes: { text: { type: 'string', label: 'Text', least: 0, upTo: 100000, most: 12 } },

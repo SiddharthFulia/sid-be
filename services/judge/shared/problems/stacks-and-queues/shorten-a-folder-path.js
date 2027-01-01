@@ -1,6 +1,7 @@
 // Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
 export default {
   level: 'medium',
+  sections: ['strings'],
   call: {
     name: 'shortPath',
     takes: { path: { type: 'string', label: 'Path', least: 1, upTo: 10000, most: 24, letters: 'A-Za-z0-9._/', lettersSay: 'only letters, digits, dots, slashes and the underscore' } },

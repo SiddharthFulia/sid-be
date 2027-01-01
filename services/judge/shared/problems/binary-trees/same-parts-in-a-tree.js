@@ -8,6 +8,7 @@ function deep(n) {
 }
 export default {
   level: 'medium',
+  sections: ['hashing', 'tree-techniques'],
   call: {
     name: 'partsInAdvance',
     takes: { root: { type: 'tree', label: 'Pieces, level by level', min: 1, max: 1000, least: 1, upTo: 5000, most: 9 } },

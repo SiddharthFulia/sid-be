@@ -80,6 +80,9 @@ test('a run that is cut off every time ends with a sentence, not with a loop', (
   assert.deepEqual([last(events).type, last(events).code], ['failed', 'BROKEN']);
   assert.match(last(events).message, /not your code/);
   await stack.until('in the dead letters', () => stack.broker.depth('code_runs_failed') === 1);
+  // The same when the room is fine and only this one never gets in.
+  stack.trouble({ open: 'NO_ROOM' });
+  assert.equal(last(await stack.person().press(quick())).code, 'BROKEN');
   stack.trouble({});
   fine(last(await stack.person().press(quick())), 'the next one is fine');
 }));
@@ -125,9 +128,12 @@ test('the API restarts while somebody waits: the page comes back and hears every
 test('the file is out of reach while one program ends and the next one is prepared: afterwards everybody gets their result', () => at({ env: { JUDGE_SLOTS: '1' } }, async (stack) => {
   const people = [1, 2, 3].map(() => stack.person()), ids = [];
   for (const p of people) ids.push((await p.post(quick(code.straw(1500)))).id);
+  const heard = people.map((p, i) => later(p.watch(ids[i])));
   await working(stack, 2);
   const file = new Database(path.join(stack.cwd, 'data', 'judge', 'judge.db')), held = Date.now();
   file.exec('BEGIN IMMEDIATE');
+  const no = await stack.person().call('POST', '/runs', quick());
+  assert.deepEqual([no.http, no.code, no.retryAfterMs > 0], [503, 'NOT_READY', true], 'the page goes on without us');
   // Every try to write waits for three seconds. Long enough for all of them: the end of the first, giving it back, and the
   // beginning of the second, each behind the beat of the judge.
   await sleep(25_000);
@@ -135,7 +141,52 @@ test('the file is out of reach while one program ends and the next one is prepar
   file.exec('ROLLBACK');
   file.close();
   await stack.until('all are over', () => ids.every((id) => stack.ask('SELECT status FROM runs WHERE id = ?', id)[0].status === 'done'), 40_000);
-  for (const [i, p] of people.entries()) fine(last(await p.watch(ids[i])), `number ${i + 1}`);
+  for (const [i, events] of heard.entries()) fine(last(await events), `number ${i + 1}`);
+  assert.ok(!/nobody waited/.test(stack.judge.log), stack.judge.log.slice(-2500));
+}));
+
+test('somebody presses and deletes again and again, and the rooms are slow to go: nobody else loses their turn', () => at({ env: { JUDGE_SLOTS: '1' } }, async (stack) => {
+  stack.trouble({ door: 3, lag: 500 });
+  const ready = [], others = [];
+  let asking = true;
+  const asked = (async () => { const me = stack.person(); while (asking) { ready.push((await me.call('GET', '/languages')).data.ready); await sleep(100); } })();
+  for (let i = 0; i < 8; i++) {
+    const me = stack.person({ ip: '203.0.113.40' }), three = await Promise.all([1, 2, 3].map(() => me.post(quick(code.straw(4000)))));
+    others.push(later(stack.person().press(quick())));
+    await sleep(150);
+    await Promise.all(three.map(({ id }) => me.call('DELETE', `/runs/${id}`)));
+  }
+  for (const events of await Promise.all(others)) fine(last(events));
+  asking = false;
+  await asked;
+  assert.ok(/NO_ROOM/.test(stack.judge.log), 'some did stand before a full door');
+  assert.ok(ready.every(Boolean), 'the judge is there all the time');
+  assert.equal(stack.ask('SELECT MAX(attempt) AS n FROM runs')[0].n, 1, 'and it costs nobody an attempt');
+}));
+
+test('too many rooms at the same moment: the press waits for its turn, and nobody hears that there is no room', () => at({}, async (stack) => {
+  stack.trouble({ open: 'TOO_MANY', after: 700 });
+  const me = stack.person(), { id } = await me.post(quick()), events = later(me.watch(id));
+  await stack.until('it was sent away twice', () => (stack.judge.log.match(/TOO_MANY/g) ?? []).length >= 2);
+  assert.equal((await me.call('GET', '/languages')).data.ready, true);
+  stack.trouble({});
+  fine(last(await events));
+  assert.equal(stack.ask('SELECT attempt FROM runs')[0].attempt, 1);
+  assert.ok(!/no room, nothing runs/.test(stack.judge.log));
+}));
+
+test('the room breaks while the file is out of reach: it is looked at again all the same, and the line goes on', () => at({ env: { JUDGE_AGAIN_MS: '1000' } }, async (stack) => {
+  const file = new Database(path.join(stack.cwd, 'data', 'judge', 'judge.db')), ready = async () => (await stack.person().call('GET', '/languages')).data.ready;
+  file.exec('BEGIN IMMEDIATE');
+  stack.trouble({ state: true });
+  await stack.until('it has noticed', () => /no room, nothing runs/.test(stack.judge.log));
+  await sleep(4000);                                   // what it wanted to write then has been given up
+  file.exec('ROLLBACK');
+  file.close();
+  await stack.until('it says so', async () => !await ready());
+  stack.trouble({});
+  await stack.until('it is there again', ready, 15_000);
+  fine(last(await stack.person().press(quick())));
 }));
 
 test('no judge, no room: the page is told so at once, and nothing runs without the walls', () => at({ judge: false }, async (stack) => {

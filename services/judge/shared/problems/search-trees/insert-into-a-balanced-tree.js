@@ -23,6 +23,7 @@ const readTree = (cells) => {
 const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + i)
 export default {
   level: 'hard',
+  sections: ['binary-trees'],
   call: {
     name: 'insertAll',
     takes: { values: { type: 'int[]', label: 'Values in the order of arrival', min: -1000000000, max: 1000000000, least: 1, upTo: 10000, most: 10 } },

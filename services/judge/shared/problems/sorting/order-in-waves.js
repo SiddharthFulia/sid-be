@@ -4,6 +4,7 @@ const rises = (i) => i % 2 === 0
 const wrongStep = (row, i) => (rises(i) ? row[i] > row[i + 1] : row[i] < row[i + 1])
 export default {
   level: 'medium',
+  sections: ['arrays'],
   call: {
     name: 'orderInWaves',
     takes: { planks: { type: 'int[]', label: 'Planks', min: 0, max: 99999, least: 1, upTo: 50000, most: 10 } },

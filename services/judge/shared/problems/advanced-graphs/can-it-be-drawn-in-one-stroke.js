@@ -2,6 +2,7 @@
 const upTo = (k) => Array.from({ length: k }, (_, i) => i)
 export default {
   level: 'easy',
+  sections: ['graph-search'],
   call: {
     name: 'oneStroke',
     takes: {

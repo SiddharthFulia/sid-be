@@ -1,6 +1,7 @@
 // Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
 export default {
   level: 'hard',
+  sections: ['range-queries', 'offline-methods'],
   call: {
     name: 'cheaperLater',
     takes: { prices: { type: 'int[]', label: 'Prices, day by day', min: -1000000000, max: 1000000000, least: 0, upTo: 100000, most: 8 } },

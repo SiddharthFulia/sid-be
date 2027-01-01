@@ -1,6 +1,7 @@
 // Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
 export default {
-  level: 'hard',
+  level: 'very hard',
+  sections: ['dp-advanced'],
   call: {
     name: 'countRibbons',
     takes: {

@@ -3,6 +3,7 @@ const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a +
 const a = (x) => (/^(8|11|18|8\d)$/.test(x) ? `an ${x}` : `a ${x}`)
 export default {
   level: 'medium',
+  sections: ['hashing', 'greedy'],
   call: {
     name: 'favourites',
     takes: { scoops: { type: 'int[]', label: 'Flavours', min: 1, max: 1000000, least: 1, upTo: 50000, most: 9 } },

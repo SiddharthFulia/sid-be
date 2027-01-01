@@ -2,6 +2,7 @@
 const from = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + i)
 export default {
   level: 'easy',
+  sections: ['two-pointers'],
   call: {
     name: 'middleOf',
     takes: { head: { type: 'list', label: 'Linked list', min: -1000, max: 1000, least: 1, upTo: 100000, most: 8 } },

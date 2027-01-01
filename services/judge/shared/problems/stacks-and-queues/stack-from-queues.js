@@ -22,6 +22,7 @@ class Queue {
 `
 export default {
   level: 'easy',
+  sections: ['design'],
   call: {
     kind: 'class',
     name: 'QueueStack',

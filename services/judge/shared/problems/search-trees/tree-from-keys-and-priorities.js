@@ -13,6 +13,7 @@ const countsFor = (n, top) => {
 const upTo = (n) => Array.from({ length: n }, (_, i) => i)
 export default {
   level: 'medium',
+  sections: ['binary-trees'],
   call: {
     name: 'busiestOnTop',
     takes: {

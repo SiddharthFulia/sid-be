@@ -1,6 +1,7 @@
 // Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
 export default {
   level: 'easy',
+  sections: ['numbers'],
   call: {
     name: 'firstCutsLast',
     takes: { rope: { type: 'int', label: 'Length of the rope', min: 1, max: 3000, most: 20 } },

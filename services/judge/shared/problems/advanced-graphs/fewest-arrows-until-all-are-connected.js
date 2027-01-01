@@ -18,7 +18,7 @@ function needed(n, pigeons) {
   return a.length === 1 && b.length === 1 ? 0 : Math.max(begun(n, a.reverse(), forth).length, begun(n, b.reverse(), back).length)
 }
 export default {
-  level: 'hard',
+  level: 'very hard',
   call: {
     name: 'newPigeons',
     takes: {

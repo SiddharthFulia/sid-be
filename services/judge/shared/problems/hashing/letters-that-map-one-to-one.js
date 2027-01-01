@@ -3,6 +3,7 @@ const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a +
 const LETTERS = { letters: 'a-z', lettersSay: 'only small letters from a to z' }
 export default {
   level: 'easy',
+  sections: ['strings'],
   call: {
     name: 'sameScript',
     takes: {

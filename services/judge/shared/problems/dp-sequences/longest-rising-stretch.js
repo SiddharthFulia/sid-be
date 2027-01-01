@@ -2,6 +2,7 @@
 const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + i)
 export default {
   level: 'easy',
+  sections: ['arrays'],
   call: {
     name: 'longestRisingStretch',
     takes: { levels: { type: 'int[]', label: 'Level on each day', min: 0, max: 10000, least: 1, upTo: 100000, most: 10 } },

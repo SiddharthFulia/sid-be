@@ -9,6 +9,7 @@ function hangBy(links, start) {
 }
 export default {
   level: 'medium',
+  sections: ['dp-advanced'],
   call: {
     name: 'longestWay',
     takes: { strings: { type: 'int[][]', label: 'Strings: bead, bead, length', min: 0, max: 49999, least: 0, upTo: 49999, most: 8 } },

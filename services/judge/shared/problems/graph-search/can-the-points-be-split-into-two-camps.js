@@ -3,6 +3,7 @@ const list = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs.at
 const nodesOf = (n) => Array.from({ length: n }, (_, i) => i)
 export default {
   level: 'medium',
+  sections: ['advanced-graphs'],
   call: {
     name: 'twoTents',
     takes: {

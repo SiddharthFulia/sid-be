@@ -2,6 +2,7 @@
 const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + i)
 export default {
   level: 'easy',
+  sections: ['sorting'],
   call: {
     name: 'leastWaiting',
     takes: { minutes: { type: 'int[]', label: 'Minutes', min: 1, max: 100000000, least: 0, upTo: 10000, most: 7 } },

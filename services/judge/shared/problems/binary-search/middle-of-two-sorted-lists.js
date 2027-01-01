@@ -3,6 +3,7 @@ const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a +
 const some = (n, word = 'number') => `${n} ${word}${n === 1 ? '' : 's'}`
 export default {
   level: 'hard',
+  sections: ['two-pointers'],
   call: {
     name: 'middleValue',
     takes: {

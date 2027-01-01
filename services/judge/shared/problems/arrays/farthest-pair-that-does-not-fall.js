@@ -2,6 +2,7 @@
 const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + i)
 export default {
   level: 'medium',
+  sections: ['two-pointers', 'stacks-and-queues'],
   call: {
     name: 'longestClaim',
     takes: { sales: { type: 'int[]', label: 'Sales per month', min: 0, max: 100000, least: 1, upTo: 50000, most: 9 } },

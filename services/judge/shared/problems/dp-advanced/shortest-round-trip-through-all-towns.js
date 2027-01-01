@@ -6,6 +6,7 @@ const both = (...half) => {
 }
 export default {
   level: 'hard',
+  sections: ['shortest-paths', 'backtracking'],
   call: {
     name: 'shortestTrip',
     takes: { minutes: { type: 'int[][]', label: 'Minutes from town to town', min: 0, max: 1000, least: 2, upTo: 13, most: 5 } },

@@ -1,6 +1,7 @@
 // Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
 export default {
   level: 'medium',
+  sections: ['two-pointers'],
   call: {
     name: 'circleStart',
     takes: { next: { type: 'int[]', label: 'Song after each song', min: -1, max: 99999, least: 1, upTo: 100000, most: 8 } },

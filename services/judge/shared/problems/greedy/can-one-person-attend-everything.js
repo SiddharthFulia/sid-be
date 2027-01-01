@@ -2,6 +2,7 @@
 const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + i)
 export default {
   level: 'easy',
+  sections: ['sorting'],
   call: {
     name: 'canAttendAll',
     takes: { appointments: { type: 'int[][]', label: 'Appointments', min: 0, max: 1000000, least: 0, upTo: 20000, most: 8 } },

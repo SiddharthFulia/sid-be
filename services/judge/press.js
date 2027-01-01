@@ -17,14 +17,14 @@ export class Refused extends Error { constructor(message) { super(message); this
 export class Stopped extends Error { constructor() { super('stopped'); this.name = 'Stopped'; } }
 
 const VERDICTS = { wrong: 'wrong', slow: 'time', memory: 'memory', error: 'error', loud: 'output' };
-/** After these a Submit ends. */
-const FINAL = new Set(['slow', 'memory', 'loud']);
+/** After these nothing more is tried. A Run only ends with one that was too slow, or it would wait for each of them that long. */
+const FINAL = { submit: new Set(['slow', 'memory', 'loud']), run: new Set(['slow']) };
 const round = (ms) => Math.round(ms * 10) / 10;
 const tail = (text, most = 2048) => (text.length <= most ? text : text.slice(-most)).trim();
 /** What comes of it within so many ms, null when it fails, undefined when nothing comes. */
 const soon = (promise, ms) => { let timer; return Promise.race([Promise.resolve(promise ?? null).catch(() => null), new Promise((ok) => { timer = setTimeout(ok, ms); })]).finally(() => clearTimeout(timer)); };
 const compiled = ({ ms }) => (ms === null ? null : Math.round(ms));
-const largest = (list) => (list.length ? Math.max(...list) : null);
+const largest = (list) => { const known = list.filter((x) => x != null); return known.length ? Math.max(...known) : null; };
 
 /** The first test that isn't right says it. Without any right or wrong it is 'unknown': nobody can say what the answer is. */
 function verdictOf(tests) {
@@ -36,7 +36,7 @@ function resultOf({ slug = null, kind, lang, version }, { tests = [], ...more })
   const ran = tests.filter((t) => t.status !== 'skipped');
   return {
     kind, slug, lang, version, verdict: verdictOf(tests), passed: tests.filter((t) => t.status === 'right').length, total: tests.length,
-    ms: largest(ran.map((t) => t.ms)), memory: largest(ran.map((t) => t.memory).filter((m) => m != null)), compileMs: null, tests, stopped: false, ...more,
+    ms: largest(ran.map((t) => t.ms)), memory: largest(ran.map((t) => t.memory)), compileMs: null, tests, stopped: false, ...more,
   };
 }
 const noCompile = (order, { ms, end, text, line, ours }, more) => ({
@@ -44,9 +44,9 @@ const noCompile = (order, { ms, end, text, line, ours }, more) => ({
   error: end === 'time' ? 'The compiler took too long and was stopped.' : end === 'memory' ? 'The compiler needed more memory than there is for it.' : short(String(text ?? ''), PRESS.result.compiler),
 });
 
-/** What a process that ended says about the test it had at work. */
+/** What a process that ended says about the test it had at work. 'cut': we ended it, so nobody knows how long it would have taken. */
 function fateOf(d, limit) {
-  if (d.end === 'time') return { status: 'slow', ms: Math.max(limit, d.cpuMs), fault: d.cpuMs < limit / 2 ? 'idle' : 'slow' };
+  if (d.end === 'time') return { status: 'slow', ms: Math.max(limit, d.cpuMs), fault: d.cpuMs < limit / 2 ? 'idle' : 'cut' };
   if (d.end === 'memory') return { status: 'memory', ms: d.cpuMs, fault: 'memory' };
   if (d.end === 'output') return { status: 'loud', ms: d.cpuMs, fault: 'loud' };
   return { status: 'error', ms: d.cpuMs, fault: 'ended', code: d.code, signal: d.signal };
@@ -64,7 +64,7 @@ const WAITS = { cpuMs: PRESS.fence.startMs, wallMs: PRESS.makeMs + 5000 };
 /** The messages of the thread as promises. Every one of them is heard once, whether somebody waits for it already or not. */
 function mailbox(maker, order, spent) {
   const waiting = new Map(), here = new Map();
-  let trouble = null;
+  let trouble = null, over = false;
   const fail = (err) => { trouble ??= err; for (const w of waiting.values()) { clearTimeout(w.timer); w.no(err); } waiting.clear(); };
   const hear = (m) => {
     if (m.t === 'spent') return spent(m.ms);
@@ -78,13 +78,15 @@ function mailbox(maker, order, spent) {
   };
   return {
     begin: () => maker.begin(order, hear, fail),
-    send: (m) => maker.send(m),
+    // After the end the thread belongs to the next press. What this one still wanted to ask must not reach it, and no clock of
+    // this one may run on.
+    send: (m) => { if (!over) maker.send(m); },
     /** The next message of this kind. With `ms` the thread hangs when it takes longer than that. */
     next(t, ms = 0) {
       const [first, ...rest] = here.get(t) ?? [];
       if (first) { here.set(t, rest); return Promise.resolve(first); }
       const p = new Promise((yes, no) => {
-        if (trouble) { no(trouble); return; }
+        if (trouble || over) { no(trouble ?? new Stopped()); return; }
         waiting.set(t, { yes, no, timer: ms ? setTimeout(() => { maker.drop(); fail(new MakerError(`no ${t} after ${ms} ms`)); }, ms) : null });
       });
       p.catch(() => {});                               // whoever waits for it hears it anyway
@@ -92,7 +94,7 @@ function mailbox(maker, order, spent) {
     },
     /** A new process begins: nothing that the one before it said is waited for any more. */
     fresh() { for (const t of ['ready', 'answer', 'broken']) { waiting.delete(t); here.delete(t); } },
-    end() { for (const w of waiting.values()) clearTimeout(w.timer); waiting.clear(); maker.end(); },
+    end() { over = true; for (const w of waiting.values()) clearTimeout(w.timer); waiting.clear(); maker.end(); },
   };
 }
 
@@ -118,7 +120,11 @@ export async function press({ order, rooms, maker, tell, signal, gate = async ()
     /** What was kept doesn't fit any more: away with it, and the program is compiled. */
     const anew = async () => { keeper.drop(files); built = null; await room?.close(); room = null; await open(); };
     const broken = (err) => { check(); throw new Broken(err.code ?? err.message, err.detail); };
-    await open().catch((err) => (built ? anew() : Promise.reject(err))).catch(broken);
+    await open().catch((err) => {
+      if (err.code === 'BAD_BUILT') return anew();
+      if (built && err.code === 'NO_ROOM') keeper.drop(files);   // nobody knows whether it was that
+      throw err;
+    }).catch(broken);
     const ready = Date.now();
     await gate();
     begun += Date.now() - ready;                       // what the one before needed isn't time of this one
@@ -180,7 +186,7 @@ export async function press({ order, rooms, maker, tell, signal, gate = async ()
     if (!c.ok) return noCompile(order, c, { total: given.length });
     for (const [n, { input }] of given.entries()) {
       const about = { name: `Input ${n + 1}`, group: 'own' };
-      if (late || idle) { tests.push({ ...about, status: 'skipped' }); continue; }
+      if (late || idle || tests.some((t) => t.status === 'slow')) { tests.push({ ...about, status: 'skipped' }); continue; }
       const parts = [], p = start({ memory, outputBytes: PRESS.printBytes, ...fenceOf(time, input.length), onOut: (b) => parts.push(Buffer.from(b)) });
       p.write(Buffer.from(input)).catch(() => {});
       p.end();
@@ -218,10 +224,11 @@ export async function press({ order, rooms, maker, tell, signal, gate = async ()
       const onceMore = (n, { status }, ms) => { if (status !== 'right' || ms <= limit || ms > limit * 1.5 || before.has(n)) return false; before.set(n, ms); return true; };
       /** A test is over. → does it go on? */
       const add = ({ n, ...test }, measured, memory) => {
-        const ms = Math.min(measured, before.get(n) ?? Infinity), slow = ms > limit && test.status !== 'loud';
-        tests[n] = budget.take({ ...test, ms: round(ms), memory: memory ?? null, ...(slow && { status: 'slow', fault: { fault: 'slow', ...test.fault } }) });
+        // null: it never ran.
+        const ms = measured === null ? null : Math.min(measured, before.get(n) ?? Infinity), slow = ms > limit && test.status !== 'loud';
+        tests[n] = budget.take({ ...test, ms: ms === null ? null : round(ms), memory: memory ?? null, ...(slow && { status: 'slow', fault: { fault: 'slow', ...test.fault } }) });
         tell({ type: 'test', n, ...tests[n] });
-        return !submit || !FINAL.has(tests[n].status);
+        return !FINAL[order.kind].has(tests[n].status);
       };
       // One input ahead of the program, and each is made once, also when a new process goes on with it.
       let ahead = { n: -1, line: Promise.resolve() };
@@ -258,7 +265,7 @@ export async function press({ order, rooms, maker, tell, signal, gate = async ()
           p.write(line).catch(() => {});
           mail.send({ t: 'right', n });
           if (n + 1 < total) input(n + 1);             // made while the program works
-          const over = lookAfter(p), a = await Promise.race([answer, gone]);
+          const over = lookAfter(p), a = await Promise.race([answer, gone]).finally(over);
           slept = over();
           if (!a) { alive = false; break; }
           answer = null;
@@ -288,18 +295,18 @@ export async function press({ order, rooms, maker, tell, signal, gate = async ()
         mail.send({ t: 'fate', n, ...why, stderr: tail(d.stderr ?? ''), ready: !!ready });
         const { result, compile: mistake } = await mail.next('fate', PRESS.makeMs);
         if (mistake) return broke(mistake);
-        add(result, why.status === 'slow' ? ms : Math.min(ms, limit), d.memory);
+        const more = add(result, !ready ? null : why.status === 'slow' ? ms : Math.min(ms, limit), d.memory);
         n += 1;
         // One that ended before it was ready does so every time.
-        on = !submit && (!!ready || n > first + 1) && !idle;
+        on = more && !submit && (!!ready || n > first + 1);
       }
       for (const at = n; n < total; n++) {
         const { name, group } = plan.tests[n], cut = late && n === at && !tests.some((t) => t.status in VERDICTS);
-        tests[n] = { name, group, ...(cut ? { status: 'slow', ms: 0, memory: null, limit, fault: { fault: 'whole' } } : { status: 'skipped' }) };
+        tests[n] = { name, group, ...(cut ? { status: 'slow', ms: null, memory: null, limit, fault: { fault: 'whole' } } : { status: 'skipped' }) };
       }
       const result = resultOf(order, { tests, compileMs: compiled(c) });
       // The look after each test can miss a few ms, the end of a process knows its highest.
-      return { ...result, memory: largest([result.memory, highest].filter((m) => m != null)) };
+      return { ...result, memory: largest([result.memory, highest]) };
     } catch (err) { check(); throw err instanceof MakerError ? new Broken(err.message) : err; } finally { mail.end(); }
   }
 

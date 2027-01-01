@@ -1,7 +1,7 @@
 // Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
 const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + i)
 export default {
-  level: 'hard',
+  level: 'very hard',
   call: {
     name: 'dryArea',
     takes: { sheets: { type: 'int[][]', label: 'Plastic sheets', min: -30000000, max: 30000000, least: 1, upTo: 5000, wide: 4, most: 4 } },

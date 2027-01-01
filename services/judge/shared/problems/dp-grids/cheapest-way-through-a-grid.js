@@ -2,6 +2,7 @@
 const upTo = (n) => Array.from({ length: Math.max(0, n) }, (_, i) => i)
 export default {
   level: 'easy',
+  sections: ['shortest-paths', 'matrices'],
   call: {
     name: 'fewestMinutes',
     takes: { minutes: { type: 'int[][]', label: 'Minutes for each field', min: 0, max: 100, least: 1, upTo: 300, most: 5 } },

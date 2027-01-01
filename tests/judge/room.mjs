@@ -1,6 +1,6 @@
 // A room without walls, for the tests: it runs JavaScript and Python of this computer as they are. The programs in the
 // tests are our own. It has the same call as services/judge/room.js, and can be told to fail: a file `trouble.json`
-// beside the data says how ({ open, state, compiles, dies, built }), and is read anew every time.
+// beside the data says how ({ open, after, state, compiles, dies, built, door, lag }), and is read anew every time.
 // compiled.txt beside it has a line for every time something was compiled.
 //
 // A program with the line `// straw 150` is not run at all. The room answers in its place, every test right and after 150 ms,
@@ -26,7 +26,19 @@ const CHECK = { js: (f) => [process.execPath, ['--check', f]], python: (f) => [P
 
 const trouble = () => { try { return JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'trouble.json'), 'utf8')); } catch { return {}; } };
 export const state = () => (trouble().state ? { ok: false, why: 'The place where programs run is not ready.', languages: {}, startMs: {} } : { ok: true, why: null, languages: { js: ['24', '22'], python: ['3.14'], cpp: [] }, startMs: {} });
-export const check = async () => (trouble().state ? { ok: false, missing: [{ wall: 'all', why: 'a test says so' }] } : { ok: true, missing: [] });
+export async function check() {
+  if (trouble().state) return { ok: false, missing: [{ wall: 'all', why: 'a test says so' }] };
+  try { enter()(); return { ok: true, missing: [] }; } catch (err) { return { ok: false, missing: [{ wall: 'room', why: err.message }] }; }
+}
+// { door: 3, lag: 500 }: so many rooms at the same moment, and one that was left counts for 500 ms more.
+let within = 0;
+function enter() {
+  const { door, lag = 0 } = trouble();
+  if (door && within >= door) throw Object.assign(new Error('The room cannot be reached.'), { code: 'NO_ROOM' });
+  within += 1;
+  let here = true;
+  return () => { if (here) { here = false; setTimeout(() => { within -= 1; }, lag).unref(); } };
+}
 export async function sweep() {}
 export const builtKey = ({ lang, version, files, who }) => JSON.stringify([lang, version, files, who]);
 const compiled = () => fs.appendFileSync(path.join(DATA_DIR, 'compiled.txt'), 'once\n');
@@ -54,10 +66,17 @@ function straw(wait, how, { onOut }) {
   };
 }
 
-export async function open({ lang, files, built, signal }) {
-  const { open: bad, built: wrong } = trouble();
+export async function open(order) {
+  const leave = enter();
+  try {
+    const room = await opened(order), { close } = room;
+    return Object.assign(room, { close: async () => { try { await close(); } finally { leave(); } } });
+  } catch (err) { leave(); throw err; }
+}
+async function opened({ lang, files, built, signal }) {
+  const { open: bad, after = 0, built: wrong } = trouble();
   if (built && (wrong === 'bad' || String(built) !== Object.values(files).join())) throw Object.assign(new Error('not of this program'), { code: 'BAD_BUILT' });
-  if (bad) throw Object.assign(new Error('no room'), { code: bad });
+  if (bad) { await new Promise((ok) => setTimeout(ok, after)); throw Object.assign(new Error('no room'), { code: bad }); }
   if (signal?.aborted) throw new Error('stopped');
   const [, late] = /^\/\/ late (\d+)/m.exec(Object.values(files).join('\n')) ?? [];
   if (late) await new Promise((ok) => setTimeout(ok, +late));

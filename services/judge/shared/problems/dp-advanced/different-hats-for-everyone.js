@@ -2,6 +2,7 @@
 const upTo = (n) => Array.from({ length: Math.max(0, n) }, (_, i) => i)
 export default {
   level: 'hard',
+  sections: ['bits'],
   call: {
     name: 'waysToDress',
     takes: { likes: { type: 'int[][]', label: 'Hats for each person', min: 1, max: 40, least: 1, upTo: 10, most: 3 } },
