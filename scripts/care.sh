@@ -1323,7 +1323,7 @@ no_room() {
 }
 
 do_restart() {
-  local what=$1 how=${2-} name bad='' down=''
+  local what=$1 mode=${2-} name bad='' down=''
   local -a names=() still=()
   if no_room; then return; fi
   if ! pm2_lives || ! processes; then stop NOT_READY 'PM2 is not running, so nothing could be restarted.'; return; fi
@@ -1336,9 +1336,9 @@ do_restart() {
   done
   if (( ${#names[@]} == 0 )); then stop NOT_DONE 'There is nothing PM2 could restart.'; return; fi
   pm2_room
-  if [[ $how != force ]] && ! in_order "${names[@]}"; then how=force; fi
+  if [[ $mode != force ]] && ! in_order "${names[@]}"; then mode=force; fi
   if no_room; then return; fi                         # two minutes are long enough for a disk to fill
-  if [[ $how == force ]]; then by_force "${names[@]}"; else
+  if [[ $mode == force ]]; then by_force "${names[@]}"; else
     for name in "${names[@]}"; do
       row "$name" || true
       WAS[$name]=$PID FROM[$name]=$SECONDS
