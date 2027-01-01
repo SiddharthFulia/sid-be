@@ -165,7 +165,7 @@ function keepOpen(res, left, gone) {
 export const getLive = safely((req, res) => {
   const who = person(req, res);
   if (who) takeCall(who);
-  const left = openFor(who ?? { owner: null, ip: addressOf(req) }, true);
+  const left = openFor(who ?? { owner: null, ip: addressOf(req) }, { tab: true });
   let tab = null;
   const over = keepOpen(res, left, () => tab?.close());
   tab = openTab(who, { write: (text) => { res.write(text); }, full: () => res.writableNeedDrain, cut: () => over(true), end: () => over() }, who?.signedIn ? loginOf(req) : undefined);
@@ -176,7 +176,7 @@ export const getEvents = answer(async (req, res, who) => {
   const id = runId(req);
   runOf(who.owner, id);
   let deaf = null, timer = null;
-  const over = keepOpen(res, openFor(who), () => { deaf?.(); clearInterval(timer); });
+  const over = keepOpen(res, openFor(who, { run: id }), () => { deaf?.(); clearInterval(timer); });
 
   let last = Math.max(0, parseInt(req.query.after ?? req.headers['last-event-id'], 10) || 0);
   const here = () => streams.has(over), passing = new Map();
