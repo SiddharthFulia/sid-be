@@ -15,6 +15,7 @@ import { readLike, readPlayed } from './controllers/games/counts.js';
 import { readers as playerReaders } from './controllers/player/index.js';
 import { smallBodies } from './services/limits/bodies.js';
 import { door, playerDoor } from './services/player/door.js';
+import { countOpen } from './services/care/work/requests.js';
 
 const app = express();
 
@@ -106,6 +107,8 @@ app.use('/generated-videos', express.static(path.join(process.cwd(), 'public', '
 // every /api/* response fires the finish listener. Recording failures
 // are swallowed inside the middleware; the request path is untouched.
 app.use(apiMetricsMiddleware);
+// What is open right now. A restart in order waits for it.
+app.use('/api', countOpen);
 
 // Routes
 app.use('/api', routes);
