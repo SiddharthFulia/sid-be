@@ -7,7 +7,7 @@
 import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 import { APP, H, OURS, ask, check, environments, follow, healthy, job, look, noSecrets, onlyThis, picture, pids, press, processes, ready, root, run, saved, savedIsWhole, say, sha, sleep, there, user, watchHealth } from './stand.mjs';
-import { GOOD, WORK, deployOfGithub, edit, first, github, release } from './versions.mjs';
+import { GOOD, WORK, deployOfGithub, edit, first, firstOfAll, github, release } from './versions.mjs';
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const answers = async () => (await ask('GET', '/health', { token: null, careKey: null })).json?.message;
@@ -130,20 +130,22 @@ const parts = {
   start: [
     ['A version that does not start, and has one more process', async () => {
       await ready(); env = environments();
-      await broken('no-start', () => { edit('server.js', first("throw new Error('made to fail');")); edit('ecosystem.config.cjs', (s) => s.replace('  apps: [', "  apps: [\n    { name: 'sid-be-extra', script: 'consumers/index.js', cwd: '/home/ubuntu/sid-be' },")); }, { code: 'WENT_BACK', away: 60 });
+      await broken('no-start', () => { edit('api.js', first("throw new Error('made to fail');")); edit('ecosystem.config.cjs', (s) => s.replace('  apps: [', "  apps: [\n    { name: 'sid-be-extra', script: 'consumers/index.js', cwd: '/home/ubuntu/sid-be' },")); }, { code: 'WENT_BACK', away: 60 });
       surroundings('went back');
     }],
+    // The file PM2 starts is another one than the program. What fails in it ends nothing, so only silence tells of it.
+    ['A version whose first file already fails', async () => { await broken('no-first-file', () => edit('server.js', firstOfAll("throw new Error('made to fail');")), { code: 'WENT_BACK', away: 150 }); }],
     ['After that, a good one', () => good('B')],
   ],
   late: [
-    ['A version that answers, and dies some seconds later', async () => { await ready(); env = environments(); await broken('dies-later', () => edit('server.js', first('setTimeout(() => process.exit(1), 9000);')), { code: 'WENT_BACK' }); }],
+    ['A version that answers, and dies some seconds later', async () => { await ready(); env = environments(); await broken('dies-later', () => edit('api.js', first('setTimeout(() => process.exit(1), 9000);')), { code: 'WENT_BACK' }); }],
     ['After that, a good one', () => good('B')],
-    ['A version that needs 40 seconds to start', async () => { await good('slow', () => edit('server.js', first('await new Promise((done) => setTimeout(done, 40_000));'))); }],
+    ['A version that needs 40 seconds to start', async () => { await good('slow', () => edit('api.js', first('await new Promise((done) => setTimeout(done, 40_000));'))); }],
   ],
   answer: [
     ['A version that says it is not well', async () => { await ready(); env = environments(); await broken('not-well', () => edit('controllers/health/index.js', (s) => s.replace("}, 'not-well')", "}, 'not-well', 500)")), { code: 'WENT_BACK' }); }],
     ['A version that is well and can not read its database', async () => { await broken('no-database', () => edit('controllers/chess/index.js', (s) => s.replace(/(export const listLiveMatches = \(req, res\) => \{\n\s*try \{)/, "$1 throw new Error('made to fail');")), { code: 'WENT_BACK' }); }],
-    ['A version whose consumer does not run', async () => { await broken('no-consumer', () => edit('consumers/index.js', first("throw new Error('made to fail');"))); }],
+    ['A version whose consumer does not run', async () => { await broken('no-consumer', () => edit('consumers/consumer.js', first("throw new Error('made to fail');")), { code: 'WENT_BACK' }); }],
   ],
   install: [
     ['A package that does not exist, and no network', async () => {
@@ -177,13 +179,13 @@ const parts = {
     ['Once more, then GitHub brings a good one, and then comes a broken one', async () => {
       release('D', () => slower('sleep 21;')); await ready(); const r = await press('deploy'); await installing(); root("pkill -9 -f '[c]are.*work .*-deploy-'"); await follow(r.data.job.id, { ms: 120_000 }); await sleep(1500);
       const to = release('E'), g = await deployOfGithub().ends; check(g.code === 0 && await healthy() && await answers() === 'E' && sha() === to, 'the one of GitHub runs', [g.code, g.out.slice(-600)]);
-      await broken('no-start', () => edit('server.js', first("throw new Error('made to fail');")), { code: 'WENT_BACK' });      // back to that one, not to the one before it
+      await broken('no-start', () => edit('api.js', first("throw new Error('made to fail');")), { code: 'WENT_BACK' });      // back to that one, not to the one before it
     }],
   ],
   both: [
     ['Neither the new version nor the one before starts', async () => {
       await ready(); env = environments(); const was = await before();
-      release('no-way-back', () => edit('server.js', first("throw new Error('made to fail');")));
+      release('no-way-back', () => edit('api.js', first("throw new Error('made to fail');")));
       // Something outside of the code breaks at the same time: another program takes the port.
       const thief = spawn('bash', ['-c', `until ! ss -ltnH 'sport = :4001' | grep -q .; do sleep 0.02; done; exec python3 -c "
 import socket,time

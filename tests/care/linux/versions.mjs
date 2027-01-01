@@ -8,7 +8,10 @@ import { APP, H, root, sha, user } from './stand.mjs';
 export const WORK = '/srv/work', GOOD = sha('HEAD', WORK);
 export const edit = (file, change) => { const p = `${WORK}/${file}`, was = fs.readFileSync(p, 'utf8'), is = change(was); if (is === was) throw new Error(`nothing changed in ${file}`); fs.writeFileSync(p, is); };
 const called = (name) => edit('controllers/health/index.js', (s) => s.replace("}, 'OK')", `}, '${name}')`));
+/** The first thing a program does, once all its parts are loaded: in api.js or consumers/consumer.js. */
 export const first = (words) => (s) => s.replace("import 'dotenv/config';", `import 'dotenv/config';\n${words}`);
+/** The first thing of all: in server.js or consumers/index.js, which only load the program. PM2 calls a process that fails here online, with nothing in it. */
+export const firstOfAll = (words) => (s) => s.replace('\nstart(() => import(', `\n${words}\nstart(() => import(`);
 /** Pushes a version: the good one with these changes, as one commit on top of whatever was pushed before. */
 export function release(name, change = () => {}) {
   user(`cd ${WORK} && git read-tree -u --reset ${GOOD} && git clean -qfd`);
