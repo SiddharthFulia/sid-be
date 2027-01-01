@@ -157,6 +157,24 @@ test('M2 a video whose answer was lost is given once more to the one who has it,
   assert.equal(await ask('m2.all', ''), null, 'its time is over, it was deleted, it has failed');
   await s.pc('POST', '/job-failed', { jobId: a, error: 'x', requeue: false, attempt: 1 });
 });
+test('M2 a video that ends the program each time is given up after its attempts, and the next one has its turn', async () => {
+  const t = Date.now(), bad = video(`vid_${t}_bad`); await sleep(5); const good = video(`vid_${t}_good`), got = [];
+  while (got.at(-1)?.[0] !== good && got.length < 15) { const { data } = await s.pc('GET', '/next-job?role=local&worker=m3.all&has='); got.push([data?.jobId, data?.attempt]); }
+  assert.deepEqual(got, [...[1, 1, 1, 2, 2, 2, 3, 3, 3].map((n) => [bad, n]), [good, 1]]);
+  const { status, error } = s.db.prepare('SELECT status, error FROM jobs WHERE videoId = ?').get(bad); assert.equal(status, 'failed'); assert.match(error, /begun several times/);
+  await s.pc('POST', '/job-failed', { jobId: good, error: 'x', requeue: false, attempt: 1 });
+});
+test('M2 the same with a program that fetches one ahead: the other video is made, and loses nothing by it', async () => {
+  const t = Date.now(), bad = video(`vid_${t}_bad`); await sleep(5); const other = video(`vid_${t}_other`), begun = [], ask = async (has) => (await s.pc('GET', `/next-job?role=local&worker=m4.all&has=${has}`)).data;
+  while (begun.length < 15) {
+    const first = await ask(''); if (!first) break;
+    await ask(first.jobId); begun.push(first.jobId === bad ? 'bad' : 'other');
+    if (first.jobId === other) assert.equal((await s.pc('POST', '/job-failed', { jobId: other, error: 'its turn came', requeue: false, attempt: first.attempt })).code, 200);
+  }
+  const row = (id) => s.db.prepare('SELECT status, error FROM jobs WHERE videoId = ?').get(id);
+  assert.deepEqual(begun, ['bad', 'bad', 'bad', 'other', ...Array(5).fill('bad')]);      // its second attempt was given to it ahead of its turn, that counts as one
+  assert.match(row(other).error, /its turn came/); assert.equal(row(bad).status, 'failed'); assert.match(row(bad).error, /begun several times/);
+});
 test('V1 "failed" of a video twice: it goes back into the line once and has its second try', async () => {
   const id = video(`vid_${Date.now()}_f`), one = await next('w');
   assert.equal(one.jobId, id); assert.equal(one.attempt, 1);
