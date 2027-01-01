@@ -1,6 +1,6 @@
 // How exactly the room measures: the same program many times, alone and with others beside it; memory; many tests in one process.
 import { spawn, spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { availableParallelism, homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { _openRaw, state } from '../../../services/judge/room.js'
@@ -8,8 +8,10 @@ import { findVersion } from '../../../services/judge/languages.js'
 import { once } from './help.mjs'
 import { PROGRAMS } from './programs.mjs'
 
-const there = state(); if (!there.ok) { console.log(there.why); process.exit(1) }
-const home = process.env.JUDGE_HOME || (there.mode === 'system' ? '/opt/sid-judge' : join(homedir(), '.sid-judge')), mb = (n) => (n / 1048576).toFixed(1)
+const home = process.env.JUDGE_HOME || (existsSync('/opt/sid-judge/mode') ? '/opt/sid-judge' : join(homedir(), '.sid-judge')), note = join(home, 'measure')
+if (existsSync(note)) { console.log('A measurement before this one was cut off and left its note behind. It is taken away.'); rmSync(note) }
+const there = state(); if (!there.ok) { console.log(`Nothing can be measured: ${there.why}`); process.exit(1) }
+const mb = (n) => (n / 1048576).toFixed(1)
 const stat = (a) => { const s = [...a].sort((x, y) => x - y); return `${s[0].toFixed(0)} … ${s[s.length >> 1].toFixed(0)} … ${s.at(-1).toFixed(0)}` }
 const make = async (lang, code, more = {}) => {
   const found = findVersion(lang), v = { ...found, base: there.base[`${lang}/${found.id}`] }, t = performance.now(), room = await _openRaw({ socket: there.socket, v, files: { [v.lang.file]: code }, flags: [], ...more })
@@ -17,10 +19,24 @@ const make = async (lang, code, more = {}) => {
   return Object.assign(room, { opened, made })
 }
 // Everything here runs while the room is set to measuring: then the warden takes other ways to start gVisor and says what gVisor itself needed.
-writeFileSync(join(home, 'measure'), ''); process.on('exit', () => rmSync(join(home, 'measure'), { force: true }))
+// Cut off by the clock of the job, it says so and takes its note along: while that lies there, no program of a visitor runs.
+const begun = performance.now(); let doing = 'the beginning'
+writeFileSync(note, ''); process.on('exit', () => rmSync(note, { force: true }))
+for (const s of ['SIGTERM', 'SIGINT']) process.on(s, () => { console.log(`CUT OFF after ${Math.round((performance.now() - begun) / 1000)} s, in: ${doing}`); process.exit(124) })
+const say = (what) => { doing = what; console.log(`\n${what}`) }
 const server = process.argv[2] === 'server'
 const first = (file) => { try { return readFileSync(file, 'utf8').trim() } catch { return '?' } }
 console.log(`${availableParallelism()} cores, ${there.mode}, kernel ${first('/proc/version').split(' ')[2]}, processor part ${/CPU part\s*:\s*(\S+)/.exec(first('/proc/cpuinfo'))?.[1]}, large pages ${first('/sys/kernel/mm/transparent_hugepage/enabled')}, meltdown: ${first('/sys/devices/system/cpu/vulnerabilities/meltdown')}, spectre: ${first('/sys/devices/system/cpu/vulnerabilities/spectre_v2')}`)
+
+if (!server) {
+  // The same empty program in ten new rooms: does everybody see the same number? What counts is the program's part, gVisor's own heap stands beside it.
+  say('an empty program in ten new rooms: MB held by the program, and by gVisor itself')
+  for (const lang of ['c', 'python', 'js', 'java', 'csharp', 'go'].filter((l) => there.languages[l])) {
+    const all = []; for (let i = 0; i < 10; i++) { const room = await make(lang, PROGRAMS[lang]); all.push((await once(room, { input: 'hello\n' })).how); await room.close() }
+    const spread = (f) => { const a = all.map(f).sort((x, y) => x - y); return `${mb(a[0])} … ${mb(a[5])} … ${mb(a.at(-1))}` }, far = Math.max(...all.map((h) => h.whole)) - Math.min(...all.map((h) => h.whole))
+    console.log(`  ${lang.padEnd(8)} ${spread((h) => h.whole).padEnd(22)} gVisor ${spread((h) => h.heap).padEnd(22)} shown ${spread((h) => h.memory)}`); if (far > 4 << 20) { console.log('  WRONG that jumps'); process.exitCode = 1 }
+  }
+}
 
 // The same text by the compiler of this computer, without any room: what the walls cost. Nothing of a visitor, only the programs of this file.
 const dir = mkdtempSync(join(tmpdir(), 'judge-')); process.on('exit', () => rmSync(dir, { recursive: true, force: true }))
@@ -49,6 +65,7 @@ const programs = {
 console.log(`\n${server ? 'everything on two cores, as on the server; ' : ''}in ms: lowest … middle … highest of what is shown (middle: processor, clock, gVisor's own part, writes)`)
 const WAYS = server ? { 'two cores': { pin: [0, 1] }, 'one core': { pin: [0] } } : { 'two cores': {}, 'one core': { pin: [3] } }, TIMES = server ? 5 : 8
 for (const [name, [lang, code, how]] of Object.entries(programs)) {
+  doing = name
   const mid = (a, f) => { const s = a.map(f).sort((x, y) => x - y); return s[s.length >> 1] ?? 0 }
   const row = (a) => a.length ? `${stat(a.map((h) => h.cpuMs)).padEnd(20)} (${[mid(a, (h) => h.totalCpuMs), mid(a, (h) => h.wallMs), mid(a, (h) => h.kernel?.[0] ?? -1)].map(Math.round).join(', ')}, ${mid(a, (h) => h.kernel?.[2] ?? -1)}x)`.padEnd(54) : ''
   let missed = 0
@@ -85,18 +102,7 @@ if (server) {
   site.kill(); process.exit()
 }
 
-console.log('\nJava: what an empty program holds (as the kernel of the server counts / as gVisor counts), and a program that throws much away')
-if (there.languages.java) {
-  const code = `import java.util.*; public class Main { public static void main(String[] a) { Scanner s = new Scanner(System.in); long n = s.nextLong(), sum = 0; for (long i = 0; i < n; i++) { Integer[] x = new Integer[20]; x[(int) (i % 20)] = (int) i; sum += x[(int) (i % 20)] + new ArrayList<Long>(4).size(); } System.out.println(sum); } }`
-  const java = (change) => { const v = findVersion('java'); return { ...v, run: (m) => change(v.run(m)) } }
-  for (const [name, change] of [['as it is', (x) => x], ['-Xshare:off', (x) => x.map((w) => w === '-Xshare:auto' ? '-Xshare:off' : w)], ['a heap as large as Java likes', (x) => x.filter((w) => !/^-Xms|NewRatio/.test(w))], ['-Xms8m', (x) => x.map((w) => /^-Xms/.test(w) ? '-Xms8m' : w)], ['-Xms64m', (x) => x.map((w) => /^-Xms/.test(w) ? '-Xms64m' : w)], ['only the first compiler', (x) => [x[0], '-XX:TieredStopAtLevel=1', ...x.slice(1)]]]) {
-    const v = java(change), room = await _openRaw({ socket: there.socket, v, files: { 'Main.java': code }, flags: [] }); await room.compile()
-    const a = [], b = []; for (let i = 0; i < 3; i++) { a.push((await once(room, { input: '0\n' })).how); b.push((await once(room, { input: '30000000\n', cpuMs: 20000, wallMs: 40000 })).how) } await room.close()
-    console.log(`  ${name.padEnd(30)} empty ${a.map((h) => `${mb(h.whole)}/${mb(h.rss)}`).join(' ')} MB, ${stat(a.map((h) => h.cpuMs))} ms; throws away ${b.map((h) => mb(h.whole)).join(' ')} MB, ${stat(b.map((h) => h.cpuMs))} ms ${b[0].end}`)
-  }
-}
-
-console.log('\nmemory: what the program takes, and what is measured (the kernel of the server / the program itself)')
+say('memory: what the program takes, and what is measured (the kernel of the server / the program itself)')
 const taker = await make('c', '#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\nint main(void) { int n, times; scanf("%d %d", &n, &times); while (times--) { volatile char *p = malloc((size_t)n << 20); for (size_t i = 0; i < (size_t)n << 20; i += 512) p[i] = 1; if (times) free((void *)p); } puts("fine"); }')
 for (const [n, times] of [[1, 1], [10, 1], [50, 1], [100, 1], [200, 1], [240, 1], [250, 1], [200, 20], [10, 1], [1, 1]]) {
   const { how } = await once(taker, { input: `${n} ${times}`, cpuMs: 20000, wallMs: 40000 })
@@ -104,7 +110,7 @@ for (const [n, times] of [[1, 1], [10, 1], [50, 1], [100, 1], [200, 1], [240, 1]
 }
 await taker.close()
 
-console.log('\nmany tests in one process: 300 tests, then one that is too slow')
+say('many tests in one process: 300 tests, then one that is too slow')
 const many = await make('cpp', '#include <iostream>\nint main() { long n; while (std::cin >> n) { volatile unsigned x = 0; for (long i = 0; i < n; i++) x = x + 1; std::cout << n << std::endl; } }')
 {
   let heard; const proc = many.start({ memory: 256, cpuMs: 1000, wallMs: 3000, outputBytes: 1000, onOut: () => heard?.() }), laps = [], t = performance.now()
@@ -116,20 +122,10 @@ const many = await make('cpp', '#include <iostream>\nint main() { long n; while 
 { const t = performance.now(), a = []; for (let i = 0; i < 60; i++) a.push((await once(many, { input: '1\n' })).how); const all = performance.now() - t; console.log(`  60 tests with a process each: ${stat(a.map((h) => h.cpuMs * 1000))} µs processor, ${(all / 60).toFixed(1)} ms each with everything`) }
 await many.close()
 
-console.log('\ndeep recursion')
+say('deep recursion')
 for (const [lang, code] of [['cpp', '#include <iostream>\nint f(int n) { volatile char a[100]; a[n % 100] = 1; return n ? f(n - 1) + a[n % 100] : 0; }\nint main() { std::cout << f(1000000) << std::endl; }'], ['python', 'import sys\nsys.setrecursionlimit(10**7)\ndef f(n): return n and f(n - 1) + 1\nprint(f(200000))'],
   ['js', 'const f = (n) => n ? f(n - 1) + 1 : 0; console.log(f(200000))'], ['java', 'public class Main { static int f(int n) { return n == 0 ? 0 : f(n - 1) + 1; } public static void main(String[] a) { System.out.println(f(300000)); } }']]) {
   if (!there.languages[lang]) continue
   const room = await make(lang, code), { how, out } = await once(room); await room.close()
   console.log(`  ${lang}: ${how.end} ${how.signal || how.code}, ${out.trim()}, ${mb(how.memory)} MB, ${how.cpuMs} ms ${how.stderr.slice(-200)}`)
-}
-
-console.log('\nother ways to start gVisor: opening, compiling (wall ms), 100000 lines with endl (cpu ms)')
-for (const flags of [[], ['--directfs=true'], ['--overlay2=all:memory'], ['--file-access=shared']]) {
-  const row = []
-  for (const lang of ['cpp', 'python', 'java', 'ts'].filter((l) => there.languages[l])) {
-    const code = lang === 'cpp' ? '#include <bits/stdc++.h>\nint main() { for (int i = 0; i < 100000; i++) std::cout << i << std::endl; }' : PROGRAMS[lang]
-    try { const room = await make(lang, code, { flags }), { how } = await once(room, { input: 'hello\n', outputBytes: 1 << 22 }); await room.close(); row.push(`${lang} ${room.opened.toFixed(0)}, ${room.made.ms.toFixed(0)}, ${how.cpuMs}`) } catch (e) { row.push(`${lang} ${e.message} ${e.detail || ''}`.slice(0, 200)) }
-  }
-  console.log(`  ${(flags[0] || 'as it is').padEnd(24)} ${row.join(' · ')}`)
 }
