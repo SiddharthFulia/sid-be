@@ -22,6 +22,7 @@ function whole(name) {
     const { listKeepAliveHistory } = await import(${mod('services/keepAlive/history.js')}); listKeepAliveHistory(1);
     const { playTables } = await import(${mod('services/rooms/tables.js')}); const { db } = await import(${mod('services/aiVideo/db.js')}); playTables(db);
     const { available } = await import(${mod('services/ml/schema.js')}); if (!available()) throw new Error('no tables for machine learning');
+    const { makeOwnerTables } = await import(${mod('services/ml/ownerTables.js')}); if (!await makeOwnerTables()) throw new Error('no indexes for its owner');
     process.exit(0);`], { cwd: F.cwd, encoding: 'utf8', env: { ...process.env, NODE_ENV: 'test', CRONS: 'off' } });
   assert.equal(status, 0, stderr);
   return F;
