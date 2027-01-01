@@ -1,0 +1,68 @@
+// Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
+const upTo = (n) => Array.from({ length: Math.max(0, n) }, (_, i) => i)
+const spoken = (xs, last = 'and') => (xs.length < 2 ? xs.join() : `${xs.slice(0, -1).join(', ')} ${last} ${xs.at(-1)}`)
+const people = (n) => (n === 1 ? '1 person' : `${n} people`)
+export default {
+  level: 'hard',
+  call: {
+    name: 'smallestTeam',
+    takes: {
+      needed: { type: 'string', label: 'Needed skills', least: 1, upTo: 14, most: 4, letters: 'A-Z', lettersSay: 'a capital letter for each skill' },
+      people: { type: 'string[]', label: 'Skills of each person', least: 1, upTo: 60, most: 6 },
+    },
+    gives: 'int',
+    valid: ({ needed, people: words }) => (new Set(needed).size < needed.length ? 'Needed skills: each letter only once.'
+      : words.some((w) => !w || new Set(w).size < w.length) ? 'Skills of each person: at least one letter, and none of them twice.'
+        : words.some((w) => [...w].some((skill) => !needed.includes(skill))) ? `Skills of each person: only skills that are needed, so ${spoken([...needed], 'or')}.` : undefined),
+  },
+  examples: [
+    { in: { needed: 'CDMR', people: ['DM', 'CD', 'MR', 'C', 'R'] }, out: 2, why: 'The second person brings C and D, the third one M and R. Nobody can do all four alone.' },
+    { in: { needed: 'CDM', people: ['CD', 'DM', 'D'] }, out: 2, why: 'The first two have all three skills. Both know D, and that does no harm.' },
+    { in: { needed: 'CDMR', people: ['CD', 'M', 'CM'] }, out: -1, why: 'Nobody can work the radio.' },
+    { in: { needed: 'MR', people: ['M', 'R', 'MR'] }, out: 1, why: 'The third person can do both.' },
+  ],
+  cases: [
+    { name: 'One skill, one person', in: { needed: 'C', people: ['C'] } },
+    { name: 'Everybody can do one thing only', in: { needed: 'CDMR', people: ['R', 'C', 'M', 'D'] } },
+    { name: 'The best of all stays at home', in: { needed: 'ABCDEF', people: ['ABCD', 'ABE', 'CDF'] } },
+    { name: 'Two people share two skills', in: { needed: 'CDMR', people: ['CDM', 'DMR'] } },
+    { name: 'Somebody can do everything', in: { needed: 'CDMR', people: ['CD', 'MR', 'CDMR', 'D'] } },
+    { name: 'The same person applied three times', in: { needed: 'CDM', people: ['CD', 'CD', 'CD'] } },
+    { name: 'Three in a ring', in: { needed: 'ABCDEF', people: ['ABC', 'CDE', 'EFA', 'B', 'D'] } },
+    { name: 'Six skills, three pairs', in: { needed: 'ABCDEF', people: ['BC', 'DE', 'AB', 'CD', 'EF', 'FA'] } },
+    { name: 'One skill is missing among eight', in: { needed: 'ABCDEFGH', people: ['ABC', 'BCD', 'CDE', 'DEF', 'EFG', 'AG'] } },
+  ],
+  large: [12, 60],
+  random: (r, n) => {
+    const all = 'ABCDEFGHIJKLMN', needed = all.slice(0, n ? Math.min(14, 6 + Math.floor(n / 3)) : r.pick([3, 4, 4])), size = n ?? r.int(1, 6)
+    return { needed, people: r.list(size, () => r.shuffle([...needed]).slice(0, n ? r.int(1, 4) : r.pick([1, 2, 2, 3])).sort().join('')) }
+  },
+  worst: (n) => {
+    const needed = 'ABCDEFGHIJKLMN'.slice(0, Math.min(14, n)), s = needed.length
+    return { needed, people: upTo(n).map((i) => [...new Set([i % s, (i * 5 + Math.floor(i / s) * 3 + 1) % s])].sort((a, b) => a - b).map((k) => needed[k]).join('')) }
+  },
+  approaches: [{ code: { js: `
+function smallestTeam(needed, people) {
+  const full = 2 ** needed.length - 1;
+  const persons = people.map((word) => {
+    let skills = 0;
+    for (const skill of word) skills += 2 ** needed.indexOf(skill);
+    return skills;
+  });
+  const fewest = Array(full + 1).fill(-1);
+  fewest[0] = 0;                                         //@ start
+  const sets = [0];
+  for (let next = 0; next < sets.length; next++) {
+    const have = sets[next];
+    for (const skills of persons) {
+      const both = have | skills;                        //@ join
+      if (fewest[both] >= 0) continue;
+      fewest[both] = fewest[have] + 1;                   //@ new
+      if (both === full) return fewest[both];            //@ done
+      sets.push(both);
+    }
+  }
+  return -1;                                             //@ none
+}
+` } }],
+}
