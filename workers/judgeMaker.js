@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { parentPort, workerData } from 'node:worker_threads';
 import { PRESS } from '../services/judge/config.js';
+import { short } from '../services/judge/short.js';
 import { answerer, hasShape, within } from '../services/judge/answers.js';
 import { judged, reader, stdinOf } from '../services/judge/shared/code/judged.js';
 import { compileSaid, crashSaid } from '../services/judge/shared/code/mistakes.js';
@@ -45,12 +46,11 @@ async function problemOf(slug) {
 let now = null;                                         // { job, slug, problem, lang, code, answer, tests, limits, open, token, reader, decode, printed, at, spent }
 const say = (message, transfer) => parentPort.postMessage({ job: now?.job, ...message }, transfer);
 const mayShow = (test) => now.open || test.group !== 'hidden';
-const cut = (text, most) => (text.length <= most ? text : `${text.slice(0, most).replace(/[\uD800-\uDBFF]$/, '')}\n…`);
 
 /** A value for the page: itself when it is short, else its beginning as text and how long it is. */
 function shown(name, json) {
   if (json === undefined) return {};
-  return json.length <= PRESS.shown ? { [name]: JSON.parse(json) } : { [`${name}Cut`]: { text: json.slice(0, PRESS.shown), long: json.length } };
+  return json.length <= PRESS.shown && Buffer.byteLength(json) <= PRESS.shown ? { [name]: JSON.parse(json) } : { [`${name}Cut`]: { text: short(json.slice(0, PRESS.shown), 1.5 * PRESS.shown), long: json.length } };
 }
 
 /** Time of this thread that somebody's own inputs or a very long answer cost. It counts as theirs (press.js). */
@@ -121,9 +121,9 @@ function rightOf(n) {
 /** The part of a result that is the same for every end of a test. */
 function head(n, status, printed) {
   const test = now.tests[n];
-  return { n, name: test.name, group: test.group, status, limit: now.limits.time, ...(mayShow(test) && printed && { output: cut(printed, PRESS.printed) }), ...(now.open && test.breaks && { breaks: test.breaks }) };
+  return { n, name: test.name, group: test.group, status, limit: now.limits.time, ...(mayShow(test) && printed && { output: short(printed, PRESS.result.first) }), ...(now.open && test.breaks && { breaks: test.breaks }) };
 }
-const faultOf = ({ fault, text, line, code, signal }) => ({ fault, ...(text && { text: cut(String(text), PRESS.errorChars) }), ...(line && { line }), ...(code != null && { code }), ...(signal && { signal }) });
+const faultOf = ({ fault, text, line, code, signal }) => ({ fault, ...(text && { text: short(String(text), PRESS.result.error) }), ...(line && { line }), ...(code != null && { code }), ...(signal && { signal }) });
 
 /** The program gave an answer to test n, or said why it has none. Whether it was quick enough is known to the judge. */
 function answered(n, e, printed) {
@@ -138,7 +138,7 @@ function answered(n, e, printed) {
   const took = performance.now() - from;
   if (took > 20) say({ t: 'spent', ms: took });
   return {
-    ...head(n, right === null ? 'unknown' : right ? 'right' : 'wrong', printed), ...(e.changed && { changed: e.changed }),
+    ...head(n, right === null ? 'unknown' : right ? 'right' : 'wrong', printed), ...(e.changed && { changed: e.changed.slice(0, 80) }),
     ...(show && { ...shown('got', got), ...(want !== null && shown('want', want)) }),
   };
 }
@@ -147,7 +147,7 @@ function hear(events) {
   for (const e of events) {
     now.printed += e.printed ?? '';
     if (e.kind === 'ready') say({ t: 'ready' });
-    else if (e.kind === 'broken') say({ t: 'broken', fault: e.fault, text: cut(String(e.text ?? ''), PRESS.compilerChars), line: e.line });
+    else if (e.kind === 'broken') say({ t: 'broken', fault: e.fault, text: short(String(e.text ?? ''), PRESS.result.compiler), line: e.line });
     else if (e.kind === 'test' && now.at < now.tests.length) {
       const n = now.at, { printed } = now;
       now.at = n + 1;
@@ -165,7 +165,7 @@ function over() {
   say({ t: 'over', at: now.at });
 }
 /** What the compiler said, in lines of the visitor's own code. */
-function compiler({ text }) { const { line, text: first, all, ours } = compileSaid(now.lang, text, now.code); say({ t: 'compiler', line, text: cut(all || first, PRESS.compilerChars), ours }); }
+function compiler({ text }) { const { line, text: first, all, ours } = compileSaid(now.lang, text, now.code); say({ t: 'compiler', line, text: short(all || first, PRESS.result.compiler), ours }); }
 /** Test n got no answer, and the judge knows why. Only of a program that went away by itself its last words have to tell it. */
 function fate({ n, status, stderr = '', ready, ...why }) {
   if (why.fault === 'ended') {
