@@ -9,7 +9,7 @@ const RUNS = `a minute ${both(LIMITS.perMinute)}; a day ${both(LIMITS.perDay)}, 
 export default [
   { at: 'GET /api/judge/languages', limit: CALLS,
     what: 'Lists the languages and versions that run here, how many programs wait or run right now, and how much a visitor has left for today.' },
-  { at: 'POST /api/judge/runs', limit: RUNS, keep: KEEP.sameMs / 1000, body: ['lang!=python', 'version', 'code!=print(1)', 'slug', 'kind', 'only:array', 'own:array', 'open:boolean', 'tests:array', 'time:number', 'memory:number'],
+  { at: 'POST /api/judge/runs', limit: RUNS, keep: KEEP.sameMs / 1000, body: ['lang!=python', 'version', 'code!=print(1)', 'slug', 'kind', 'state', 'only:array', 'own:array', 'open:boolean', 'tests:array', 'time:number', 'memory:number'],
     what: 'Puts a program into the line, with the tests of a problem or with inputs of its own, and says its place and how long it will take to begin.' },
   { at: 'GET /api/judge/runs/:id/events', limit: `${LIMITS.streamsPerIp} open at once for one address; kept for ${KEEP.doneMs / MINUTE} minutes`, query: ['after:number=0'],
     what: 'Tells live what happens with a program: its place, the compiler, every test, and the result.' },
