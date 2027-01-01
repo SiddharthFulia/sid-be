@@ -165,9 +165,18 @@ test('somebody deletes what they have here while it runs', () => at({}, async (s
   let heard = false;
   const watched = me.watch(id, { stopAt: () => { heard = true; return false; } });
   await stack.until('it listens', () => heard);
-  await working(stack);
+  await stack.until('it has the place', () => stack.ask('SELECT startedAt FROM runs WHERE id = ?', id)[0].startedAt);
+  await sleep(1500);
+  const [{ owner, ip }] = stack.ask('SELECT owner, ip FROM runs WHERE id = ?', id);
   stack.api.send({ forget: id });
   const events = await watched;
   assert.ok(events.ended && !last(events));
-  await stack.until('nothing is left', () => !stack.ask('SELECT id FROM runs').length && !stack.ask('SELECT id FROM orders').length && !stack.ask('SELECT id FROM results').length);
+  await stack.until('nothing is left', () => !stack.ask("SELECT id FROM runs WHERE owner <> ''").length && !stack.ask('SELECT id FROM orders').length && !stack.ask('SELECT id FROM results').length);
+  // Only the time it had the place, for the line, and that time is counted although it never came to its end.
+  const [left, ...more] = stack.ask('SELECT * FROM runs');
+  assert.deepEqual([more.length, left.ip, left.lang, left.version, left.kind, left.slug, left.same, left.made, left.saved, left.status], [0, ip, '', '', '', null, '', null, null, 'done']);
+  assert.ok(left.finishedAt - left.startedAt >= 1500);
+  for (const name of [owner, ip, 'all']) assert.ok(stack.seconds(name) >= 2, `${stack.seconds(name)} s`);
+  assert.equal((await me.call('GET', `/runs/${id}/events`)).http, 404);
+  fine(last(await me.press(quick())), 'and the next press runs');
 }));
