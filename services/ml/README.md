@@ -264,7 +264,8 @@ works too and tells no runs. The events have no `seq` and there is nothing to ca
 - Listening is cheap, so an address may have 400 streams open (a school, an office) and a visitor 12. Above that 429 `RATE_MINUTE`.
 - Everybody together have 192 streams at most (`ML_ALL_STREAMS`), and 96 of them for `/live` (`ML_ALL_TABS`): each takes two connections of nginx, of which there are 768 for the whole API. Above that 503 `BUSY` with
   `retryAfterMs`, 20 to 40 s. Ask again after that without a word to the visitor, and ask `/status` and `/runs` meanwhile. Whoever wants to
-  follow a run of their own goes before the tabs: then a `/live` ends, first one of somebody without a run. With more `worker_connections` both can go up: a quarter of them, and an eighth.
+  follow a run of their own goes before the tabs: then a `/live` ends, first one of somebody without a run. Only when all places belong to runs the events of a run are refused, for 5 to 10 s. Until its page is back (and 30 s longer)
+  that run is passed over in the line: it keeps its turn, and is neither late nor away. With more `worker_connections` both can go up: a quarter of them, and an eighth.
 - A browser on HTTP/1.1 has six connections for a server. With this stream and that of a run open, four are left for pieces and questions together.
 
 ## Event stream

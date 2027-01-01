@@ -24,6 +24,9 @@ export function listen(id, hear) {
 const wentNow = (id) => { left.delete(id); left.set(id, Date.now()); if (left.size > 5000) left.delete(left.keys().next().value); };
 /** Somebody is there for this run, and is about to listen. */
 export const isComing = (id) => { if (!ears.has(id)) wentNow(id); };
+// No place for its page right now (openFor). Until that comes back, and half a minute longer, the run is asked for nothing: it is neither late nor away.
+const sentAway = (id, ms) => { wentNow(id); left.set(id, Date.now() + ms + 30_000); };
+export const isSentAway = (id) => !ears.has(id) && (left.get(id) ?? 0) > Date.now();
 /** How long nobody has listened to a run that somebody could listen to since `from`. */
 export const quietFor = (id, from) => (ears.has(id) ? 0 : Date.now() - Math.max(left.get(id) ?? 0, from, begun));
 const tell = (id, event) => { for (const hear of [...(ears.get(id) ?? [])]) hear(event); };
@@ -55,17 +58,19 @@ let all = 0, tabs = 0, turnedAway = 0, said = 0, giveWay = () => false;
 export const onFull = (give) => { giveWay = give; };
 /** For the owner's page. turnedAway: since the server began. */
 export const watching = () => ({ open: all, tabs, most: LIMITS.allStreams, mostTabs: LIMITS.allTabs, turnedAway });
-/** Everybody together have as many open as nginx can bear. Whoever comes now asks again in half a minute, not all in the same moment. */
-function full() {
+/** Everybody together have as many open as nginx can bear. Whoever comes now asks again in half a minute, not all in the same moment. Whoever wants to follow a run asks sooner: without its events no file comes. */
+function full(run) {
+  const least = run ? 5000 : 20_000, retryAfterMs = Math.round(least * (1 + Math.random()));
+  if (run) sentAway(run, retryAfterMs);
   turnedAway += 1;
   if (Date.now() - said > 600_000) { said = Date.now(); logger.warn(`Machine learning: ${all} streams are open, ${tabs} of them for the state of everything. Whoever comes now is asked to come back`); }
-  return new MlError(503, 'BUSY', 'Too many people are watching right now. This page tries again by itself.', { retryAfterMs: 20_000 + Math.round(Math.random() * 20_000) });
+  return new MlError(503, 'BUSY', 'Too many people are watching right now. This page tries again by itself.', { retryAfterMs });
 }
-/** One more for this person, or a refusal. Gives what has to be called when it is closed. owner: null for somebody without a key. tab: it is GET /live. */
-export function openFor({ owner, ip }, tab = false) {
+/** One more for this person, or a refusal. Gives what has to be called when it is closed. owner: null for somebody without a key. tab: it is GET /live. run: the one that is to be followed. */
+export function openFor({ owner, ip }, { tab = false, run = null } = {}) {
   const names = [...(owner ? [[owner, LIMITS.streams[kindOf(owner)], 'You have many tabs open here. Close one and try again.']] : []), [`ip:${ip}`, LIMITS.ip.streams, 'Very many people behind your internet connection are watching right now. Try again in a moment.']];
   for (const [name, most, say] of names) if ((open.get(name) ?? 0) >= most) throw new MlError(429, 'RATE_MINUTE', say, { retryAfterMs: 5000 });
-  if (tab ? all >= LIMITS.allStreams || tabs >= LIMITS.allTabs : all >= LIMITS.allStreams && !giveWay()) throw full();
+  if (tab ? all >= LIMITS.allStreams || tabs >= LIMITS.allTabs : all >= LIMITS.allStreams && !giveWay()) throw full(run);
   for (const [name] of names) open.set(name, (open.get(name) ?? 0) + 1);
   all += 1; if (tab) tabs += 1;
   return () => { all -= 1; if (tab) tabs -= 1; for (const [name] of names) { const n = open.get(name) - 1; if (n > 0) open.set(name, n); else open.delete(name); } };

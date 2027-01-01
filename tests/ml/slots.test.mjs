@@ -6,7 +6,7 @@ Object.assign(process.env, { ML_SERVER_SLOTS: '2', ML_AHEADS: '3', ML_PIECE_SLOW
 const { browser, close, db, lanes, sleep, tables, until, worker } = await import('./stand.mjs');
 const { all, feeder, madeFile, order, same: sameModel } = await import('./file.mjs');
 const { meter } = await import('../../services/ml/slots.js');
-const { heldNow } = await import('../../services/ml/window.js');
+const { heldNow } = await import('../../services/ml/window.js'), { LIMITS } = await import('../../services/ml/config.js');
 
 after(close);
 const same = (a, b, what) => assert.deepEqual(a, b, what), state = { free: 8 * 2 ** 30, late: 0 }, feeders = [];
@@ -88,6 +88,22 @@ test('a line that is known to be slow gives the slot back as soon as its window 
   // Without any beat in those turns: nobody but the run itself can have seen it.
   waits.sort((a, b) => a - b);
   assert.ok(waits.length >= 2 && waits[0] >= 100 && waits[waits.length >> 1] < 350, `ms without a piece before it gave back: ${waits}`);
+});
+
+test('whose page finds no place to listen is passed over until it is back: not late, not away, and it keeps its turn', async () => {
+  const most = LIMITS.allStreams, [holder, me, next] = [1, 2, 3].map(() => browser()), file = madeFile({ rows: 10_000 }), ear = holder.listen((await holder.slow({ ms: 20, steps: 5000 })).id);
+  await until('the only place is taken', () => ear.events.length);
+  LIMITS.allStreams = 1;
+  try {
+    const { id } = await me.order(order(file, { ms: 1 })), no = await me.get(`/runs/${id}/events`);
+    same([no.http, no.code, no.retryAfterMs >= 5000 && no.retryAfterMs <= 10_000], [503, 'BUSY', true]);
+    // Longer than an empty slot waits for the first byte (3 s). Somebody behind it has the slot meanwhile.
+    const { id: behind } = await next.slow({ steps: 1 }); same((await next.ends(behind)).status, 'done');
+    await sleep(4500);
+    const run = await me.run(id); same([run.status, run.pauses, run.position], ['queued', 0, 1]);
+    ear.close(); LIMITS.allStreams = most; feed(me, id, file);
+    const end = await me.ends(id); same([end.status, end.pauses], ['done', 0]);
+  } finally { LIMITS.allStreams = most; ear.close(); }
 });
 
 test('two slow lines and nobody else: the slot goes over only for a full window, not for each piece', async () => {
