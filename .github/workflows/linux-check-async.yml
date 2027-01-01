@@ -1,0 +1,109 @@
+name: Threads on Linux
+
+# Runs on the kind of computer the server has. It deploys nothing, asks nobody outside and knows no secret.
+on:
+  push:
+    branches: ['linux-check-async*']
+
+permissions:
+  contents: read
+
+jobs:
+  folder:
+    strategy:
+      fail-fast: false
+      matrix:
+        name: [admin, ai3d, aiVideo, auth, chess, codeRun, dbCopies, editor, games, imageGen, lab, limits, load, metrics, ml, nasa, player, rooms, routes, sentinel, studio, swarm, toolbox, uploads]
+    name: tests/${{ matrix.name }}
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - run: npm ci --no-audit --no-fund
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg && ffmpeg -version | head -1
+      - run: node tests/load/ends.mjs folder ${{ matrix.name }}
+        env:
+          AT_ONCE: ${{ matrix.name == 'rooms' && '1' || '2' }}
+
+  # The live version of before (f10f205) against this one, from the same made-up data: every answer and every standstill.
+  before-and-after:
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 30
+    env:
+      CORES: '0,1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - run: npm ci --no-audit --no-fund
+      - name: The old version and the data
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/old" f10f205
+          ln -s "$PWD/node_modules" "$RUNNER_TEMP/old/node_modules"
+          mkdir -p "$RUNNER_TEMP/data" "$RUNNER_TEMP/out"
+          cd "$RUNNER_TEMP/data" && node "$GITHUB_WORKSPACE/tests/load/full.mjs" && du -sh .
+      - name: The old version
+        run: |
+          taskset -c 2,3 node tests/load/standstill.mjs --root=$RUNNER_TEMP/old --data=$RUNNER_TEMP/data --rounds=3 --alone --status --json=$RUNNER_TEMP/out/before.json --keep=$RUNNER_TEMP/out/before-answers.json > $RUNNER_TEMP/out/before.txt
+          head -80 $RUNNER_TEMP/out/before.txt; tail -1 $RUNNER_TEMP/out/before.txt
+      - name: This version
+        run: |
+          taskset -c 2,3 node tests/load/standstill.mjs --root=. --data=$RUNNER_TEMP/data --rounds=3 --alone --status --json=$RUNNER_TEMP/out/after.json --keep=$RUNNER_TEMP/out/after-answers.json > $RUNNER_TEMP/out/after.txt
+          head -80 $RUNNER_TEMP/out/after.txt; tail -1 $RUNNER_TEMP/out/after.txt
+      - name: The old version once more, to know what is never the same twice
+        run: |
+          taskset -c 2,3 node tests/load/standstill.mjs --root=$RUNNER_TEMP/old --data=$RUNNER_TEMP/data --rounds=3 --alone --keep=$RUNNER_TEMP/out/again-answers.json > $RUNNER_TEMP/out/again.txt
+          tail -1 $RUNNER_TEMP/out/again.txt
+      - name: Are all answers the same
+        if: always()
+        run: node tests/load/answers.mjs $RUNNER_TEMP/out/before-answers.json $RUNNER_TEMP/out/after-answers.json $RUNNER_TEMP/out/again-answers.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: before-and-after
+          path: ${{ runner.temp }}/out
+
+  # PM2 restarts the API at 1 GB. With the largest files there can be at once, and with two ways to keep glibc from holding on
+  # to what was given back.
+  memory:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: before, root: old }
+          - { name: now, root: . }
+          - { name: 'now, two arenas', root: ., arenas: '2' }
+          - { name: 'now, large pieces always given back', root: ., large: '262144' }
+          - { name: 'now, both', root: ., arenas: '2', large: '262144' }
+    name: memory ${{ matrix.name }}
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 20
+    env:
+      CORES: '0,1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - run: npm ci --no-audit --no-fund
+      - run: |
+          git worktree add --detach "$RUNNER_TEMP/old" f10f205
+          ln -s "$PWD/node_modules" "$RUNNER_TEMP/old/node_modules"
+          mkdir -p "$RUNNER_TEMP/data" && cd "$RUNNER_TEMP/data" && node "$GITHUB_WORKSPACE/tests/load/full.mjs"
+      - run: |
+          if [ -n "$ARENAS" ]; then export MALLOC_ARENA_MAX="$ARENAS"; fi
+          if [ -n "$LARGE" ]; then export MALLOC_MMAP_THRESHOLD_="$LARGE" MALLOC_TRIM_THRESHOLD_="$LARGE"; fi
+          [ "$WHICH" = old ] && root="$RUNNER_TEMP/old" || root=.
+          taskset -c 2,3 node tests/load/memory.mjs "$root" "$RUNNER_TEMP/data"
+        env:
+          ARENAS: ${{ matrix.arenas }}
+          LARGE: ${{ matrix.large }}
+          WHICH: ${{ matrix.root }}
