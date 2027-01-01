@@ -3,7 +3,7 @@
 // can be told again from the result alone, when the judge has long gone on.
 //
 //   queued { position, estimateMs, again? }      without a number: only the newest one counts
-//   compiling { total } · test { n, status, … } · done { the result } · failed { code, message }
+//   compiling { total, again? } · test { n, status, … } · done { the result } · failed { code, message }
 //   saved { id }       behind `done`, when the history of the visitor has it. id is null when it couldn't be kept
 
 const TURN = 1000;
@@ -27,7 +27,7 @@ export function retold(row, result) {
   if (row.status === 'failed') return [numbered(row.turn, { type: 'failed', code: row.code, message: FAILED[row.code] ?? result?.message ?? FAILED.BROKEN })];
   const { tests = [] } = result ?? {};
   return [
-    ...(row.turn || tests.length ? [numbered(row.turn, { type: 'compiling', total: result.total })] : []),
+    ...(row.turn || tests.length ? [numbered(row.turn, { type: 'compiling', total: result.total, ...(row.turn > 1 && { again: true }) })] : []),
     ...tests.map((test, n) => numbered(row.turn, { type: 'test', n, ...test })).filter((t) => t.status !== 'skipped'),
     numbered(row.turn, { type: 'done', ...result }),
   ];
