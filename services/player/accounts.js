@@ -12,7 +12,7 @@ import { foldHandle, newFigure, newHandle, newName } from './rules.js';
 import { PlayerError } from './errors.js';
 import { likedBy, whoHash } from '../games/likes.js';
 import { exportOf } from '../ml/account.js';
-import { exportOf as marksAndRuns } from '../algo/account.js';
+import { exportOf as marksAndRuns, whenRead } from '../algo/account.js';
 
 // One sentence for a wrong password, a wrong code and an ID that nobody has.
 const wrong = (field) => new PlayerError(401, 'WRONG', field === 'code' ? 'This ID and this code don\'t belong together.' : field === 'old' ? 'That is not your password.' : 'This ID and this password don\'t belong together.', { field });
@@ -30,7 +30,7 @@ export async function join({ id, name, password, figure = '' }, who, old) {
   const handle = newHandle(id), called = newName(name), look = newFigure(figure);
   checkPassword(password, { handle, name: called.name });
   limits.tryJoin(who);
-  store.makePlace();
+  if (store.isFull()) { await whenRead(); store.makePlace(); }
   store.assertPlace(handle);
   const end = limits.joins(who);
   let made = false;
@@ -102,13 +102,16 @@ export function changeProfile(player, { name, figure }) {
 const likesOf = (id) => { try { return likedBy(whoHash({ account: id })); } catch { return null; } };
 
 /** Everything we keep about a player, except the hashes: nobody can read anything in those. */
-export const everything = (player) => ({
-  madeAt: new Date().toISOString(),
-  player: { ...shown(player), changedAt: player.updatedAt, lastDay: player.seenAt, secondsPlayed: player.seconds },
-  loggedIn: store.sessionsOf(player.id),
-  saves: store.datedSavesOf(player.id),
-  results: store.resultsOf(player.id),
-  likes: likesOf(player.id),
-  machineLearning: exportOf(player.id),
-  algorithms: marksAndRuns(player),
-});
+export async function everything(player) {
+  await whenRead();
+  return {
+    madeAt: new Date().toISOString(),
+    player: { ...shown(player), changedAt: player.updatedAt, lastDay: player.seenAt, secondsPlayed: player.seconds },
+    loggedIn: store.sessionsOf(player.id),
+    saves: store.datedSavesOf(player.id),
+    results: store.resultsOf(player.id),
+    likes: likesOf(player.id),
+    machineLearning: exportOf(player.id),
+    algorithms: marksAndRuns(player),
+  };
+}
