@@ -263,7 +263,7 @@ export { db };
 
 // ── For the owner's page (ownerTables.js) ───────────────────────
 // Apart from SCHEMA, because visitors need none of it: as long as one of these is missing only the lists of the owner wait.
-// Each is made by itself after the start, with a pause for everybody else in between.
+// They are made once, before the port opens.
 /** 'feeding' is a run in the line whose first pieces come already. To the owner it waits. The words are the same in the index and in the question (ownerLists.js). */
 export const STATE = "(CASE status WHEN 'feeding' THEN 'queued' ELSE status END)";
 export const OWNERS = [
