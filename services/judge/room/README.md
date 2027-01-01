@@ -46,10 +46,15 @@ the setup). After 90 days without a look at that list, no room opens.
   8 MB and falls again, whatever the program does, so the same program would be told 8 MB more or less from room to room. The limit of the kernel holds both.
 - Counted is everything the room holds, less what the same version held with an empty program when the setup measured it. Counting only from the opening
   looks the same and was wrong in some rooms: 8 MB that stand in every room are sometimes there at that moment already and mostly a little later, and then
-  the program was told 8 MB too little. In three rounds of measurements the two numbers together were the same, but for one
-  room in Java.
-- It is as exact as the pieces of 2 MB in which gVisor and the runtimes take memory. Java, Kotlin, JavaScript and TypeScript really hold more than a program
-  asked for until they sweep, 100 MB in JavaScript were 119 to 127. `near` in `tests/judge/room/help.mjs` says how far off is still right.
+  the program was told 8 MB too little. That was not all of it, see the next line.
+- **The number can be about 10 MB too small.** Mostly it is right to 3 MB. Now and then a program that holds 50 MB is told 41 or 42, in Kotlin 40, probably
+  because it uses again what stood in its room already, and that was taken off as not its own. The reason isn't proven. For C, C++, Rust, Go and Python the
+  end of a process also brings gVisor's own count, so the number for a whole press is better there than the one of a single test. Java, Kotlin, JavaScript
+  and TypeScript really hold more than a program asked for until they sweep, 100 MB in JavaScript were 119 to 127. `near` in `tests/judge/room/help.mjs`
+  says how far off is still right.
+- So a limit of 256 MB is none to the megabyte: a program may get about 10 MB more, and its language's `reserve` on top (0 in C, C++ and Rust, 16 in Go and
+  Python, 48 to 64 in PyPy, JavaScript, TypeScript and C#; Java and Kotlin have 256, but their heap ends at the limit). The server is in no danger by that,
+  the limits of the room and of all rooms together are the kernel's own and don't come from this number.
 - Why the smaller one: every system call of a program goes to gVisor and back. On one processor core that is two changes of process, about 30 µs, and
   printing one line is one system call in Java, Go, Rust, C#, JavaScript and with `endl`. With two cores both sides wait busily for each other and it takes
   5 µs, but the processor time counts both. So a room has two cores, the clock is right when nobody else is there, and the processor time when somebody is.
