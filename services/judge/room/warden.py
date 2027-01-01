@@ -305,9 +305,7 @@ class Sandbox:
             if talk:
                 why.log = self.told()
             raise why
-        # From here on everything in this sandbox is counted. At once: some milliseconds later gVisor takes a piece of 8 MB for itself, which belongs to
-        # what an empty program holds. Waiting until the memory stands still made that piece count in one room and not in the next.
-        self.base, self.fixed, self.last = self.memory(), self.held(), 0
+        self.start, self.fixed, self.last = self.memory(), self.held(), 0      # start: only to be measured, see memory()
 
     def told(self):
         """Everything gVisor wrote down about a room that did not open, with the exact call. Only when somebody asks (judge-setup.sh look)."""
@@ -430,7 +428,9 @@ class Sandbox:
 
     def memory(self, kind='shmem'):
         """What the programs in the room hold. gVisor keeps all of their memory, and the files they write, in one file in memory ("shmem"). Its own heap
-        ("anon") isn't counted here: it grows by eight megabytes and falls again when gVisor sweeps, whatever the program does. The kernel's limit holds both."""
+        ("anon") isn't counted here: it grows by eight megabytes and falls again when gVisor sweeps, whatever the program does. The kernel's limit holds both.
+        All of it counts, not only what came after the opening: 8 MB that stand in every room are sometimes there at that moment already and mostly a little
+        later, and a program in the first kind of room was told 8 MB too little."""
         return number(ROOM + '/memory.stat', kind)
 
     def kernel(self):
@@ -447,7 +447,7 @@ class Sandbox:
         if need is not None and self.last <= need + CALM:
             return 0
         at, was, calm = time.monotonic(), self.memory(), 0
-        while calm < 3 or need is not None and was - self.base > need + CALM:
+        while calm < 3 or need is not None and was > need + CALM:
             if time.monotonic() - at > REST:
                 return None
             time.sleep(0.002)
@@ -546,7 +546,7 @@ class Program:
         return {'cpuMs': round(cpu, 1), 'wallMs': round(wall, 1), 'memory': self.peak}
 
     def seen(self):
-        now = max(0, self.box.memory() - self.box.base)
+        now = self.box.memory()
         self.peak, self.top = max(self.peak, now), max(self.top, now)
         return now
 
@@ -720,7 +720,7 @@ class Warden:
         after = before and box.kernel()
         if after:
             last['kernel'] = [round(b - a, 1) for a, b in zip(before, after)]
-            last['heap'], last['start'] = box.memory('anon'), box.base
+            last['heap'], last['start'] = box.memory('anon'), box.start
         code, sig, rss = p.ended or (None, 0, 0)
         if p.reason:
             end = p.reason
@@ -785,7 +785,7 @@ class Warden:
                 raise Broken('a file with that name is not taken')
             self.files[name.encode()] = (0o644, text.encode())
         box = self.sandbox()
-        self.line.send('r', {'v': VERSION, 'walls': box.walls, 'own': os.getuid(), 'base': box.base, 'cores': sorted(self.cores), **({'seen': box.seen, 'call': box.call} if self.talk else {})})
+        self.line.send('r', {'v': VERSION, 'walls': box.walls, 'own': os.getuid(), 'start': box.start, 'cores': sorted(self.cores), **({'seen': box.seen, 'call': box.call} if self.talk else {})})
 
     def compile(self, job):
         words = []

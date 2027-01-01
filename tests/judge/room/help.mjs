@@ -22,11 +22,11 @@ export async function run({ lang = 'python', version, code, files = {}, input = 
   } finally { await room.close() }
 }
 
-// How exactly the memory of a program is known, measured on GitHub's computers on 1 January 2027. gVisor takes a piece of 8 MB for itself, one more or
-// less in about one room of fifty, and the rest comes in pieces of 2 MB: 12 MB either way for C, C++, Rust, Go and Python (8 was the most seen), 16 for the
-// large runtimes (11 was the most seen). Those also really hold more than the program asked for, until they sweep: 100 MB in JavaScript were 119 to 127 in
-// sixteen programs, 50 MB were 60 to 64 and once 79. So up to 35 MB more is right for them. `v` is a version with the reserve of its language.
-const wide = (v) => (v.reserve <= 16 ? 12 : 16) << 20
+// How exactly the memory of a program is known, measured on GitHub's computers on 1 January 2027. It comes in pieces of 2 MB, so 5 MB either way for C, C++,
+// Rust, Go and Python (3 was the most seen). The large runtimes take and give back as they like, 10 MB, and really hold more than the program asked for
+// until they sweep: 100 MB in JavaScript were 119 to 127 in sixteen programs, 50 MB were 60 to 64 and once 79. So up to 35 MB more is right for them.
+// `v` is a version with the reserve of its language.
+const wide = (v) => (v.reserve <= 16 ? 5 : 10) << 20
 export const near = (bytes, mb, v) => bytes >= (mb << 20) - wide(v) && bytes <= (mb << 20) + (mb && v.reserve > 16 ? 35 << 20 : wide(v))
 export const versionOf = (lang, id) => ({ reserve: lang.reserve, ...lang.versions.find((v) => v.id === id) })
 
