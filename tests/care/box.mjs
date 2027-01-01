@@ -46,6 +46,8 @@ export function box({ sudo = true, flock = true } = {}) {
     return r.stdout;
   };
   const link = (p, target) => { fs.mkdirSync(path.dirname(at(p)), { recursive: true }); sh('ln -s -- "$TO" "$R$AT"', { TO: target, AT: p.startsWith(R) ? p.slice(R.length) : p }); };
+  /** The same without waiting for it. */
+  const bash = (words, more = {}) => spawn(BASH, ['-c', words], { cwd: root, env: { ...env, R, ...more }, stdio: 'ignore' });
   const there = (p) => spawnSync(BASH, ['-c', '[[ -e $1 || -L $1 ]]', 'x', p.startsWith(R) ? p : R + p], { env }).status === 0;
   /** A program of the system that isn't the real one. It notes that it was called. */
   const tool = (name, words) => { put(`/bin/${name}`, `#!/usr/bin/env bash\nprintf '%s\\n' "${name} $*" >>"${R}/calls"\n${words}\n`, { mode: 0o755 }); };
@@ -136,7 +138,7 @@ exec perl -MFcntl=:flock -e 'my ($fd, $wait) = @ARGV; open(my $f, "<&=", $fd) or
   const job = async (...args) => {
     const { job: id, ...other } = start(...args);
     if (!id) throw new Error(`not started: ${JSON.stringify(other)}`);
-    for (let i = 0; i < 400; i++) {
+    for (const until = Date.now() + 240_000; Date.now() < until;) {
       const all = fs.readFileSync(file(id), 'utf8').split('\n').filter(Boolean);
       const last = all.length && JSON.parse(all.at(-1));
       if (last?.end) {
@@ -150,5 +152,5 @@ exec perl -MFcntl=:flock -e 'my ($fd, $wait) = @ARGV; open(my $f, "<&=", $fd) or
   /** Everything that is there, as `<type> <size> <path>`, without what the script writes for itself. */
   const all = () => sh('cd "$R" && find . \\( -path ./proc -o -path ./home/ubuntu/sid-be/data/care -o -path ./bin -o -path ./calls -o -path ./pm2-env -o -path ./npm-env -o -name sid.db-shm -o -name sid.db-wal \\) -prune -o \\( -type d -printf "d 0 %P\\0" -o -printf "%y %s %P\\0" \\)').split('\0').filter(Boolean).sort();
   const calls = () => (fs.existsSync(at('/calls')) ? fs.readFileSync(at('/calls'), 'utf8').split('\n').filter(Boolean) : []);
-  return { R, root, home, app, at, real, env, put, folder, link, sh, there, tool, process: process_, gone, pm2, git, api, programs, care, state, item, start, job, lines, file, calls, all, spawn: (args, options) => spawn(BASH, [`${app}/scripts/care.sh`, ...args], { cwd: root, env, ...options }) };
+  return { R, root, home, app, at, real, env, put, folder, link, sh, bash, there, tool, process: process_, gone, pm2, git, api, programs, care, state, item, start, job, lines, file, calls, all, spawn: (args, options) => spawn(BASH, [`${app}/scripts/care.sh`, ...args], { cwd: root, env, ...options }) };
 }

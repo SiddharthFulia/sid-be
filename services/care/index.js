@@ -2,6 +2,8 @@
 // finds it out and does it; the answers are kept for a while, because each look asks PM2 and writes a
 // line into the log of sudo.
 
+import fs from 'node:fs/promises';
+
 import logger from '../../helpers/logger.js';
 import { diskUsage } from '../admin/diskUsage.js';
 import { askRooms } from '../rooms/handover.js';
@@ -45,11 +47,14 @@ function sizeOf({ id, bytes }) {
   return found.care?.[id] ?? null;
 }
 
+/** What is free on the disk right now: asked each time, because on a full disk a restart may not come back. */
+const disk = () => fs.statfs('.').then(({ bavail, blocks, bsize }) => ({ freeBytes: bavail * bsize, sizeBytes: blocks * bsize })).catch(() => null);
+
 export async function view(open) {
   if (!supported()) {
-    return { supported: false, why: WHY_NOT, root: false, busy: null, version: null, processes: [], playing: await playing(), bootsByItself: null, items: ITEMS.map(({ id, label }) => ({ id, label, sizeBytes: null, can: false, why: WHY_NOT, command: null })), open };
+    return { supported: false, why: WHY_NOT, root: false, disk: await disk(), busy: null, version: null, processes: [], playing: await playing(), bootsByItself: null, items: ITEMS.map(({ id, label }) => ({ id, label, sizeBytes: null, can: false, why: WHY_NOT, command: null })), open };
   }
-  const [all, people, busy, latest] = await Promise.all([everything(), playing(), busyJob(), newest()]);
+  const [all, people, busy, latest, room] = await Promise.all([everything(), playing(), busyJob(), newest(), disk()]);
   const now = Date.now() - all.at < 10_000 ? all : await programs();
   const said = new Map(all.items.map((i) => [i.id, i]));
   const items = ITEMS.map(({ id, label, command }) => {
@@ -57,7 +62,7 @@ export async function view(open) {
     return { id, label, sizeBytes: sizeOf({ id, bytes }), can, why, command: command && !all.root && bytes !== 0 ? command : null };
   });
   const processes = PROGRAMS.flatMap((name) => now.processes.filter((p) => p.name === name));
-  return { supported: true, why: null, root: all.root, busy, version: now.version && { ...now.version, newest: latest }, processes, playing: people, bootsByItself: now.bootsByItself, items, missing: all.missing, open };
+  return { supported: true, why: null, root: all.root, disk: room, busy, version: now.version && { ...now.version, newest: latest }, processes, playing: people, bootsByItself: now.bootsByItself, items, missing: all.missing, open };
 }
 
 /** The home folder and its trash, with names: only for who has the second key. */
@@ -75,13 +80,17 @@ async function busyJob(busy) {
 
 /** Starts a job: { job }, { busy: Job } or { refused: words }. */
 export async function start({ args }) {
-  let said, busy;
+  const came = Date.now();
+  let said;
   for (let i = 0; i < 4; i++) {
     said = await ask(['start', ...args], { codes: [0, 64, 75], timeout: 30_000 });      // eslint-disable-line no-await-in-loop
     if (said.refused) return said;
     if (said.job) break;
-    busy = await busyJob({ id: said.busy });                                            // eslint-disable-line no-await-in-loop
-    if (busy) return { busy };
+    if (!said.busy) return { busy: GITHUB };
+    // It was at work when this order came, and may have ended since: two presses at once are one job all
+    // the same. Only one that had ended before lets go of the lock any moment.
+    const job = await jobOf(said.busy);                                                 // eslint-disable-line no-await-in-loop
+    if (job && !(Date.parse(job.endedAt) < came)) return { busy: job };
     await new Promise((r) => { setTimeout(r, 300); });                                  // eslint-disable-line no-await-in-loop
   }
   if (!said.job) throw new Error('the lock is held, and nobody says by whom');
