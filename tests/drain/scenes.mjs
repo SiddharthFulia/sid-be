@@ -242,7 +242,7 @@ export const scenes = {
         }
       })();
 
-      // The PC, with the waits of remote.py: 2, 4, 8 s after no answer, at once after a quiet one.
+      // The PC, with the waits of remote.py: 1.2 to 1.8 s in the first minute without an answer, at once after a quiet one.
       const pc = fakePc(S.base, S.token), had = [], line = { heard: 0, answers: [], gone: 0, longest: 0, pause: false };
       let off = null;
       const listening = (async () => {
@@ -257,7 +257,7 @@ export const scenes = {
             if (a.orders?.length) taken();
             for (const o of a.orders ?? []) { had.push(o); await pc.step(o, 'asked').catch(() => {}); await pc.step(o, 'done').catch(() => {}); }
             if (a.orders?.length) tries = 0; else if (Date.now() - from < 5000) { line.gone ||= Date.now(); await sleep(2000 * 2 ** Math.min(tries++, 3)); } else tries = 0;
-          } catch (err) { if (!on) return; if (line.pause) continue; clearTimeout(soon); line.answers.push(err.message.slice(0, 40)); line.gone ||= from; await sleep(2000 * 2 ** Math.min(tries++, 3)); } finally { clearTimeout(soon); }
+          } catch (err) { if (!on) return; if (line.pause) continue; clearTimeout(soon); line.answers.push(err.message.slice(0, 40)); line.gone ||= from; await sleep(1200 + 600 * Math.random()); } finally { clearTimeout(soon); }
         }
       })();
 
@@ -304,7 +304,7 @@ export const scenes = {
       t.say(`  ${how}: the log of ${written} lines, ${missing.length} missing, ${twice} twice, back after ${(page.longest / 1000).toFixed(1)} s (${page.ends.join(', ')}${page.codes.length ? `, refused ${page.codes.join(' ')}` : ''})`);
 
       // The orders
-      const sum = { once: 0, 'told that nothing was done': 0, 'told that nobody knows': 0, 'not taken, and the owner hears so at once': 0, 'no answer to the press': 0 };
+      const sum = { once: 0, 'told that nothing was done': 0, 'told that it went out and nobody knows how it ended': 0, 'not taken, and the owner hears so at once': 0, 'no answer to the press': 0 };
       for (const p of presses) {
         const n = had.filter((o) => o.program === p.program && o.do === p.do && o.mode === p.mode).length, what = `${how}: ${p.do} ${p.program}`;
         if (n > 1) wrong.push(`  ${what}: the PC got it ${n} times`);
@@ -314,7 +314,8 @@ export const scenes = {
         const nothing = /nothing (was|has been) done/i.test(last.say);
         if (last.end === 'done' && n === 1) sum.once += 1;
         else if (!n && nothing) sum['told that nothing was done'] += 1;
-        else if (n === 1 && !nothing) sum['told that nobody knows'] += 1;
+        // Written down before the answer goes out, and that can still be lost on its way: then the PC got it once or not at all.
+        else if (/after the order had gone out/.test(last.say)) sum['told that it went out and nobody knows how it ended'] += 1;
         else wrong.push(`  ${what}: the PC got it ${n} times, and its log ends with ${last.end}: "${last.say}"`);
       }
       t.say(`  ${how}: ${presses.length} presses: ${Object.entries(sum).filter(([, n]) => n).map(([k, n]) => `${n} ${k}`).join(', ')}. The PC listened again after ${(line.longest / 1000).toFixed(1)} s (${line.answers.join(', ') || 'never refused'}). Ordinary calls went unanswered for ${(door.longest / 1000).toFixed(1)} s`);
