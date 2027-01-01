@@ -6,6 +6,11 @@
 //     or null: without administrator rights, or not looked at yet
 //   POST /admin/care/open  { password }    the second key, good for 15 minutes
 //   GET  /admin/care/home                  the things in the home folder and in its trash
+//   GET  /admin/care/judge                 the room for programs of visitors: { supported, why, root, state, tools, disk, busy }
+//     state: what scripts/judge-setup.sh state says, or null. tools: [{ id, label, sets, bytes, loadBytes }].
+//     Its orders are jobs: { kind: 'judge', ids: [order, …] }, order: plan, install, check, look, renew, switch-on,
+//     switch-off, undo. Behind plan and install a set (small, all) or ids of tools; with nothing behind them it is the small one.
+//     A failed one has code WALL, MISSING, NO_ROOM, NOT_READY, TOO_LONG or NOT_DONE, and its last words say why
 //   GET  /admin/care/jobs                  the last 50 jobs
 //   POST /admin/care/jobs  { kind, ids, again, mode }    starts one: 202 { job }, or 409 BUSY { job }
 //   POST /admin/care/jobs/:id/force        a restart that waits for what is at work waits no longer
@@ -16,7 +21,7 @@ import logger from '../../helpers/logger.js';
 import { patientAnswer } from '../../helpers/patientAnswer.js';
 import { refuse } from '../../helpers/refuse.js';
 import { success } from '../../helpers/res_helper.js';
-import { force, home, start, view } from '../../services/care/index.js';
+import { force, home, judge, start, view } from '../../services/care/index.js';
 import { orderIn } from '../../services/care/input.js';
 import { ID, follow, listJobs } from '../../services/care/jobs.js';
 import { until } from '../../services/care/key.js';
@@ -39,6 +44,7 @@ const answer = (what, { stream = false } = {}) => async (req, res) => {
 };
 
 export const getCare = answer(async (req, res) => success(res, await view(until(req))));
+export const getJudge = answer(async (_req, res) => success(res, await judge()));
 export const getHome = answer(async (_req, res) => (supported() ? success(res, await home()) : refuse(res, 400, 'NOT_SUPPORTED', WHY_NOT)));
 export const getJobs = answer(async (_req, res) => success(res, { jobs: await listJobs() }));
 export const postJob = answer(async (req, res) => {
