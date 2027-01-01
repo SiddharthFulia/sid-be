@@ -175,6 +175,8 @@ test('many tabs: 12 of one person, 40 behind one address, and each gives its pla
 test('a hundred tabs cost one look a second, and no question of their own', async () => {
   const people = Array.from({ length: 100 }, () => browser()), all = people.map((me) => tab(me));
   await Promise.all(all.map((t) => t.opens()));
+  // A run of the tests before that ends just now asks for the room on the disk.
+  await until('nobody trains any more', () => Object.values(lanes).every((l) => !l.jobs.length && !l.rows().length));
   await sleep(1100);
   const { q } = tables(), names = ['room', 'countActive', 'activeOf', 'pausedOf', 'waiting'], count = Object.fromEntries(names.map((n) => [n, 0])), real = names.map((n) => q[n]);
   for (const n of names) q[n] = new Proxy(q[n], { get: (on, key) => { const v = on[key]; return typeof v === 'function' ? (...a) => { count[n] += 1; return v.apply(on, a); } : v; } });
