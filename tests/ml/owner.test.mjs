@@ -237,7 +237,7 @@ test('a place is closed: nobody new, who works goes on, who waits keeps the plac
   assert.deepEqual([a.on, a.closed.why], [false, 'A new disk comes']);
   const no = await other.post('/runs', { model: 'test-slow', where: 'server', params: {}, data: null });
   assert.deepEqual([no.http, no.code, no.data.where], [503, 'PLACE_OFF', null]);
-  assert.match(no.message, /^The server takes no new runs right now\. Training in the browser works as always\.$/);
+  assert.match(no.message, /^Nothing new trains on the server right now\. Training in the browser works as always\.$/);
   assert.ok(!no.text.includes('disk'), 'the reason is for the owner');
   const { server } = (await other.get('/status')).data;
   assert.deepEqual([server.on, server.closed, server.estimateMs], [false, true, null]);
