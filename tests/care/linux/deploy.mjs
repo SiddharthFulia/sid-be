@@ -13,7 +13,8 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const answers = async () => (await ask('GET', '/health', { token: null, careKey: null })).json?.message;
 // npm writes its list of packages anew. A way back puts the one of git there, so this one file may differ.
 const state = () => user('git -C ~/sid-be status --porcelain').out.split('\n').filter((l) => l && !l.endsWith(' package-lock.json')).join('\n');
-const MAY = [new RegExp(`^${APP}/package-lock\\.json(:|$)`), new RegExp(`^${APP}/\\.git(/|$)`), new RegExp(`^${H}/\\.npm(/|$)`), new RegExp(`^${H}/\\.(config|cache)(/|$)`)];
+const MAY = [new RegExp(`^${APP}/package-lock\\.json(:|$)`), new RegExp(`^${APP}/\\.git(/|$)`), new RegExp(`^${H}/\\.npm(/|$)`), new RegExp(`^${H}/\\.(config|cache)(/|$)`),
+  new RegExp(`^${APP}/data/ml/private\\.db(-wal|-shm)?$`)];     // the API writes into this one at each start; savedIsWhole() looks into it
 const site = ['sid-be', 'sid-be-consumer', 'sid-be-editor'];
 let env;
 const surroundings = (what) => { const now = environments(); check(Object.keys(env).every((n) => same(env[n].names, now[n]?.names) && !now[n]?.secret), `${what}: the processes have the same variables as before, and no secret`, Object.entries(now).map(([n, e]) => [n, e.secret, e.names.filter((v) => !env[n]?.names.includes(v))])); };
@@ -28,7 +29,7 @@ async function wentBack(what, was, r, { quiet = false } = {}) {
   if (quiet) check(same(was.pids, pids()), `${what}: nothing was restarted at all`, [was.pids, pids()]);
   check(now.find((p) => p.name === 'face-service')?.pid === was.pids['face-service'], `${what}: the other services were left alone`);
   check(same(saved(), was.saved), `${what}: PM2 has written down what it had`, saved());
-  onlyThis(what, was.picture, picture(), { may: MAY });
+  onlyThis(what, was.picture, picture(), { may: MAY, git: true });
   const again = user('pm2 restart sid-be >/dev/null'); check(!again.code && await healthy(30_000), `${what}: it also starts once more`);
   savedIsWhole(what);
 }
@@ -168,7 +169,7 @@ const parts = {
     ['The script is ended hard while npm is at work', async () => {
       await ready(); env = environments(); const was = await before(); release('B', () => slower('sleep 21;'));
       const r = await press('deploy'); await installing(); root("pkill -9 -f '[c]are.*work .*-deploy-'"); const end = await follow(r.data.job.id, { ms: 120_000 });
-      check(end.end === 'failed' && end.code === 'DIED', 'the page hears that it has ended, and not well', end.last); check(await answers() === was.answers && same(was.pids, pids()), 'the version before still runs', await answers());
+      check(end.end === 'failed' && end.last?.code === 'DIED', 'the page hears that it has ended, and not well', end.last); check(await answers() === was.answers && same(was.pids, pids()), 'the version before still runs', await answers());
       await sleep(1500); await ready(); await good('C', undefined, 'pressed again');
     }],
     ['Once more, then GitHub brings a good one, and then comes a broken one', async () => {

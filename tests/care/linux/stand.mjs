@@ -27,11 +27,11 @@ export function check(ok, what, detail) {
 /** Something that can't be looked at on this machine. Said at the end, so nobody takes it for proved. */
 export const unproved = (what) => { open.push(what); console.log(at(), 'OPEN ', what); };
 /** Runs the parts one after the other. One that breaks is red and doesn't keep the others from running. */
-export async function run(parts) {
-  await settle();
+export async function run(parts, { quietStart = false } = {}) {
+  if (!quietStart) await settle();
   for (const [title, work] of [...parts, ['Nothing is left over', orphans]]) {
     part(title);
-    try { await work(); } catch (err) { check(false, `${title}: the check itself broke`, err.stack); }
+    try { await work(); } catch (err) { check(false, `${title}: the check itself broke`, err.stack); scene(); }
   }
   console.log(`\n${count} looked at, ${red.length} red, ${open.length} not proved, ${at().trim()}`);
   for (const r of red) console.log(`::error::${r.replace(/\n/g, ' ')}`);
@@ -130,7 +130,7 @@ export async function follow(id, { ms = 600_000, cut = 0 } = {}) {
 /** One press and what came of it, with the lines printed. `wants`: 'done', 'failed', or null when both are fine. */
 export async function job(kind, ids = [], { wants = 'done', again, ms, cut } = {}) {
   await ready();
-  const name = `${kind} ${ids.join(' ')}`.trim().slice(0, 80);
+  const name = `${kind} ${Array.isArray(ids) ? ids.join(' ') : JSON.stringify(ids)}`.trim().slice(0, 80);
   const from = Date.now(), r = await press(kind, ids, again ? { again: true } : {});
   if (r.status !== 202) { if (wants) check(false, `${name}: starts`, `${r.status} ${short(r.text)}`); return { status: r.status, answer: r, end: null, lines: [], words: '', took: 0 }; }
   const id = r.data.job?.id, all = await follow(id, { ms, cut });
@@ -179,9 +179,15 @@ export function changes(before, after, mayToo = []) {
   return out;
 }
 const some = (list) => list.slice(0, 12).concat(list.length > 12 ? [`and ${list.length - 12} more`] : []);
-/** `goes`: what has to be gone, by pattern. Everything else has to be exactly as it was. Gives back what went. */
-export function onlyThis(what, before, after, { goes = [], may = [] } = {}) {
-  const { gone, changed, added } = changes(before, after, may), wanted = (p) => goes.some((rx) => rx.test(p));
+/** Files of the code that git has put there again: another time and the rights of a new file, and the same content by its sum. */
+function writtenAgain(before, after) {
+  const code = new Set(user('git -C ~/sid-be ls-files -z').out.split('\0').filter(Boolean).map((p) => `${APP}/${inPicture(p)}`)), parts = (v) => /^f (\d+) \S+ (\d+) (\S+) .*([0-9a-f]{64})$/.exec(v ?? '');
+  return new Set([...code].filter((p) => { const a = parts(before.get(p)), b = parts(after.get(p)); return before.get(p) !== after.get(p) && a && b && a[1] === b[1] && a[3] === b[3] && a[4] === b[4] && (a[2] === b[2] || (a[2] === '664' && b[2] === '644')); }));
+}
+/** `goes`: what has to be gone, by pattern. Everything else has to be exactly as it was. Gives back what went. `git`: the code was taken out of git again. */
+export function onlyThis(what, before, after, { goes = [], may = [], git = false } = {}) {
+  const same = git ? writtenAgain(before, after) : new Set(); if (git) say(`${same.size} files of the code were written again with the same content`);
+  const { gone, changed: other, added } = changes(before, after, may), wanted = (p) => goes.some((rx) => rx.test(p)), changed = other.filter((l) => !same.has(l.slice(0, l.indexOf(': '))));
   const wrong = gone.filter((p) => !wanted(p)), left = [...before.keys()].filter((p) => wanted(p) && after.has(p));
   check(!wrong.length, `${what}: nothing else is gone (${before.size} files and folders compared)`, some(wrong));
   check(!changed.length, `${what}: nothing else has changed`, some(changed));
@@ -196,7 +202,7 @@ export const counts = (map, rx) => [...map.keys()].filter((p) => rx.test(p)).len
  * nobody knows, and nothing may go. `work` gets a name for each, and everything is as before afterwards.
  */
 export async function blind(work) {
-  const rule = '/etc/sudoers.d/zz-care-look', fake = '/usr/local/sbin/find', forbid = (what) => `printf '%s\\n' 'ubuntu ALL=(ALL) NOPASSWD: ALL, !${what}' > ${rule} && chmod 440 ${rule} && visudo -cq`;
+  const rule = '/etc/sudoers.d/zz-care-look', fake = '/usr/local/sbin/find', forbid = (what) => `printf '%s\\n' 'ubuntu ALL=(ALL) NOPASSWD: ALL, !${what}' > ${rule} && chmod 440 ${rule} && visudo -c -f ${rule}`;
   for (const [name, on] of [
     ['the look is refused', forbid('/usr/bin/timeout * find /proc/*')],
     ['the second look is refused', forbid('/usr/bin/stat *')],
@@ -217,11 +223,16 @@ export function processes() {
   return JSON.parse(out.slice(from, out.lastIndexOf(']') + 1)).map((p) => ({ name: p.name, pid: p.pid, status: p.pm2_env.status, restarts: p.pm2_env.restart_time, up: p.pm2_env.pm_uptime, out: p.pm2_env.pm_out_log_path, err: p.pm2_env.pm_err_log_path }));
 }
 export const pids = () => Object.fromEntries(processes().map((p) => [p.name, p.pid]));
-/** The names of the variables each process was started with, and whether a secret of .env is among the values. */
+/**
+ * The names of the variables each process was started with, and whether a secret of .env is among the values.
+ * PM2 puts its own fields there too, in small letters (script, instances, exit_code). Which ones depends on
+ * how it has started the process last, so they don't count. What came from outside does.
+ */
+const OF_PM2 = /^(?!.*proxy$)[a-z][a-z0-9_]*$/;
 export function environments() {
   return Object.fromEntries(processes().filter((p) => p.pid).map(({ name, pid }) => {
     const all = fs.readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0').filter(Boolean);
-    return [name, { names: all.map((l) => l.split('=')[0]).filter((n) => !/^(SHLVL|_|OLDPWD)$/.test(n)).sort(), secret: all.some((l) => l.includes(MARK) || l.includes(PASSWORD)) }];
+    return [name, { names: all.map((l) => l.split('=')[0]).filter((n) => !/^(SHLVL|_|OLDPWD)$/.test(n) && !OF_PM2.test(n)).sort(), secret: all.some((l) => l.includes(MARK) || l.includes(PASSWORD)) }];
   }));
 }
 /** Every process of the site has PM2 above it: none of before goes on beside it, and no job is left. */
@@ -230,8 +241,36 @@ async function orphans() {
   const all = new Map(root('ps -eo pid=,ppid=,user=,args=').out.split('\n').filter(Boolean).map((l) => { const [, pid, parent, who, args] = /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/.exec(l); return [pid, { pid, parent, who, args }]; }));
   const below = (p) => { for (let at = p; at; at = all.get(at.parent)) if (/PM2 v\S+: God Daemon/.test(at.args)) return true; return false; };
   const alone = [...all.values()].filter((p) => p.who === 'ubuntu' && /sid-be|care|npm|git /.test(p.args) && !/PM2 v/.test(p.args) && !below(p));
-  check(!alone.length, 'every process of the site stands below PM2, none is left over', alone);
-  check([...all.values()].filter((p) => /PM2 v\S+: God Daemon/.test(p.args)).length === 1, 'PM2 runs once');
+  const pm2 = [...all.values()].filter((p) => /PM2 v\S+: God Daemon/.test(p.args)), fine = [check(!alone.length, 'every process of the site stands below PM2, none is left over', alone), check(pm2.length === 1, 'PM2 runs once', pm2)];
+  if (fine.includes(false)) scene();
+}
+/** What one wants to know when the site isn't there: who runs, and what PM2, systemd and the API last said. */
+export function scene() {
+  console.log(root(`echo '--- the scene'; df -B1 ${H} | tail -1; ps -eo pid=,ppid=,user=,lstart=,args= | grep -E 'PM2|sid-be|care' | grep -v grep | cut -c1-200
+    ls -la ${H}/.pm2/*.pm2* ${H}/.pm2/pm2.pid; systemctl show pm2-ubuntu -p ActiveState,SubState,Result,ExecMainStatus; journalctl -u pm2-ubuntu --no-pager -o short-precise | tail -n 15 | cut -c1-200
+    echo '--- pm2.log'; tail -n 40 ${H}/.pm2/pm2.log | cut -c1-220; echo '--- the API'; tail -qn 25 $(ls -t ${H}/.pm2/logs/sid-be-error*.log | head -1) | cut -c1-220; echo '--- end'`).out);
+}
+/** Who runs, read from the kernel. Asking PM2 would start one where there is none. */
+export function who() {
+  const out = { pm2: [], site: {} };
+  for (const pid of fs.readdirSync('/proc')) {
+    if (!/^\d+$/.test(pid)) continue;
+    let args; try { args = fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').replaceAll('\0', ' ').trim(); } catch { continue; }
+    if (/^PM2 v\S+: God Daemon/.test(args)) { out.pm2.push(pid); continue; }
+    const name = /^(?:\S*node)\b.*\/sid-be\/(?:\S*\/)?([\w.-]+\.js)$/.exec(args)?.[1] ?? (/python\S* .*made_up_face/.test(args) ? 'face' : /python\S* .*tool\.py/.test(args) ? 'tool' : null);
+    if (name) (out.site[name] ??= []).push(pid);
+  }
+  return out;
+}
+/** Writes a line each time somebody has gone or come, with the time, until stop(). */
+export function ledger() {
+  let last = ''; const look = () => { const w = who(), now = JSON.stringify(w); if (now !== last) { console.log(`  ${new Date().toISOString().slice(11, 19)} ${freeBytes()} bytes free, PM2 ${w.pm2.join() || 'is gone'}, ${Object.entries(w.site).map(([n, p]) => `${n} ${p.join('+')}`).join(', ')}`); last = now; } };
+  look(); const timer = setInterval(look, 1000); return { stop: () => clearInterval(timer) };
+}
+/** Until no job is at work any more. */
+export async function quiet(ms = 120_000) {
+  for (const until = Date.now() + ms; Date.now() < until; await sleep(500)) if (user('bash ~/sid-be/scripts/care.sh state busy').out.includes('"busy":null')) return true;
+  return false;
 }
 export const saved = () => { try { return JSON.parse(fs.readFileSync(`${H}/.pm2/dump.pm2`, 'utf8')).map((p) => p.name).sort(); } catch (err) { return [`no dump: ${err.message}`]; } };
 export async function healthy(ms = 60_000) {
@@ -266,6 +305,8 @@ async function settle() {
 export function savedIsWhole(what) {
   const r = user(`cd ~/sid-be && node --input-type=commonjs -e 'const D=require("better-sqlite3"),d=new D("data/sid.db",{readonly:true});console.log(d.pragma("integrity_check",{simple:true}),d.prepare("SELECT count(*) n, min(words) a, max(n) b FROM care_check").get().n)'`);
   check(r.out.trim() === 'ok 5000', `${what}: the database is whole, with every line`, r.all.slice(-400));
+  const ml = user(`cd ~/sid-be && test ! -e data/ml/private.db && echo ok || node --input-type=commonjs -e 'const D=require("better-sqlite3"),d=new D("data/ml/private.db",{readonly:true});console.log(d.pragma("integrity_check",{simple:true}))'`);
+  check(ml.out.trim() === 'ok', `${what}: the small one of /ml too`, ml.all.slice(-400));
 }
 /** No secret and no content of .env in anything that is written down. */
 export function noSecrets(what) {
