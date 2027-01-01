@@ -12,7 +12,8 @@ import { ipHash } from '../swarm/workspace.js';
 const MINUTE = 60_000;
 export const HOUR = 60, DAY = 24 * HOUR;    // in minutes
 
-const inWords = (n) => (n <= 1 ? 'a minute' : n === HOUR ? 'an hour' : n === DAY ? 'a day' : n < 2 * HOUR ? `${n} minutes` : `${Math.ceil(n / HOUR)} hours`);
+/** So many minutes. */
+export const inWords = (n) => (n <= 1 ? 'a minute' : n === HOUR ? 'an hour' : n === DAY ? 'a day' : n < 2 * HOUR ? `${n} minutes` : `${Math.ceil(n / HOUR)} hours`);
 
 /** One rule for take(), where several limits are checked together. */
 export const visitorRule = (name, who, limit, ms, say) => ({ name: `${name}:ip:${who}`, limit, ms, say });

@@ -32,6 +32,10 @@ const takeTx = db.transaction((rules, now) => {
 });
 export const take = (rules, now = Date.now()) => takeTx.immediate(rules, now);
 
+const lessenStmt = db.prepare('UPDATE swarm_rate SET count = max(0, count - @cost) WHERE bucket = @bucket');
+/** What take() counted at `now`, when nothing came of it. */
+export const giveBack = db.transaction((rules, now) => { for (const r of rules) lessenStmt.run({ bucket: bucketOf(r.name, now, r.ms), cost: r.cost ?? 1 }); });
+
 export function takeMessage({ workspaceId, ipHash }) {
   const result = take([
     { name: `msg:ws:${workspaceId}`, ms: MINUTE, limit: LIMITS.perMinute,   code: 'RATE_MINUTE' },

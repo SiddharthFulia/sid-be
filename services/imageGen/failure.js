@@ -2,7 +2,7 @@
 // is the one place that sorts the answers. `detail` holds the provider's words
 // for the log, `message` is the sentence a visitor reads.
 
-import { CF_ACCOUNT_ID, CF_API_TOKEN, HF_TOKEN } from '../../helpers/constants.js';
+import { CF_ACCOUNT_ID, CF_API_TOKEN, GROQ_API_KEY, HF_TOKEN } from '../../helpers/constants.js';
 
 //   key        the provider does not accept our key
 //   model      the key is fine, but this model is gone or not open to our account
@@ -37,7 +37,7 @@ const WORDS = {
   },
 };
 
-const SECRETS = [CF_API_TOKEN, CF_ACCOUNT_ID, HF_TOKEN].filter((s) => s.length > 7);
+const SECRETS = [CF_API_TOKEN, CF_ACCOUNT_ID, HF_TOKEN, GROQ_API_KEY].filter((s) => s.length > 7);
 const forLog = (text) => SECRETS.reduce((t, s) => t.replaceAll(s, '[hidden]'), String(text ?? '')).replace(/\s+/g, ' ').slice(0, 300);
 
 export class ImageError extends Error {
@@ -77,8 +77,8 @@ function kindOf(status, code, words) {
   return 'unknown';
 }
 
-/** Reads an answer that is not a success. */
-export async function failureOf(res) {
+/** Reads an answer that is not a success: { kind, detail }. Also for services/speechToText. */
+export async function meaningOf(res) {
   const body = await res.text().catch(() => '');
   let code; let words = body;
   try {
@@ -87,8 +87,9 @@ export async function failureOf(res) {
     code = Number(e?.code) || undefined;
     words = typeof e === 'string' ? e : e?.message || body;
   } catch { /* not JSON */ }
-  return new ImageError(kindOf(res.status, code, words), `${res.status}${code ? `/${code}` : ''} ${words}`);
+  return { kind: kindOf(res.status, code, words), detail: forLog(`${res.status}${code ? `/${code}` : ''} ${words}`) };
 }
+export async function failureOf(res) { const { kind, detail } = await meaningOf(res); return new ImageError(kind, detail); }
 
 /** Turns whatever was thrown on the way into a failure: no answer in time, no connection. */
 export function asFailure(err) {
