@@ -6,7 +6,7 @@ import path from 'node:path';
 import test, { after, before } from 'node:test';
 import '../ownFolder.mjs';
 import * as code from './code.mjs';
-import { sleep, startStack } from './stack.mjs';
+import { quit, sleep, startStack } from './stack.mjs';
 
 const { SLUG } = code;
 const submit = (text, more = {}) => ({ lang: 'js', slug: SLUG, kind: 'submit', code: text, ...more });
@@ -152,8 +152,8 @@ test('one that was only prepared lets somebody go first who had less of the plac
   } finally { await own.close(); }
 });
 
-test('with the switch on, a Submit uses what the compiler made for the Run, until its visitor deletes what they have here', async () => {
-  const own = await startStack({ env: { JUDGE_KEEP_BUILT: '1' } });
+test('a Submit uses what the compiler made for the Run, until its visitor deletes what they have here', async () => {
+  const own = await startStack();
   try {
     const me = own.person(), text = code.straw(5), times = () => fs.readFileSync(path.join(own.cwd, 'data', 'judge', 'compiled.txt'), 'utf8').split('\n').length - 1;
     const first = await me.post(run(text, { only: ['Only the 0'] }));
@@ -164,9 +164,14 @@ test('with the switch on, a Submit uses what the compiler made for the Run, unti
     await own.person().press(run(text, { only: ['Only the 1'] }));
     assert.equal(times(), 2, 'another visitor');
     own.api.send({ forget: first.id });
-    await own.until('deleted', () => !own.ask('SELECT id FROM runs WHERE id = ?', first.id).length);
+    await own.until('deleted', () => !own.ask("SELECT id FROM runs WHERE id = ? AND owner <> ''", first.id).length);
     await me.press(run(text, { only: ['Sample 1'] }));
     assert.equal(times(), 3);
+    // The switch turns it off.
+    await quit(own.judge);
+    await own.startJudge({ JUDGE_KEEP_BUILT: '0' });
+    for (const only of [['Only the 0'], ['Only the 1']]) await me.press(run(code.straw(6), { only }));
+    assert.equal(times(), 5);
   } finally { await own.close(); }
 });
 

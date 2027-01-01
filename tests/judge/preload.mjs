@@ -28,9 +28,10 @@ if (HELD) {
 // Windows can't deliver SIGTERM to a child, so tests ask for a clean shutdown over IPC.
 process.on('message', async (m) => {
   if (m === 'shutdown') process.emit('SIGTERM');
-  // What deleting an account does, for the owner of this run.
+  // What a browser asks for that wants to be rid of everything, for the owner of this run. And an account the site's owner deletes.
   if (m?.forget) {
-    const { runOf } = await import('../../services/judge/store.js'), { forgetOwner } = await import('../../services/judge/index.js');
-    forgetOwner(runOf(m.forget).owner);
+    const { runOf } = await import('../../services/judge/store.js'), { forgetVisitor } = await import('../../services/judge/index.js');
+    forgetVisitor(runOf(m.forget).owner);
   }
+  if (m?.remove) (await import('../../services/player/store.js')).removeByOwner(m.remove);
 });
