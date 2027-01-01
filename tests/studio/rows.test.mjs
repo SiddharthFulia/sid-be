@@ -14,7 +14,7 @@ Object.defineProperty(cloudinary, 'search', { value: chain, configurable: true }
 
 const { updateImage } = await import('../../services/aiVideo/enhancedImageStore.js');
 const { updateMeshJob } = await import('../../services/aiVideo/meshStore.js');
-const { createInflightJob, updateInflightJob } = await import('../../services/aiVideo/storage.js');
+const { createInflightJob, updateJobNow } = await import('../../services/aiVideo/storage.js');
 
 const OLD = { status: 'failed', workerId: 'local-SOMEBODYS-PC', error: `Upload failed: C:\\\\Users\\\\Somebody\\\\out\\\\mine.png and ${path.join(process.cwd(), 'data', 'x.png')} are gone` };
 const SAID = 'Upload failed: a file and a clip are gone';
@@ -26,7 +26,7 @@ const none = (row, url) => {
 test('what failed is shown without the PC and without places on a disk, in lists and by id', async () => {
   const { imageId } = await picture(); updateImage(imageId, OLD);
   const mesh = await make('/mesh/generate', { prompt: 'a chair', model: 'shap-e' }); updateMeshJob(mesh.jobId, OLD);
-  const { videoId } = await createInflightJob({ prompt: 'a walk', provider: 'local' }); await updateInflightJob(videoId, OLD);
+  const { videoId } = await createInflightJob({ prompt: 'a walk', provider: 'local' }); updateJobNow(videoId, OLD);
 
   for (const [list, one, id] of [
     ['/image-enhance/list?status=all', `/image-enhance/status/${imageId}`, 'imageId'],

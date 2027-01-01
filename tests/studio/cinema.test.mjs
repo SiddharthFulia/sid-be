@@ -11,6 +11,7 @@ const { db } = await import('../../services/aiVideo/db.js');
 const { createCinemaProject, deleteCinemaProject, getCinemaProject } = await import('../../services/aiVideo/cinemaStore.js');
 const { getCinemaRender, updateCinemaRender } = await import('../../services/aiVideo/cinemaRenderStore.js');
 const { createInflightJob, getInflightJob, setInflightVault } = await import('../../services/aiVideo/storage.js');
+const { getLocalVideo } = await import('../../services/aiVideo/videoStore.js');
 const { noteMaker, makerOf } = await import('../../services/auth/madeBy.js');
 const { filmId } = await import('../../services/ffmpeg/filmId.js');
 const { createCombine } = await import('../../services/ffmpeg/combineStore.js');
@@ -86,6 +87,15 @@ test('a browser that stops its film takes no shot of anybody out of the queue, t
   assert.deepEqual((await ask('POST', `/cinema/render/${renderId}/cancel`, ann)).data.cancelledShotJobs, []);
   assert.equal((await getInflightJob(videoId)).status, 'queued');
   assert.deepEqual((await ask('POST', `/cinema/render/${renderId}/cancel`, vault)).data.cancelledShotJobs, [videoId]);
+  assert.equal(await getInflightJob(videoId), null);
+});
+test('the shot the PC is at when its film is stopped is not lost: it comes to the finished videos', async () => {
+  const plan = planned(null), { data: { renderId } } = await ask('POST', `/cinema/${plan}/render`, {}, {});
+  const { videoId } = await createInflightJob({ prompt: 'a boat', provider: 'local', status: 'processing' });
+  await ask('PATCH', `/cinema/render/${renderId}`, vault, { shotJobIds: [videoId] });
+  assert.deepEqual((await ask('POST', `/cinema/render/${renderId}/cancel`, vault)).data.cancelledShotJobs, []);
+  const r = await ask('POST', '/gpu-worker/job-complete', worker, { jobId: videoId, videoUrl: 'https://res.cloudinary.com/test/boat.mp4', caption: 'A boat' });
+  assert.equal(r.http, 200, r.message); assert.notEqual(r.data.taken, false); assert.equal(getLocalVideo(videoId)?.videoUrl, 'https://res.cloudinary.com/test/boat.mp4');
 });
 
 test('a video of the vault doesn\'t get into a visitor\'s film by its id', async () => {
