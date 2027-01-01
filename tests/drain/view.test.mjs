@@ -95,7 +95,7 @@ test('the stream: whole at first, then only what changed, at most one a second, 
   S.free('ffmpeg');
   const began = a.frames.find((f) => f.items?.some((i) => i.kind === 'combine'));
   assert.equal(began.whole, undefined);
-  await S.until('it ends', () => a.frames.some((f) => f.gone?.includes(began.items[0].id)));
+  await S.until('it ends, for both', () => [a, b].every((page) => page.frames.some((f) => f.gone?.includes(began.items[0].id))));
   for (let i = 2; i < a.at.length; i += 1) assert.ok(a.at[i] - a.at[i - 1] > 700, 'not more than one a second');
   // Both see the same, and nobody counts as a page that listens for news.
   assert.deepEqual(b.frames.at(-1), a.frames.at(-1));
