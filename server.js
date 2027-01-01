@@ -10,6 +10,7 @@ import { startSwarm, stopSwarm } from './services/swarm/queue.js';
 import { closeStreams } from './controllers/swarm/index.js';
 import { closeStreams as closeMlStreams } from './controllers/ml/index.js';
 import { startMl, stopMl } from './services/ml/index.js';
+import { startAlgo, stopAlgo } from './services/algo/index.js';
 import { startEditor, stopEditor } from './services/editor/devWorker.js';
 import { initRooms, startRooms, stopRooms } from './services/rooms/handover.js';
 import { startCopies, stopCopies } from './services/dbCopies/index.js';
@@ -37,6 +38,8 @@ server.listen(PORT, () => {
   startRooms();
   // Training: takes up the line where the last process left it.
   startMl();
+  // Stars and history of the algorithms section: opens its tables.
+  startAlgo();
   // Copies of the database, made by a process of their own.
   startCopies();
   // Keep-alive consumer lives in its own PM2 process now — see
@@ -80,6 +83,7 @@ async function shutdown(signal) {
     }));
     logger.info('HTTP server closed');
     await mlEnded;
+    await stopAlgo();  // every answer was on the disk before it went out, so this only closes the file
     await roomsEnded;  // the next API starts its own rooms, and those read what these write down
     await disconnectRabbit();
     process.exit(0);
