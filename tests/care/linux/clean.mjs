@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 import net from 'node:net';
-import { APP, H, check, changes, counts, freeBytes, job, look, noSecrets, onlyThis, picture, pids, press, processes, ready, root, run, savedIsWhole, say, sleep, there, unproved, user } from './stand.mjs';
+import { APP, H, check, blind, changes, counts, freeBytes, job, look, noSecrets, onlyThis, picture, pids, press, processes, ready, root, run, savedIsWhole, say, sleep, there, unproved, user } from './stand.mjs';
 
 const item = async (id) => (await look()).data.items?.find((i) => i.id === id);
 const MB = 1e6;
@@ -86,6 +86,15 @@ await run([
     onlyThis('join-uploads as a link', second, picture());
     root(`rm ${APP}/data/combine-uploads && mv ${APP}/data/aside ${APP}/data/combine-uploads`);
     shot = null;
+  }],
+  ['Nobody can say who has a file open', async () => {
+    const files = ['/var/log/made-up/open.log.1', `${APP}/data/combine-uploads/old-open.mp4`], fds = files.map((f) => fs.openSync(f, 'r'));
+    await blind(async (how) => {
+      const before = picture();
+      for (const id of ['old-logs', 'join-uploads']) { const r = await job('clean', [id], { wants: null }); check(r.status !== 202 || r.end === 'failed', `${id}, ${how}: it doesn't claim to be done`, r.last); }
+      onlyThis(how, before, picture());
+    });
+    fds.forEach((fd) => fs.closeSync(fd)); await ready(); shot = null;
   }],
   ['The cache of pip', () => clean('pip-cache', { goes: [new RegExp(`^${H}/\\.cache/pip/[^]`)], may: [new RegExp(`^${H}/\\.cache/pip$`)], least: 30 * MB })],
   ['The cache of npm', () => clean('npm-cache', { goes: [new RegExp(`^${H}/\\.npm/_cacache/[^]`), new RegExp(`^${H}/\\.nvm/\\.cache/[^]`)], may: [new RegExp(`^${H}/(\\.npm/_cacache|\\.nvm/\\.cache|\\.npm/_logs/.*)$`)], least: 9 * MB })],

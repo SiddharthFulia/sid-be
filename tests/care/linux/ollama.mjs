@@ -4,7 +4,7 @@
 
 import net from 'node:net';
 import { fileURLToPath } from 'node:url';
-import { H, check, job, look, noSecrets, onlyThis, picture, ready, root, run, savedIsWhole, say, sleep, there } from './stand.mjs';
+import { H, blind, check, job, look, noSecrets, onlyThis, picture, ready, root, run, savedIsWhole, say, sleep, there } from './stand.mjs';
 
 const PLANT = fileURLToPath(new URL('./ollama.sh', import.meta.url));
 const FILES = ['/usr/local/bin/ollama', '/usr/local/lib/ollama/cuda/lib.so', '/usr/share/ollama/.ollama/models/blobs/sha256-made-up', `${H}/.ollama/id_ed25519`, '/etc/systemd/system/ollama.service', '/etc/systemd/system/ollama.service.d/override.conf'];
@@ -56,6 +56,11 @@ await run([
     check(r.end !== 'done', 'used by another program: it is not removed', r.words); untouched('used by another program');
     root('pkill -f /usr/share/ollama/helper; rm -f /usr/share/ollama/helper');
     if (!FILES.every(there)) root(`bash ${PLANT}`);
+  }],
+  ['Nobody can say who uses it', async () => {
+    root('cp /bin/sleep /usr/share/ollama/helper; (setsid /usr/share/ollama/helper 300 >/dev/null 2>&1 &)'); await sleep(500);
+    await blind(async (how) => { await refuses(how); if (active() !== 'active') { check(false, `${how}: it still runs`); root('systemctl start ollama'); } if (!FILES.every(there)) root(`bash ${PLANT}`); });
+    root('pkill -f /usr/share/ollama/helper; rm -f /usr/share/ollama/helper');
   }],
   ['Its models lie on a mounted folder', async () => {
     root(`mkdir -p /usr/share/ollama/.ollama/models/other && mount --bind ${H}/precious /usr/share/ollama/.ollama/models/other`);

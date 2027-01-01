@@ -189,6 +189,23 @@ export function onlyThis(what, before, after, { goes = [], may = [] } = {}) {
 }
 export const counts = (map, rx) => [...map.keys()].filter((p) => rx.test(p)).length;
 
+/**
+ * Who has a file open is asked of /proc, as root. Each of these keeps that question from being answered: then
+ * nobody knows, and nothing may go. `work` gets a name for each, and everything is as before afterwards.
+ */
+export async function blind(work) {
+  const rule = '/etc/sudoers.d/zz-care-look', fake = '/usr/local/sbin/find', forbid = (what) => `printf '%s\\n' 'ubuntu ALL=(ALL) NOPASSWD: ALL, !${what}' > ${rule} && chmod 440 ${rule} && visudo -cq`;
+  for (const [name, on] of [
+    ['the look is refused', forbid('/usr/bin/timeout * find /proc/*')],
+    ['the second look is refused', forbid('/usr/bin/stat *')],
+    ['the look is ended in the middle', `printf '%s\\n' '#!/bin/bash' 'for a; do case $a in /proc/[0-9]*) kill -TERM $$; sleep 1 ;; esac; done' 'exec /usr/bin/find "$@"' > ${fake} && chmod 755 ${fake}`],
+  ]) {
+    const r = root(on); check(r.code === 0, `${name}: it is set up so`, r.all);
+    try { await work(name); } finally { root(`rm -f ${rule} ${fake}`); }
+  }
+  check(user('sudo -n stat -c %i /root').code === 0 && root('command -v find').out.trim() === '/usr/bin/find', 'and all is as before');
+}
+
 // ── Processes ───────────────────────────────────────────────────
 
 export function processes() {
