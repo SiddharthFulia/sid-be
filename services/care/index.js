@@ -27,14 +27,18 @@ function keep(name, ms, find) {
 const programs = () => keep('programs', 10_000, () => ask(['state', 'quick']));
 const everything = () => keep('everything', 120_000, () => ask(['state']).then((said) => ({ ...said, at: Date.now() })));
 /** After a job nothing of it is true any more. */
-const forget = () => { found = null; for (const name of Object.keys(kept)) delete kept[name]; };
+const forget = () => { for (const name of Object.keys(kept)) { delete kept[name]; delete found[name]; } };
 
-/** What lies on GitHub. Asked every five minutes at most, and nobody waits long for it. */
-let found = null;
-const newest = () => Promise.race([
-  keep('newest', 300_000, () => ask(['newest'], { timeout: 120_000 }).then((said) => { found = said.newest; return found; })).catch(() => null),
-  new Promise((r) => { setTimeout(() => r(found), 2500).unref(); }),
+/** A question that takes long: asked seldom, and who wants the answer waits 2.5 s for it at most and then gets the last one. */
+const found = {};
+const slow = (name, ms) => Promise.race([
+  keep(name, ms, () => ask([name], { timeout: 180_000 }).then((said) => { found[name] = said[name]; return found[name]; })).catch((err) => { logger.warn(`[care] ${err.message}`); return null; }),
+  new Promise((r) => { setTimeout(() => r(found[name] ?? null), 2500).unref(); }),
 ]);
+/** What lies on GitHub. */
+const newest = () => slow('newest', 300_000);
+/** Folders the site can't read, and deleted files that are still open. Null without administrator rights. */
+const hidden = () => slow('hidden', 900_000);
 
 const playing = () => askRooms('rooms').then((now) => now.rooms.reduce((n, r) => n + r.people, 0)).catch(() => null);
 
@@ -52,9 +56,9 @@ const disk = () => fs.statfs('.').then(({ bavail, blocks, bsize }) => ({ freeByt
 
 export async function view(open) {
   if (!supported()) {
-    return { supported: false, why: WHY_NOT, root: false, disk: await disk(), busy: null, version: null, processes: [], playing: await playing(), bootsByItself: null, items: ITEMS.map(({ id, label }) => ({ id, label, sizeBytes: null, can: false, why: WHY_NOT, command: null })), open };
+    return { supported: false, why: WHY_NOT, root: false, disk: await disk(), busy: null, version: null, processes: [], playing: await playing(), bootsByItself: null, items: ITEMS.map(({ id, label }) => ({ id, label, sizeBytes: null, can: false, why: WHY_NOT, command: null })), hidden: null, open };
   }
-  const [all, people, busy, latest, room] = await Promise.all([everything(), playing(), busyJob(), newest(), disk()]);
+  const [all, people, busy, latest, room, unseen] = await Promise.all([everything(), playing(), busyJob(), newest(), disk(), hidden()]);
   const now = Date.now() - all.at < 10_000 ? all : await programs();
   const said = new Map(all.items.map((i) => [i.id, i]));
   const items = ITEMS.map(({ id, label, command }) => {
@@ -62,7 +66,7 @@ export async function view(open) {
     return { id, label, sizeBytes: sizeOf({ id, bytes }), can, why, command: command && !all.root && bytes !== 0 ? command : null };
   });
   const processes = PROGRAMS.flatMap((name) => now.processes.filter((p) => p.name === name));
-  return { supported: true, why: null, root: all.root, disk: room, busy, version: now.version && { ...now.version, newest: latest }, processes, playing: people, bootsByItself: now.bootsByItself, items, missing: all.missing, open };
+  return { supported: true, why: null, root: all.root, disk: room, busy, version: now.version && { ...now.version, newest: latest }, processes, playing: people, bootsByItself: now.bootsByItself, items, hidden: unseen, missing: all.missing, open };
 }
 
 /** The home folder and its trash, with names: only for who has the second key. */

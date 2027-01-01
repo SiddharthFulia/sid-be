@@ -116,3 +116,21 @@ test('a key that fits nothing any more, and a trash that is not ours', async () 
   for (const args of [['trash', at(items, 'old').key], ['empty-trash']]) assert.equal((await b.job(...args)).code, 'REFUSED', args[0]);      // eslint-disable-line no-await-in-loop
   assert.deepEqual(b.all(), linked);
 });
+
+test('what the site cannot see: closed folders, and deleted files that are still open', () => {
+  const b = server();
+  const hidden = () => JSON.parse(b.care(['hidden']).out).hidden;
+  b.put('/var/lib/docker/overlay2/x', 5 * MB);
+  b.put('/root/notes', KB);
+  b.put('/var/log/gone (deleted)', 3 * MB); b.put('/var/log/more (deleted)', 2 * MB);
+  b.process(50, ['/usr/sbin/rsyslogd', '-n'], { open: ['/var/log/gone (deleted)', '/var/log/gone (deleted)', '/var/log/syslog'] });
+  b.process(51, ['/usr/sbin/rsyslogd', '-n'], { open: ['/var/log/gone (deleted)'] });
+  b.process(52, ['python3', '/srv/x.py'], { open: ['/var/log/more (deleted)'] });
+  b.tool('docker', "printf '2.5GB (40%%)\\n0B\\n750MB\\n1.25kB (100%%)\\n'");
+  const { folders, held, docker } = hidden();
+  assert.deepEqual(folders.map((f) => [f.path, f.sizeBytes >= 5 * MB]), [['/var/lib/docker', true]]);
+  assert.deepEqual(held.sort((x, y) => y.sizeBytes - x.sizeBytes), [{ program: 'rsyslogd', sizeBytes: 3 * MB }, { program: 'python3', sizeBytes: 2 * MB }]);
+  assert.deepEqual(docker, { sizeBytes: folders[0].sizeBytes, unusedBytes: 3_250_001_250 });
+  b.put('/no-sudo');
+  assert.equal(hidden(), null);
+});

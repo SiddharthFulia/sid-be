@@ -1542,6 +1542,54 @@ state() {
   printf ',"missing":[%s]}\n' "$out"
 }
 
+# ── What the site can't see ─────────────────────────────────────
+
+# With administrator rights, and only looked at: folders it may not read, and deleted files that still
+# take their room because a program has them open. Programs are named, files are not.
+readonly CLOSED=(/var/lib/docker /var/lib/containerd /var/lib/private /var/lib/mysql /var/lib/postgresql /var/cache/private /var/log/private /var/log/audit /root /lost+found)
+
+plain() {   # `1.5GB` as Docker writes it, into BYTES
+  BYTES=''
+  [[ $1 =~ ^([0-9]+)(\.([0-9]+))?(B|kB|MB|GB|TB) ]] || return 0
+  local more=${BASH_REMATCH[3]}000 unit=1
+  case ${BASH_REMATCH[4]} in kB) unit=1000 ;; MB) unit=1000000 ;; GB) unit=1000000000 ;; TB) unit=1000000000000 ;; esac
+  BYTES=$(( BASH_REMATCH[1] * unit + 10#${more:0:3} * unit / 1000 ))
+}
+
+hidden() {
+  local p i id blocks unit folders='' held='' docker=null bytes disk unused=0
+  local -a open=()
+  local -A of=() seen=()
+  if ! has_root; then printf '{"hidden":null}\n'; return; fi
+  for p in "${CLOSED[@]}"; do
+    [[ -d $R$p && ! -L $R$p ]] || continue
+    size_of root "$R$p"
+    if [[ $p == /var/lib/docker ]]; then bytes=$BYTES; fi
+    if [[ -z $BYTES ]] || (( BYTES > 1048576 )); then folders+="${folders:+,}{\"path\":\"$p\",\"sizeBytes\":${BYTES:-null}}"; fi
+  done
+  disk=$(stat -c %d -- "$R/usr")
+  scan
+  if links "$R"/proc/[0-9]*/fd -- -lname '/* (deleted)'; then
+    for i in "${USES[@]}"; do open+=("${i%% *}"); done
+    if (( ${#open[@]} )); then
+      while read -r id blocks unit p; do
+        [[ ${id%%:*} == "$disk" && -z ${seen[$id]-} ]] || continue
+        seen[$id]=yes
+        pid_of "$p"
+        i=${NAME[$PID]-a program}; i=${i%% *}
+        of["$i"]=$(( ${of["$i"]-0} + blocks * unit ))
+      done < <(sudo -n timeout -k 5 30 stat -L -c '%d:%i %b %B %n' -- "${open[@]}" 2>/dev/null </dev/null || true)
+    fi
+    for i in "${!of[@]}"; do if (( ${of["$i"]} > 1048576 )); then js "$i"; held+="${held:+,}{\"program\":$J,\"sizeBytes\":${of["$i"]}}"; fi; done
+    held="[$held]"
+  else held=null; fi
+  if has docker && [[ -n ${bytes-} ]] && root 40 docker system df --format '{{.Reclaimable}}'; then
+    while read -r i; do plain "$i"; unused=$(( unused + ${BYTES:-0} )); done < <(printf '%s\n' "$OUT")
+    docker="{\"sizeBytes\":$bytes,\"unusedBytes\":$unused}"
+  fi
+  printf '{"hidden":{"folders":[%s],"held":%s,"docker":%s}}\n' "$folders" "$held" "$docker"
+}
+
 # ── The command line ────────────────────────────────────────────
 
 follow() {   # shows a job line by line until it has ended
@@ -1572,6 +1620,7 @@ care.sh looks after this server.
   deploy [again]           the newest version of GitHub, and back to the one before if it doesn't answer
   home                     what lies in the home folder and in its trash, as JSON. Changes nothing
   trash <key>, untrash <key>, empty-trash
+  hidden                   the size of folders the site may not read, and of deleted files that are still open, as JSON
 If the page is gone and the power went off in the middle of a deploy, `deploy` over SSH puts it right.
 One job runs at a time. It goes on when the line breaks off; data/care has what each one did.
 WORDS
@@ -1588,6 +1637,7 @@ main() {
     newest) newest ;;
     runs) runs ;;
     home) home ;;
+    hidden) hidden ;;
     start) shift; start "$@" ;;
     work) shift; work "$@" ;;
     *)
