@@ -68,6 +68,9 @@ For the owner (vault): `GET /api/admin/algo?days=30`, `/questions?days=`, `/runs
   count for a question, and ten new stars.
 - **Nothing of anybody in a log or in the owner's lists:** no code, no error, no name, no key. A fault is logged with its code.
 - **Deleted is deleted:** it is overwritten in the file and gone from its log a moment later.
+- **Who has a star or a run has used their account.** When every place is taken, `services/player` asks before it gives one
+  away. Until the file is open nobody can say: then nobody goes, and who wants a place waits (`whenRead()`).
+- **Tidying holds nobody up:** it goes in steps of about 40 ms, and at least half of the time belongs to who writes.
 
 ## For `services/judge`
 
