@@ -77,6 +77,8 @@ export function requests() {
 // ── The last moment ─────────────────────────────────────────────
 
 const CUT = 'The server had to restart before this was finished. Please send it once more.';
+/** For whoever sent something that takes long, when it can not become anything any more. */
+export const cutOff = (res) => refuse(res, 503, 'RESTARTED', CUT, { retryAfterMs: 15_000 });
 /** Streams end first. A browser connects again by itself, after so many ms. */
 export function endStreams() { for (const one of open) if (isStream(one) && !one.res.writableEnded) one.res.end('retry: 2000\n\n'); }
 /**
@@ -88,7 +90,7 @@ export function endAll() {
     const { req, res } = one;
     if (res.writableEnded) continue;
     if (!res.headersSent) {
-      refuse(res, 503, 'RESTARTED', CUT, { retryAfterMs: 15_000 });
+      cutOff(res);
       // Whoever was still working on it may come with an answer now. It has one.
       res.status = () => res; res.json = () => res; res.send = () => res; res.end = () => res; res.write = () => true; res.setHeader = () => res; res.set = () => res; res.writeHead = () => res;
       req.unpipe?.(); req.resume?.();

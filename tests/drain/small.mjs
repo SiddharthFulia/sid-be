@@ -101,7 +101,8 @@ export async function startSmall({ port, env: more = {}, broker: withBroker = tr
     S.db?.close();
     for (const name of Object.keys(S.children)) if (!over(S.children[name])) await S.kill(name);
     await broker?.close();
-    fs.rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
+    // Windows lets go of the folder of a process a little after its end. rmSync does not try again for that one.
+    for (let i = 0; ; i += 1) { try { fs.rmSync(home, { recursive: true, force: true, maxRetries: 5 }); break; } catch (err) { if (i > 50) throw err; await sleep(200); } }
   };
   return S;
 }
