@@ -26,7 +26,8 @@ await run([
     let from = Date.now(); const a = picture(); say(`${a.size} files and folders in ${Date.now() - from} ms`); await sleep(15_000); const b = picture();
     const d = changes(a, b); check(!d.gone.length && !d.changed.length && !d.added.length, 'two pictures a while apart are the same', { gone: d.gone.slice(0, 15), changed: d.changed.slice(0, 15), added: d.added.slice(0, 15) });
     root(`touch -r ${H}/precious/inside/keep.bin /tmp/ref; printf X | dd of=${H}/precious/inside/keep.bin bs=1 seek=7 conv=notrunc 2>/dev/null; touch -r /tmp/ref ${H}/precious/inside/keep.bin; rm /var/log/made-up/notes.10; echo > /usr/share/made-up`);
-    const e = changes(b, picture()); check(e.changed.length === 1 && e.gone.length === 1 && e.added.length === 1, 'one byte, one file less and one more are all seen', e);
+    const e = changes(b, picture()), twice = [`${H}/holds-a-mount/inner/inside/keep.bin`, `${H}/precious/inside/keep.bin`];       // the same file, a second time through the mount
+    check(e.changed.map((l) => l.split(': ')[0]).sort().join() === twice.join() && e.gone.join() === '/var/log/made-up/notes.10' && e.added.join() === '/usr/share/made-up', 'one byte, one file less and one more are all seen, the byte through the mount too', e);
     root('rm /usr/share/made-up');
   }],
   ['Programs that stay at work', async () => {
