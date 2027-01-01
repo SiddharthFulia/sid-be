@@ -34,7 +34,8 @@ With inputs of one's own, for a whole program that reads stdin:
     { lang, version?, code, tests: [{ input }], time?, memory? }       time in ms, memory in MB
 
 `position` is 1 for the next one, 0 when the result was there already. `estimateMs` is the time until it begins, from what
-presses like this one took until now.
+presses like this one took until now, and with what probably still comes and goes before it: as much as came in the last minute.
+The stream tells every change of both.
 
 | code | status | when |
 | --- | --- | --- |
@@ -92,7 +93,7 @@ Stops it. The stream ends with `done`, `verdict: 'stopped'`.
     line.js             the line, the listeners    work.js                who is next, slots, beginning and ending
     input.js            what an order may be       press.js               one press, from the code to the result
     limits.js  who.js                              maker.js               a thread per slot: workers/judgeMaker.js
-                                                   answers.js             what is right
+    turns.js            one after the other        answers.js, built.js   what is right, what was compiled
              order.js  store.js  events.js         room.js, languages.js  the closed room
              wire.js   broker.js                   shared/                the problems, copied from the website
 
@@ -102,15 +103,23 @@ Stops it. The stream ends with `done`, `verdict: 'stopped'`.
 - **Fair:** first one press of everybody, then the second one of everybody (`order.js`). In the same round a quick one goes
   before a slow one that came up to eight times the difference earlier, so a place can also go back by one. Somebody who waits
   for two minutes isn't overtaken by new people any more. One address never has two turns in a row while somebody else waits.
+  A turn can be half a second or a minute, so the time counts as well: for each 30 seconds an address had the place in the last
+  ten minutes, its next presses stand one round further back. Who is alone notices nothing of that.
 - **The API only passes bytes on.** The judge makes the text of every event and every result once, and the API neither reads
   nor builds it again. The same program with the same tests gets the same row of the file. The judge deletes what is old, in
-  steps of some ms. Between two requests of this section everybody else has their turn.
+  steps of some ms. Between two requests of this section everybody else has their turn, and whoever
+  reads doesn't stand behind those who press (`turns.js`). Too many requests of one address are refused from memory, before
+  their body is read (`countCall`, `limits.js`).
 - **What it costs:** the time of the processor, or a tenth of the time it had the slot when that is more. A program
   that does nothing for two seconds is ended, and its press with it.
 - **One press at a time** on two or three cores, two from four cores on (`JUDGE_SLOTS`). Two at once on two cores are both ready
   later, and the times they show jump. A second slot is used only while there is memory, nothing else needs the processor,
   and the API isn't late. With one, the room of the next press is opened while the one before still runs.
+  Until then it only waits, and it gives way to somebody who stands before it by now.
   The judge and everything it starts have the lowest priority.
+- **What the compiler made** for a Run can start again for the Submit of the same program (`built.js`, `JUDGE_KEEP_BUILT=1`, off
+  until then). Only for the same visitor, 20 minutes, 64 MB together, in the memory of the judge and nowhere else. `compileMs` is
+  `null` then. Whoever deletes what they have here deletes that too.
 - **The judge ends at any time.** What was at work comes again with its old place, at most three times. On a deploy it gets
   eight seconds to finish.
 - **No room, no program.** When a wall of the room is missing nothing runs, and the page says so.
