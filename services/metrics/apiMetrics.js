@@ -87,7 +87,7 @@ export async function flushMetrics() {
   if (!waiting.size) return;
   const rows = [...waiting.values()];
   waiting = new Map();
-  going = writing.run('metrics', [rows]).catch((err) => { logger.warn(`The counts of the API are written down later: ${err.code ?? err.message}`); rows.forEach(gather); });
+  going = writing.run('metrics', [rows], { longest: 30_000 }).catch((err) => { logger.warn(`The counts of the API are written down later: ${err.code ?? err.message}`); rows.forEach(gather); });
   await going;
   going = null;
 }
