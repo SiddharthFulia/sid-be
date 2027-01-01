@@ -8,8 +8,10 @@ import { box, sleep } from './box.mjs';
 
 const servers = [];
 after(() => { for (const s of servers) { s.close(); s.closeAllConnections(); } });
-async function site() {
+const CARDS = 'services/care/restart.js';      // with it a version has programs that say who they are
+async function site({ cards = false } = {}) {
   const b = box();
+  if (cards) b.put(`${b.app}/${CARDS}`, 'x');
   b.pm2();
   const g = b.git();
   servers.push(await b.api());
@@ -188,6 +190,44 @@ for (const how of ['dead', 'crash', 'dies', 'no-db', 'old', 'consumer', 'falls']
     assert.equal(does(b, 'save').length, 0);
   });
 }
+
+test('a program that could not be loaded is dead, although PM2 calls it online', async () => {
+  const { b, push, head } = await site({ cards: true });
+  const id = head();
+  assert.equal((await b.job('restart', 'all')).say, 'Everything runs again.');
+  b.put(`${b.app}/behaviour.txt`, 'unloaded');
+  const alone = await b.job('restart', 'sid-be-consumer');
+  assert.deepEqual([alone.end, alone.code, alone.say], ['failed', 'NOT_UP', 'Not everything came up again: sid-be-consumer.']);
+  assert.ok(b.programs().every((p) => p.status === 'online'));
+  fs.rmSync(b.at(`${b.app}/behaviour.txt`));
+
+  push({ 'behaviour.txt': 'unloaded' });
+  const job = await b.job('deploy');
+  assert.deepEqual([job.end, job.code], ['failed', 'WENT_BACK'], JSON.stringify(job.lines));
+  assert.match(job.say, /^sid-be-consumer does not stay up with the new version\. The version before runs again\./);
+  assert.equal(head(), id);
+});
+
+test('back to a version whose programs do not say who they are, and forward to one in which they do', async () => {
+  const { b, push, head } = await site();
+  const id = head();
+  push({ [CARDS]: 'x', 'behaviour.txt': 'unloaded' });
+  const back = await b.job('deploy');
+  assert.match(back.say, /^sid-be-consumer does not stay up with the new version\. The version before runs again\./, JSON.stringify(back.lines));
+  assert.equal(head(), id);
+  const next = push({ 'behaviour.txt': 'well' });
+  const job = await b.job('deploy');
+  assert.deepEqual([job.end, job.code, head()], ['done', null, next], JSON.stringify(job.lines));
+});
+
+test('a program its owner has stopped is no failed deploy, also where programs say who they are', async () => {
+  const { b, push, head } = await site({ cards: true });
+  fs.writeFileSync(b.at('/pm2.json'), JSON.stringify(b.programs().map((p) => (p.name === 'sid-be-editor' ? { ...p, status: 'stopped', pid: 0 } : p))));
+  const next = push({ 'a.txt': 'new' });
+  const job = await b.job('deploy');
+  assert.deepEqual([job.end, head()], ['done', next], JSON.stringify(job.lines));
+  assert.equal(b.programs().find((p) => p.name === 'sid-be-editor').status, 'stopped');
+});
 
 test('deploy: neither the new one nor the one before answers', async () => {
   const { b, push, head, git } = await site();

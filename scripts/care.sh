@@ -886,7 +886,7 @@ up() {   # name, number of the process before, the second it was restarted
       if (( SECONDS > fell + falls || TIMES >= first + 4 )); then return 1; fi
     fi
     [[ $STATUS == online && $PID != "$was" && $PID != 0 ]] || continue
-    [[ $name != sid-be ]] || answers "$from" || continue
+    if [[ $name == sid-be ]]; then answers "$from" || continue; else loaded "$name" || continue; fi
     pid=$PID times=$TIMES since=$SECONDS
     AFTER=$(( SECONDS - from ))
     while (( SECONDS < since + watch )); do
@@ -899,6 +899,11 @@ up() {   # name, number of the process before, the second it was restarted
   done
   return 1
 }
+# PM2 loads a program itself and lives on when that fails, so it calls one online that is dead. The API proves
+# by its answer that it is there. The other two write process-<name>.json as soon as they are loaded, and the
+# number in it has to be the one PM2 shows. A version from before that has no services/care/restart.js and
+# writes nothing: there the word of PM2 has to do, or nobody could go back to one.
+loaded() { [[ " ${PARTS[*]} " != *" $1 "* || ! -f $APP/services/care/restart.js ]] || { part "$1" && [[ $P_PID == "$PID" ]]; }; }
 was_pid() { local a; read -r _ _ _ _ _ _ a _ <<<"$1"; printf '%s' "$a"; }
 seconds() { if (( $1 == 1 )); then J='1 second'; else J="$1 seconds"; fi; }
 
