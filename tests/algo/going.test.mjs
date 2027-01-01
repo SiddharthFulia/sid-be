@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-const { DAY, PASS, SLUGS, accounts, algo, browser, close, config, judged, keep, later, lieIn, look, one, store, until, wrongNumbers } = await import('./stand.mjs');
+const { DAY, PASS, SLUGS, accounts, algo, browser, close, config, judged, keep, later, lieIn, look, one, second, until, wrongNumbers } = await import('./stand.mjs');
 const { guestOwner } = await import('../../services/ml/who.js');
 
 after(close);
@@ -141,5 +141,14 @@ test('every day a copy of who starred and solved what, without a word of code, a
   assert.deepEqual(db.prepare('SELECT runs, texts, bytes FROM algo_totals').get(), { runs: 0, texts: 0, bytes: 0 });
   db.close();
   assert.ok(!fs.readFileSync(path.join(folder, there.at(-1))).includes(code));
-  assert.ok(store.isOpen());
+  // Put in the place of the file, a server goes on with it.
+  const folder2 = path.resolve('restored'); fs.mkdirSync(folder2);
+  fs.copyFileSync(path.join(folder, there.at(-1)), path.join(folder2, 'algo.db'));
+  const { child, base } = await second({ ALGO_DATA_DIR: folder2 });
+  try {
+    const ask = (method, url) => fetch(`${base}/algo${url}`, { method, headers: { origin: 'http://localhost:3170', 'x-player': '1', 'content-type': 'application/json', 'x-client-key': 'b'.repeat(48) }, body: method === 'GET' ? undefined : '{}' }).then((r) => r.json());
+    assert.deepEqual((await ask('GET', '/counts')).data, (await browser().get('/counts')).data);
+    assert.equal((await ask('PUT', `/stars/${SLUGS[9]}`)).data.starred, true);
+  } finally { child.kill('SIGKILL'); }
+  const back = new Database(path.join(folder2, 'algo.db'), { readonly: true }); assert.equal(back.pragma('auto_vacuum', { simple: true }), 2); back.close();
 });
