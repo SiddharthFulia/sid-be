@@ -49,6 +49,9 @@ export function markAnalyzed(jobId, { analysisJson, keyframeUrls }) {
   emitJobUpdate(jobId, { jobId, status: 'analyzed', analyzedAt: now });
 }
 
+// What stands in progressMessage from the order until the PC begins. services/aiVideo/orders.js goes by it.
+export const WAITS_FOR_PC = 'Queued for the GPU worker';
+
 // Kick off the render phase. Stores the picked items + flips state
 // to 'rendering' so the FE poll knows to wait for the worker.
 export function markRenderStart(jobId, pickedItems) {
@@ -60,12 +63,12 @@ export function markRenderStart(jobId, pickedItems) {
   `).run(
     JSON.stringify(pickedItems || []),
     now,
-    'Queued for the GPU worker',
+    WAITS_FOR_PC,
     jobId
   );
   emitJobUpdate(jobId, {
     jobId, status: 'rendering',
-    progressMessage: 'Queued for the GPU worker',
+    progressMessage: WAITS_FOR_PC,
     renderStartedAt: now,
   });
 }
