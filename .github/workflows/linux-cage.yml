@@ -100,11 +100,8 @@ jobs:
           sudo useradd -m -s /bin/bash plain
           sudo cp -r "$PWD" /home/plain/repo && sudo chown -R plain: /home/plain/repo
           printf '#!/bin/bash\ncd /home/plain/repo && exec sudo -u plain env HOME=/home/plain PATH="%s" JUDGE_TEST_MUST=1 "$@"\n' "$PATH" > "$HOME/as" && chmod +x "$HOME/as"
-      - name: Before the system lets its services run
-        run: |
-          "$HOME/as" bash scripts/judge-setup.sh plan small
-          "$HOME/as" bash scripts/judge-setup.sh install small && exit 1 || echo "said no with $?"
-          sudo loginctl enable-linger plain
+      # Nobody helps: a user may switch on services without a login for itself, and the setup does that.
+      - run: '"$HOME/as" bash scripts/judge-setup.sh plan small'
       - run: '"$HOME/as" bash scripts/judge-setup.sh install small'
       - name: What must not work
         if: always()
