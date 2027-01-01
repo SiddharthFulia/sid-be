@@ -6,7 +6,7 @@
 //
 // The video lane is NOT routed through here — controllers/gpuWorker
 // already broadcasts 'progress'/'complete'/'failed'/'requeued' itself
-// (via storage.js updateInflightJob which is deliberately left
+// (via storage.js updateJobNow which is deliberately left
 // uninstrumented) and double-firing would confuse the FE.
 //
 // Event-type mapping (SSE `event:` frame):
