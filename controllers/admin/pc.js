@@ -1,12 +1,13 @@
 // Settings: the PC with the graphics card. Behind the vault; pressing something needs the second key too.
 //
-//   GET  /admin/care/pc -> { on, seenAt, watcher, startsWithWindows, card: { temperature, memoryUsed, memoryTotal, load }|null,
+//   GET  /admin/care/pc -> { on, seenAt, watcher, startsWithWindows, script: { state, since, starter, job }, card: { temperature, memoryUsed, memoryTotal, load }|null,
 //                            programs: [{ name, label, state, since, restarts, memory, work: [{ kind, progress }], waitsFor, job }], log: [{ at, name, step, say }] }
-//   POST /admin/care/pc { do: 'start'|'stop'|'restart', program: name|'all', mode: 'normal'|'force' } -> 202 { job }
-//        409 PC_OFF, SWITCHED_OFF, BUSY { job } · 429 TOO_MANY { retryAfterMs } · 400 VALIDATION
+//   POST /admin/care/pc { do: 'start'|'stop'|'restart', program: name|'all'|'script', mode: 'normal'|'force' } -> 202 { job }
+//        409 PC_OFF, SWITCHED_OFF, SILENT, OLD_SCRIPT, BUSY { job } · 429 TOO_MANY { retryAfterMs } · 400 VALIDATION
 //
-// on: the PC was heard of in the last 45 seconds. watcher: a window with the programs is open there; if not, the small
-// starter listens, and only a start can do something. card in °C, bytes and percent. The log of a job is the one of all
+// on: the PC was heard of in the last 45 seconds. watcher: the script (the window with the programs) speaks itself.
+// script: the window as a whole, or null when the one on the PC is from before this. state: running, stopping, stopped, silent (it is there, but hangs), or null when nobody
+// knows. starter: the small one listens that can open a window again. card in °C, bytes and percent. The log of a job is the one of all
 // jobs: GET /admin/care/jobs/:id/events.
 
 import logger from '../../helpers/logger.js';
