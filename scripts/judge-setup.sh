@@ -24,7 +24,7 @@ umask 022
 TOOLS='
 base|small all|the system inside the room (Ubuntu 26.04)|105|https://cdimage.ubuntu.com/ubuntu-base/releases/26.04/release/ubuntu-base-26.04-base-arm64.tar.gz|sha256:b2b46a37324ea1954e93f293fe6d7c2241daf2fc298c4022e6e4caceeed74cab|30
 gvisor|small all|gVisor, the first wall|75|https://storage.googleapis.com/gvisor/releases/release/20261221/aarch64/gvisor.tar.bz2|sha512:f8c2cb8dfd305162577ea301d88d0b3d8f393eb19ea9e6f849b4bf6a43fd9c101e2ea6e47f5cbb857c9f6550c905fe5c11d815cd14ce7ce88a59327e2e8ea9a6|79
-gcc15|small all|C and C++: GCC 15.2|250|ubuntu|see below|66
+gcc15|small all|C and C++: GCC 15.2|640|ubuntu|see below|66
 gcc13|all|C and C++: GCC 13.4|150|ubuntu|see below|45
 gcc11|all|C and C++: GCC 11.5|134|ubuntu|see below|43
 jdk21|small all|Java 21.0.13|220|https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_aarch64_linux_hotspot_21.0.13.1_2.tar.gz|sha256:8c72816a6b308842d5ed1f13e5826b69c567da4784f7238d7e800efa71fe54b1|206
@@ -214,7 +214,8 @@ gcc() { # unpacks the packages of one version into the base
   find "$J/base/usr/lib" "$J/base/usr/libexec" -path "*/aarch64-linux-gnu/$v/*" \( -name 'lto1' -o -name 'lto-wrapper' -o -name 'g++-mapper-server' -o -name 'lib[alt]san*' -o -name 'libhwasan*' -o -name 'libubsan*' \) -delete
   rm -f "$J/base/usr/bin/aarch64-linux-gnu-lto-dump-$v" "$J/base/usr/bin/lto-dump-$v"
 }
-# Nearly every program begins with the one header of everything, and reading it is most of the time of compiling. It is prepared once for each standard.
+# Nearly every program begins with the one header of everything, and reading it is most of the time of compiling. It is prepared once for
+# the three newest standards of the usual GCC. Each takes 130 to 180 MB, so the others read it every time.
 # The flags have to be those of languages.js, else the compiler passes over it without a word; the proof at the end measures the time.
 header() { # gcc, its words for a division by zero, standards
   local v=$1 zero=$2 at h std; shift 2; rm -rf "$J/work"; mkdir -p "$J/work"
@@ -226,9 +227,9 @@ header() { # gcc, its words for a division by zero, standards
   done
   say "        the header of everything for $# standards: $(du -sm "$J/base/$h.gch" | cut -f1) MB, $((SECONDS - at)) s"
 }
-make_gcc15() { gcc gcc15; header 15 -fsanitize-trap=integer-divide-by-zero 23 20 17 14 11; }
-make_gcc13() { gcc gcc13; header 13 -fsanitize-trap=integer-divide-by-zero 23 20 17 14 11; }
-make_gcc11() { gcc gcc11; header 11 -fsanitize-undefined-trap-on-error 20 17 14 11; }
+make_gcc15() { gcc gcc15; header 15 -fsanitize-trap=integer-divide-by-zero 23 20 17; }
+make_gcc13() { gcc gcc13; }
+make_gcc11() { gcc gcc11; }
 
 unpack() { # tool, folders to cut off, more words for tar -> lang/<tool>.new
   local t=$1 cut=$2 f; shift 2; f=$(of_maker "$t"); rm -rf "$J/lang/$t.new"; mkdir -p "$J/lang/$t.new"
@@ -302,6 +303,7 @@ room() {
   local own set='' as=()
   if [ "$MODE" = system ]; then as=(sudo -n); set="SocketUser=$ME"
     own='DynamicUser=yes
+User=sj-%i
 ProtectHome=yes
 PrivateNetwork=yes
 PrivateDevices=yes
