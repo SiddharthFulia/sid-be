@@ -10,14 +10,18 @@ import { fileURLToPath } from 'node:url';
 import { clear, ended, sleep } from './small.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url)), here = (file) => new URL(file, import.meta.url), PORT = 10_000 + randomInt(20_000);
-const PROGRAMS = { 'sid-be': ['server.js', /Server running on port/], 'sid-be-consumer': ['consumers/index.js', /\[consumer\] boot/], 'sid-be-editor': ['workers/videoEditor.js', /\[editor\] worker ready/] };
+const PROGRAMS = {
+  'sid-be': ['server.js', /Server running on port/], 'sid-be-consumer': ['consumers/index.js', /\[consumer\] boot/], 'sid-be-editor': ['workers/videoEditor.js', /\[editor\] worker ready/],
+  // The judge never opens the site's database, so something of its own is broken.
+  'sid-be-judge': ['workers/judge.js', /\[judge\] at work, process/, '/services/judge/broker.js'],
+};
 
 /** One process in an empty folder. */
 function begin(t, args, more = {}) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'start-test-'));
   const env = {
     PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: home, TMPDIR: home, HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, NODE_ENV: 'development', DOTENV_CONFIG_PATH: path.join(home, 'none.env'),
-    PORT: String(PORT), CRONS: 'off', ROOMS: 'off', COPIES: 'off', EDITOR_WORKER: 'off', VAULT_JWT_SECRET: 'a secret of the tests', RABBITMQ_URL: 'amqp://127.0.0.1:1', ...more,
+    PORT: String(PORT), CRONS: 'off', ROOMS: 'off', COPIES: 'off', EDITOR_WORKER: 'off', JUDGE_NICE: '0', VAULT_JWT_SECRET: 'a secret of the tests', RABBITMQ_URL: 'amqp://127.0.0.1:1', ...more,
   };
   const child = spawn(process.execPath, args, { cwd: home, env, stdio: ['ignore', 'pipe', 'pipe', 'ipc'] }), one = { child, said: '' };
   for (const s of [child.stdout, child.stderr]) s.on('data', (d) => { one.said += d; });
@@ -33,10 +37,10 @@ const inTime = (one, ms = 40_000) => Promise.race([ended(one.child), sleep(ms).t
 const until = async (what, fn, ms = 40_000) => { for (const end = Date.now() + ms; !fn();) { if (Date.now() > end) throw new Error(`timed out: ${what}`); await sleep(50); } };
 
 const WAYS = { throws: /database is locked/, missing: /Cannot find module/, name: /does not provide an export named/ };
-for (const [name, [file]] of Object.entries(PROGRAMS)) {
+for (const [name, [file, , BREAK_FILE = '/services/aiVideo/db.js']] of Object.entries(PROGRAMS)) {
   test(`${name}: a module that throws, one that is missing and a wrong name in an import each end the process with 1`, async (t) => {
     for (const [BREAK, words] of Object.entries(WAYS)) {
-      const one = asPm2(t, file, { BREAK, BREAK_FILE: '/services/aiVideo/db.js' }, broken);
+      const one = asPm2(t, file, { BREAK, BREAK_FILE }, broken);
       assert.equal(await inTime(one), 1, `${BREAK}: ${one.said.slice(-600)}`);
       assert.match(one.said, words, 'and says why');
     }
