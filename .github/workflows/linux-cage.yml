@@ -32,11 +32,9 @@ jobs:
           bash scripts/judge-setup.sh install small
           bash scripts/judge-setup.sh renew
           bash scripts/judge-setup.sh state
-      - name: Away again
+      - name: Away again, while a program runs in a room
         if: always()
-        run: |
-          bash scripts/judge-setup.sh undo
-          ls -d /opt/sid-judge /etc/systemd/system/*judge* /run/sid-judge* 2>/dev/null && exit 1 || echo 'nothing left'
+        run: timeout 60 node tests/judge/room/undo.mjs
       - name: What the services said
         if: always()
         run: sudo journalctl --no-pager -o cat -u 'sid-judge@*' | sort | uniq -c | sort -rn | head -40
@@ -69,9 +67,7 @@ jobs:
         run: '"$HOME/as" env JUDGE_TEST_BREAK=1 timeout 300 node --test --test-concurrency=1 tests/judge/room/refuses.test.mjs'
       - name: Away again
         if: always()
-        run: |
-          "$HOME/as" bash scripts/judge-setup.sh undo
-          sudo ls -A /home/plain /home/plain/.config/systemd/user || true
+        run: '"$HOME/as" timeout 60 node tests/judge/room/undo.mjs'
       - name: What the services said
         if: always()
         run: sudo journalctl --no-pager -o cat _UID="$(id -u plain)" | sort | uniq -c | sort -rn | head -40
