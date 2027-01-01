@@ -10,7 +10,8 @@ In two places, because what belongs to a visitor has to be really gone when they
 | `data/ml/rows`, `inputs`, `keeps`, `states` | the numbers: one file each (`services/ml/large.js`) | no |
 
 The tables are made with the first request after a good copy of the database
-(`mayAddTables()` in `services/dbCopies`). Until then `/api/ml` says 503 and the rest runs.
+(`mayAddTables()` in `services/dbCopies`). Until then `/api/ml` says 503 and the rest runs. What was at work
+before is taken up in that moment.
 
 ## data/sid.db
 
