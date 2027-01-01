@@ -222,8 +222,17 @@ export const scenes = {
     await S.restart('force');
     const what = await sent;
     await sleep(1500);
-    const left = fs.readdirSync(folder).length - before;
-    if (what === 'cut' && left > 0) wrong.push(`  ${left} half upload(s) stay on the disk after a force restart`);
+    if (what !== 'cut') wrong.push(`  the upload was not in the middle of anything (${what}), so this proved nothing`);
+    const files = () => fs.readdirSync(folder), halves = files().filter((f) => f.startsWith('.half-')), left = files().length - before - halves.length;
+    if (left > 0) wrong.push(`  ${left} half upload(s) stay on the disk after a force restart, under the name of a whole one`);
+    // Nobody may take away what somebody still writes, so a half has to be old. Here it is an hour old at once.
+    for (const f of halves) fs.utimesSync(path.join(folder, f), new Date(Date.now() - 3_600_000), new Date(Date.now() - 3_600_000));
+    await S.restart('plain');
+    for (const end = Date.now() + 20_000; files().some((f) => f.startsWith('.half-')) && Date.now() < end;) await sleep(300);
+    const stay = files().filter((f) => f.startsWith('.half-')).length;
+    if (stay) wrong.push(`  ${stay} half upload(s) from an hour ago stay on the disk after the next start`);
+    if (!halves.length && left <= 0) wrong.push('  the kill left nothing of the upload at all, so this proved nothing about halves');
+    t.say(`  the half of an upload: ${halves.length} marked as a half after the kill, ${stay} after the next start`);
     return wrong;
   },
 

@@ -21,6 +21,7 @@ process.env.STRESS_PM2 ??= 'yes';
 const count = { all: 0, done: 0, lost: 0, hanging: 0, told: 0, 'line broke': 0, half: 0 };
 const S = await startStand({ port: Number(process.env.PORT ?? 4179), name: 'linux', say });
 const NAMES = ['sid-be', 'sid-be-consumer', 'sid-be-editor'];
+const pm2 = async (...args) => { execFileSync('pm2', args, { stdio: 'ignore' }); };
 const short = (p) => p.what.replace(/^\S*\/(?=[^/\s]+(\s|$))/, '').replace(/--import \S+ ?/, '').slice(0, 70);
 /** What runs below this process now. */
 const below = (pid) => { const all = processes(), out = []; for (let wave = [pid]; wave.length;) { const next = all.filter((p) => wave.includes(p.ppid)); out.push(...next); wave = next.map((p) => p.pid); } return out; };
@@ -31,7 +32,7 @@ const give = async (kind) => { const v = S.visitor(), o = { kind, v }; v.mark = 
 const ending = async (o, ms = 60_000) => {
   const k = S.kinds[o.kind];
   const r = o.state ? { state: o.state, say: o.say } : await until(ms, async () => { const l = await k.look(o.v, o).catch(() => null); return l && l.state !== 'open' ? l : null; }) ?? { state: 'still open' };
-  const wrong = r.state === 'done' && k.whole ? await k.whole(o, o.v).catch((err) => err.message) : null;
+  const wrong = r.state === 'done' && k.whole ? await k.whole(o, o.v, r).catch((err) => err.message) : null;
   count.all += 1; count[wrong ? 'half' : { done: 'done', gone: 'lost', 'still open': 'hanging', failed: 'told', refused: 'told', 'line broke': 'line broke' }[r.state] ?? 'lost'] += 1;
   return `${wrong ? `done, but ${wrong}` : r.state}${r.say ? `, the visitor reads "${String(r.say).slice(0, 140)}"` : ''}`;
 };
@@ -115,31 +116,37 @@ await scene('e. The consumer is killed with messages in its hands', async () => 
   await S.hands.look();
 });
 
-await scene('f. Twelve kills, one every second, of each process in turn: does it come back every time, and how long is it down in all?', async () => {
+await scene('f. Right after a deploy each process falls again and again: does it come back every time, and how long is it down in all?', async () => {
   const rooms = () => below(S.hands.pid('sid-be')).find((p) => /workers\/rooms\.js/.test(p.what))?.pid;
-  const TURNS = { 'sid-be': 'the API', 'sid-be-consumer': 'the consumer', 'sid-be-editor': 'the editor', rooms: 'the rooms' };
-  for (const [name, title] of Object.entries(TURNS)) {
-    const find = async () => { await S.hands.look(); return name === 'rooms' ? rooms() : S.hands.pid(name); }, before = (await S.hands.look()).map((a) => a.restarts);
+  // PM2 counts a fall only in the first time after a process was made or restarted by hand, and gives up after so many.
+  // For the API it only counts one in the first second after its start, so that one falls as soon as it is there.
+  const TURNS = [['sid-be-consumer', 'the consumer', 12, 1000], ['sid-be-editor', 'the editor', 12, 1000], ['rooms', 'the rooms', 12, 1000], ['sid-be', 'the API', 18, 0]];
+  for (const [name, title, times, pause] of TURNS) {
+    await pm2('startOrRestart', S.hands.file, '--update-env'); await S.hands.ready(`${S.base}/api/health`);
+    if (name === 'rooms') await until(10_000, async () => rooms());
+    const find = async () => { await S.hands.look(); return name === 'rooms' ? rooms() : S.hands.pid(name); };
     let kills = 0, down = 0, longest = 0;
-    for (let i = 0; i < 12; i += 1) {
+    for (let i = 0; i < times; i += 1) {
       const pid = await find();
       if (!pid || !alive([pid]).length) break;
       const from = Date.now();
       process.kill(pid, 'SIGKILL'); kills += 1;
       // Back is a new process that is there. Asking PM2 takes a moment itself, so this is a little too long rather than too short.
-      const back = await until(15_000, async () => { const now = await find(); return now && now !== pid && alive([now]).length; });
+      const back = await until(25_000, async () => { const now = await find(); return (now && now !== pid && alive([now]).length) || S.hands.known(name)?.status === 'errored'; });
       const took = Date.now() - from; down += took; longest = Math.max(longest, took);
-      if (!back) break;
-      await sleep(Math.max(0, 1000 - took));
+      if (!back || S.hands.known(name)?.status === 'errored') break;
+      await sleep(Math.max(0, pause - took));
     }
-    await sleep(1500);
-    const all = await S.hands.look(), a = all.find((x) => x.name === name), there = await find();
-    void before;
-    check(kills === 12 && there && alive([there]).length && (!a || a.status === 'online'), `${title}: ${kills} kills, down for ${(down / 1000).toFixed(1)} s in all, ${(longest / 1000).toFixed(1)} s the longest${a ? `, PM2 says ${a.status} after ${a.restarts} starts` : ''}`);
+    await until(20_000, async () => { const now = await find(); return now && alive([now]).length; });
+    const there = await find(), a = S.hands.known(name);
+    check(kills === times && there && alive([there]).length && (!a || a.status === 'online'), `${title}: ${kills} of ${times} falls, down for ${(down / 1000).toFixed(1)} s in all, ${(longest / 1000).toFixed(1)} s the longest${a ? `, PM2 says ${a.status} after ${a.restarts} starts` : ''}`);
     if (a && a.status !== 'online') await S.hands.restart({ only: [name] });
     await S.hands.ready(`${S.base}/api/health`);
   }
-  for (const k of ['prepare', 'chat', 'learn']) { const e = await ending(await give(k), 90_000); check(e === 'done', `${k} afterwards: ${e}`); }
+  for (const k of ['prepare', 'chat', 'learn', 'join', 'video']) { const e = await ending(await give(k), 90_000); check(e === 'done', `${k} afterwards: ${e}`); }
+  await sleep(Math.max(0, 31_000 - 5000));
+  const words = fs.existsSync(`${process.env.HOME}/.pm2/pm2.log`) ? fs.readFileSync(`${process.env.HOME}/.pm2/pm2.log`, 'utf8') : '';
+  say(`  PM2's log says ${(words.match(/Reset the restart delay/g) ?? []).length} times that a pause begins anew`);
 });
 
 await scene('g. Does a half file count as a film?', async () => {
@@ -154,7 +161,6 @@ await scene('h. The first deploy: does PM2 take over new values for a process th
   const pick = async () => JSON.parse(execFileSync('pm2', ['jlist'], { maxBuffer: 2 ** 26, env: { ...process.env, PM2_DISCRETE_MODE: 'true' } }).toString().replace(/^[^[]*(?=\[)/, '')).map((a) => `${a.name}: kill_timeout ${a.pm2_env.kill_timeout}, treekill ${a.pm2_env.treekill ?? 'as PM2 has it'}`).join(' | ');
   const wanted = createRequire(import.meta.url)(S.hands.file).apps, old = wanted.map((a) => { const { treekill, ...rest } = a; void treekill; return { ...rest, kill_timeout: 4321 }; }), file = path.join(S.run, 'old.config.cjs');
   fs.writeFileSync(file, `module.exports = ${JSON.stringify({ apps: old })};`);
-  const pm2 = (...args) => execFileSync('pm2', args, { stdio: 'ignore' });
   pm2('delete', 'all'); pm2('start', file); await S.hands.ready(`${S.base}/api/health`);
   say(`  old: ${await pick()}`);
   for (const k of [1, 2]) { pm2('startOrRestart', S.hands.file, '--update-env'); await S.hands.ready(`${S.base}/api/health`); say(`  after startOrRestart ${k}: ${await pick()}`); }

@@ -45,6 +45,8 @@ export async function startPm2({ run, env, outside, log }) {
   const tree = (pid) => { const all = processes(), found = pid ? [pid] : []; for (let i = 0; i < found.length; i += 1) for (const p of all) if (p.ppid === found[i]) found.push(p.pid); return found; };
   const kill = (pid, name) => { try { process.kill(pid, name); } catch { /* gone already */ } };
   hands.look = look;
+  /** What PM2 said about it the last time: { name, pid, status, restarts } */
+  hands.known = (name) => known.find((a) => a.name === name);
   hands.pid = (name) => known.find((a) => a.name === name)?.pid;
   hands.signal = (name, what) => { const pid = hands.pid(name); if (pid) kill(pid, what); };
   hands.tree = (name) => tree(hands.pid(name));
