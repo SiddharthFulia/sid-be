@@ -7,6 +7,7 @@
 //   again      sent again after the broker has had it once. Not videos: the PC asks for those over HTTP as well
 //   ours       is it a job for the PC? Some tables have jobs of the API too, and those get no message
 //   body       what is sent, made from the row, for a job that has no message yet
+//   places     how many at once, for what this server does itself. The PC decides for its own
 //   anew       like back, when the owner puts one that is over into the line again
 
 import { db } from '../aiVideo/db.js';
@@ -78,7 +79,7 @@ export const LANES = {
     body: () => null,
   },
   // A message of its own: there is no job behind it, only what it leaves in its history.
-  keepalive: { label: 'Checks of the queue', where: 'server', at: ['keep_alive'], attempts: 3, holdMs: 60_000, again: true, keeps: true },
+  keepalive: { label: 'Checks of the queue', where: 'server', at: ['keep_alive'], attempts: 3, holdMs: 60_000, again: true, keeps: true, places: Math.max(1, parseInt(process.env.QUEUE_PLACES_KEEPALIVE ?? '2', 10) || 2) },
 };
 const BY_NAME = new Map(Object.entries(LANES).flatMap(([name, l]) => [[name, name], ...l.at.map((at) => [at, name])]));
 /** The line of a name, ours or the broker's. */

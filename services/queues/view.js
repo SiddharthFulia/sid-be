@@ -8,6 +8,7 @@ import { db } from '../aiVideo/db.js';
 import { WAITS_FOR_PC } from '../aiVideo/roomStore.js';
 import { listAllQueues } from '../rabbitmq/managementApi.js';
 import { signs } from '../pc/signs.js';
+import { QUEUES } from '../swarm/config.js';
 import { LANES } from './lanes.js';
 import { plain } from './log.js';
 import { can } from './messages.js';
@@ -20,7 +21,6 @@ export const NAMES = [...Object.keys(LANES), ...Object.keys(OTHERS)];
 const DAY = 86_400_000;
 const iso = (ms) => (Number.isFinite(ms) && ms > 0 ? new Date(ms).toISOString() : null);
 const middle = (list) => (list.length ? [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)] : null);
-const places = { keepalive: 1 };
 
 // ── What was ordered: a short view of the job's own row ─────────
 
@@ -115,11 +115,11 @@ function ofMessages(queue, since) {
   const waits = n('queued'), wrong = ask("SELECT finished_at, error FROM messages WHERE queue = ? AND state = 'failed' ORDER BY queued_at DESC LIMIT 1")?.get(queue);
   const took = ask("SELECT finished_at - started_at FROM messages WHERE queue = ? AND finished_at > ? AND state = 'finished' AND started_at IS NOT NULL ORDER BY finished_at DESC LIMIT 20")?.pluck().all(queue, 0) ?? [];
   return {
-    queue, label: lane.label, where: lane.where, own: false, at: lane.at, waiting: waits.n, working: n('processing').n, places: places[queue] ?? null, finishedToday: over.finished ?? 0, failedToday: over.failed ?? 0,
+    queue, label: lane.label, where: lane.where, own: false, at: lane.at, waiting: waits.n, working: n('processing').n, places: lane.places ?? null, finishedToday: over.finished ?? 0, failedToday: over.failed ?? 0,
     typicalMs: middle(took), oldestAt: iso(waits.oldest), lastError: wrong?.error ? { at: iso(wrong.finished_at), text: plain(wrong.error) } : null, broker: atBroker(lane.at),
   };
 }
-const AT = { agents: ['agent_runs'], learning: ['ml_queue'], program: ['code_runs'] };
+const AT = { agents: [QUEUES.runs], learning: ['ml_queue'], program: ['code_runs'] };
 function ofOthers(queue, since) {
   const o = OTHERS[queue], c = countsOf(queue, since), last = lastOf(queue);
   return {

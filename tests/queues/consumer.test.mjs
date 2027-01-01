@@ -23,6 +23,8 @@ function once(id, { attempts } = {}) {
 }
 const turns = (log) => (log.match(/\n/g) ?? []).length;
 
+// an answer that never ends and hears no stop
+const HANG = [{ file: 'executor.js', from: 'cutOff, orchestrate({', to: "cutOff, (all[at].content === 'hang' ? () => new Promise(() => {}) : orchestrate)({" }];
 test('A1 the same message five times, two consumers: begun once, one answer', async () => {
   await stand('same').then((x) => { s = x; });
   await s.startConsumer(); assert.equal(s.broker.consumers('agent_runs'), 2);
@@ -117,7 +119,8 @@ test('what goes wrong each time is laid aside with its reason after eight tries,
   s.db.exec("CREATE TRIGGER one BEFORE INSERT ON keep_alive_history WHEN NEW.requestId = 'k1' BEGIN SELECT RAISE(ABORT, 'not this one'); END");
   s.broker.inject('keep_alive', { requestId: 'k1' }); s.broker.inject('keep_alive', { requestId: 'k2' });
   await s.until('the next one', () => checks('k2') === 1, 30_000);
-  const laid = s.broker.queues.get('keep_alive_failed_queue').messages; assert.equal(laid.length, 1); assert.match(JSON.stringify(laid[0]), /not this one/); assert.equal(s.consumer.log.match(/try \d went wrong/g).length, 7);
+  const laid = s.broker.queues.get('keep_alive_failed_queue').messages; await s.until('the first is laid aside', () => laid.length === 1, 30_000); await sleep(500); assert.equal(laid.length, 1); assert.match(JSON.stringify(laid[0]), /not this one/); assert.equal(s.consumer.log.match(/try \d went wrong/g).length, 7);
+  const m = (id) => s.db.prepare("SELECT state, error FROM messages WHERE queue = 'keepalive' AND key = ?").get(id); assert.equal(m('k1').state, 'failed'); assert.match(m('k1').error, /not this one/); assert.equal(m('k2').state, 'finished');
 });
 test('V3 F1 five restarts in order in the middle of one answer: it comes, and is not given up', async () => {
   s = await stand('order', { env: { CARE_WAIT_MS: '300' } });
@@ -146,4 +149,49 @@ test('B6 the one at work was only slow: what it gives back or writes late change
   s.db.prepare('UPDATE swarm_runs SET heartbeatAt = 0 WHERE runId = ?').run(runId);
   await over(runId); await sleep(2000);
   assert.equal(answers(runId), 1); assert.equal(run(runId).status, 'done'); assert.equal(line(runId).state, 'finished');
+});
+test('V5 K7 three messages in one chat: one after the other, in their order, however many signs come', async () => {
+  s = await stand('chat'); const who = someone(), first = await say(who, 'slow one'), ids = [first.runId];
+  for (const t of ['slow two', 'slow three']) ids.push((await say(who, t, first.chatId)).runId);
+  let most = 0; const look = setInterval(() => { most = Math.max(most, s.db.prepare("SELECT count(*) n FROM swarm_runs WHERE status = 'running'").get().n); }, 20);
+  for (let i = 0; i < 6; i++) s.broker.inject('agent_runs', { runId: ids[i % 3], requestId: ids[i % 3] });
+  for (const id of ids) await over(id); clearInterval(look);
+  assert.equal(most, 1, 'never two in one chat'); for (const id of ids) once(id, { attempts: 1 });
+  const at = ids.map((id) => run(id).startedAt); assert.deepEqual(at, [...at].sort((a, b) => a - b));
+});
+test('K1 somebody with many orders does not go before somebody who waits for a first place', async () => {
+  s = await stand('fair', { env: { SWARM_CONCURRENCY: '2', CHECK_BREAK: JSON.stringify([...HANG, ...JSON.parse(process.env.CHECK_BREAK ?? '[]')]) } }); const a = someone(), b = someone(), mine = [];
+  for (const t of ['hang', 'hang']) mine.push((await say(a, t)).runId);      // both places, until one is stopped
+  for (const id of mine) await s.until('its begin', () => run(id).status === 'running');
+  const third = (await say(a, 'hang')).runId, { runId } = await say(b, 'hang'); await sleep(500);
+  assert.deepEqual([third, runId].map((id) => run(id).status), ['queued', 'queued']);
+  await s.call('POST', `/api/swarm/runs/${mine[0]}/stop`, {}, a);
+  await s.until('one of the two begins', () => [third, runId].some((id) => run(id).status === 'running'));
+  assert.deepEqual([third, runId].map((id) => run(id).status), ['queued', 'running'], 'the second person before the third order of the first, which is older');
+});
+test('A3 keep-alive twice: one line in its history', async () => {
+  s = await stand('alive'); const body = { requestId: 'same', reason: 'manual', triggeredAt: new Date().toISOString() };
+  s.broker.inject('keep_alive', body); s.broker.inject('keep_alive', body); await sleep(3000); s.broker.inject('keep_alive', body); await sleep(1500);
+  assert.equal(s.db.prepare("SELECT count(*) n FROM keep_alive_history WHERE requestId = 'same'").get().n, 1);
+});
+test('a tool that hangs and hears no stop: after two seconds its place is free for the next person', async () => {
+  s = await stand('hang', { env: { SWARM_CONCURRENCY: '1', CHECK_BREAK: JSON.stringify([...HANG, ...JSON.parse(process.env.CHECK_BREAK ?? '[]')]) } });
+  const who = someone(), { runId } = await say(who, 'hang'); await s.until('its begin', () => run(runId).status === 'running');
+  const next = await say(someone(), 'hello'); await sleep(500); assert.equal(run(next.runId).status, 'queued');
+  assert.equal((await s.call('POST', `/api/swarm/runs/${runId}/stop`, {}, who)).code, 200);
+  await over(runId, 6000); assert.equal(run(runId).status, 'stopped'); await over(next.runId, 15_000); once(next.runId, { attempts: 1 });
+});
+test('work that never ends is laid aside after its longest time, and its place is free', async () => {
+  const never = [{ file: 'consumers/keepAlive.js', from: 'mostMs:   60_000', to: 'mostMs:   1_000' }, { file: 'consumers/keepAlive.js', from: 'const probes = await runHealthProbes();', to: "const probes = await (payload.requestId.startsWith('never') ? new Promise(() => {}) : runHealthProbes());" }];
+  s = await stand('never', { env: { QUEUE_PLACES_KEEPALIVE: '1', CHECK_BREAK: JSON.stringify([...JSON.parse(process.env.CHECK_BREAK ?? '[]'), ...never]) } });
+  s.broker.inject('keep_alive', { requestId: 'never-1' }); s.broker.inject('keep_alive', { requestId: 'after-1' });
+  await s.until('the next one', () => s.broker.queues.get('keep_alive_failed_queue').messages.length === 1 && s.db.prepare("SELECT 1 FROM messages WHERE key = 'after-1' AND state = 'finished'").get(), 20_000);
+  assert.equal(s.db.prepare("SELECT state FROM messages WHERE key = 'never-1'").get().state, 'failed');
+});
+test('a restart in order: what was given back goes on at once, not after a look at who is still alive', async () => {
+  s = await stand('back', { env: { CARE_WAIT_MS: '300' } });
+  const { runId } = await say(someone(), 'slow please'); await working(runId);
+  await s.stop(s.consumer); assert.deepEqual([run(runId).status, run(runId).given], ['queued', 1]);
+  await s.startConsumer(); const from = Date.now(); await s.until('it goes on', () => run(runId).status === 'running', 20_000); assert.ok(Date.now() - from < 4000, `${Date.now() - from} ms`);
+  await over(runId); once(runId, { attempts: 2 });
 });

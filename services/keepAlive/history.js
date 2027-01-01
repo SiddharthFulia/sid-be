@@ -5,27 +5,15 @@
 // couldn't see the consumer's memory anymore. SQLite is the shared surface
 // both processes hit.
 //
-// Table auto-creates on first import. Uses the same `data/sid.db` file the
-// rest of the app writes to, so nothing new to back up.
+// Table auto-creates on first use. On the connection of the rest of the app, so
+// that a check and the end of its message are one step (message.js).
 
-import Database from 'better-sqlite3';
-import path from 'path';
+import { db as shared } from '../aiVideo/db.js';
 
-import { toWal } from '../../helpers/toWal.js';
-
-const DB_PATH = path.join(process.cwd(), 'data', 'sid.db');
-
-// Lazy-open — the consumer script uses this from a separate process, so
-// each process opens its own handle to the same file. WAL mode (set by
-// services/aiVideo/db.js in the API process) means readers don't block
-// writers, so concurrent access is safe.
-let _db = null;
+let made = false;
 function db() {
-  if (_db) return _db;
-  const made = new Database(DB_PATH);
-  try { toWal(made, { ms: 2000 }); } catch (err) { made.close(); throw err; }
-  made.pragma('synchronous = NORMAL');
-  made.exec(`
+  if (made) return shared;
+  shared.exec(`
     CREATE TABLE IF NOT EXISTS keep_alive_history (
       id           INTEGER PRIMARY KEY AUTOINCREMENT,
       requestId    TEXT NOT NULL,
@@ -39,8 +27,8 @@ function db() {
     CREATE INDEX IF NOT EXISTS idx_ka_history_started
       ON keep_alive_history(startedAt DESC);
   `);
-  _db = made;
-  return _db;
+  made = true;
+  return shared;
 }
 
 const HISTORY_MAX = 200;   // hard cap in the table — pruned on every insert
