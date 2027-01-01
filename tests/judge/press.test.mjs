@@ -212,6 +212,20 @@ test('when our part of a test takes long, nobody is too slow for that', async ()
   assert.deepEqual(statuses({ result }), ['right', 'right']);
 });
 
+test('a press that is taken back leaves nothing behind that could disturb the next one', async () => {
+  const was = PRESS.makeMs, heard = [], stop = new AbortController();
+  // Taken back at the moment when its program has just been given to the thread.
+  const maker = {
+    begin: (o, hear, fail) => theirs.begin(o, (m) => { if (m.t === 'token') { stop.abort(); PRESS.makeMs = 400; } hear(m); }, fail),
+    send: (m) => { heard.push(m.t); theirs.send(m); }, out: (b) => theirs.out(b), end: () => { heard.push('end'); theirs.end(); }, drop: () => heard.push('drop'),
+  };
+  try {
+    await assert.rejects(go({ code: code.GOOD }, stop.signal, maker), Stopped);
+    await new Promise((ok) => setTimeout(ok, 900));
+  } finally { PRESS.makeMs = was; }
+  assert.equal(heard.at(-1), 'end', `nothing comes after the end: ${heard}`);
+});
+
 test('a program that does nothing is ended soon, and the slot it had counts', async () => {
   const { result, cpuMs } = await go({ kind: 'run', code: code.straw(30_000, 'asleep'), only: ['Only the 0', 'Only the 1', 'Sample 1'] });
   assert.deepEqual(result.tests.map((t) => [t.status, t.fault?.fault]), [['slow', 'idle'], ['skipped', undefined], ['skipped', undefined]]);
