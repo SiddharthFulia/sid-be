@@ -25,6 +25,9 @@ jobs:
       - name: Root, compilers, namespaces, and a room right after another one
         if: always()
         run: JUDGE_TEST_BREAK=1 timeout 400 node --test --test-concurrency=1 tests/judge/check/again.test.mjs
+      - name: A room that is refused
+        if: always()
+        run: JUDGE_TEST_BREAK=1 timeout 400 node --test --test-concurrency=1 tests/judge/check/refused.test.mjs
       - name: Rights, names of files, measuring
         if: always()
         run: JUDGE_TEST_BREAK=1 timeout 300 node --test --test-concurrency=1 tests/judge/check/edges.test.mjs
@@ -63,6 +66,9 @@ jobs:
       - name: Root, compilers, namespaces, and a room right after another one
         if: always()
         run: '"$HOME/as" env JUDGE_TEST_BREAK=1 timeout 400 node --test --test-concurrency=1 tests/judge/check/again.test.mjs'
+      - name: A room that is refused
+        if: always()
+        run: '"$HOME/as" env JUDGE_TEST_BREAK=1 timeout 400 node --test --test-concurrency=1 tests/judge/check/refused.test.mjs'
       - name: Rights, names of files, measuring
         if: always()
         run: '"$HOME/as" env JUDGE_TEST_BREAK=1 timeout 300 node --test --test-concurrency=1 tests/judge/check/edges.test.mjs'
