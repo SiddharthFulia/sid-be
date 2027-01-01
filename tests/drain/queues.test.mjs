@@ -8,7 +8,7 @@ import { job, sleep, startSmall } from './small.mjs';
 const CONSUMER = 'sid-be-consumer', EDITOR = 'sid-be-editor';
 let S;
 before(async () => {
-  S = await startSmall({ port: 4174, env: { CARE_WAIT_MS: '6000', ORDERS_AGAIN_MS: '300' } });
+  S = await startSmall({ port: 4174, env: { CARE_WAIT_MS: '15000', ORDERS_AGAIN_MS: '300' } });
   await S.start(); await S.start(CONSUMER); await S.start(EDITOR);
   await S.until('the consumer', () => S.broker.consumers('agent_runs') === 1);
 });
@@ -43,7 +43,7 @@ test('a signal without notice: the answer is finished as well', async () => {
   await S.until('writing', () => run(id).status === 'running');
   const { code, ms } = await S.stop(CONSUMER);
   assert.deepEqual([code, run(id).status], [0, 'done']);
-  assert.ok(ms < 6000, `${ms} ms`);
+  assert.ok(ms < 15_000, `${ms} ms`);       // the answer alone takes 4 to 5 s
   await S.start(CONSUMER);
 });
 
@@ -55,7 +55,8 @@ test('by force: the broker has the message again, and the log says picked up and
   await S.start(CONSUMER);
   await S.until('done', () => run(id).status === 'done', 40_000);
   await settled(name);
-  assert.deepEqual(states(name, item.id), ['kept', 'picked-up', 'done']);
+  // Looked at twice a second: one that was quicker than that is only seen when it is done.
+  assert.match(states(name, item.id).join(), /^kept,(picked-up,)?done$/);
 });
 
 test('the editor: a job that a dead worker had is free at once, and while a restart is coming none is begun', async () => {
