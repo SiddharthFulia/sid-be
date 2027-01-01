@@ -36,7 +36,9 @@ import { program } from "../../services/care/work/programs.js";
 import { mayReadFile, signFileLink } from "../../services/auth/vault.js";
 import { listFor } from "../../services/auth/vaultOnly.js";
 import { probeClip } from "../../services/ffmpeg/probe.js";
+import { inTurn } from "../../services/ffmpeg/turn.js";
 import { forgetOrder, place } from "../../services/queues/keys.js";
+import { ipHash } from "../../services/swarm/workspace.js";
 
 const ROOT      = process.cwd();
 const LIB_DIR   = path.join(ROOT, "data", "edit-library");
@@ -485,7 +487,8 @@ async function renderEdit(req, res) {
     );
 
     logger.info(`[edit/process] ${id} · ${title} · clips=${clipsIn.length} windows=${windows.length} aspect=${aspect} fps=${fpsKey} q=${qualityKey} music=${!!musicIn}`);
-    await ffmpegRun(args, "edit-process", req.room);
+    // It computes as much as a film that is made anew, so it shares their places.
+    await inTurn(ipHash(req), () => ffmpegRun(args, "edit-process", req.room));
 
     fs.renameSync(out, whole);
     const stat = fs.statSync(whole);

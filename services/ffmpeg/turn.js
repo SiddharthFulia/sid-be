@@ -1,4 +1,4 @@
-// Films that have to be computed anew keep both cores busy for minutes. So two of them are made at a time, and a small
+// Films that have to be computed anew, and videos that are cut, keep both cores busy for minutes. So two of them are made at a time, and a small
 // one doesn't wait for a large one. Everything else of a film, its downloads and a join without computing, waits for nobody.
 //
 // Who is next: whoever has the fewest at work, then who waits longest. So nobody has both places while somebody else waits.
