@@ -62,6 +62,12 @@ test('a model is known after two runs, and until then a run may be expected to t
   often(pace, 9, 'c', 1e7, 400); assert.equal(pace.knows('c'), false);
   assert.deepEqual(pace.shown(), { startMs: 400, stepMs: 1.5e-6, mostMs: 2 * SERVER.trainMs, models: { a: { stepMs: 1.5e-6, mostMs: SERVER.trainMs } } });
 });
+test('the page expects exactly the time that the server expects, also with odd numbers', () => {
+  const pace = paceOf.server(), ops = 123_456_789_012;
+  often(pace, 9, 'small', 1e7, 433.7); often(pace, 5, 'a', 7.77e9, 9876.54321);
+  const page = JSON.parse(JSON.stringify(pace.shown())), guess = ({ stepMs }) => page.startMs + ops * stepMs;
+  assert.deepEqual([guess(page.models.a), guess(page)], [pace.guess('a', ops), pace.guess('b', ops)]);
+});
 test('a short run can show that a model is quick, but not that it is slow', () => {
   const pace = paceOf.server(), fresh = pace.of('a');
   often(pace, 5, 'a', 3e8, 4900);                                        // its scores took most of that

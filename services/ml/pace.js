@@ -52,8 +52,9 @@ export class Pace {
   }
   /** For the page, which tells the time and the limit with the same numbers. */
   shown() {
-    const numbers = (model) => ({ stepMs: Number(this.of(model).toPrecision(3)), mostMs: this.most(model) });
-    return { startMs: Math.round(this.start), ...numbers(''), models: Object.fromEntries([...this.models.keys()].filter((model) => this.knows(model)).sort().map((model) => [model, numbers(model)])) };
+    // Not rounded: with three digits the page offered a number of rows now and then that was refused again.
+    const numbers = (model) => ({ stepMs: this.of(model), mostMs: this.most(model) });
+    return { startMs: this.start, ...numbers(''), models: Object.fromEntries([...this.models.keys()].filter((model) => this.knows(model)).sort().map((model) => [model, numbers(model)])) };
   }
 }
 /** How fast the numbers of files came in lately, over whatever lines the visitors had. Nothing is said before one did. */
