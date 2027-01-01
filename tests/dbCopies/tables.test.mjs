@@ -102,3 +102,22 @@ test('npm runs it after an install, and only where PM2 runs the server from', as
   assert.ok(!P.log.includes('[database copy]')); assert.ok(!fs.existsSync(F.copies));
   const off = start(F, HOOK, [], { COPIES: 'off' }); await off.ended; assert.ok(!fs.existsSync(F.copies));
 });
+
+test('two new columns in a table that is full: nothing changes before there is a good copy, and then no run is lost', async () => {
+  const F = whole('columns'), db = new Database(F.db), names = () => { const d = new Database(F.db, { readonly: true }), all = d.prepare("SELECT name FROM pragma_table_info('ml_runs')").pluck().all(); d.close(); return ['auto', 'moves'].filter((n) => all.includes(n)); };
+  // The table as it was before them.
+  db.exec('ALTER TABLE ml_runs DROP COLUMN auto; ALTER TABLE ml_runs DROP COLUMN moves');
+  const add = db.prepare("INSERT INTO ml_runs (id, owner, model, params, seed, lane, kind, rows, columns, status, queuedAt, bytes, createdAt, endsAt) VALUES (?, 'k:x', 'pca', '{}', 1, 'server', 'none', 10, 2, 'done', ?, 0, ?, 9e12)");
+  db.transaction(() => { for (let i = 0; i < 500; i++) add.run(`r${String(i).padStart(21, '0')}`, i, i); })();
+  const all = () => { const d = new Database(F.db, { readonly: true }), rows = d.prepare('SELECT id, owner, status, createdAt, endsAt FROM ml_runs ORDER BY id').all(); d.close(); return rows; };
+  db.close(); const before = all();
+  /** Does the section work in a server that begins now? */
+  const begins = () => { const { stdout, stderr } = spawnSync(process.execPath, ['--input-type=module', '-e', `const { available } = await import(${mod('services/ml/schema.js')}); console.log('ON ' + available()); process.exit(0)`], { cwd: F.cwd, encoding: 'utf8', env: { ...process.env, NODE_ENV: 'test', COPIES: 'on' } }); assert.match(stdout, /ON /, stderr); return /ON (\w+)/.exec(stdout)[1]; };
+  const failed = start(F, HOOK, [], { COPIES: 'on', TEST_FREE_BYTES: '1000' }); await failed.ended;
+  assert.match(failed.log, /changes 2: column ml_runs\.auto, column ml_runs\.moves/); assert.match(failed.log, /NOT made: no room/);
+  assert.deepEqual([begins(), names()], ['false', []], 'it stays off and touches nothing');
+  const good = start(F, HOOK, [], { COPIES: 'on' }); await good.ended; assert.match(good.log, /good: \d+ MB/);
+  assert.deepEqual([begins(), names(), all()], ['true', ['auto', 'moves'], before]);
+  const now = new Database(F.db); assert.deepEqual(now.prepare('SELECT auto, moves, COUNT(*) AS n FROM ml_runs GROUP BY auto, moves').all(), [{ auto: 0, moves: 0, n: 500 }]); now.close();
+  const next = start(F, HOOK, [], { COPIES: 'on' }); await next.ended; assert.match(next.log, /not needed: no new tables/);
+});
