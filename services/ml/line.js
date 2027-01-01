@@ -245,7 +245,8 @@ export class Lane {
     if (status === 'done' && !job.file) this.pace.learn(job.run.model, job.run.ops, job.before);
     // Not from one whose visitor was away or too late: that says nothing about the next one.
     if (job.file && (status === 'done' || job.leaving === 'slice')) arrivals.learn(job.took * inPiece(job.run), Date.now() - job.since);
-    setImmediate(() => this.tick());
+    // Twice, so that whoever asked meanwhile is answered between the end of this one and the beginning of the next.
+    setImmediate(() => setImmediate(() => this.tick()));
   }
   pause(run, why, diary = new Diary(run.id)) {
     // Nobody loses a wait of hours because their computer fell asleep or the card was off: back in the line they stand where they were.
