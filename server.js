@@ -15,6 +15,8 @@ import { startEditor, stopEditor } from './services/editor/devWorker.js';
 import { initRooms, startRooms, stopRooms } from './services/rooms/handover.js';
 import { startCopies, stopCopies } from './services/dbCopies/index.js';
 import { countLine } from './services/metrics/lines.js';
+import { startLog } from './services/database/threads.js';
+import { flushMetrics } from './services/metrics/apiMetrics.js';
 
 const server = http.createServer(app);
 initSentinelRelay(server);
@@ -30,6 +32,8 @@ server.listen(PORT, () => {
   // line, keeping the boot log readable. The tests run without them: one that
   // happened to run on the quarter of an hour saw the launch list refresh itself.
   if (process.env.CRONS !== 'off') startCrons().catch(err => logger.error(`cron boot failed: ${err.message}`));
+  // The database waits for the disk in a thread from now on.
+  startLog();
   // Agent chat: listens for replies from the consumer and sweeps lost runs.
   startSwarm();
   // Video editor: PM2 runs its worker; without PM2 the API starts one when needed.
@@ -85,6 +89,7 @@ async function shutdown(signal) {
     await mlEnded;
     await stopAlgo();  // every answer was on the disk before it went out, so this only closes the file
     await roomsEnded;  // the next API starts its own rooms, and those read what these write down
+    await Promise.race([flushMetrics(), new Promise((r) => { setTimeout(r, 2000); })]);
     await disconnectRabbit();
     process.exit(0);
   } catch (err) {
