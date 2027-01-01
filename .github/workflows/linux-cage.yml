@@ -116,6 +116,36 @@ jobs:
         if: always()
         run: sudo journalctl --no-pager -o cat _UID="$(id -u plain)" | sort | uniq -c | sort -rn | head -40
 
+  many:
+    name: Some thousand rooms, ${{ matrix.sudo }} sudo
+    needs: first
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        sudo: [with, without]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - name: Who does it
+        run: |
+          printf '#!/bin/bash\nexec "$@"\n' > "$HOME/as"
+          if [ ${{ matrix.sudo }} = without ]; then
+            sudo useradd -m -s /bin/bash plain
+            sudo cp -r "$PWD" /home/plain/repo && sudo chown -R plain: /home/plain/repo
+            printf '#!/bin/bash\ncd /home/plain/repo && exec sudo -u plain env HOME=/home/plain PATH="%s" JUDGE_TEST_MUST=1 "$@"\n' "$PATH" > "$HOME/as"
+          fi
+          chmod +x "$HOME/as"
+      - run: '"$HOME/as" bash scripts/judge-setup.sh install small'
+      - name: Opened and closed in every way
+        run: '"$HOME/as" env JUDGE_TEST_BREAK=1 timeout 1500 node tests/judge/room/many.mjs'
+      - name: What the services said
+        if: always()
+        run: sudo journalctl --no-pager -o cat | grep -E 'sid-?judge' | sed -E 's/[0-9]+/N/g' | sort | uniq -c | sort -rn | head -30
+
   measure:
     name: How exactly it measures
     needs: first
