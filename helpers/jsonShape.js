@@ -7,7 +7,7 @@ const KIND = new Uint8Array(256);       // 0: nothing to count. One look each, f
 for (const [signs, kind] of [['"', TEXT], ['[{', OPEN], [']}', CLOSE], [',', NEXT]]) for (const sign of signs) KIND[sign.charCodeAt(0)] = kind;
 
 /** Where the text ends that begins at `from`, or -1. */
-function endOfText(buf, from) {
+export function endOfText(buf, from) {
   let at = buf.indexOf(QUOTE, from + 1);
   while (at > 0) {
     let back = at;

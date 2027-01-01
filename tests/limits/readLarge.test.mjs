@@ -57,6 +57,23 @@ test('the bytes of a file, wherever it stands, and short texts stay as they are'
   assert.ok(fileOf(got.a).bytes.equals(fileOf(plain).bytes));
 });
 
+// A file goes from the bytes into its own without becoming a text. Whatever is different about one has to come out as if it had.
+test('odd files: the same as a text would give, one after the other', async () => {
+  const good = crypto.randomBytes(MB - 1).toString('base64'), head = 'data:image/png;base64,', odd = {
+    'one = at the end': good.slice(0, -4) + 'AAA=', 'two': good.slice(0, -4) + 'AA==', 'three': good.slice(0, -4) + 'A===', 'none, but too short': good.slice(0, -2), 'for addresses': good.replaceAll('+', '-').replaceAll('/', '_'),
+    'a = in the middle': `${good.slice(0, 4000)}=${good.slice(4001)}`, 'a space': `${good.slice(0, 4000)} ${good.slice(4001)}`, 'a letter of another alphabet': `${good.slice(0, 4000)}ä${good.slice(4001)}`, 'nothing of base64': '?'.repeat(MB), 'a sign at the end': `${good.slice(0, -1)}%`,
+  };
+  const text = (v) => { try { return [v.header ?? null, sha(fileOf(v).bytes)]; } catch (err) { return err.message; } };
+  for (const [what, data] of Object.entries(odd)) { await send('/files', JSON.stringify({ a: head + data })); assert.ok(got.a instanceof SentFile, what); assert.deepEqual([text(got.a)[1], got.a.chars], [text(head + data)[1], (head + data).length], what); }
+  // As some other programs write it: with every slash escaped, or a sign written as its number.
+  for (const sent of [`{"a":"${(head + good).replaceAll('/', '\\/')}"}`, `{"a":"\\u0064${(head + good).slice(1)}"}`]) { await send('/files', sent); assert.equal(text(got.a)[1], sha(Buffer.from(good, 'base64'))); }
+  // Twice the same name: the last one counts, as always in JSON. A name can be as long as a file. And nobody can write a sign of ours.
+  const less = head + good.slice(0, 700_000);
+  await send('/files', `{"a":"${less}","a":"short","${less}" : 1,"b":["${head + good}",{"c":"${head}AAAA"}]}`);
+  assert.deepEqual([got.a, got[less], got.b[0].bytes.length, got.b[1].c], ['short', 1, MB - 1, `${head}AAAA`]);
+  for (const broken of [`{"a":"${head + good}"`, `{"a":"${head + good}",}`, `{"a":"${head + good}\n"}`, `"${head + good}"`]) assert.deepEqual(await send('/files', broken), await send('/own', broken));
+});
+
 test('where files are expected, two megabytes of other things are too much', async () => {
   const [http1, text] = await send('/files', JSON.stringify({ a: Array(5000).fill('x'.repeat(500)) }));
   assert.deepEqual([http1, JSON.parse(text).code], [413, 'TOO_LARGE']);
