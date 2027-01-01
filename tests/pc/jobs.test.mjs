@@ -12,8 +12,8 @@ afterEach(() => mock.timers.reset());
 function made() {
   const logs = [];
   let id = 0;
-  const open = ({ kind, ids, mode, say }) => {
-    const job = { id: `j${id += 1}`, kind, ids, mode, end: null, say }, lines = [];
+  const open = ({ kind, ids, do: verb, mode, say }) => {
+    const job = { id: `j${id += 1}`, kind, ids, do: verb, mode, end: null, say }, lines = [];
     const log = { job, lines, line: (l) => { assert.equal(job.end, null, 'nothing is written after the end'); lines.push(l); }, end: (how, more) => { assert.equal(job.end, null, 'a job ends once'); Object.assign(job, { end: how, code: more.code, say: more.say ?? job.say }); } };
     logs.push(log);
     return log;
@@ -52,7 +52,7 @@ test('a normal stop: the steps of the PC become lines, its word ends the job', a
   say(A);
   const waits = pc.orders({ ...A, after: 0 });
   const job = press('stop', 'learning');
-  assert.deepEqual([job.kind, job.ids, job.mode, job.say], ['pc', ['learning'], 'normal', 'Stop: Machine learning']);
+  assert.deepEqual([job.kind, job.ids, job.do, job.mode, job.say], ['pc', ['learning'], 'stop', 'normal', 'Stop: Machine learning']);
   const [order] = await waits;
   assert.deepEqual(Object.keys(order).sort(), ['do', 'mode', 'n', 'program', 'until']);
   assert.equal(pc.view().programs.find((p) => p.name === 'learning').job, job.id);
@@ -95,6 +95,27 @@ test('all: one order, the programs tick off one by one, and what is switched off
   assert.deepEqual(states(logs[0]).slice(0, 2), ['all finishing', 'sound stopped']);
   assert.equal(states(logs[0]).filter((s) => s.endsWith(' done')).length, 5);
   assert.equal(logs[0].job.end, 'done');
+});
+
+test('this server ends: every open job says what is known, and nothing new begins', async () => {
+  const { pc, logs, press, say } = made();
+  say(A);
+  const waits = pc.orders({ ...A, after: 0 });
+  press('stop', 'learning');
+  const [order] = await waits;
+  press('stop', 'sound');                                // nobody asks at the moment, so this one is still here
+  const died = (log) => log.lines.findLast((l) => l.died).died;
+  const before = logs.map(died);                         // what the next server finds when this one is ended by force
+  pc.close();
+  assert.deepEqual(logs.map((l) => [l.job.end, l.job.code]), [['failed', 'RESTARTED'], ['failed', 'RESTARTED']]);
+  assert.match(logs[0].job.say, /after the order had gone out.*never heard how it ended/);
+  assert.match(logs[1].job.say, /before the order went out.*nothing was done.*press again/);
+  assert.deepEqual(before, logs.map((l) => l.job.say), 'by force it says the same');
+  assert.deepEqual(await pc.orders({ ...A, after: order.n }), [], 'and what it says is not done does not go out any more');
+  say(A, { log: [{ n: order.n, step: 'done' }] });
+  assert.equal(logs[0].job.end, 'failed', 'a word that comes too late changes nothing');
+  assert.throws(() => press('start', 'sound'), refused(503, 'RESTARTING'));
+  assert.equal(logs.length, 2);
 });
 
 test('nobody fetches it: nothing was done, and the log says so', () => {
