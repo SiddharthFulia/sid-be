@@ -93,7 +93,7 @@ lean (a Cinema shot can produce ~25 KB of log JSON otherwise).
 |---|---|---|
 | `idx_job_logs_job` | `(jobId, lane, ts DESC)` | per-job tail |
 | `idx_job_logs_ts` | `(ts DESC)` | global tail (admin) |
-| **NEW** `idx_job_logs_render` | `(cinemaRenderId, ts ASC)` | `/api/cinema/render/:renderId/logs` (chronological across all shots) |
+| `idx_job_logs_render` | `(cinemaRenderId, ts ASC)` | `/api/cinema/render/:renderId/logs` (chronological across all shots). Made when the server starts |
 
 ## `made_by` — which browser made what, for every lane
 
