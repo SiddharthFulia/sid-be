@@ -9,6 +9,7 @@ import logger from '../../helpers/logger.js';
 import { closeStreams as closeMlStreams } from '../../controllers/ml/index.js';
 import { closeStreams as closeChatStreams } from '../../controllers/swarm/index.js';
 import { disconnect as disconnectBroker } from '../aiVideo/messageQueue.js';
+import { startOrders } from '../aiVideo/orders.js';
 import { stopCopies } from '../dbCopies/index.js';
 import { stopEditor } from '../editor/devWorker.js';
 import * as metrics from '../metrics/apiMetrics.js';
@@ -42,6 +43,7 @@ export function beginAndEnd(server) {
   });
   part.follow();
   setTimeout(takeUp, RESUME_MS).unref();
+  startOrders();
 
   let stopping = false;
   async function stop(signal) {

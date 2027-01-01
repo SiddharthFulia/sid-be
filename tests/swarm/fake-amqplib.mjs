@@ -22,6 +22,11 @@ class Channel extends EventEmitter {
   async close() {}
 }
 
+/** The broker says when it has a message. */
+class ConfirmChannel extends Channel {
+  sendToQueue(name, buf, props = {}, done = () => {}) { if (!this.conn.open) throw new Error('Channel closed'); this.conn.call('send', { name, content: buf.toString('base64'), props }).then(() => done(null), done); return true; }
+}
+
 class Connection extends EventEmitter {
   constructor(socket) {
     super();
@@ -47,6 +52,7 @@ class Connection extends EventEmitter {
   post(op, data) { if (!this.open) throw new Error('Channel closed'); this.socket.write(`${JSON.stringify({ op, ...data })}\n`); }
   call(op, data) { return new Promise((resolve, reject) => { const id = ++this.next; this.pending.set(id, { resolve, reject }); try { this.post(op, { id, ...data }); } catch (e) { reject(e); } }); }
   async createChannel() { return new Channel(this); }
+  async createConfirmChannel() { return new ConfirmChannel(this); }
   async close() { this.socket.end(); }
 }
 
