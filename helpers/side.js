@@ -49,7 +49,7 @@ export class Side {
   }
 
   start() {
-    const thread = new Worker(new URL('../workers/side.js', import.meta.url), { workerData: { module: this.module, nice: this.nice }, resourceLimits: { maxOldGenerationSizeMb: this.heap, maxYoungGenerationSizeMb: 24 } });
+    const thread = new Worker(new URL('../workers/side.js', import.meta.url), { execArgv: [], workerData: { module: this.module, nice: this.nice }, resourceLimits: { maxOldGenerationSizeMb: this.heap, maxYoungGenerationSizeMb: 24 } });
     const lost = (err) => {
       if (this.thread !== thread) return;
       this.thread = null;
