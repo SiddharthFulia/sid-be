@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 const { DAY, browser, close, counted, db, later, log, player, rowOf } = await import('./stand.mjs');
 const { SQL, makePlace } = await import('../../services/player/store.js');
 const { setLike, whoHash } = await import('../../services/games/likes.js');
+const algo = await import('../../services/algo/store.js'), { questions } = await import('../../services/algo/list.js');
 test.after(close);
 
 const ids = () => db.prepare('SELECT handle FROM player_accounts ORDER BY id').pluck().all();
@@ -54,6 +55,21 @@ test('who only liked a game has used the account, and stays', async () => {
   assert.ok(rowOf(liker.id) && !rowOf(took.id) && !rowOf(nobody.id));
   assert.deepEqual(db.prepare('SELECT whoHash FROM game_likes').pluck().all(), [whoHash({ account: id })]);
   assert.deepEqual(counted().totals, counted().real);
+});
+
+test('while the stars and runs are not open yet nobody goes and nobody is noted as used, and a newcomer waits for them', async () => {
+  db.exec('DELETE FROM player_accounts; UPDATE player_totals SET accounts = 0, bytes = 0, results = 0; DELETE FROM swarm_rate');
+  const starred = await player(), nobody = await player(), slug = [...questions().keys()][0];
+  assert.equal((await starred.ask('PUT', `/algo/stars/${slug}`, {})).http, 200);
+  for (let i = 0; i < 7; i++) await player();
+  later(91 * DAY); await algo.close(); assert.equal(algo.isOpen(), false);
+  const all = () => db.prepare('SELECT handle, updatedAt FROM player_accounts ORDER BY id').all(), was = all();
+  makePlace(); assert.deepEqual(all(), was);
+  assert.equal((await browser().join('patient')).http, 201); assert.equal(algo.isOpen(), true);
+  assert.ok(rowOf(starred.id) && !rowOf(nobody.id) && rowOf('patient'));
+  // The export waits for them as well.
+  const back = await starred.login(starred.id); assert.equal(back.http, 200); await algo.close();
+  const { text } = await starred.get('/export'); assert.deepEqual(JSON.parse(text).algorithms.questions.map((x) => x.question), [slug]);
 });
 
 test('hundreds who only liked something are not in the way of finding one who did nothing, and are asked for once', async () => {

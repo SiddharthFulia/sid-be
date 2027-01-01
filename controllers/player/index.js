@@ -115,9 +115,10 @@ export const deleteMe = loggedIn(async (req, res, { player, who }) => {
   clearCookie(res);
   return success(res, {});
 });
-export const getExport = loggedIn((_req, res, { player }) => {
+export const getExport = loggedIn(async (_req, res, { player }) => {
+  const mine = await accounts.everything(player);
   res.set({ 'Content-Type': 'application/json; charset=utf-8', 'Content-Disposition': 'attachment; filename="my-progress.json"' });
-  return res.send(JSON.stringify(accounts.everything(player), null, 2));
+  return res.send(JSON.stringify(mine, null, 2));
 });
 
 /** Saves what fits, into the account and into what may be added from here today. `why` is the sentence for the player when something found no room. */
