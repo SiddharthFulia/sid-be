@@ -11,6 +11,7 @@ stands can be read in the database**, whatever the broker, the network or a rest
 | `messages.js` | the rules: into the line, claim, sign of life, end, give back, time over, the owner's two buttons |
 | `send.js` | to the broker, and again as long as it has not said that it has it |
 | `log.js`, `story.js`, `mine.js` | what became of an order, for the one who ordered |
+| `keys.js` | the same order of a visitor twice is one order |
 | `view.js`, `others.js` | the owner's view, with the lines that keep their state in a table of their own |
 
 ## A message
@@ -38,6 +39,24 @@ minutes while the broker's queue is empty at two looks. One message too many doe
 
 Without these tables (`services/dbCopies` makes them only when there is a good copy) everything runs as before: orders are
 sent, nobody claims, results are taken unless the job is finished.
+
+## An order that is sent twice
+
+A page makes a key for each press and sends the same one with each repeat: `Idempotency-Key`, 16 to 64 of `[A-Za-z0-9_-]`.
+`data.orderKeys` in `GET /api/health` says that keys are kept. `orderKey` stands before the limit of a route, `place()` in the
+controller makes the job and writes down its key in one transaction.
+
+| the same key again | |
+|---|---|
+| for the same | the answer of the first time. It counts against no limit, and while the first is still taken in, it waits for it up to 20 s, then 409 `ORDER_BUSY` |
+| for something else | 409 `ORDER_OTHER`. Compared are route, query and the JSON, of a form its size |
+| after its job was deleted | 410 `ORDER_GONE`: the kept answer goes with the job |
+| after a refusal, or after 24 hours | a new order |
+
+A key belongs to whoever sent it: `X-Client-Key`, otherwise `X-Workspace-Key`, `X-Toolbox-Key`, the address. Somebody else with the
+same key has an order of their own and hears nothing of the first. Kept are hashes of the two and the answer, no address and no key.
+A new route that begins something: `orderKey` before its limit, `place()` around what makes the row, its address in
+`services/apiCatalog/entry.js`, and if its job has a table of its own, a trigger in `table.js`.
 
 ## The PC
 
@@ -88,6 +107,7 @@ ended on a day is counted beside them. They stand `apart`: without `queue` the l
 | | |
 |---|---|
 | `ORDERS_AGAIN_MS` | 15000. So long a message may be on its way before it is sent once more |
+| `ORDER_WAIT_MS` | 20000. So long a repeat waits for the first |
 | `QUEUE_LOST_MS`, `QUEUE_LOOK_MS` | 120000 and 60000. After that a queue that is empty while messages wait is filled again |
 
 Tests: `node --test "tests/queues/*.test.mjs"`, with a made-up broker. `RABBITMQ_REAL` takes a real one.
