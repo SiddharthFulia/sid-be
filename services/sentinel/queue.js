@@ -1,42 +1,17 @@
-// RabbitMQ publisher for Sentinel UPLOAD jobs (contract §6). Rides the
-// shared connection/channel owned by services/aiVideo/messageQueue.js —
-// one connection per process keeps us under CloudAMQP's 40-connection cap.
+// Videos to watch, for the PC. They take the way of every line (services/queues): written down, sent, and
+// sent again as long as the broker has not said that it has them.
 // LIVE sessions bypass the queue entirely (direct WS "start").
 
-import { getChannel } from '../aiVideo/messageQueue.js';
-import logger from '../../helpers/logger.js';
+import { db } from '../aiVideo/db.js';
+import { publishLiveJob } from '../aiVideo/messageQueue.js';
+import { forget, messageOf, put } from '../queues/messages.js';
+import { updateSession } from './store.js';
 
-const QUEUE_LIVE_PROCESS = 'live.process';
-
-const PUBLISH_MAX_ATTEMPTS = 3;
-const PUBLISH_RETRY_BASE_MS = 200;
-
-export async function publishLiveProcess(payload) {
-  const body = Buffer.from(JSON.stringify({ ...payload, enqueuedAt: Date.now() }));
-  let lastErr = null;
-  for (let attempt = 1; attempt <= PUBLISH_MAX_ATTEMPTS; attempt++) {
-    const ch = await getChannel();
-    if (!ch) { lastErr = 'broker unavailable'; break; }
-    try {
-      // assertQueue is idempotent — cheap insurance that survives channel
-      // recycles without needing our own "asserted" bookkeeping.
-      await ch.assertQueue(QUEUE_LIVE_PROCESS, { durable: true });
-      const ok = ch.sendToQueue(QUEUE_LIVE_PROCESS, body, {
-        persistent: true,
-        contentType: 'application/json',
-      });
-      if (ok) {
-        if (attempt > 1) logger.info(`RabbitMQ live.process publish recovered on attempt ${attempt}`);
-        return true;
-      }
-      lastErr = 'backpressure';
-    } catch (err) {
-      lastErr = err.message;
-    }
-    if (attempt < PUBLISH_MAX_ATTEMPTS) {
-      await new Promise(r => setTimeout(r, PUBLISH_RETRY_BASE_MS * Math.pow(2, attempt - 1)));
-    }
-  }
-  logger.error(`RabbitMQ live.process publish failed after ${PUBLISH_MAX_ATTEMPTS} attempts: ${lastErr}`);
+/** The session waits from now on, and its message is written down in the same step. False: it can't be sent, now or later. */
+export async function startWatching(session, payload) {
+  db.transaction(() => { updateSession(session.id, { status: 'queued', error: null }); put('live', session.id, payload); }).immediate();
+  if (await publishLiveJob(payload) || (process.env.RABBITMQ_URL && messageOf('live', session.id))) return true;
+  forget('live', session.id);
+  updateSession(session.id, { status: session.status });
   return false;
 }
