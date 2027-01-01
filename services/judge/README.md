@@ -95,7 +95,7 @@ Stops it. The stream ends with `done`, `verdict: 'stopped'`.
 ## How it is built
 
     API                                            sid-be-judge
-    controllers/judge   the addresses              workers/judge.js       the process
+    controllers/judge   the addresses              workers/judge.js       the process, its start (the rest: judgeWork.js)
     line.js             the line, the listeners    work.js                who is next, slots, beginning and ending
     input.js            what an order may be       press.js               one press, from the code to the result
     limits.js  who.js                              maker.js               a thread per slot: workers/judgeMaker.js

@@ -28,7 +28,7 @@ test('no process is given up because it fell a few times in a row, each waits a 
 });
 
 test('PM2 waits longer than a process takes to end in order, and the signal is for the process alone', () => {
-  const limit = { 'sid-be': 18_000, 'sid-be-consumer': 10_000, 'sid-be-editor': 10_000 };
+  const limit = { 'sid-be': 18_000, 'sid-be-consumer': 10_000, 'sid-be-editor': 10_000, 'sid-be-judge': 11_500 };
   for (const app of apps) {
     assert.equal(app.treekill, false, app.name);
     assert.ok(app.kill_timeout > (limit[app.name] ?? 0), app.name);
