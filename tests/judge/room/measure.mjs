@@ -1,5 +1,5 @@
 // How exactly the room measures: the same program many times, alone and with others beside it; memory; many tests in one process.
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { cpus, homedir } from 'node:os'
 import { join } from 'node:path'
 import { _openRaw, state } from '../../../services/judge/room.js'
@@ -12,7 +12,7 @@ const home = process.env.JUDGE_HOME || (there.mode === 'system' ? '/opt/sid-judg
 const stat = (a) => { const s = [...a].sort((x, y) => x - y); return `${s[0].toFixed(0)} … ${s[s.length >> 1].toFixed(0)} … ${s.at(-1).toFixed(0)}` }
 const make = async (lang, code, more = {}) => {
   const v = findVersion(lang), t = performance.now(), room = await _openRaw({ socket: there.socket, v, files: { [v.lang.file]: code }, ...more })
-  const opened = performance.now() - t, made = await room.compile(); if (!made.ok) throw new Error(made.text || made.why)
+  const opened = performance.now() - t, made = await room.compile(); if (!made.ok) throw new Error(made.text || made.detail)
   return Object.assign(room, { opened, made })
 }
 console.log(`${cpus().length} cores, ${there.mode}, kernel ${readFileSync('/proc/version', 'utf8').split(' ')[2]}`)
@@ -65,7 +65,8 @@ for (const [lang, code] of [['cpp', '#include <iostream>\nint f(int n) { volatil
 }
 
 console.log('\nother ways to start gVisor: opening, compiling (wall ms), 100000 lines with endl (cpu ms)')
-writeFileSync(join(home, 'measure'), '')
+writeFileSync(join(home, 'measure'), '')      // the warden takes these three options only while this file is there, and the setup doesn't finish with it
+process.on('exit', () => rmSync(join(home, 'measure'), { force: true }))
 for (const flags of [[], ['--directfs=true'], ['--overlay2=all:memory'], ['--file-access=shared']]) {
   const row = []
   for (const lang of ['cpp', 'python', 'java', 'ts'].filter((l) => there.languages[l])) {
