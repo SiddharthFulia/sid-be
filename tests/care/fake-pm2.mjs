@@ -6,6 +6,10 @@
 //   dead      it is online, but doesn't answer          crash     it never gets online
 //   dies      it answers and is gone a second later     old       the process before keeps the port
 //   no-db     health is fine, the rest is not           consumer  only sid-be-consumer never gets online
+//   falls     it is online and gone again, over and over, with a wait between that grows
+//
+// A program with the status 'waiting restart' comes by itself after so many looks as its `wait` says.
+// Until then PM2 answers a restart with a fault, and leaves out the programs behind it.
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -24,7 +28,12 @@ function start(p) {
   Object.assign(p, { status: bad ? 'errored' : 'online', pid: bad ? 0 : Math.max(1000, ...list.map((x) => x.pid)) + 1, restarts: (p.restarts ?? 0) + 1, before: p.since, since: Date.now(), how, revision });
 }
 
+const falls = (p) => { Object.assign(p, { status: 'waiting restart', wait: 2 }); };      // its old number stays in the list
+const waits = (p) => { if (p.status !== 'waiting restart') return false; console.error(`[PM2][ERROR] Process with pid ${p.pid} already exists`); process.exitCode = 1; return true; };
+
 if (command === 'jlist') {
+  for (const p of list) { if (p.status === 'online' && p.how === 'falls') falls(p); else if (p.status === 'waiting restart' && --p.wait <= 0) start(p); }
+  save();
   console.log('\n>>>> In-memory PM2 is out-of-date, do:\n>>>> $ pm2 update\n[PM2] words in brackets');
   console.log(JSON.stringify(list.map(({ name: n, pid, status, restarts, since, memory, cpu, revision }) => ({
     name: n, pid, monit: { memory, cpu },
@@ -34,10 +43,14 @@ if (command === 'jlist') {
   for (const f of fs.readdirSync(path.join(home, '.pm2/logs'))) if (list.some((p) => f.startsWith(`${p.name}-`))) fs.truncateSync(path.join(home, '.pm2/logs', f));
   console.log('[PM2] Logs flushed');
 } else if (command === 'restart' && list.some((p) => p.name === name)) {
-  start(list.find((p) => p.name === name)); save();
+  const p = list.find((x) => x.name === name);
+  if (!waits(p)) { start(p); save(); }
 } else if (command === 'startOrRestart') {
   for (const [, n] of fs.readFileSync(path.join(app, name), 'utf8').matchAll(/name: "([\w-]+)"/g)) {
+    const only = process.argv[process.argv.indexOf('--only') + 1].split(',');
+    if (process.argv.includes('--only') && !only.includes(n)) continue;
     if (!list.some((p) => p.name === n)) list.push({ name: n, memory: 1, cpu: 0 });
+    if (waits(list.find((p) => p.name === n))) break;
     start(list.find((p) => p.name === n));
   }
   save();

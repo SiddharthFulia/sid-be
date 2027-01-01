@@ -17,7 +17,7 @@
 #
 #   code   NOTHING_NEW                          done, there was no newer version
 #          NOT_ALL, NOT_DONE                    some of what was asked didn't work, or nothing of it
-#          NOT_READY, NO_ROOM, NOT_FETCHED      a deploy that changed nothing
+#          NOT_READY, NO_ROOM, NOT_FETCHED      a deploy or a restart that changed nothing
 #          WENT_BACK, NOT_UP, DOWN              the version before runs; a program didn't come up; the API doesn't answer
 #          GONE, REFUSED                        the key fits nothing any more; in use, a link, another disk
 #          TOO_LONG, STOPPED, BROKE             over 40 minutes; somebody ended it; the script itself failed
@@ -36,6 +36,7 @@ readonly IDS=(pip-cache npm-cache apt-cache journal old-logs site-logs join-uplo
 readonly NAMES=(sid-be-consumer sid-be-editor face-service sid-be)     # the API last
 MOST=2400                                                              # seconds for a whole job
 readonly KEEP_JOBS=50
+readonly START_NEEDS=$(( 200 * 1024 * 1024 ))                           # free on the disk, or nothing is restarted
 readonly JOURNAL_KEEPS=$(( 200 * 1024 * 1024 ))
 readonly NO_RIGHTS='This needs administrator rights, and the server does not give them to the site.'
 readonly NOTHING='There is nothing to clean.'
@@ -811,12 +812,24 @@ answers() {   # the second it was restarted
 # Is a program up again? A new process, online, and after a while still the same one. The API has to
 # answer as well, in the end with something out of the database. AFTER is how long that took.
 up() {   # name, number of the process before, the second it was restarted
-  local name=$1 was=$2 from=$3 until=$(( SECONDS + 90 )) watch=8 pause=2 pid times since
+  local name=$1 was=$2 from=$3 until=$(( SECONDS + 90 )) watch=8 pause=2 falls=20 pid times since gone='' first='' fell=''
   if [[ $name == sid-be ]]; then watch=15; fi
-  if [[ -n $R ]]; then until=$(( SECONDS + 9 )) watch=2 pause=0.5; fi
+  if [[ -n $R ]]; then until=$(( SECONDS + 9 )) watch=2 pause=0.5 falls=6; fi
   while (( SECONDS < until )); do
     sleep "$pause"
     processes && row "$name" || continue
+    # PM2 has given it up and doesn't try again by itself, so nobody has to wait.
+    if [[ $STATUS == errored && $gone == "$TIMES" ]]; then return 1; fi
+    gone=''
+    if [[ $STATUS == errored ]]; then gone=$TIMES; fi
+    # One that falls is started again, after a wait that grows up to 15 seconds. It may stay up then, but
+    # nobody waits longer for that.
+    first=${first:-$TIMES}
+    if [[ $STATUS == waiting_restart || $TIMES != "$first" ]]; then
+      fell=${fell:-$SECONDS}
+      # Four times in a row is no accident.
+      if (( SECONDS > fell + falls || TIMES >= first + 4 )); then return 1; fi
+    fi
     [[ $STATUS == online && $PID != "$was" && $PID != 0 ]] || continue
     [[ $name != sid-be ]] || answers "$from" || continue
     pid=$PID times=$TIMES since=$SECONDS
@@ -834,9 +847,14 @@ up() {   # name, number of the process before, the second it was restarted
 was_pid() { local a; read -r _ _ _ _ _ _ a _ <<<"$1"; printf '%s' "$a"; }
 seconds() { if (( $1 == 1 )); then J='1 second'; else J="$1 seconds"; fi; }
 
+# On a full disk a program may not start any more, or start with half of what it can. The ones that run
+# go on, and the page can still clean. That must not be given away for a restart.
+room_to_start() { ! free_room "$APP" || (( FREE >= START_NEEDS )); }
+
 do_restart() {
   local what=$1 name was from bad='' down=''
   local -a names=()
+  if ! room_to_start; then human "$FREE"; stop NO_ROOM "Only $SIZE are free on the disk. Clean first: on a full disk a restart may not come back."; return; fi
   if ! pm2_lives || ! processes; then stop NOT_READY 'PM2 is not running, so nothing could be restarted.'; return; fi
   for name in "${NAMES[@]}"; do
     [[ $what == all || $what == "$name" ]] || continue
@@ -933,11 +951,18 @@ do_deploy() {
     return
   fi
 
-  for r in "${HAD[@]}"; do name=${r%% *}; row "$name" || true; before[$name]=$PID; if [[ $STATUS == online ]]; then online[$name]=yes; fi; done
+  processes || ROWS=("${HAD[@]}")                     # PM2 may have started something by itself meanwhile
+  for r in "${HAD[@]}"; do
+    read -r name i _ <<<"$r"
+    if [[ $i == online ]]; then online[$name]=yes; fi
+    row "$name" || true
+    before[$name]=$PID
+  done
+  if ! room_to_start; then go_back 'The disk is too full now to start the new version.'; return; fi
   line programs 'The programs are restarted.'
   RESTARTED=yes
   from=$SECONDS
-  pm2 240 startOrRestart ecosystem.config.cjs --update-env || true
+  start_all
   stop_again
   if ! up sid-be "${before[sid-be]:-0}" "$from"; then go_back 'The new version does not answer.'; return; fi
   seconds "$AFTER"; line sid-be "It answers, after $J." '' true
@@ -952,6 +977,34 @@ do_deploy() {
   save_list
   delete packages "$CARE/before" me || true
   finish done '' "The newest version runs: $title"
+}
+
+# All programs of ecosystem.config.cjs, with its settings. How PM2 ends says little: for one that fell and
+# waits for its next start it reports a fault, though that one comes by itself, and it may leave out
+# those behind it. They get a second call. Whether everything runs is for `up` to find out.
+start_all() {
+  local r name pid _
+  local -a all=() missed=()
+  local -A had=()
+  for r in "${ROWS[@]}"; do read -r name _ _ _ _ _ pid _ <<<"$r"; had[$name]=$pid; done
+  if pm2 240 startOrRestart ecosystem.config.cjs --update-env; then return 0; fi
+  processes && (( ${#ROWS[@]} )) || return 0
+  mapfile -t all < <("${RUN[@]}" "$NODE" -p 'require("./ecosystem.config.cjs").apps.map((a) => a.name).join("\n")' 2>/dev/null </dev/null)
+  for name in "${all[@]%$'\r'}"; do
+    [[ $name =~ ^[A-Za-z0-9._-]+$ ]] || continue
+    if ! row "$name" || [[ $STATUS == errored || ( $STATUS == online && $PID == "${had[$name]-}" ) ]]; then missed+=("$name"); fi
+  done
+  (( ${#missed[@]} )) || return 0
+  pm2 240 startOrRestart ecosystem.config.cjs --only "$(IFS=,; printf '%s' "${missed[*]}")" --update-env || true
+}
+
+# For the deploy of GitHub, which asks PM2 itself: does all of it run?
+runs() {
+  local name bad=''
+  runtime
+  for name in sid-be sid-be-consumer sid-be-editor; do up "$name" 0 "$(( SECONDS - 600 ))" || bad+="${bad:+, }$name"; done
+  [[ -z $bad ]] || quit 1 "This does not stay up: $bad"
+  printf 'Everything runs, and the API answers.\n'
 }
 
 stop_again() {   # startOrRestart starts everything, also what somebody stopped on purpose
@@ -996,6 +1049,8 @@ end_npm() {
 # What PM2 starts after the whole server was off. Never a shorter list than the one it has.
 save_list() {
   local n
+  # On a full disk `pm2 save` can leave its list and the copy of it empty, and then nothing comes up when the machine starts.
+  if ! room_to_start; then line programs 'The disk is too full for PM2 to write down its list, so it stays as it was.'; return; fi
   n=$(timeout -k 5 20 "$NODE" -e 'console.log(JSON.parse(require("fs").readFileSync(0, "utf8")).length)' <"$PM2DIR/dump.pm2" 2>/dev/null) || n=0
   n=${n%$'\r'}
   if ! processes || (( ${#ROWS[@]} < n )); then line programs 'PM2 knows fewer programs now than it has written down, so its list stays as it was.'
@@ -1011,17 +1066,18 @@ go_back() {   # why
   end_npm
   # Only our own git can have left a lock behind: there was none at the start.
   in_git 60 reset --hard --quiet "$OLD" || { rm -f -- "$APP/.git/index.lock"; in_git 60 reset --hard --quiet "$OLD"; } || bad=yes
-  # Meanwhile PM2 may have started something by itself, with new files and half of the packages.
-  processes || true
-  for r in "${HAD[@]}"; do
-    read -r name _ _ was _ <<<"$r"
-    if ! row "$name" || [[ "$TIMES $PID" != "$was $(was_pid "$r")" ]]; then RESTARTED=yes; fi
-  done
   if [[ -d $CARE/before ]]; then
     if [[ -e $CARE/broken ]]; then delete packages "$CARE/broken" me || true; fi
     if [[ -e $APP/node_modules ]]; then mv -T -- "$APP/node_modules" "$CARE/broken" 2>/dev/null || bad=yes; fi
     if [[ -e $APP/node_modules ]] || ! mv -T -- "$CARE/before" "$APP/node_modules" 2>/dev/null; then bad=yes; fi
   fi
+  # Meanwhile PM2 may have started something by itself, with new files and half of the packages.
+  # So this look comes when everything lies as it was: what starts from here on starts right.
+  processes || true
+  for r in "${HAD[@]}"; do
+    read -r name _ _ was _ <<<"$r"
+    if ! row "$name" || [[ "$TIMES $PID" != "$was $(was_pid "$r")" ]]; then RESTARTED=yes; fi
+  done
   if [[ -z $bad ]]; then rm -f -- "$CARE/deploying"; else why+=" The version before could not be put back whole. Over SSH: cd ~/${APP##*/} && git reset --hard ${OLD:0:12} && npm install --omit=dev && pm2 restart all"; fi
   if [[ -n $bad && -z $RESTARTED ]]; then DEPLOY=''; stop BROKE "$why"; return; fi
   if [[ -z $RESTARTED ]]; then
@@ -1037,7 +1093,7 @@ go_back() {   # why
   local -A before=()
   for r in "${ROWS[@]}"; do name=${r%% *}; row "$name"; before[$name]=$PID; done
   from=$SECONDS
-  pm2 240 startOrRestart ecosystem.config.cjs --update-env || true
+  start_all
   stop_again
   DEPLOY=''
   if up sid-be "${before[sid-be]:-0}" "$from"; then
@@ -1343,7 +1399,9 @@ work() {
   trap 'broke' EXIT
   trap 'CODE=STOPPED; exit 1' TERM INT
   trap '' HUP PIPE
-  [[ -s $FILE ]] || first_line "$@"
+  # On a full disk the first line may be missing, or only half of it may be there.
+  local l=''
+  if ! { IFS= read -r l <"$FILE"; } 2>/dev/null || [[ $l != *'}' ]]; then CUT=$'\n'; first_line "$@"; fi
   runtime
   local kind=$1; shift
   "do_${kind//-/_}" "$@"
@@ -1465,6 +1523,7 @@ care.sh looks after this server.
   state                    what can be cleaned and what runs, as JSON. Changes nothing
   clean <id> [<id> ...]    pip-cache npm-cache apt-cache journal old-logs site-logs join-uploads ollama old-snaps
   restart <name> | all     sid-be sid-be-consumer sid-be-editor face-service
+  runs                     waits until all programs run and the API answers, and says whether they do
   deploy [again]           the newest version of GitHub, and back to the one before if it doesn't answer
   home                     what lies in the home folder and in its trash, as JSON. Changes nothing
   trash <key>, untrash <key>, empty-trash
@@ -1482,6 +1541,7 @@ main() {
   case $1 in
     state) case ${2-} in quick|busy) state "$2" ;; *) state all ;; esac ;;
     newest) newest ;;
+    runs) runs ;;
     home) home ;;
     start) shift; start "$@" ;;
     work) shift; work "$@" ;;

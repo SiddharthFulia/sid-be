@@ -41,8 +41,9 @@ test('restart: one, all of them, one that was stopped on purpose and one that do
   assert.match(all.lines.filter((l) => l.step === 'sid-be').at(-1).say, /^It answers again, after \d+ seconds?\.$/);
 
   b.put('/stuck', 'sid-be-consumer');
-  const bad = await b.job('restart', 'sid-be-consumer');
+  const before = b.calls().length, bad = await b.job('restart', 'sid-be-consumer');
   assert.deepEqual([bad.end, bad.code, bad.say], ['failed', 'NOT_UP', 'Not everything came up again: sid-be-consumer.']);
+  assert.ok(b.calls().slice(before).filter((c) => c === 'pm2 jlist').length <= 5, 'PM2 has given it up, so nobody waits');
   assert.equal(b.start('restart', 'somebody-else').code, 64);
   assert.equal(b.start('restart').code, 64);
   assert.equal(b.start('restart', 'all', 'sid-be').code, 64);
@@ -167,7 +168,7 @@ test('deploy: what was stopped on purpose stays stopped, and old leftovers are n
   assert.equal(job.lines.filter((l) => l.step === 'sid-be-editor').length, 2);
 });
 
-for (const how of ['dead', 'crash', 'dies', 'no-db', 'old', 'consumer']) {
+for (const how of ['dead', 'crash', 'dies', 'no-db', 'old', 'consumer', 'falls']) {
   test(`deploy: the new version is not good (${how}), and the one before runs again`, async () => {
     const { b, push, head } = await site();
     const id = head(), was = pids(b);
@@ -208,4 +209,44 @@ test('deploy: one that died in the middle does not spoil the way back of the nex
   assert.equal(job.code, 'WENT_BACK');
   assert.ok(job.lines.some((l) => l.step === 'look'));
   assert.deepEqual([head(), packages(b), left(b)], [good, ['one'], CLEAN]);
+});
+
+test('one that fell and waits for its next start: PM2 reports a fault, and it comes by itself', async () => {
+  const { b, push, head } = await site();
+  const waits = (name) => fs.writeFileSync(b.at('/pm2.json'), JSON.stringify(b.programs().map((p) => (p.name === name ? { ...p, status: 'waiting restart', wait: 3 } : p))));
+  waits('face-service');
+  const one = await b.job('restart', 'face-service');
+  assert.deepEqual([one.end, one.say], ['done', 'face-service runs again.']);
+
+  const was = pids(b), next = push({ 'npm.txt': 'hang' });
+  const { job } = b.start('deploy');
+  for (let i = 0; i < 600 && !b.there('/hangs'); i++) await sleep(100);      // eslint-disable-line no-await-in-loop
+  waits('sid-be-consumer');                                                   // with half of the packages it fell
+  b.put('/go-on');
+  let end;
+  for (let i = 0; i < 1200 && !end; i++) { await sleep(100); end = b.lines(job).find((l) => l.end); }      // eslint-disable-line no-await-in-loop
+  assert.deepEqual([end.end, head()], ['done', next], JSON.stringify(b.lines(job)));
+  assert.ok(b.programs().every((p) => p.status === 'online'));
+  for (const n of ['sid-be', 'sid-be-consumer', 'sid-be-editor']) assert.notEqual(pids(b)[n], was[n], n);      // also the one PM2 left out
+  assert.deepEqual(does(b, 'startOrRestart').map((c) => c.includes('--only')), [false, true]);
+});
+
+test('on a full disk nothing is restarted: what runs goes on, and the page can still clean', async () => {
+  const { b, push, head } = await site();
+  const real = b.sh('command -v stat').trim(), was = pids(b), old = head();
+  // so many blocks of 4 KB are free
+  b.tool('stat', `if [[ $1 == -f && -e "${b.R}/free" ]]; then echo "$(<"${b.R}/free") 4096"; exit; fi\nexec ${real} "$@"`);
+  b.put('/free', '221');
+  for (const args of [['restart', 'all'], ['restart', 'sid-be']]) {
+    const job = await b.job(...args);      // eslint-disable-line no-await-in-loop
+    assert.deepEqual([job.end, job.code, job.say], ['failed', 'NO_ROOM', 'Only 884 KB are free on the disk. Clean first: on a full disk a restart may not come back.']);
+  }
+  push({ 'a.txt': 'new' });
+  assert.equal((await b.job('deploy')).code, 'NO_ROOM');
+  // and when the packages have taken the last of it
+  b.put('/free', '200000');
+  b.tool('npm', `echo 100 >"${b.R}/free"; echo two >node_modules/two`);
+  const late = await b.job('deploy');
+  assert.deepEqual([late.code, head(), packages(b)], ['WENT_BACK', old, ['one']]);
+  assert.deepEqual([pids(b), does(b, 'restart'), does(b, 'startOrRestart')], [was, [], []]);
 });
