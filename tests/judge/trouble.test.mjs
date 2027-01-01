@@ -195,7 +195,7 @@ test('no judge, no room: the page is told so at once, and nothing runs without t
   assert.equal((await me.call('GET', '/languages')).data.ready, false);
   stack.trouble({ state: true });
   stack.startJudge().catch(() => {});                  // it never gets as far as that
-  await stack.until('it says so', () => /no room, nothing runs/.test(stack.judge?.log));
+  await stack.until('it says so, and why', () => /no room, nothing runs: all a test says so/.test(stack.judge?.log));
   await sleep(1000);
   assert.equal((await me.call('POST', '/runs', quick())).code, 'NOT_READY');
   assert.deepEqual((await me.call('GET', '/languages')).data.languages.filter((l) => l.ready), []);
