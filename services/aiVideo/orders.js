@@ -3,6 +3,9 @@
 // with a server that ends between the two. So each has a line (services/care/work/lines.js) from before it is sent
 // until the broker says that it has it, and what still has one is sent again as long as its job waits.
 //
+// Only the API sends again (startOrders). The consumer is connected to the broker too, but what is on its way is known in
+// the process that sent it, so two of them would send the same order.
+//
 // A message may come twice then, when the broker had it and its answer got lost. The PC gets its work from the row of the job.
 
 import logger from '../../helpers/logger.js';
@@ -59,10 +62,10 @@ export async function order(lane, id, queue, message) {
 /** For a lane that tells its visitor at once that it did not work out. */
 export function forget(lane, id) { dropLine('order', `${lane}:${id}`); hide(`${lane}:${id}`); }
 
-let looking = false;
+let looking = false, timer = null;
 /** When the server starts, whenever the broker is there again, and every few seconds. Costs one look into a table that is empty as a rule. */
 export async function sendAgain() {
-  if (looking || closing()) return;
+  if (!timer || looking || closing()) return;
   looking = true;
   try {
     for (const ref of shown.keys()) if (!lineOf('order', ref)) hide(ref);
@@ -71,13 +74,13 @@ export async function sendAgain() {
       if (kind !== 'order' || onTheWay.has(ref)) continue;
       const at = ref.indexOf(':'), lane = ref.slice(0, at);
       if (!LANES[lane]?.(ref.slice(at + 1))) { dropLine('order', ref); hide(ref); continue; }
+      if (!lineOf('order', ref)) { hide(ref); continue; }                              // it got through while another one was waited for
       if (away || !(await go(ref, args))) { away = true; show(ref); continue; }         // the others would not get through either
       logger.info(`An order for the PC was sent late: ${lane}`);
       hide(ref);
     }
   } catch (err) { logger.warn(`Orders for the PC: ${err.message}`); } finally { looking = false; }
 }
-let timer = null;
 export function startOrders() {
   if (timer) return;
   timer = setInterval(sendAgain, AGAIN_MS);

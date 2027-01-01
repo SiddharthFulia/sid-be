@@ -132,6 +132,7 @@ test('ordered while the broker is away: the owner sees it, and the PC gets each 
   await S.until('off the list', async () => !(await S.work()).items.some((i) => i.kind === 'order'));
   await sleep(700);
   for (const [name, id] of Object.entries(ids)) assert.equal(sent(name, id), 1, `${name} once`);
+  assert.doesNotMatch(S.logs[CONSUMER], /sent late/, 'the consumer is connected too, and leaves them to the API');
 });
 
 test('ordered while the broker is away, and the server is ended before it comes back: sent by the next one', async () => {
