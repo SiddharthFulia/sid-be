@@ -1,7 +1,9 @@
 // Loaded before the server and the copying process in tests (`node --import`).
 import fs from 'node:fs';
 import os from 'node:os';
+import { endWhenAsked } from '../endItself.mjs';
 
+endWhenAsked(process.cwd());
 // How much is free on the invented disk: '9e9,1' says 9 GB at the first look and 1 byte from then on.
 const free = process.env.TEST_FREE_BYTES?.split(',').map(Number);
 if (free) fs.statfsSync = () => ({ bavail: free.length > 1 ? free.shift() : free[0], bsize: 1 });
