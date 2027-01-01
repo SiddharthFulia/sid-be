@@ -11,6 +11,9 @@ const { BASH } = await import('./box.mjs');
 const { furnish } = await import('./furnished.mjs');
 
 const b = furnish();
+const { push, head } = b.git();
+const first = head(), second = push({ 'a.txt': 'new' }, 'Something newer');      // before anybody asks: the answer of GitHub is kept for five minutes
+const site = await b.api();
 fs.rmSync(b.at(`${b.app}/data/sid.db`), { force: true });
 const own = process.cwd();
 process.chdir(b.at(b.app));
@@ -26,7 +29,7 @@ app.use('/api/admin/care', readBody);
 app.use('/api', admin);
 const server = app.listen(0, '127.0.0.1');
 await new Promise((r) => { server.once('listening', r); });
-after(() => { closeStreams(); server.close(); server.closeAllConnections(); process.chdir(own); });
+after(() => { closeStreams(); site.close(); server.close(); server.closeAllConnections(); process.chdir(own); });
 const base = `http://127.0.0.1:${server.address().port}/api/admin/care`;
 const token = signVaultToken('owner');
 const call = async (path = '', { body, key, login = token, method = body === undefined ? 'GET' : 'POST', headers = {} } = {}) => {
@@ -41,7 +44,7 @@ const events = async (id, after_ = '') => {
 let key;
 
 test('nothing of it without the login of the vault', async () => {
-  for (const [path, body] of [[''], ['/jobs'], ['/jobs/x/events'], ['/open', { password: 'the password' }], ['/jobs', { kind: 'clean', ids: ['pip-cache'] }]]) {
+  for (const [path, body] of [[''], ['/jobs'], ['/jobs/x/events'], ['/open', { password: 'the password' }], ['/home'], ['/jobs', { kind: 'clean', ids: ['pip-cache'] }]]) {
     assert.equal((await call(path, { body, login: null })).status, 401, path);
   }
 });
@@ -89,7 +92,8 @@ test('the second key: a wrong password, a good one, another login, and its end',
 test('an order that is not on the list is refused before anything runs', async () => {
   const before = b.calls().length;
   for (const body of [{}, [], 'x', null, { kind: 'rm' }, { kind: '__proto__' }, { kind: 'toString' }, { kind: 'clean' }, { kind: 'clean', ids: [] }, { kind: 'clean', ids: 'pip-cache' }, { kind: 'clean', ids: ['pip-cache', 'pip-cache'] },
-    { kind: 'clean', ids: ['../../etc'] }, { kind: 'clean', ids: ['--force'] }, { kind: 'clean', ids: [['pip-cache']] }, { kind: 'clean', ids: [1] }, { kind: 'clean', ids: ['constructor'] }, { kind: 'clean', ids: ['pip-cache'], mode: 'x' }]) {
+    { kind: 'clean', ids: ['../../etc'] }, { kind: 'clean', ids: ['--force'] }, { kind: 'clean', ids: [['pip-cache']] }, { kind: 'clean', ids: [1] }, { kind: 'clean', ids: ['constructor'] }, { kind: 'restart' }, { kind: 'restart', ids: ['sshd'] }, { kind: 'restart', ids: ['sid-be', 'face-service'] }, { kind: 'deploy', ids: ['x'] }, { kind: 'deploy', again: 'yes' },
+    { kind: 'trash', ids: ['notes'] }, { kind: 'trash', ids: ['../notes'] }, { kind: 'untrash', ids: [] }, { kind: 'empty-trash', ids: ['x'] }, { kind: 'clean', ids: ['pip-cache'], mode: 'x' }]) {
     assert.equal((await call('/jobs', { body, key })).status, 400, JSON.stringify(body));      // eslint-disable-line no-await-in-loop
   }
   assert.equal((await call('/jobs', { body: { kind: 'clean', ids: ['x'.repeat(20_000)] }, key })).status, 413);
@@ -140,4 +144,33 @@ test('a job the API does itself is in the same list and the same stream', async 
   assert.deepEqual([shown.kind, shown.mode, shown.code, shown.say], ['pc', 'force', 'NO_WORD', 'It said nothing.']);
   job.line({ step: 'late', say: 'no' });
   assert.equal((await events(job.job.id)).lines.length, 3);
+});
+
+test('restart and deploy, and the version the page shows', async () => {
+  let data;
+  for (let i = 0; i < 40 && !data?.version?.newest; i++) { await new Promise((r) => { setTimeout(r, 500); }); ({ data } = await call()); }      // eslint-disable-line no-await-in-loop
+  assert.deepEqual([first.startsWith(data.version.id), second.startsWith(data.version.newest.id), data.version.newest.title, data.version.newest.behind], [true, true, 'Something newer', 1]);
+  const ended = async (body) => { const { data: { job } } = await call('/jobs', { body, key }); return (await events(job.id)).lines.at(-1); };
+  const one = b.programs();
+  assert.equal((await ended({ kind: 'restart', ids: ['sid-be-consumer'] })).end, 'done');
+  assert.deepEqual(b.programs().map((p, i) => p.pid !== one[i].pid), [false, true, false, false]);
+  assert.equal((await ended({ kind: 'deploy' })).end, 'done');
+  assert.equal(head(), second);
+  const after_ = (await call()).data;
+  assert.ok(second.startsWith(after_.version.id));
+  assert.equal((await ended({ kind: 'deploy' })).code, 'NOTHING_NEW');
+});
+
+test('the names in the home folder need the second key, and no job carries them', async () => {
+  b.put(`${b.home}/old things/one`, 300_000);
+  assert.deepEqual([(await call('/home')).code, (await call('/home', { key: 'no' })).code], ['CARE_KEY', 'CARE_KEY']);
+  const look = async () => (await call('/home', { key })).data;
+  const thing = (await look()).items.find((i) => i.name === 'old things');
+  assert.deepEqual([thing.folder, thing.can, thing.why, thing.sizeBytes >= 300_000], [true, true, null, true]);
+  const ended = async (body) => { const { data: { job } } = await call('/jobs', { body, key }); const all = await events(job.id); assert.ok(!all.text.includes('old things')); return all.lines.at(-1); };
+  assert.equal((await ended({ kind: 'trash', ids: [thing.key] })).end, 'done');
+  const [lying] = (await look()).trash;
+  assert.deepEqual([lying.name, b.there(`${b.home}/old things`)], ['old things', false]);
+  assert.equal((await ended({ kind: 'untrash', ids: [lying.key] })).end, 'done');
+  assert.ok(b.there(`${b.home}/old things/one`));
 });

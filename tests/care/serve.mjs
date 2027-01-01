@@ -16,6 +16,10 @@ const { furnish } = await import('./furnished.mjs');
 
 const port = Number(process.argv[2]) || 4245;
 const b = furnish();
+b.git().push({ 'hello.txt': 'hello' }, 'A newer version, to try the deploy');
+await b.api();
+b.put(`${b.home}/old things/film.mp4`, 300_000);
+b.put(`${b.home}/notes.txt`, 'hello');
 Object.assign(process.env, b.env, { CARE_BASH: BASH });
 fs.rmSync(b.at(`${b.app}/data/sid.db`), { force: true });
 process.chdir(b.at(b.app));

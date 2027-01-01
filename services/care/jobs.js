@@ -45,13 +45,16 @@ async function isAlive(id, lines) {
 /** The last line, also for a job that never wrote one, or null while it is at work. Gives the lines anew. */
 export async function look(id) {
   let lines = await linesOf(id);
+  // On a full disk a job may be at work before its file can be made.
+  if (!lines && ID.test(id) && (await atWork())?.id === id) lines = [];
   if (!lines || ended(lines)) return { lines, last: lines && ended(lines) };
   if (await isAlive(id, lines)) return { lines, last: null };
   lines = await linesOf(id);                               // it may have ended between the two looks
-  if (!lines) return { lines: null, last: null };
+  if (!lines) return { lines, last: null };
   return { lines, last: ended(lines) ?? { at: lines.at(-1)?.at ?? timeOf(id), end: 'failed', freedBytes: null, code: 'DIED', say: DIED, missing: true } };
 }
 
+/** A job as the page gets it. */
 const shown = (id, lines, last) => {
   const { ids = [], mode, kind = kindOf(id) } = lines[0] ?? {};
   const said = last ?? lines.findLast((l) => l.say);
@@ -60,6 +63,14 @@ const shown = (id, lines, last) => {
 export async function jobOf(id) {
   const { lines, last } = await look(id);
   return lines && shown(id, lines, last);
+}
+
+/** The folder, and a megabyte set aside for the day the disk is full: see `care_folder` in care.sh. */
+export async function prepare() {
+  const room = path.join(folder(), 'room');
+  await fsp.mkdir(folder(), { recursive: true, mode: 0o700 });
+  await fsp.appendFile(path.join(folder(), 'lock'), '', { mode: 0o600 });
+  if ((await fsp.stat(room).catch(() => null))?.size !== 1_048_576) await fsp.writeFile(room, Buffer.alloc(1_048_576), { mode: 0o600 });
 }
 
 async function ids() {
@@ -147,10 +158,14 @@ export async function follow(id, after, res) {
       const now = await sizeNow(), quiet = Date.now() - quietSince > QUIET_MS;
       if (now !== size || quiet) {
         size = now;
-        const lines = await linesOf(id);
-        if (!lines) { over(); return; }
+        const lines = (await linesOf(id)) ?? [];
         // Only a job that has been quiet for a while is asked whether it still lives.
-        if (!ended(lines) && !quiet) send({ lines, last: null }); else { quietSince = Date.now(); send(await look(id)); }
+        if (!ended(lines) && !quiet) send({ lines, last: null }); else {
+          quietSince = Date.now();
+          const seen = await look(id);
+          if (!seen.lines) { over(); return; }
+          send(seen);
+        }
       }
     } catch (err) { logger.warn(`[care] the stream of a job: ${err.message}`); }
     if (streams.has(over)) { timer = setTimeout(go, LOOK_MS); timer.unref(); }
