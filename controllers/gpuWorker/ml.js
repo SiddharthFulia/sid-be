@@ -1,12 +1,12 @@
 // /gpu-worker/ml-*: what the PC with the graphics card says about the runs of the machine learning section.
 // services/ml/README.md, "The worker of the graphics card". The route asks for the worker's token first.
 
-import zlib from 'zlib';
 import logger from '../../helpers/logger.js';
 import { GPU_WORKER_TOKEN, NODE_ENV } from '../../helpers/constants.js';
 import { refuse } from '../../helpers/refuse.js';
 import { isWorker } from '../../services/auth/workerKey.js';
 import { readBody, sizeFor } from '../../services/ml/body.js';
+import { sumOf } from '../../services/ml/check.js';
 import * as card from '../../services/ml/card.js';
 import { LIMITS, MB } from '../../services/ml/config.js';
 import { MlError } from '../../services/ml/errors.js';
@@ -45,7 +45,7 @@ const keepIn = withRest('keep', LIMITS.keepBytes + MB), stateIn = withRest('stat
 export const getPiece = safely(async (req, res) => {
   const { pack } = await card.pieceFor(req.params.runId, count(req.params.pass), count(req.params.part), worker(req));
   if (!pack) return res.status(204).end();
-  res.setHeader('X-Piece-Sum', zlib.crc32(pack).toString(16).padStart(8, '0'));
+  res.setHeader('X-Piece-Sum', sumOf(pack));
   return bytes(res, pack);
 });
 export const postKeep = safely(async (req, res, body) => ok(res, await card.keep(await keepIn(req, body))));
