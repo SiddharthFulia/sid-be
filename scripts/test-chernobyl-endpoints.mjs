@@ -8,6 +8,7 @@
 // Defaults to http://localhost:4101. Prints a pass/fail per combination and
 // exits non-zero if any test fails.
 
+import './byHand.mjs';
 import 'dotenv/config';
 
 // ─── Config ───────────────────────────────────────────────────────
