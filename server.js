@@ -9,6 +9,7 @@ import { closeRelay, initSentinelRelay } from './services/sentinel/relay.js';
 import { startSwarm, stopSwarm } from './services/swarm/queue.js';
 import { closeStreams } from './controllers/swarm/index.js';
 import { closeStreams as closeMlStreams } from './controllers/ml/index.js';
+import { closeStreams as closeCareStreams } from './services/care/jobs.js';
 import { startMl, stopMl } from './services/ml/index.js';
 import { startEditor, stopEditor } from './services/editor/devWorker.js';
 import { initRooms, startRooms, stopRooms } from './services/rooms/handover.js';
@@ -69,6 +70,7 @@ async function shutdown(signal) {
   stopEditor();
   stopCopies();
   closeStreams();    // open event streams would keep server.close() waiting
+  closeCareStreams();
   closeRelay();      // and so would the live video sockets
   const roomsEnded = stopRooms();
   const mlEnded = stopMl().finally(closeMlStreams);   // a run with a file keeps what it has learned
