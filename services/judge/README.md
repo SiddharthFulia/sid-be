@@ -134,7 +134,7 @@ Stops it. The stream ends with `done`, `verdict: 'stopped'`.
   `null` then. Whoever deletes what they have here deletes that too.
 - **The judge ends at any time.** What was at work comes again with its old place, at most three times. So does a press whose end
   could not be written down, because the file was out of reach for a while. On a deploy it gets
-  eight seconds to finish.
+  eight seconds to finish, and from the button in the settings up to two minutes, in which nothing new begins (`part.js`).
 - **No room, no program.** When a wall of the room is missing nothing runs, and the page says so.
 - **Nothing of a visitor** is in a log. A program is deleted as soon as the history has it, everything else after an hour.
   With an account everything of it goes at once, also what waits or runs (`account.js`, asked by `services/player`), and with

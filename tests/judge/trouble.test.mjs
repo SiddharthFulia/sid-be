@@ -1,6 +1,7 @@
 // What a bad day looks like: very many people at the same moment, and processes that go away in the middle. The programs are
 // of straw (room.mjs), so it is the line that is tested here. Real ones run in live.test.mjs and press.test.mjs.
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import test from 'node:test';
 import '../ownFolder.mjs';
 import * as code from './code.mjs';
@@ -101,6 +102,30 @@ test('an orderly end: what is nearly done is finished, the rest goes back withou
   assert.deepEqual(stack.ask('SELECT status, attempt, turn FROM runs WHERE id = ?', long.id), [{ status: 'queued', attempt: 0, turn: 1 }]);
   await a.call('DELETE', `/runs/${long.id}`);
   assert.equal(last(await end).verdict, 'stopped');
+}));
+
+test('a restart that waits: what is at work ends, nobody new begins, and when nobody comes it goes on', () => at({ env: { JUDGE_SLOTS: '1', CARE_FORGOTTEN_MS: '500' } }, async (stack) => {
+  const care = path.join(stack.cwd, 'data', 'care'), card = () => JSON.parse(fs.readFileSync(path.join(care, 'process-sid-be-judge.json'), 'utf8'));
+  assert.deepEqual([card().pid, card().ending], [stack.judge.pid, false]);
+  const [a, b] = [stack.person(), stack.person()], first = later(a.press(submit(code.straw(150))));
+  await working(stack);
+  const { id } = await b.post(quick()), status = () => stack.ask('SELECT status, startedAt, attempt FROM runs WHERE id = ?', id)[0], until = Date.now() + 20_000;
+  // An order that is over, or none at all, changes nothing.
+  stack.judge.send('restart');
+  fs.writeFileSync(path.join(care, 'restart.json'), JSON.stringify({ job: 'x', mode: 'normal', until: new Date(Date.now() - 1000).toISOString() }));
+  stack.judge.send('restart');
+  await sleep(300);
+  assert.equal(card().ending, false);
+  fs.writeFileSync(path.join(care, 'restart.json'), JSON.stringify({ job: 'x', mode: 'normal', until: new Date(until).toISOString() }));
+  stack.judge.send('restart');
+  await stack.until('it says so', () => card().ending && card().left >= 1);
+  fine(last(await first));
+  await stack.until('nothing is at work', () => card().left === 0);
+  await sleep(1500);
+  assert.deepEqual(status(), { status: 'queued', startedAt: null, attempt: 0 }, 'the next one keeps its place');
+  assert.ok(Date.now() < until, 'this computer was too slow for the test');
+  fine(last(await b.watch(id)), 'nobody came, so it goes on');
+  assert.equal(card().ending, false);
 }));
 
 test('the broker goes away and comes back', () => at({}, async (stack) => {
