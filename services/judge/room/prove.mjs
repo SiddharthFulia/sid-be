@@ -31,27 +31,27 @@ async function tryOut(v) {
   try {
     const made = await room.compile()
     if (!made.ok) return { why: `does not compile (${made.end}): ${made.text || made.detail || ''}`.slice(0, 1500) }
-    const costs = []; let said = '', how = null
+    const costs = [], all = []; let said = '', how = null
     for (let i = 0; i < 3; i++) {
       let out = ''
       const proc = room.start({ memory: 256, outputBytes: 1000, cpuMs: 10000, wallMs: 20000, onOut: (b) => { out += b } })
       proc.write('21\n-4\n'); proc.end(); how = await proc.done
-      costs.push(how.cpuMs); said = out
+      costs.push(how.cpuMs); all.push(how); said = out
       if (how.end !== 'exit' || how.code !== 0 || out !== '42\n-8\n') return { why: `ends with ${how.end} ${how.code ?? how.signal ?? ''}, says ${JSON.stringify(said.slice(0, 100))} ${how.stderr.slice(0, 800)} ${how.detail || ''}` }
     }
-    return { startMs: Math.round(middle(costs)), compileMs: Math.round(made.ms), compileMemory: made.memory, memory: how.memory, rss: how.rss, walls: room.ready.walls }
+    return { startMs: Math.round(middle(costs)), compileMs: Math.round(made.ms), compileMemory: made.memory, base: { held: Math.max(...all.map((h) => h.whole)), rss: Math.max(...all.map((h) => h.rss)) }, walls: room.ready.walls }
   } finally { await room.close() }
 }
 
-const works = [], startMs = {}, compileMs = {}
+const works = [], startMs = {}, compileMs = {}, base = {}
 let walls = null, open = false, bad = 0
 all: for (const l of LANGUAGES) for (const v of quick ? l.versions.filter(there).slice(0, 1) : l.versions) {
   const name = `${l.id}/${v.id}`
   if (!there(v)) continue
   const got = await tryOut({ ...v, lang: l }).catch((e) => ({ why: `${e.message} ${e.detail || ''}`, wall: e.code === 'NO_ROOM' }))
   if (got.why) { bad++; say(`  ${name}: DOES NOT WORK. ${got.why}`); if (got.wall) { open = true; break all } continue }
-  walls ||= got.walls; works.push(name); startMs[name] = got.startMs; compileMs[name] = got.compileMs
-  say(`  ${name}: works, a start ${got.startMs} ms, compiled in ${got.compileMs} ms with ${Math.round(got.compileMemory / 1048576)} MB, holds ${Math.round(got.memory / 1048576)} MB (itself says ${Math.round(got.rss / 1048576)})`)
+  walls ||= got.walls; works.push(name); startMs[name] = got.startMs; compileMs[name] = got.compileMs; base[name] = got.base
+  say(`  ${name}: works, a start ${got.startMs} ms, compiled in ${got.compileMs} ms with ${Math.round(got.compileMemory / 1048576)} MB, needs ${Math.round(got.base.held / 1048576)} MB for itself (gVisor counts ${Math.round(got.base.rss / 1048576)})`)
 }
 if (!walls || open) {
   keep({ version: 1, ready: false, why: 'The room could not be locked on this server, so no program runs.', mode, gvisor, at: new Date().toISOString() })
@@ -60,6 +60,7 @@ if (!walls || open) {
 keep({
   version: 1, ready: true, mode, socket, gvisor, at: new Date().toISOString(), walls,
   works: quick ? [...new Set([...(old.works || []), ...works])] : works, startMs: { ...(quick ? old.startMs : {}), ...startMs }, compileMs: { ...(quick ? old.compileMs : {}), ...compileMs },
+  base: { ...(quick ? old.base : {}), ...base },      // what the empty program of each version holds: it comes on top of every limit and is taken off what a visitor sees
 })
 say(`Every wall stands (${Object.keys(walls).join(', ')}). ${works.length} versions work${bad ? `, ${bad} do not` : ''}.`)
 process.exit(quick && bad ? 2 : 0)
