@@ -10,7 +10,7 @@ What the server and the page agree on. The shared code is in `shared/`; the webs
   (`handover.js`). No byte of a room passes the API afterwards. Before that it looks at path, Origin, size of
   the header and how many come at once (`doors.js`). While the child is not there: 503 at once, nobody queues.
 - The child has the same doors on 127.0.0.1:ROOMS_PORT (4005, 0 = none), so that nginx can point there one day.
-- It is started again after 1, 2, 4 ... 60 s, sooner again once it ran for a while. When it says nothing for
+- It is started again after 1, 2, 4, 8, 15, 15 ... s, and after 1 s again once it ran for a minute. When it says nothing for
   15 s, or does not get ready in 30 s, it is killed. Its word comes by the clock on the wall, every 2 s, never counted in steps: a busy machine is no reason to end it.
   It ends itself above 400 MB. `ROOMS=off` in `.env`: no rooms at all.
 - SIGTERM, SIGINT, or the API is gone: running rooms go to `data/rooms-running.json`, connections close with
