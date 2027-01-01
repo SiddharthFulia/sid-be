@@ -6,16 +6,16 @@ const say = (...p) => fs.writeSync(1, `${p.join(' ')}\n`);
 const read = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch (err) { return err.code; } };
 const look = (pid) => { const s = read(`/proc/${pid}/status`), of = (k) => s.match(new RegExp(`^${k}:\\s*(.*)$`, 'm'))?.[1] ?? '-', cpu = read(`/proc/${pid}/stat`).split(') ')[1]?.split(' '); return `state ${of('State')} ppid ${of('PPid')} threads ${of('Threads')} nice ${cpu?.[16]} cpu ${cpu ? Number(cpu[11]) + Number(cpu[12]) : '-'}`; };
 say('me', process.pid, 'above me', look(process.ppid));
-const other = await second(), me = browser({ base: other.base }), { id } = await me.order({ model: 'test-bad', way: 'hang' });
-await until('it is in the middle of it', async () => (await me.run(id)).startedAt);
-const child = await other.child();
-say('child', child, look(child), '|', read(`/proc/${child}/cmdline`).replaceAll('\0', ' ').slice(0, 300));
-await other.kill();
-for (let i = 0; i < 12; i++) {
-  const now = look(child), up = now.match(/ppid (\d+)/)?.[1];
-  say(i, now, '| parent', up ? read(`/proc/${up}/comm`).trim() : '-');
-  if (!fs.existsSync(`/proc/${child}`)) break;
-  await sleep(1000);
+for (const [name, env, wait] of [['at once', {}, 0], ['at once, low priority', { ML_GIVES_WAY: 'yes' }, 0], ['after three seconds, low priority', { ML_GIVES_WAY: 'yes' }, 3000]]) {
+  const other = await second({ env }), me = browser({ base: other.base }), { id } = await me.order({ model: 'test-bad', way: 'hang' });
+  await until('it is in the middle of it', async () => (await me.run(id)).startedAt);
+  const child = await other.child();
+  await sleep(wait);
+  say(`== killed ${name}:`, look(child));
+  await other.kill();
+  const t = performance.now();
+  while (fs.existsSync(`/proc/${child}`) && performance.now() - t < 10_000) await sleep(50);
+  say(fs.existsSync(`/proc/${child}`) ? `STILL THERE ${look(child)}` : `gone after ${Math.round(performance.now() - t)} ms`);
 }
 await close();
 process.exit();

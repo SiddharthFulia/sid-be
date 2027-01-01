@@ -30,7 +30,7 @@ export function whenOver(child, then) {
 }
 /** A fresh process that waits for its order. */
 export function startChild() {
-  const env = { NODE_ENV: process.env.NODE_ENV ?? '', ...(process.env.SystemRoot && { SystemRoot: process.env.SystemRoot }), ...(TEST_MODELS && { ML_TEST_MODELS: TEST_MODELS }), ...(!GIVES_WAY && { ML_GIVES_WAY: 'no' }) };
+  const env = { NODE_ENV: process.env.NODE_ENV ?? '', ML_SERVER_PID: String(process.pid), ...(process.env.SystemRoot && { SystemRoot: process.env.SystemRoot }), ...(TEST_MODELS && { ML_TEST_MODELS: TEST_MODELS }), ...(!GIVES_WAY && { ML_GIVES_WAY: 'no' }) };
   // Through `nice`, so that every thread of it has the lowest priority from its first moment.
   const child = fork(RUN, [], { execPath: NICE ?? process.execPath, execArgv: NICE ? ['-n', '19', process.execPath, ...FLAGS] : FLAGS, env, serialization: 'advanced', stdio: ['ignore', 'ignore', 'pipe', 'ipc'], cwd: HOME, windowsHide: true });
   if (!NICE && GIVES_WAY) try { os.setPriority(child.pid, os.constants.priority.PRIORITY_LOW); } catch { /* then as it is */ }

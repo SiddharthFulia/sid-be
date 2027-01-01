@@ -4,8 +4,9 @@
 import fs from 'node:fs';
 import { workerData } from 'node:worker_threads';
 
-const { bytes, every, until } = workerData, pause = new Int32Array(new SharedArrayBuffer(4)), parent = process.ppid;
+const { bytes, every, until } = workerData, pause = new Int32Array(new SharedArrayBuffer(4)), parent = Number(process.env.ML_SERVER_PID) || process.ppid;
 const end = (why) => { try { fs.writeSync(2, `ML:${why}\n`); } catch { /* nobody listens */ } process.kill(process.pid, 'SIGKILL'); };
+// The server says who it is: should it be gone before this line is reached, process.ppid is somebody else already.
 // Linux gives a process another parent when its own is gone. Windows keeps the number, so there it is asked for.
 const alone = () => { if (process.ppid !== parent) return true; try { process.kill(parent, 0); return false; } catch (err) { return err.code === 'ESRCH'; } };
 for (let n = 0; ; n++) {
