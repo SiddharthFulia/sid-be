@@ -15,18 +15,15 @@
 #include <fcntl.h>
 #include <grp.h>
 #include <poll.h>
+#include <sched.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/ipc.h>
 #include <sys/klog.h>
-#include <sys/msg.h>
 #include <sys/prctl.h>
 #include <sys/resource.h>
-#include <sys/sem.h>
-#include <sys/shm.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/time.h>
@@ -111,13 +108,6 @@ static void wipe(const char *where) {
     closedir(d);
   }
 }
-// Shared memory, semaphores and queues outlive the program that made them. Called as the user they belong to.
-static void forget(void) {
-  struct shmid_ds m; struct msqid_ds q; struct semid_ds s; union { int v; struct semid_ds *b; struct seminfo *i; } u; struct seminfo i; u.i = &i;
-  int most = shmctl(0, SHM_INFO, &m); for (int k = 0; k <= most; k++) { int id = shmctl(k, SHM_STAT, &m); if (id >= 0) shmctl(id, IPC_RMID, 0); }
-  most = semctl(0, 0, SEM_INFO, u); u.b = &s; for (int k = 0; k <= most; k++) { int id = semctl(k, 0, SEM_STAT, u); if (id >= 0) semctl(id, 0, IPC_RMID, u); }
-  most = msgctl(0, MSG_INFO, &q); for (int k = 0; k <= most; k++) { int id = msgctl(k, MSG_STAT, &q); if (id >= 0) msgctl(id, IPC_RMID, 0); }
-}
 
 static void limit(int what, rlim_t n) { struct rlimit r = { n, n }; setrlimit(what, &r); }
 
@@ -148,9 +138,9 @@ static void run(char *head) {
     signal(SIGPIPE, SIG_DFL); umask(022);
     if (chdir("/box")) _exit(126);
     prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
+    if (unshare(CLONE_NEWIPC)) _exit(126);      // shared memory, semaphores and queues of its own: they would outlive it
     if (setgroups(0, 0) || setresgid(uid, uid, uid) || setresuid(uid, uid, uid)) _exit(126);
     if (getuid() == 0 || setuid(0) == 0) _exit(126);
-    forget();
     execve(argv[0], argv, envp);
     dprintf(2, "%s: %s\n", argv[0], strerror(errno)); _exit(127);
   }
