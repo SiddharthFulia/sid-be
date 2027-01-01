@@ -137,12 +137,23 @@ test('too many requests are told no before anything of them is read', async () =
   } finally { await own.close(); }
 });
 
+test('who came first gets the place first, also when the room of the next one is ready sooner', async () => {
+  const own = await startStack({ env: { JUDGE_SLOTS: '1' } });
+  try {
+    const first = await own.person().post(run(`${code.straw(50)}\n// late 900`, { only: ['Only the 0'] })), second = await own.person().post(run(code.straw(2500), { only: ['Only the 0'] }));
+    await own.until('both are over', () => own.ask("SELECT id FROM runs WHERE status = 'done'").length === 2);
+    const [a, b] = [first, second].map(({ id }) => own.ask('SELECT startedAt, finishedAt FROM runs WHERE id = ?', id)[0]);
+    assert.ok(a.finishedAt <= b.startedAt, JSON.stringify([a, b]));
+  } finally { await own.close(); }
+});
+
 test('one that was only prepared lets somebody go first who had less of the place', async () => {
   const own = await startStack({ env: { JUDGE_SLOTS: '1', JUDGE_ROUND_MS: '300' } });
   try {
     const ip = '203.0.113.20', busy = Array.from({ length: 3 }, () => own.person({ ip })), began = [];
     const long = busy.map((p, i) => p.press(run(code.straw(2500), { only: ['Only the 0'] })).then((events) => { began.push([`busy ${i}`, events.find((e) => e.type === 'compiling').at]); return events; }));
     await own.until('prepared', () => own.ask("SELECT id FROM runs WHERE status = 'running'").length === 2);
+    assert.equal(own.ask("SELECT id FROM runs WHERE status = 'done'").length, 0, 'while the first one runs, also right after the judge has started');
     await sleep(400);
     const other = await own.person().press(run(code.straw(50), { only: ['Only the 0'] }));
     const all = await Promise.all(long);

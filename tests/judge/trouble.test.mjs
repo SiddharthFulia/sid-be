@@ -16,7 +16,8 @@ const fine = (end, why = '') => assert.equal(end?.verdict, 'accepted', `${why} $
 const at = async (opts, fn) => { const stack = await startStack(opts); try { await fn(stack); } finally { await stack.close(); } };
 /** Awaited later. When something else fails before that, the streams that break then are only its echo. */
 const later = (p) => { p.catch(() => {}); return p; };
-const working = (stack, n = 1) => stack.until('at work', () => stack.ask("SELECT id FROM runs WHERE status = 'running'").length === n);
+/** n of them are at work or prepared, or more. */
+const working = (stack, n = 1) => stack.until('at work', () => stack.ask("SELECT id FROM runs WHERE status = 'running'").length >= n);
 
 // A busy computer needs minutes for this, and whoever waits that long isn't overtaken any more. That rule has its own test (order.test.mjs).
 test('many people press at the same moment', () => at({ env: { JUDGE_AGED_MS: '3600000' } }, async (stack) => {
