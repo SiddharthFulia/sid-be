@@ -201,10 +201,14 @@ class Room {
   }
 
   /** What the compiler made, as bytes for open({ built }) with the same files and version: compile() is then done at once. The warden took it out of the
-   *  room before any program ran, so no program can have changed it. null when there is nothing, when it is larger than 16 MB, or while something runs. */
+   *  room before any program ran, so no program can have changed it. null when there is nothing, when it is larger than 16 MB, or while something runs.
+   *  The room is busy until the answer is there: wait for it before start(). */
   built() {
     if (!this.compiled || !this.v.compile || !this.same || this.closed || this.broken || this.proc) return Promise.resolve(null)
-    return new Promise((yes) => { this.waits = () => yes(null); this.wire.on.B = (bytes) => { this.waits = null; yes(bytes.length ? Buffer.concat([seal(this.same, bytes), bytes]) : null) }; this.wire.send('b') })
+    return new Promise((yes) => {
+      const done = (bytes) => { this.proc = this.waits = null; yes(bytes?.length ? Buffer.concat([seal(this.same, bytes), bytes]) : null) }
+      this.proc = { kill() {} }; this.waits = () => done(null); this.wire.on.B = done; this.wire.send('b')
+    })
   }
 
   /** Starts the program. Limits are those of the task; what the language needs for itself is added here, and taken off again from what is told. */
