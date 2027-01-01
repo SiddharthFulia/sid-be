@@ -9,7 +9,7 @@ import { getChannel } from '../aiVideo/messageQueue.js';
 import { closing, ending } from '../care/work/atwork.js';
 import { QUEUES } from './config.js';
 import { executeRun, releaseActiveRuns } from './executor.js';
-import { sweepRuns, pruneOld, getRunRow } from './runs.js';
+import { sweepRuns, pruneOld, getRunRow, stopRun } from './runs.js';
 import { sweepRates } from './rateLimit.js';
 
 // ── Live listeners ─────────────────────────────────────────────
@@ -121,6 +121,16 @@ export async function publishRun(runId) {
   if (closing()) { sendFirst(runId); return 'later'; }
   runInline(runId);
   return 'inline';
+}
+
+/** The owner takes one out. Null: there is no such answer, false: it is over already. */
+export function stopForOwner(runId) {
+  const run = getRunRow(runId);
+  if (!run) return null;
+  if (!['queued', 'running'].includes(run.status)) return false;
+  const { closed } = stopRun(run.workspaceId, runId);
+  if (closed) { dispatch({ runId, ...closed.event }); if (closed.next) publishRun(closed.next).catch(() => {}); }
+  return true;
 }
 
 // ── Lifecycle ──────────────────────────────────────────────────
