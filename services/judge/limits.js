@@ -12,10 +12,17 @@ const atMidnight = (now = Date.now()) => DAY - (now % DAY);
 const kindOf = (who) => (who.signedIn ? 'account' : 'guest');
 const many = (n, one, more = `${one}s`) => `${n.toLocaleString('en-US')} ${n === 1 ? one : more}`;
 
-export function takeCall(ip) {
-  const r = take([{ name: `judge:call:${ip}`, ms: MINUTE, limit: LIMITS.ipCalls }]);
+/** Every request. bytes: what came with it. told: it wants to hear what happened with a run, and that one stream counts once. */
+export function takeCall(ip, { bytes = 0, told = false } = {}) {
+  const r = take([
+    { name: `judge:call:${ip}`, ms: MINUTE, limit: LIMITS.ipCalls },
+    ...(told ? [{ name: `judge:told:${ip}`, ms: MINUTE, limit: LIMITS.ipTold }] : []),
+    ...(told || bytes ? [{ name: `judge:bytes:${ip}`, ms: MINUTE, limit: LIMITS.ipBytes, cost: bytes }] : []),
+  ]);
   if (!r.ok) throw new JudgeError(429, 'RATE_MINUTE', 'Too many requests at once. Give it a moment.', { retryAfterMs: r.retryAfterMs });
 }
+/** What a stream has sent, when it is over. It is never ended for this, but the next one may have to wait. */
+export const countBytes = (ip, bytes) => { take([{ name: `judge:bytes:${ip}`, ms: MINUTE, limit: Infinity, cost: bytes }]); };
 
 /** Everything that is asked before a press gets into the line. Throws the sentence for the page. */
 export function takePress(who) {

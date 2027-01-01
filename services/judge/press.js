@@ -7,7 +7,8 @@
 
 import { PRESS } from './config.js';
 import { MakerError } from './maker.js';
-import { timeOf } from './shared/code/judged.js';
+import { FELL, timeOf } from './shared/code/judged.js';
+import { Budget, short } from './short.js';
 
 /** Our trouble. It is tried again, and never counts against the program. `detail` is what the room says about it, for our log only. */
 export class Broken extends Error { constructor(message, detail) { super(message); this.name = 'Broken'; this.detail = detail; } }
@@ -36,8 +37,8 @@ function resultOf({ slug = null, kind, lang, version }, { tests = [], ...more })
   };
 }
 const noCompile = (order, { ms, end, text, line, ours }, more) => ({
-  ...resultOf(order, more), verdict: 'compile', compileMs: Math.round(ms), ...(line && { line }), ...(ours && { ours }),
-  error: end === 'time' ? 'The compiler took too long and was stopped.' : end === 'memory' ? 'The compiler needed more memory than there is for it.' : String(text ?? '').slice(0, PRESS.compilerChars),
+  ...resultOf(order, more), verdict: 'compile', compileMs: Math.round(ms), ...(line && { line }), ...(ours && { ours }), ...(end && { why: end }),
+  error: end === 'time' ? 'The compiler took too long and was stopped.' : end === 'memory' ? 'The compiler needed more memory than there is for it.' : short(String(text ?? ''), PRESS.result.compiler),
 });
 
 /** What a process that ended says about the test it had at work. */
@@ -98,6 +99,7 @@ function mailbox(maker, order, spent) {
  */
 export async function press({ order, rooms, maker, tell, signal }) {
   const begun = Date.now();
+  const budget = new Budget();
   let cpuMs = 0, room = null, proc = null, late = false;
   const kill = () => proc?.kill();
   signal.addEventListener('abort', kill);
@@ -112,21 +114,39 @@ export async function press({ order, rooms, maker, tell, signal }) {
     cpuMs += counted(c, from);
     check();
     if (c.end === 'broken') throw new Broken('the room broke while it compiled', c.detail);
+    // It mostly waited for the processor, so others were in the way and not the code.
+    if (c.end === 'time' && c.cpuMs < c.ms / 2) throw new Broken('the compiler had to wait too long');
     whole = setTimeout(() => { late = true; kill(); }, PRESS.wholeMs);
     return c;
   }
-  // A room that broke has no numbers. Then the clock counts, or whoever can break one would have it for nothing.
-  const counted = (end, from) => (end.end === 'broken' ? performance.now() - from : end.totalCpuMs ?? end.cpuMs ?? end.ms);
-  let startedAt = 0;
-  const start = (options) => { startedAt = performance.now(); proc = room.start({ cpuMs: PRESS.fence.startMs, wallMs: PRESS.fence.startMs * PRESS.fence.wall, ...options }); return proc; };
+  // A room that broke has no numbers. Then the clock counts, or whoever can break one would have it for nothing. And part of
+  // the clock always counts while the visitor's own program runs, or one that sleeps would have the slot for nothing. ours:
+  // how long it had to wait for us.
+  const counted = (end, from, part = 0) => { const clock = performance.now() - from; return end.end === 'broken' ? clock : Math.max(end.totalCpuMs ?? end.cpuMs ?? end.ms, part * (clock - ours)); };
+  let startedAt = 0, ours = 0, idle = false;
+  const start = (options) => { startedAt = performance.now(); ours = 0; proc = room.start({ cpuMs: PRESS.fence.startMs, wallMs: PRESS.fence.startMs * PRESS.fence.wall, ...options }); return proc; };
   const ended = async (p) => {
     const d = await p.done;
     proc = null;
-    cpuMs += counted(d, startedAt);
+    cpuMs += counted(d, startedAt, PRESS.clock);
     check();
     if (d.end === 'broken') throw new Broken('the room broke', d.detail);
     return d;
   };
+
+  /** From the moment a program has its input. → a function that ends the looking and says whether it was ended for doing nothing. */
+  const lookAfter = (p) => {
+    const { ms: most, part } = PRESS.idle, seen = [{ at: performance.now(), cpuMs: 0 }];
+    const timer = setInterval(async () => {
+      const used = await p.usage().catch(() => null), at = performance.now();
+      if (!used || idle) return;
+      // The newest look that is long enough ago
+      while (seen.length > 1 && at - seen[1].at >= most) seen.shift();
+      if (at - seen[0].at >= most && used.cpuMs - seen[0].cpuMs < (at - seen[0].at) * part) { idle = true; p.kill(); } else seen.push({ at, cpuMs: used.cpuMs });
+    }, most / 5);
+    return () => { clearInterval(timer); return idle; };
+  };
+  const didNothing = (limit) => ({ status: 'slow', ms: limit, fault: 'idle', text: `Your program waited for ${PRESS.idle.ms / 1000} seconds without doing anything.` });
 
   // ── A whole program that reads its input by itself ──
 
@@ -137,16 +157,16 @@ export async function press({ order, rooms, maker, tell, signal }) {
     if (!c.ok) return noCompile(order, c, { total: given.length });
     for (const [n, { input }] of given.entries()) {
       const about = { name: `Input ${n + 1}`, group: 'own' };
-      if (late) { tests.push({ ...about, status: 'skipped' }); continue; }
+      if (late || idle) { tests.push({ ...about, status: 'skipped' }); continue; }
       const parts = [], p = start({ memory, outputBytes: PRESS.printBytes, ...fenceOf(time, input.length), onOut: (b) => parts.push(Buffer.from(b)) });
       p.write(Buffer.from(input)).catch(() => {});
       p.end();
-      const d = await ended(p), fine = d.end === 'exit' && !d.code, slow = d.cpuMs > time;
-      const { status, ms, ...fault } = fine ? { status: slow ? 'slow' : 'unknown', ms: d.cpuMs, ...(slow && { fault: 'slow' }) } : late ? { ...WHOLE, ms: d.cpuMs } : fateOf(d, time);
-      const test = {
+      const over = lookAfter(p), d = await ended(p).finally(over), slept = over(), fine = d.end === 'exit' && !d.code, slow = d.cpuMs > time;
+      const { status, ms, ...fault } = fine ? { status: slow ? 'slow' : 'unknown', ms: d.cpuMs, ...(slow && { fault: 'slow' }) } : slept ? didNothing(time) : late ? { ...WHOLE, ms: d.cpuMs } : fateOf(d, time);
+      const test = budget.take({
         ...about, status, ms: round(ms), memory: d.memory ?? null, limit: time, output: Buffer.concat(parts).subarray(0, PRESS.printBytes).toString('utf8'), ...(d.stderr && { stderr: tail(d.stderr) }),
         ...(fault.fault && { fault: Object.fromEntries(Object.entries(fault).filter(([, v]) => v != null)) }),
-      };
+      });
       tests.push(test);
       tell({ type: 'test', n, ...test });
     }
@@ -170,10 +190,14 @@ export async function press({ order, rooms, maker, tell, signal }) {
         return broke(await mail.next('compiler', PRESS.makeMs));
       }
 
+      // A test that is a little too slow is done once more, by a new process, and the smaller time counts: others on this
+      // computer can hold a program up for a moment.
+      const before = new Map();
+      const onceMore = (n, { status }, ms) => { if (status !== 'right' || ms <= limit || ms > limit * 1.5 || before.has(n)) return false; before.set(n, ms); return true; };
       /** A test is over. → does it go on? */
-      const add = ({ n, ...test }, ms, memory) => {
-        const slow = ms > limit && test.status !== 'loud';
-        tests[n] = { ...test, ms: round(ms), memory: memory ?? null, ...(slow && { status: 'slow', fault: { fault: 'slow', ...test.fault } }) };
+      const add = ({ n, ...test }, measured, memory) => {
+        const ms = Math.min(measured, before.get(n) ?? Infinity), slow = ms > limit && test.status !== 'loud';
+        tests[n] = budget.take({ ...test, ms: round(ms), memory: memory ?? null, ...(slow && { status: 'slow', fault: { fault: 'slow', ...test.fault } }) });
         tell({ type: 'test', n, ...tests[n] });
         return !submit || !FINAL.has(tests[n].status);
       };
@@ -201,21 +225,24 @@ export async function press({ order, rooms, maker, tell, signal }) {
         const bad = mail.next('broken').then((m) => { broken = m; return null; });
         bad.catch(() => {});
         const ready = await Promise.race([mail.next('ready'), bad, gone]);
-        let alive = !!ready;
+        let alive = !!ready, slept = false;
         while (alive && on && n < total && !late) {
           // Until it has its input the program only waits, and how long we need for that isn't its fault.
           p.lap(WAITS).catch(() => {});
-          const line = Buffer.from((await input(n)).line);
+          const asked = performance.now(), line = Buffer.from((await input(n)).line);
+          ours += performance.now() - asked;
           await p.lap(fenceOf(limit, line.length)).catch(() => {});
           answer = mail.next('answer');
           p.write(line).catch(() => {});
           mail.send({ t: 'right', n });
           if (n + 1 < total) input(n + 1);             // made while the program works
-          const a = await Promise.race([answer, gone]);
+          const over = lookAfter(p), a = await Promise.race([answer, gone]);
+          slept = over();
           if (!a) { alive = false; break; }
           answer = null;
-          const used = await p.usage().catch(() => null);
-          on = add(a.result, timeOf(a, used?.cpuMs), used?.memory);
+          const used = await p.usage().catch(() => null), ms = timeOf(a, used?.cpuMs);
+          if (onceMore(n, a.result, ms)) break;
+          on = add(a.result, ms, used?.memory);
           n += 1;
           check();
           if (apart) break;
@@ -226,6 +253,8 @@ export async function press({ order, rooms, maker, tell, signal }) {
         mail.send({ t: 'over' });
         const { at } = await mail.next('over', PRESS.makeMs);
         if (broken?.fault === 'compile') return broke({ text: broken.text, line: broken.line });
+        // It said itself what was wrong with the test before, and fell then. This one hadn't begun.
+        if (d.code === FELL && at === n && n > first) continue;
         if (at > n) {                                  // the answer was there, and then it ended
           const a = await (answer ?? mail.next('answer', PRESS.makeMs));
           on = add(a.result, timeOf(a, d.cpuMs), d.memory);
@@ -233,14 +262,14 @@ export async function press({ order, rooms, maker, tell, signal }) {
           continue;
         }
         // No test can be tried when it says so before it is ready, like a function that isn't there.
-        const { ms, ...why } = broken ? { status: 'error', ms: 0, fault: broken.fault, text: broken.text, line: broken.line } : late ? { ...WHOLE, ms: d.cpuMs } : fateOf(d, limit);
+        const { ms, ...why } = broken ? { status: 'error', ms: 0, fault: broken.fault, text: broken.text, line: broken.line } : slept ? didNothing(limit) : late ? { ...WHOLE, ms: d.cpuMs } : fateOf(d, limit);
         mail.send({ t: 'fate', n, ...why, stderr: tail(d.stderr ?? ''), ready: !!ready });
         const { result, compile: mistake } = await mail.next('fate', PRESS.makeMs);
         if (mistake) return broke(mistake);
         add(result, why.status === 'slow' ? ms : Math.min(ms, limit), d.memory);
         n += 1;
         // One that ended before it was ready does so every time.
-        on = !submit && (!!ready || n > first + 1);
+        on = !submit && (!!ready || n > first + 1) && !idle;
       }
       for (const at = n; n < total; n++) {
         const { name, group } = plan.tests[n], cut = late && n === at && !tests.some((t) => t.status in VERDICTS);
@@ -255,7 +284,7 @@ export async function press({ order, rooms, maker, tell, signal }) {
     return { result: { ...result, took: Date.now() - begun }, cpuMs };
   } catch (err) {
     // Whatever ended it: a process that was still at work has cost something too.
-    if (proc) { kill(); cpuMs += counted(await proc.done, startedAt); proc = null; }
+    if (proc) { kill(); cpuMs += counted(await proc.done, startedAt, PRESS.clock); proc = null; }
     err.cpuMs = cpuMs;
     throw err;
   } finally {
