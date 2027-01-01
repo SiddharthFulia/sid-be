@@ -214,7 +214,15 @@ gcc() { # unpacks the packages of one version into the base
   find "$J/base/usr/lib" "$J/base/usr/libexec" -path "*/aarch64-linux-gnu/$v/*" \( -name 'lto1' -o -name 'lto-wrapper' -o -name 'g++-mapper-server' -o -name 'lib[alt]san*' -o -name 'libhwasan*' -o -name 'libubsan*' \) -delete
   rm -f "$J/base/usr/bin/aarch64-linux-gnu-lto-dump-$v" "$J/base/usr/bin/lto-dump-$v"
 }
-make_gcc15() { gcc gcc15; }
+make_gcc15() {
+  gcc gcc15
+  # Nearly every program begins with this one header of everything. Prepared once it saves most of the time of compiling. Same flags as in languages.js.
+  local d=usr/include/aarch64-linux-gnu/c++/15/bits/stdc++.h.gch std; mkdir -p "$J/base/$d"
+  for std in gnu++23 gnu++20 gnu++17; do
+    inside /usr/bin/aarch64-linux-gnu-g++-15 -std=$std -O2 -w -DONLINE_JUDGE -fsanitize=integer-divide-by-zero -fsanitize-trap=integer-divide-by-zero -x c++-header /usr/include/aarch64-linux-gnu/c++/15/bits/stdc++.h -o /box/h.gch
+    mv "$J/work/h.gch" "$J/base/$d/$std.gch"
+  done
+}
 make_gcc13() { gcc gcc13; }
 make_gcc11() { gcc gcc11; }
 
