@@ -2,7 +2,7 @@
 // to say so, with the line to type, try nothing, and wait for no password. Everything else works as ever.
 // And the door: who may do all this at all.
 
-import { APP, H, ask, check, environments, healthy, job, logIn, look, noSecrets, onlyThis, openCare, picture, ready, root, run, savedIsWhole, say, there, user } from './stand.mjs';
+import { APP, H, ask, check, environments, healthy, job, logIn, look, noSecrets, onlyThis, openCare, picture, ready, root, run, savedIsWhole, say, sleep, there, user } from './stand.mjs';
 import { release } from './versions.mjs';
 
 const ROOTS = ['apt-cache', 'journal', 'old-logs', 'ollama', 'old-snaps'], OWN = ['pip-cache', 'npm-cache', 'site-logs', 'join-uploads'];
@@ -31,8 +31,11 @@ await run([
     const env = environments(); check(Object.values(env).every((e) => !e.secret), 'no secret in the surroundings');
     release('B');
     await job('deploy'); check((await healthy())?.json.message === 'B', 'a new version runs');
-    const lines = Number(root('grep -c "sudo.*ubuntu" /var/log/auth.log').out); for (let i = 0; i < 20; i += 1) await look();
-    const more = Number(root('grep -c "sudo.*ubuntu" /var/log/auth.log').out) - lines; check(more <= 2, 'twenty looks of the page do not fill the log of the logins', more);
+    const logins = () => root('grep "sudo.*ubuntu" /var/log/auth.log').out.split('\n').filter(Boolean);
+    let lines = logins().length; for (let i = 0, quiet = 0; i < 30 && quiet < 3; i += 1) { await sleep(1000); const now = logins().length; quiet = now === lines ? quiet + 1 : 0; lines = now; }      // what came before is written by then
+    for (let i = 0; i < 20; i += 1) await look();
+    await sleep(1000);
+    const more = logins().slice(lines); say(more); check(more.length <= 2, 'twenty looks of the page do not fill the log of the logins', more);
   }],
   ['The door', async () => {
     const gate = [['GET', '/admin/care'], ['POST', '/admin/care/open'], ['GET', '/admin/care/home'], ['POST', '/admin/care/jobs'], ['GET', '/admin/care/jobs'], ['GET', '/admin/care/jobs/x/events']];

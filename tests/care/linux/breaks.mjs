@@ -1,6 +1,7 @@
 // Are the tests of scripts/care.sh awake? This breaks a copy of it on purpose, one thing at a time, and looks
 // whether they turn red. Each fault is one that would matter: something goes that should stay, or the site stays down.
 // Some minutes on purpose, two side by side. It prints a line for each.   node tests/care/linux/breaks.mjs [only]
+// With `texts` it breaks nothing and only names those that no longer find what they would change.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -32,6 +33,10 @@ const CASES = [
   ['it does not read the settings that services are given', 'heldElsewhere', (s) => s.replace('if (( ${#PLACES[@]} )); then\n', 'if false; then\n')],
   ['what is in use may go into the trash', 'home', (s) => s.replace("  WHY=${HELD[\"$1\"]-}\n  [[ -z $WHY ]] || return 1", "  WHY=''")],
 ];
+if (only === 'texts') {
+  const good = fs.readFileSync(`${from}/scripts/care.sh`, 'utf8').replaceAll('\r\n', '\n'), lost = CASES.filter(([, , change]) => change(good) === good).map(([n]) => n);
+  fs.rmdirSync(to); console.log(JSON.stringify({ cases: CASES.length, lost })); process.exit(0);
+}
 fs.mkdirSync(to, { recursive: true });
 const copy = (n) => {
   const at = `${to}/${n}`; fs.mkdirSync(`${at}/tmp`, { recursive: true });
