@@ -1,0 +1,46 @@
+name: No message and no order is done twice, on Linux
+
+# One run of less than ten minutes on the kind of computer the server has, with a real RabbitMQ: a few
+# hundred small orders, programs that end and a broker that goes away at chosen moments, and at the end
+# every order is counted. It deploys nothing, knows no secrets and talks to nobody: the models and the
+# PC with the graphics card are made up (tests/queues/count).
+on:
+  push:
+    branches: ['linux-check-queue-*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  count:
+    name: Every order counted
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 12
+    env:
+      RABBITMQ_REAL: amqp://127.0.0.1:5672
+      CHECK_HOMES: /tmp/check
+      CHECK_VERSION: ${{ github.workspace }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - name: RabbitMQ
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq rabbitmq-server ffmpeg > /dev/null
+          sudo systemctl start rabbitmq-server
+          sudo rabbitmqctl await_startup --timeout 60
+          sudo rabbitmqctl version; nproc; free -m | head -2
+      - run: npm ci --no-audit --no-fund
+      - name: Every order counted
+        timeout-minutes: 10
+        run: node tests/queues/count/count.mjs
+      - name: The last words of the programs
+        if: failure()
+        run: |
+          for f in /tmp/check/*/log-*.txt; do [ -f "$f" ] || continue; echo "== $f"; tail -n 120 "$f" | cut -c1-260; done
