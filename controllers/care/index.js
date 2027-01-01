@@ -3,6 +3,7 @@
 //
 //   GET  /admin/care                       what runs, what can be cleaned, what is at work
 //   POST /admin/care/open  { password }    the second key, good for 15 minutes
+//   GET  /admin/care/home                  the things in the home folder and in its trash
 //   GET  /admin/care/jobs                  the last 50 jobs
 //   POST /admin/care/jobs  { kind, ids, again }    starts one: 202 { job }, or 409 BUSY { job }
 //   GET  /admin/care/jobs/:id/events?after=        its lines as they come, then its end
@@ -11,7 +12,7 @@ import { jsonBody } from '../../helpers/jsonBody.js';
 import logger from '../../helpers/logger.js';
 import { refuse } from '../../helpers/refuse.js';
 import { success } from '../../helpers/res_helper.js';
-import { start, view } from '../../services/care/index.js';
+import { home, start, view } from '../../services/care/index.js';
 import { orderIn } from '../../services/care/input.js';
 import { ID, follow, listJobs } from '../../services/care/jobs.js';
 import { until } from '../../services/care/key.js';
@@ -32,6 +33,7 @@ const answer = (what) => async (req, res) => {
 };
 
 export const getCare = answer(async (req, res) => success(res, await view(until(req))));
+export const getHome = answer(async (_req, res) => (supported() ? success(res, await home()) : refuse(res, 400, 'NOT_SUPPORTED', WHY_NOT)));
 export const getJobs = answer(async (_req, res) => success(res, { jobs: await listJobs() }));
 export const postJob = answer(async (req, res) => {
   const order = orderIn(req.body);

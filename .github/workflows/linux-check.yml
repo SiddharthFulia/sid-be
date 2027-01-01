@@ -34,7 +34,8 @@ jobs:
           - { name: No broker and no room,     run: 'stress.mjs --normal 0 --force 0 --scenes quiet,broker,disk --seed linux-s2' }
           - { name: A bad job and a deploy,    run: 'stress.mjs --normal 0 --force 0 --scenes poison,half,deploy --seed linux-s3' }
           - { name: The owner looks on,        run: 'stress.mjs --normal 0 --force 0 --scenes watched,pc --only video,picture,lipsync,audio,mesh,download --seed linux-s5' }
-          - { name: Who may be ended,          run: '../rooms/endItself.test.mjs && node tests/drain/stranger.mjs' }
+          - { name: Who may be ended,          run: '../rooms/endItself.test.mjs && node tests/drain/stranger.mjs && node --test tests/drain/programs.test.mjs' }
+          - { name: The button and care.sh,    run: 'stress.mjs --normal 0 --force 0 --scenes button --seed linux-b1', home: 'HOME=/home/ubuntu ' }
           - { name: How long it is away,       run: 'stress.mjs --normal 0 --force 0 --scenes away,page,streams,match --seed linux-s4' }
     env:
       STRESS_PM2: 'yes'
@@ -71,10 +72,16 @@ jobs:
           truncate -s 30G /tmp/data.img && mkfs.ext4 -q -E lazy_itable_init=1 /tmp/data.img
           sudo mount -o loop /tmp/data.img /home/ubuntu/sid-be/data && sudo chown "$USER" /home/ubuntu/sid-be/data
           nproc; free -m | head -2; df -h /home/ubuntu/sid-be/data | tail -1
+      # scripts/care.sh has to lie in the home folder of the user who runs it, as it does on the server. So that folder becomes the home here.
+      - name: The folder of the server is our home
+        if: matrix.part.home
+        run: |
+          sudo sed -i "s#^\($USER:.*\):$HOME:#\1:/home/ubuntu:#" /etc/passwd
+          getent passwd "$USER" | cut -d: -f1,6
       - name: ${{ matrix.part.name }}
-        run: node tests/drain/${{ matrix.part.run }}
+        run: ${{ matrix.part.home }}node tests/drain/${{ matrix.part.run }}
       - name: The last words of the server
         if: failure()
         run: |
           ls -la /tmp/stress /tmp/stress/*/ | head -60
-          for f in /tmp/stress/*/*.log "$HOME/.pm2/pm2.log"; do echo "== $f"; tail -n 150 "$f" | cut -c1-260; done
+          for f in /tmp/stress/*/*.log "$HOME/.pm2/pm2.log" /home/ubuntu/.pm2/pm2.log; do [ -f "$f" ] || continue; echo "== $f"; tail -n 150 "$f" | cut -c1-260; done

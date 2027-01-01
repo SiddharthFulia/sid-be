@@ -89,6 +89,10 @@ export async function startPm2({ run, env, outside, log }) {
       if (Date.now() > end) throw new Error(`the server does not answer: ${JSON.stringify(await look())}\n${hands.log().slice(-1500)}`);
     }
   };
+  /** One more program, started as somebody does it by hand: a whole command, which is not in ecosystem.config.cjs. */
+  hands.also = async (name, command) => { await pm2('start', command, '--name', name); await look(); };
+  /** Somebody stops a program on purpose. */
+  hands.stop = async (name) => { await pm2('stop', name); await look(); };
   hands.close = async () => { await pm2('delete', 'all').catch(() => {}); };
   return hands;
 }

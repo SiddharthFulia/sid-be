@@ -59,6 +59,7 @@ export function furnish(options) {
   b.process(500, ['/usr/local/bin/ollama', 'serve'], { open: ['/usr/share/ollama/.ollama/models/blobs/sha256-1'], exe: '/usr/local/bin/ollama' });
   b.put('/proc/500/cgroup', '0::/system.slice/ollama.service\n');
   b.process(900, ['/sbin/init']);
+  b.put('/proc/net/tcp', '  sl  local_address rem_address   st\n');
 
   const R = b.R;
   b.tool('apt-get', `[[ $1 == clean ]] && rm -f "${R}"/var/cache/apt/archives/*.deb`);

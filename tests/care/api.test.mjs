@@ -7,10 +7,14 @@ const { default: test, after } = await import('node:test');
 const { default: assert } = await import('node:assert/strict');
 const { default: fs } = await import('node:fs');
 const { default: express } = await import('express');
+const { default: jwt } = await import('jsonwebtoken');
 const { BASH } = await import('./box.mjs');
 const { furnish } = await import('./furnished.mjs');
 
 const b = furnish();
+const { push, head } = b.git();
+const first = head(), second = push({ 'a.txt': 'new' }, 'Something newer');      // before anybody asks: the answer of GitHub is kept for five minutes
+const site = await b.api();
 fs.rmSync(b.at(`${b.app}/data/sid.db`), { force: true });
 const own = process.cwd();
 process.chdir(b.at(b.app));
@@ -26,9 +30,9 @@ app.use('/api/admin/care', readBody);
 app.use('/api', admin);
 const server = app.listen(0, '127.0.0.1');
 await new Promise((r) => { server.once('listening', r); });
-after(() => { closeStreams(); server.close(); server.closeAllConnections(); process.chdir(own); });
+after(() => { closeStreams(); site.close(); server.close(); server.closeAllConnections(); process.chdir(own); });
 const base = `http://127.0.0.1:${server.address().port}/api/admin/care`;
-const token = signVaultToken('owner');
+const token = signVaultToken();
 const call = async (path = '', { body, key, login = token, method = body === undefined ? 'GET' : 'POST', headers = {} } = {}) => {
   const res = await fetch(base + path, { method, headers: { ...(login && { authorization: `Bearer ${login}` }), ...(key && { 'x-care-key': key }), ...(body !== undefined && { 'content-type': 'application/json' }), ...headers }, body: typeof body === 'string' ? body : JSON.stringify(body) });
   return { ...(await res.json()), status: res.status, headers: res.headers };
@@ -41,7 +45,7 @@ const events = async (id, after_ = '') => {
 let key;
 
 test('nothing of it without the login of the vault', async () => {
-  for (const [path, body] of [[''], ['/jobs'], ['/jobs/x/events'], ['/open', { password: 'the password' }], ['/jobs', { kind: 'clean', ids: ['pip-cache'] }]]) {
+  for (const [path, body] of [[''], ['/jobs'], ['/jobs/x/events'], ['/open', { password: 'the password' }], ['/home'], ['/jobs', { kind: 'clean', ids: ['pip-cache'] }]]) {
     assert.equal((await call(path, { body, login: null })).status, 401, path);
   }
 });
@@ -51,6 +55,7 @@ test('what the page gets', async () => {
   assert.equal(status, 200);
   assert.equal(headers.get('cache-control'), 'no-store');
   assert.deepEqual([data.supported, data.why, data.root, data.busy, data.playing, data.bootsByItself, data.open], [true, null, true, null, null, true, null]);
+  assert.ok(data.disk.freeBytes > 0 && data.disk.freeBytes < data.disk.sizeBytes);
   assert.deepEqual(data.processes.map((p) => p.name), ['sid-be', 'sid-be-consumer', 'sid-be-editor', 'face-service']);
   assert.deepEqual(Object.keys(data.processes[0]).sort(), ['cpu', 'memory', 'name', 'restarts', 'since', 'status']);
   assert.ok(data.items.every((i) => i.label && typeof i.can === 'boolean' && (i.can ? i.why === null : i.why.length > 5) && i.command === null));
@@ -69,7 +74,10 @@ test('the second key: a wrong password, a good one, another login, and its end',
   assert.ok(Math.abs(Date.parse(data.until) - Date.now() - 15 * 60_000) < 5000);
   key = data.key;
   assert.equal((await call('', { key })).data.open, data.until);
-  assert.equal((await call('', { key, login: signVaultToken('somebody') })).data.open, null);
+  // Two logins within one second are the same text, so this one is from a minute ago.
+  const other = jwt.sign({ scope: 'vault', iat: Math.floor(Date.now() / 1000) - 60 }, process.env.VAULT_JWT_SECRET, { expiresIn: '30d' });
+  const seen = await call('', { key, login: other });
+  assert.deepEqual([seen.status, seen.data.open], [200, null]);
 
   let now = 1000;
   const keys = makeKeys({ now: () => now });
@@ -89,7 +97,8 @@ test('the second key: a wrong password, a good one, another login, and its end',
 test('an order that is not on the list is refused before anything runs', async () => {
   const before = b.calls().length;
   for (const body of [{}, [], 'x', null, { kind: 'rm' }, { kind: '__proto__' }, { kind: 'toString' }, { kind: 'clean' }, { kind: 'clean', ids: [] }, { kind: 'clean', ids: 'pip-cache' }, { kind: 'clean', ids: ['pip-cache', 'pip-cache'] },
-    { kind: 'clean', ids: ['../../etc'] }, { kind: 'clean', ids: ['--force'] }, { kind: 'clean', ids: [['pip-cache']] }, { kind: 'clean', ids: [1] }, { kind: 'clean', ids: ['constructor'] }, { kind: 'clean', ids: ['pip-cache'], mode: 'x' }]) {
+    { kind: 'clean', ids: ['../../etc'] }, { kind: 'clean', ids: ['--force'] }, { kind: 'clean', ids: [['pip-cache']] }, { kind: 'clean', ids: [1] }, { kind: 'clean', ids: ['constructor'] }, { kind: 'restart' }, { kind: 'restart', ids: ['sshd'] }, { kind: 'restart', ids: ['sid-be', 'face-service'] }, { kind: 'deploy', ids: ['x'] }, { kind: 'deploy', again: 'yes' },
+    { kind: 'trash', ids: ['notes'] }, { kind: 'trash', ids: ['../notes'] }, { kind: 'untrash', ids: [] }, { kind: 'empty-trash', ids: ['x'] }, { kind: 'clean', ids: ['pip-cache'], mode: 'x' }]) {
     assert.equal((await call('/jobs', { body, key })).status, 400, JSON.stringify(body));      // eslint-disable-line no-await-in-loop
   }
   assert.equal((await call('/jobs', { body: { kind: 'clean', ids: ['x'.repeat(20_000)] }, key })).status, 413);
@@ -97,12 +106,13 @@ test('an order that is not on the list is refused before anything runs', async (
 });
 
 test('a job: 202 once and 409 for the other, its lines, its end, and the list', async () => {
-  const two = await Promise.all([1, 2].map(() => call('/jobs', { body: { kind: 'clean', ids: ['site-logs', 'pip-cache'] }, key })));
+  b.tool('apt-get', `[[ $1 == clean ]] && sleep 3 && rm -f "${b.R}"/var/cache/apt/archives/*.deb`);      // so that it is at work when the other one comes
+  const two = await Promise.all([1, 2].map(() => call('/jobs', { body: { kind: 'clean', ids: ['site-logs', 'apt-cache'] }, key })));
   const [good, busy] = two.sort((x, y) => x.status - y.status);
   assert.deepEqual([good.status, busy.status, busy.code], [202, 409, 'BUSY']);
   const { job } = good.data;
   assert.equal(busy.data.job.id, job.id);
-  assert.deepEqual([job.kind, job.ids, job.end, job.endedAt], ['clean', ['site-logs', 'pip-cache'], null, null]);
+  assert.deepEqual([job.kind, job.ids, job.end, job.endedAt], ['clean', ['site-logs', 'apt-cache'], null, null]);
   const { headers, lines, text } = await events(job.id);
   assert.match(headers.get('content-type'), /^text\/event-stream/);
   assert.equal(headers.get('x-accel-buffering'), 'no');
@@ -114,6 +124,32 @@ test('a job: 202 once and 409 for the other, its lines, its end, and the list', 
   assert.equal((await events(job.id, 'x')).lines.length, lines.length);
   const { data } = await call('/jobs');
   assert.deepEqual([data.jobs[0].id, data.jobs[0].end, data.jobs[0].freedBytes], [job.id, 'done', lines.at(-1).freedBytes]);
+});
+
+test('a job that ended while the second order came is not done twice, one that had ended before is not in the way', async () => {
+  const count = () => fs.readdirSync(b.at(`${b.app}/data/care`)).filter((n) => n.endsWith('.jsonl')).length;
+  // The lock is held for a job whose last line is written: in an hour, as seen from the order, and an hour ago.
+  const held = async (id, end) => {
+    fs.writeFileSync(b.file(id), `{"at":"2020-01-03T00:00:00.000Z","step":"start","say":"x","kind":"clean","ids":["pip-cache"],"by":"script"}\n{"at":"${new Date(end).toISOString()}","end":"done","freedBytes":5,"code":null,"say":"y"}\n`);
+    fs.rmSync(b.at('/let-go'), { force: true });
+    b.bash(`PATH="$R/bin:$PATH"; cd "$R/home/ubuntu/sid-be/data/care" && rm -f at-work.*; exec 9>>lock; flock -n 9 && : >"at-work.${id}" && : >"$R/held"; for i in {1..600}; do [[ -e "$R/let-go" ]] && break; sleep 0.1; done; rm -f "$R/held"`);
+    for (let i = 0; i < 300 && !b.there('/held'); i++) await new Promise((r) => { setTimeout(r, 50); });      // eslint-disable-line no-await-in-loop
+    assert.ok(b.there('/held'));
+  };
+  const order = { body: { kind: 'clean', ids: ['site-logs'] }, key };
+  const quick = '20200103T000000000Z-clean-00000000', old = '20200103T000000001Z-clean-00000000';
+  await held(quick, Date.now() + 3600_000);
+  const before = count(), second = await call('/jobs', order);
+  assert.deepEqual([second.status, second.code, second.data.job.id, second.data.job.end, count()], [409, 'BUSY', quick, 'done', before]);
+  b.put('/let-go');
+  while (b.there('/held')) await new Promise((r) => { setTimeout(r, 50); });         // eslint-disable-line no-await-in-loop
+  await held(old, Date.now() - 3600_000);
+  const coming = call('/jobs', order);
+  b.put('/let-go');
+  const { status, data } = await coming;
+  assert.deepEqual([status, data.job.kind], [202, 'clean']);
+  await events(data.job.id);
+  for (const id of [quick, old]) fs.rmSync(b.file(id));
 });
 
 test('a job that was cut off is over, and a number of a process is not believed', async () => {
@@ -129,7 +165,7 @@ test('a job that was cut off is over, and a number of a process is not believed'
 });
 
 test('a job the API does itself is in the same list and the same stream', async () => {
-  const job = openJob({ kind: 'pc', ids: ['worker'], mode: 'force', say: 'The PC is told.' });
+  const job = openJob({ kind: 'pc', ids: ['worker'], do: 'stop', mode: 'force', say: 'The PC is told.' });
   const all = events(job.job.id);
   job.line({ step: 'affected', say: 'Two things run.', items: [{ id: 'a' }] });
   setTimeout(() => job.end('failed', { code: 'NO_WORD', say: 'It said nothing.' }), 600);
@@ -137,7 +173,44 @@ test('a job the API does itself is in the same list and the same stream', async 
   assert.deepEqual(lines.map((l) => [l.n, l.step ?? l.end]), [[1, 'start'], [2, 'affected'], [3, 'failed']]);
   assert.deepEqual(lines[1].items, [{ id: 'a' }]);
   const shown = (await call('/jobs')).data.jobs[0];
-  assert.deepEqual([shown.kind, shown.mode, shown.code, shown.say], ['pc', 'force', 'NO_WORD', 'It said nothing.']);
+  assert.deepEqual([shown.kind, shown.do, shown.mode, shown.code, shown.say], ['pc', 'stop', 'force', 'NO_WORD', 'It said nothing.']);
   job.line({ step: 'late', say: 'no' });
   assert.equal((await events(job.job.id)).lines.length, 3);
+});
+
+test('restart and deploy, and the version the page shows', async () => {
+  let data;
+  for (let i = 0; i < 40 && !data?.version?.newest; i++) { await new Promise((r) => { setTimeout(r, 500); }); ({ data } = await call()); }      // eslint-disable-line no-await-in-loop
+  assert.deepEqual([first.startsWith(data.version.id), second.startsWith(data.version.newest.id), data.version.newest.title, data.version.newest.behind], [true, true, 'Something newer', 1]);
+  const ended = async (body) => { const { data: { job } } = await call('/jobs', { body, key }); return (await events(job.id)).lines.at(-1); };
+  const one = b.programs();
+  assert.equal((await ended({ kind: 'restart', ids: ['sid-be-consumer'] })).end, 'done');
+  assert.deepEqual(b.programs().map((p, i) => p.pid !== one[i].pid), [false, true, false, false]);
+  assert.equal((await ended({ kind: 'deploy' })).end, 'done');
+  assert.equal(head(), second);
+  const after_ = (await call()).data;
+  assert.ok(second.startsWith(after_.version.id));
+  assert.equal((await ended({ kind: 'deploy' })).code, 'NOTHING_NEW');
+});
+
+test('the names in the home folder need the second key, and no job carries them', async () => {
+  b.put(`${b.home}/old things/one`, 300_000);
+  assert.deepEqual([(await call('/home')).code, (await call('/home', { key: 'no' })).code], ['CARE_KEY', 'CARE_KEY']);
+  const look = async () => (await call('/home', { key })).data;
+  const thing = (await look()).items.find((i) => i.name === 'old things');
+  assert.deepEqual([thing.folder, thing.can, thing.why, thing.sizeBytes >= 300_000], [true, true, null, true]);
+  const ended = async (body) => { const { data: { job } } = await call('/jobs', { body, key }); const all = await events(job.id); assert.ok(!all.text.includes('old things')); return all.lines.at(-1); };
+  assert.equal((await ended({ kind: 'trash', ids: [thing.key] })).end, 'done');
+  const [lying] = (await look()).trash;
+  assert.deepEqual([lying.name, b.there(`${b.home}/old things`)], ['old things', false]);
+  assert.equal((await ended({ kind: 'untrash', ids: [lying.key] })).end, 'done');
+  assert.ok(b.there(`${b.home}/old things/one`));
+});
+
+test('a job that broke off says what its last line has laid down for that', async () => {
+  const id = '20200102T000000000Z-pc-00000000';
+  fs.writeFileSync(b.file(id), ['{"at":"2020-01-02T00:00:00.000Z","step":"start","say":"x","kind":"pc","ids":["sound"],"by":"api","died":"The PC never got it."}', '{"at":"2020-01-02T00:00:01.000Z","step":"sent","say":"The PC has it.","died":"The PC has it, what it did is not known."}', '{"at":"2020-01-02T00:00:02.000Z","step":"more","say":"y"}', ''].join('\n'));
+  const { lines, text } = await events(id);
+  assert.deepEqual([lines.at(-1).code, lines.at(-1).say], ['DIED', 'The PC has it, what it did is not known.']);
+  assert.ok(!text.includes('died"'));
 });

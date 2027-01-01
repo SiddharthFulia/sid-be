@@ -45,6 +45,8 @@ async function isAlive(id, lines) {
 /** The last line, also for a job that never wrote one, or null while it is at work. Gives the lines anew. */
 export async function look(id) {
   let lines = await linesOf(id);
+  // On a full disk a job may be at work before its file can be made.
+  if (!lines && ID.test(id) && (await atWork())?.id === id) lines = [];
   if (!lines || ended(lines)) return { lines, last: lines && ended(lines) };
   if (await isAlive(id, lines)) return { lines, last: null };
   lines = await linesOf(id);                               // it may have ended between the two looks
@@ -52,14 +54,23 @@ export async function look(id) {
   return { lines, last: ended(lines) ?? { at: lines.at(-1)?.at ?? timeOf(id), end: 'failed', freedBytes: null, code: 'DIED', say: lines.findLast((l) => typeof l.died === 'string')?.died ?? DIED, missing: true } };
 }
 
+/** A job as the page gets it. */
 const shown = (id, lines, last) => {
-  const { ids = [], mode, kind = kindOf(id) } = lines[0] ?? {};
+  const { ids = [], do: verb, mode, kind = kindOf(id) } = lines[0] ?? {};
   const said = last ?? lines.findLast((l) => l.say);
-  return { id, kind, ids, ...(mode && { mode }), startedAt: lines[0]?.at ?? timeOf(id), endedAt: last?.at ?? null, end: last?.end ?? null, freedBytes: last?.freedBytes ?? null, code: last?.code ?? null, say: said?.say ?? '' };
+  return { id, kind, ids, ...(verb && { do: verb }), ...(mode && { mode }), startedAt: lines[0]?.at ?? timeOf(id), endedAt: last?.at ?? null, end: last?.end ?? null, freedBytes: last?.freedBytes ?? null, code: last?.code ?? null, say: said?.say ?? '' };
 };
 export async function jobOf(id) {
   const { lines, last } = await look(id);
   return lines && shown(id, lines, last);
+}
+
+/** The folder, and a megabyte set aside for the day the disk is full: see `care_folder` in care.sh. */
+export async function prepare() {
+  const room = path.join(folder(), 'room');
+  await fsp.mkdir(folder(), { recursive: true, mode: 0o700 });
+  await fsp.appendFile(path.join(folder(), 'lock'), '', { mode: 0o600 });
+  if ((await fsp.stat(room).catch(() => null))?.size !== 1_048_576) await fsp.writeFile(room, Buffer.alloc(1_048_576), { mode: 0o600 });
 }
 
 async function ids() {
@@ -79,7 +90,7 @@ export async function listJobs() {
  * A job no script runs, in the same list and the same stream. It takes no lock: what it does and
  * what the script does must not touch each other. Gives { job, line(), end() }, which never throw.
  */
-export function openJob({ kind, ids: of = [], mode, say }) {
+export function openJob({ kind, ids: of = [], do: verb, mode, say }) {
   const at = new Date().toISOString();
   const id = `${at.replace(/[-:.]/g, '')}-${kind}-${crypto.randomBytes(4).toString('hex')}`;
   if (!ID.test(id)) throw new Error('not a kind of job');
@@ -92,7 +103,7 @@ export function openJob({ kind, ids: of = [], mode, say }) {
       fs.appendFileSync(fileOf(id), `${JSON.stringify(line)}\n`, { mode: 0o600 });
     } catch (err) { logger.warn(`[care] a line of a job could not be written: ${err.code}`); }
   };
-  write({ at, step: 'start', say, kind, ids: of, ...(mode && { mode }), by: 'api' });
+  write({ at, step: 'start', say, kind, ids: of, ...(verb && { do: verb }), ...(mode && { mode }), by: 'api' });
   prune().catch(() => {});
   return {
     job: shown(id, here.lines, null),
@@ -147,10 +158,14 @@ export async function follow(id, after, res) {
       const now = await sizeNow(), quiet = Date.now() - quietSince > QUIET_MS;
       if (now !== size || quiet) {
         size = now;
-        const lines = await linesOf(id);
-        if (!lines) { over(); return; }
+        const lines = (await linesOf(id)) ?? [];
         // Only a job that has been quiet for a while is asked whether it still lives.
-        if (!ended(lines) && !quiet) send({ lines, last: null }); else { quietSince = Date.now(); send(await look(id)); }
+        if (!ended(lines) && !quiet) send({ lines, last: null }); else {
+          quietSince = Date.now();
+          const seen = await look(id);
+          if (!seen.lines) { over(); return; }
+          send(seen);
+        }
       }
     } catch (err) { logger.warn(`[care] the stream of a job: ${err.message}`); }
     if (streams.has(over)) { timer = setTimeout(go, LOOK_MS); timer.unref(); }

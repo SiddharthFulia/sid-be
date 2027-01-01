@@ -361,6 +361,85 @@ export const scenes = {
     return wrong;
   },
 
+  /**
+   * The button itself, with the real scripts/care.sh and the real PM2 behind it: in the middle of work, pressed twice, for
+   * one program alone, with a program that was stopped on purpose, and with the API killed while the script is at work. Each
+   * program has to be restarted once and not more, the log has to end as it should, and no order may get lost.
+   */
+  async button(S, t) {
+    const wrong = [], owner = S.visitor(), vault = owner.vault(), NAMES = ['sid-be-consumer', 'sid-be-editor', 'face-service', 'sid-be'];
+    if (!S.hands.real) return ['this needs the real PM2'];
+    if (!fs.existsSync(path.join(S.home, 'scripts', 'care.sh'))) { t.say('  this version has no button yet'); return wrong; }
+    // The Python program beside the three, as python/setup.sh starts it. Each time it really begins it writes its number down:
+    // PM2 may call a program online whose Python never came so far.
+    const note = path.join(S.run, 'face-starts.txt'), py = path.join(S.run, 'face.py');
+    fs.writeFileSync(py, "import os, sys, time\nwith open(sys.argv[1], 'a') as f: f.write('%d\\n' % os.getpid())\nwhile True: time.sleep(1)\n");
+    fs.writeFileSync(note, '');
+    await S.hands.also('face-service', `python3 ${py} ${note}`);
+    const begun = () => fs.readFileSync(note, 'utf8').split('\n').filter(Boolean).map(Number);
+    const runs = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    for (const end = Date.now() + 10_000; !begun().length && Date.now() < end;) await sleep(100);
+    if (begun().length !== 1 || !runs(begun()[0])) return [`  the Python program does not run before anything was pressed (${begun().length} starts), so nothing about it could be proved`];
+    const press = async (id) => {
+      const { key } = await owner.say('POST', '/api/admin/care/open', { password: S.pass }, vault);
+      const r = await owner.ask('POST', '/api/admin/care/jobs', { kind: 'restart', ids: [id] }, { headers: { ...vault.headers, 'x-care-key': key }, ms: 30_000 });
+      return { http: r.http, code: r.code, say: r.message, job: r.data?.job?.id, key };
+    };
+    /** The lines of a job until its last one, asked for again from where it was each time the server goes away. */
+    const follow = async (id) => {
+      const lines = new Map();
+      for (const end = Date.now() + 170_000; Date.now() < end; await sleep(300)) {
+        const r = await owner.ask('GET', `/api/admin/care/jobs/${id}/events?after=${Math.max(0, ...lines.keys())}`, undefined, { ...vault, ms: 60_000 }).catch(() => null);
+        for (const [, text] of r?.text?.matchAll(/^data: (.*)$/gm) ?? []) { const d = JSON.parse(text); lines.set(d.n, d); }
+        const last = [...lines.values()].find((l) => l.end);
+        if (last) return { last, lines: [...lines.values()] };
+      }
+      return { last: null, lines: [...lines.values()] };
+    };
+    const counts = async () => { await S.hands.look(); return Object.fromEntries(NAMES.map((n) => [n, { ...S.hands.known(n) }])); };
+    /** Presses, waits for the end and looks: `want` says how often each program may have been started. */
+    const round = async (title, id, want, { during, ends = 'done', twice = false } = {}) => {
+      const before = await counts(), pythons = begun().length; S.pulse();
+      const one = await press(id);
+      if (one.http !== 202) { wrong.push(`  ${title}: the press was answered with ${one.http} ${one.code ?? ''} ${one.say ?? ''}`); return null; }
+      if (twice) {
+        const r = await owner.ask('POST', '/api/admin/care/jobs', { kind: 'restart', ids: [id] }, { headers: { ...vault.headers, 'x-care-key': one.key }, ms: 30_000 }).catch((err) => ({ http: err.message }));
+        if (r.http !== 409 || r.data?.job?.id !== one.job) wrong.push(`  ${title}: the second press was answered with ${r.http} ${r.code ?? ''}, and not with the job that is at work`);
+      }
+      await during?.();
+      const { last, lines } = await follow(one.job), p = S.pulse(), after = await counts(), did = NAMES.map((n) => after[n].restarts - before[n].restarts);
+      await S.hands.ready(`${S.base}/api/health`);
+      // PM2 says online the moment it has started something; Python needs a moment more.
+      for (const till = Date.now() + 3000; begun().length - pythons < (want['face-service'] ?? 0) && Date.now() < till;) await sleep(100);
+      const now = begun();
+      if (now.length - pythons !== (want['face-service'] ?? 0)) wrong.push(`  ${title}: Python itself began ${now.length - pythons} times and not ${want['face-service'] ?? 0}`);
+      if (now.filter(runs).length !== 1 || !runs(now.at(-1))) wrong.push(`  ${title}: ${now.filter(runs).length} Python programs run now and not 1`);
+      if (!last) wrong.push(`  ${title}: its log never ends: ${JSON.stringify(lines.at(-1))}`);
+      else if (last.end !== ends) wrong.push(`  ${title}: it ended with ${last.end} ${last.code ?? ''} "${last.say}"`);
+      NAMES.forEach((n, i) => { if (did[i] !== (want[n] ?? 0)) wrong.push(`  ${title}: ${n} was started ${did[i]} times and not ${want[n] ?? 0}`); });
+      t.say(`  ${title}: "${last?.say}" after ${lines.length} lines; away for ${(p.gap / 1000).toFixed(1)} s, ${p.refused} calls refused; started anew: ${NAMES.map((n, i) => `${n} ${did[i]}`).join(', ')}`);
+      return { gap: p.gap, lines, after };
+    };
+    const ALL = { 'sid-be': 1, 'sid-be-consumer': 1, 'sid-be-editor': 1, 'face-service': 1 };
+
+    const { bad } = await around(S, t, 'bu', MIX, 2500, async () => { const r = await round('everything, pressed twice', 'all', ALL, { twice: true }); if (r?.gap > 5000) wrong.push(`  away for ${(r.gap / 1000).toFixed(1)} s, 5 were agreed`); });
+    wrong.push(...bad);
+    // Two of the three don't answer calls, so nobody may notice anything.
+    const alone = await round('the consumer alone', 'sid-be-consumer', { 'sid-be-consumer': 1 });
+    if (alone?.gap > 1500) wrong.push(`  the consumer alone: calls went unanswered for ${(alone.gap / 1000).toFixed(1)} s`);
+    await round('the API alone', 'sid-be', { 'sid-be': 1 });
+
+    await S.hands.stop('sid-be-editor');
+    const r = await round('everything, with the editor stopped on purpose', 'all', { 'sid-be': 1, 'sid-be-consumer': 1, 'face-service': 1 });
+    if (r && r.after['sid-be-editor'].status !== 'stopped') wrong.push(`  the editor was stopped on purpose, and now it is "${r.after['sid-be-editor'].status}"`);
+    await press('sid-be-editor').then((p) => p.job && follow(p.job));
+    if ((await counts())['sid-be-editor'].status !== 'online') wrong.push('  the button for the editor alone did not start it');
+
+    // The script is no child of the API, so it has to go on. PM2 starts the killed API, and the script once more after that.
+    const end = await around(S, t, 'bk', ['chat', 'learn', 'join', 'video'], 1500, () => round('everything, and the API is killed meanwhile', 'all', { ...ALL, 'sid-be': 2 }, { during: async () => { await sleep(1500); await S.restart('crash', { only: ['sid-be'] }); } }));
+    return [...wrong, ...end.bad];
+  },
+
   /** A file half sent: the page goes on with the next piece after a restart of each kind. */
   async half(S, t) {
     const wrong = [], bytes = fs.readFileSync(S.clips.one);
