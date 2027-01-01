@@ -44,6 +44,10 @@ export function metrics(rows) {
 export const run = (sql, values) => { const { changes } = db.prepare(sql).run(values); return changes; };
 
 /** The same with a file that came in pieces, as `@file`. */
-export const runWithFile = (sql, values, pieces) => run(sql, { ...values, file: pieces.length === 1 ? pieces[0] : Buffer.concat(pieces) });
+export function runWithFile(sql, values, pieces) {
+  const file = pieces.length === 1 ? pieces[0] : Buffer.concat(pieces);
+  pieces.length = 0;
+  return run(sql, { ...values, file });
+}
 
 export const end = () => db.close();

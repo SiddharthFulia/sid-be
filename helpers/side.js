@@ -25,7 +25,7 @@ export class Side {
    * `nice`: 1 to 19, behind everything else when the processor is busy (Linux).
    */
   constructor(module, { idle = 60_000, heap = 128, most = heap + 256, nice = 0 } = {}) {
-    Object.assign(this, { module, idle, heap, most, nice, line: [], now: null, thread: null, timer: null, no: 0 });
+    Object.assign(this, { module, idle, heap, most, nice, line: [], now: null, thread: null, timer: null, no: 0, held: 0 });
     all.add(this);
   }
 
@@ -58,18 +58,34 @@ export class Side {
     if (this.idle !== Infinity) this.timer = setTimeout(() => this.end(), this.idle).unref();
   }
 
+  /** What the thread holds, in bytes. When it doesn't say so within `LOOK` ms, as much as it may. */
+  async holds() {
+    const { thread } = this;
+    if (!thread) return 0;
+    const said = thread.getHeapStatistics?.().then((m) => m.total_heap_size + m.external_memory, () => 0);
+    return Promise.race([said, new Promise((r) => { setTimeout(r, LOOK, this.now || said ? this.most * MB : 0).unref(); })].filter(Boolean));
+  }
+
   /**
    * Asks the thread how much it holds. It answers in the middle of its work, but not inside one long call, a question to the
-   * database: then the whole process is looked at, by how much it has grown since the job began, without what the API took.
+   * database: then the whole process is looked at, by how much it has grown since the job began, without what the API
+   * took and by how much the other threads have grown since their last job.
    */
   watch(job) {
-    const from = others(), { thread } = this;
-    let asked = false;
-    const look = (bytes) => { if (this.now === job && bytes > this.most * MB) this.lost?.(tooMuch()); };
+    const from = others(), rest = [...all].filter((s) => s !== this).map((side) => ({ side, held: side.held })), { thread } = this;
+    let asked = false, looks = false;
+    const full = (bytes) => this.now === job && bytes > this.most * MB;
+    const grown = async () => {
+      if (looks || !full(others() - from)) return;
+      looks = true;
+      const theirs = await Promise.all(rest.map(async ({ side, held }) => Math.max(0, await side.holds() - held)));
+      if (full(others() - from - theirs.reduce((n, bytes) => n + bytes, 0))) this.lost?.(tooMuch());
+      looks = false;
+    };
     job.eye = setInterval(() => {
-      if (asked || !thread.getHeapStatistics) { look(others() - from); return; }
+      if (asked || !thread.getHeapStatistics) { grown(); return; }
       asked = true;
-      thread.getHeapStatistics().then((m) => { asked = false; look(m.total_heap_size + m.external_memory); }, () => {});
+      thread.getHeapStatistics().then((m) => { asked = false; if (full(m.total_heap_size + m.external_memory)) this.lost?.(tooMuch()); }, () => {});
     }, LOOK).unref();
   }
 
@@ -88,9 +104,11 @@ export class Side {
       if (job) logger.error(`The thread of ${this.module} ended during ${job.what}: ${err.code ?? err.message}`);
       this.next();
     };
-    thread.on('message', ({ id, value, error }) => {
+    this.held = 0;
+    thread.on('message', ({ id, value, error, holds }) => {
       const job = this.now;
       if (job?.id !== id) return;
+      this.held = holds;                // after its last job, in bytes
       this.over(job);
       if (error) job.fail(Object.assign(new Error(error.message), error)); else job.done(value);
       this.next();
