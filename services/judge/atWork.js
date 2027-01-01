@@ -7,5 +7,5 @@ export const KIND = { where: 'judge', label: 'A program of a visitor', normal: '
 export const PROCESS = 'sid-be-judge';
 /** [{ ref, at, progress }] of those that run, and how many wait. Without the file there is nothing. */
 export function atWork() {
-  try { return { running: line().running.map(({ id, startedAt, guess }) => ({ ref: id, at: startedAt, progress: Math.min(0.95, (Date.now() - startedAt) / guess) })), waiting: counts().waiting }; } catch { return { running: [], waiting: 0 }; }
+  try { return { running: line().running.filter((r) => r.startedAt).map(({ id, startedAt, guess }) => ({ ref: id, at: startedAt, progress: Math.min(0.95, (Date.now() - startedAt) / guess) })), waiting: counts().waiting }; } catch { return { running: [], waiting: 0 }; }
 }
