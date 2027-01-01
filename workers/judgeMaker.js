@@ -134,7 +134,7 @@ function answered(n, e, printed) {
   // Lists in lists in lists can be too deep to be written down again. No task wants such an answer.
   if (!e.changed) try { got = JSON.stringify(e.out); } catch { right = false; }
   if (e.changed) right = false;
-  else if (want !== null && right === null) try { right = isRight(now.problem, e, JSON.parse(want), inputOf(now.tests[n])) === true; } catch { right = false; }
+  else if (want !== null && right === null) try { right = within(PRESS.makeMs / 4, () => isRight(now.problem, e, JSON.parse(want), inputOf(now.tests[n]))) === true; } catch { right = false; }
   const took = performance.now() - from;
   if (took > 20) say({ t: 'spent', ms: took });
   return {

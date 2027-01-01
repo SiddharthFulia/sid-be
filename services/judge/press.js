@@ -55,6 +55,8 @@ function fenceOf(limit, bytes) {
   return { cpuMs, wallMs: Math.min(most * wall, cpuMs * wall + 2000) };
 }
 
+const WAITS = { cpuMs: PRESS.fence.startMs, wallMs: PRESS.makeMs + 5000 };
+
 /** The messages of the thread as promises. Every one of them is heard once, whether somebody waits for it already or not. */
 function mailbox(maker, order, spent) {
   const waiting = new Map(), here = new Map();
@@ -201,6 +203,8 @@ export async function press({ order, rooms, maker, tell, signal }) {
         const ready = await Promise.race([mail.next('ready'), bad, gone]);
         let alive = !!ready;
         while (alive && on && n < total && !late) {
+          // Until it has its input the program only waits, and how long we need for that isn't its fault.
+          p.lap(WAITS).catch(() => {});
           const line = Buffer.from((await input(n)).line);
           await p.lap(fenceOf(limit, line.length)).catch(() => {});
           answer = mail.next('answer');

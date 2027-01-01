@@ -48,7 +48,7 @@ test('many people press at the same moment', () => at({ env: { JUDGE_AGED_MS: '3
   assert.ok(begun(three[1]) >= Math.max(...others), 'the second press of somebody waits for the first one of everybody');
   slow.sort((a, b) => a - b);
   console.log(`# ${many} people: all in the line after ${accepted} ms, first result ${ends[0]} ms, last ${ends.at(-1)} ms, ${(many / (ends.at(-1) / 60_000)).toFixed(0)} a minute; the API answered meanwhile in ${slow[slow.length >> 1]?.toFixed(0)} ms (middle), ${slow.at(-1)?.toFixed(0)} ms (slowest of ${slow.length})`);
-  assert.equal(stack.broker.open('code_runs'), 0, 'every message is settled');
+  await stack.until('every message is settled', () => stack.broker.open('code_runs') === 0);
 }));
 
 test('the judge is killed in the middle: the run comes again, and nobody has to do anything', () => at({}, async (stack) => {
@@ -129,7 +129,7 @@ test('no judge, no room: the page is told so at once, and nothing runs without t
 }));
 
 test('somebody deletes what they have here while it runs', () => at({}, async (stack) => {
-  const me = stack.person(), { id } = await me.post(submit(code.straw(400))), watched = me.watch(id);
+  const me = stack.person(), { id } = await me.post(submit(code.straw(2500))), watched = me.watch(id);
   await working(stack);
   stack.api.send({ forget: id });
   const events = await watched;
