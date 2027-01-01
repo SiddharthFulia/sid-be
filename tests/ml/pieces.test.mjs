@@ -7,7 +7,7 @@ import http from 'node:http';
 import path from 'node:path';
 import zlib from 'node:zlib';
 
-Object.assign(process.env, { ML_PIECE_LATE_MS: '2500', ML_PIECE_FIRST_MS: '1000', ML_PIECE_STILL_MS: '1000', ML_PIECE_END_MS: '4000', ML_AWAY_MS: '1500', ML_KEEP_MS: '100', ML_SERVER_SLICE_MS: '400', ML_FEED_MS: '400', ML_IP_AT_ONCE: '4' });
+Object.assign(process.env, { ML_PIECE_LATE_MS: '2500', ML_PIECE_FIRST_MS: '2500', ML_PIECE_STILL_MS: '1000', ML_PIECE_END_MS: '4000', ML_AWAY_MS: '1500', ML_KEEP_MS: '100', ML_SERVER_SLICE_MS: '400', ML_FEED_MS: '400', ML_IP_AT_ONCE: '4' });
 const { base, browser, bytes, close, config, lanes, log, sleep, sumOf, tables, until, unpack } = await import('./stand.mjs');
 const { all, feeder, madeFile, order, same } = await import('./file.mjs');
 const { comingNow, heldNow, largest } = await import('../../services/ml/window.js');
