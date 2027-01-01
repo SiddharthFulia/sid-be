@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import logger from '../../helpers/logger.js';
 import { receive } from './broker.js';
-import { BEAT_MS, PRESS, ROOM } from './config.js';
+import { BEAT_MS, MB, PRESS, ROOM } from './config.js';
 import { seqOf, stoppedResult } from './events.js';
 import { Maker } from './maker.js';
 import { order as inOrder } from './order.js';
@@ -43,11 +43,14 @@ const offer = (LANGUAGES, { languages: here = {} }) => LANGUAGES.map(({ id, name
   return { id, name, ready: there.length > 0, versions: there.map((v) => ({ id: v.id, name: v.name, ...(v.standard && { standard: v.standard }), default: v === usual })) };
 });
 
-/** rooms: { state, check, open, sweep }, room.js. languages: languages.js. */
+/**
+ * rooms: { state, check, open, sweep }, room.js. languages: languages.js. slots: how many run at the same moment. With one, the
+ * next press is prepared beside it: its room is open and its first input made when the one before is over.
+ */
 export function startJudge({ rooms, languages, slots: many = PRESS.slots, exitMs = 8000 }) {
-  const name = `${process.pid}-${store.newId().slice(0, 8)}`, slots = Array.from({ length: Math.max(1, many) }, () => ({ maker: new Maker(), at: null }));
-  let fit = false, why = 'The judge has just started.', list = [], second = false, lag = 0, broke = 0, stopping = false, looking = false;
-  const used = meter(), timers = [];
+  const name = `${process.pid}-${store.newId().slice(0, 8)}`, slots = Array.from({ length: Math.max(2, many) }, () => ({ maker: new Maker(), at: null }));
+  let fit = false, why = 'The judge has just started.', list = [], second = false, roomy = false, lag = 0, working = 0, broke = 0, stopping = false, looking = false;
+  const used = meter(), timers = [], atTheGate = new Set();
 
   // ── What it says ──
 
@@ -58,13 +61,22 @@ export function startJudge({ rooms, languages, slots: many = PRESS.slots, exitMs
     const state = rooms.state();
     if (fit && !state.ok) { fit = false; why = state.why; lookAtRoom(); }
     if (fit) list = offer(languages, state);
-    store.beat(name, { slots: !fit ? 0 : second ? slots.length : 1, most: slots.length, ok: fit, why: fit ? null : why, languages: list });
+    store.beat(name, { slots: !fit ? 0 : second ? many : 1, most: many, ok: fit, why: fit ? null : why, languages: list });
   };
 
   // ── One press ──
 
+  /** Resolves when it may use the processor, or when nobody wants it any more. */
+  const gate = (at) => new Promise((go) => {
+    const enter = () => { atTheGate.delete(enter); if (!at.stop.signal.aborted) { at.working = true; working += 1; } go(); };
+    at.stop.signal.addEventListener('abort', enter, { once: true });
+    atTheGate.add(enter);
+    openGate();
+  });
+  const openGate = () => { for (const enter of atTheGate) if (working < many) enter(); };
+
   async function work(slot, run) {
-    const at = { run, events: [], tests: [], total: 0, stop: new AbortController(), why: null, begunAt: Date.now() }, { id, turn } = run;
+    const at = { run, events: [], tests: [], total: 0, working: false, stop: new AbortController(), why: null, begunAt: Date.now() }, { id, turn } = run;
     slot.at = at;
     const tell = (event) => {
       if (event.type === 'test') { const { type, n, ...test } = event; at.tests.push(test); } else at.total = event.total;
@@ -85,7 +97,7 @@ export function startJudge({ rooms, languages, slots: many = PRESS.slots, exitMs
       const order = store.orderOf(id);
       if (!order) { over({ status: 'failed', code: 'BROKEN' }); return; }
       const { file } = languages.find((l) => l.id === run.lang);
-      const { result, cpuMs } = await press({ order: { ...order, file }, rooms, maker: slot.maker, tell, signal: at.stop.signal });
+      const { result, cpuMs } = await press({ order: { ...order, file }, rooms, maker: slot.maker, tell, signal: at.stop.signal, gate: () => gate(at) });
       broke = 0;
       // Its time depends on the moment, so a program that was too slow may try again.
       done(result, { cpuMs, again: result.verdict !== 'time' });
@@ -105,6 +117,7 @@ export function startJudge({ rooms, languages, slots: many = PRESS.slots, exitMs
       }
     } finally {
       slot.at = null;
+      if (at.working) { working -= 1; openGate(); }
       hello();                                         // what went back into the line isn't at work any more
       look();
     }
@@ -112,8 +125,8 @@ export function startJudge({ rooms, languages, slots: many = PRESS.slots, exitMs
 
   // ── Who is next ──
 
-  /** The second one only while nobody else on this machine notices. */
-  const mayBegin = () => { const busy = slots.filter((s) => s.at).length; return fit && !stopping && busy < slots.length && (busy === 0 || second); };
+  /** The second one only while nobody else on this machine notices. To prepare one needs nothing but memory. */
+  const mayBegin = () => { const busy = slots.filter((s) => s.at).length; return fit && !stopping && busy < slots.length && (busy === 0 || (many > 1 ? second : roomy)); };
   function look() {
     if (looking) return;
     looking = true;
@@ -179,10 +192,11 @@ export function startJudge({ rooms, languages, slots: many = PRESS.slots, exitMs
   every(TIDY_MS, () => { tidying ??= setTimeout(tidy, 0); });
   every(LOOK_MS, () => { checkStops(); look(); });
   every(ROOM.lookMs, () => {
-    const { busy, own } = used(), at = slots.filter((s) => s.at).length;
+    const { busy, own } = used(), at = working;
+    roomy = os.freemem() / MB > ROOM.freeMb;
     // A program takes one core at most, so what is above that is somebody else.
-    second = os.freemem() / 1048576 > ROOM.freeMb && Math.max(0, busy - own - at) < ROOM.othersBusy && lag < ROOM.lagMs;
-    if (second) look();
+    second = roomy && Math.max(0, busy - own - at) < ROOM.othersBusy && lag < ROOM.lagMs;
+    if (roomy) look();
   });
   for (const { maker } of slots) maker.warm();
   const ready = lookAtRoom();
@@ -194,6 +208,9 @@ export function startJudge({ rooms, languages, slots: many = PRESS.slots, exitMs
     async stop() {
       if (stopping) return;
       stopping = true;
+      // What was only prepared behind another one goes back at once.
+      const behind = slots.filter((s) => s.at && !s.at.working).map((s) => s.at).sort((a, b) => a.begunAt - b.begunAt).slice(Math.max(0, many - working));
+      for (const at of behind) { at.why = 'ending'; at.stop.abort(); }
       const until = Date.now() + exitMs;
       while (slots.some((s) => s.at) && Date.now() < until) await new Promise((ok) => setTimeout(ok, 20));
       for (const { at } of slots) if (at && !at.why) { at.why = 'ending'; at.stop.abort(); }
