@@ -5,6 +5,14 @@ import { rowsField } from './field.js';
 
 const FIRST = 0.001, EXAM = 320, KNOWN = 2000;
 export const examCost = (n, d) => EXAM * Math.min(n, KNOWN) * (4 * d + 12);
+/**
+ * Looks at the field besides learning and walking, for the promise of a run: the examinations on the way and the scores of both parts of the rows.
+ * learn: the steps of all learning. stops: places on the way to the noise where the density is followed, 0 when a formula gives it.
+ */
+export function looksOf({ n, d, stops, learn, look }) {
+  const exams = 2 * EXAM * (5 + (look ? 46 : learn / 2e8)), miss = 2 * 5 * EXAM, scored = Math.min(n, 200) + Math.min(n / 4, 200);
+  return exams + miss + scored * (!stops ? 1 : d > 8 ? 12 : stops * (2 * d + 2));
+}
 
 /**
  * 320 questions that stay the same. mixOf(t) → { t, a, s }, coefs(mix) → [α, β], see(x, n, mix, C, E): the clean rows and the noise that the model sees,
@@ -55,12 +63,16 @@ export function fillerOf({ Z, n, d, size, rng, mixOf, coefs, pair = null, mate =
   };
 }
 
+/** A whole number with commas: 1,024. */
+export const many = (v) => String(Math.round(v)).replace(/\B(?=(\d{3})+$)/g, ',');
+/** times: length of the paths, measured in straight lines. */
+export const longer = (times) => (times < 1.0005 ? 'Their paths are straight lines.' : `Their paths are ${say(100 * (times - 1), 2)} % longer than straight lines.`);
 /** How near the new rows are to rows that were there before: a model that copies is no use. */
 export function nearest(made, k, Z, n, d) {
   const few = Math.min(n, KNOWN), list = Int32Array.from({ length: few }, (_, i) => Math.floor((i * n) / few));
   const least = (p, self) => { let best = Infinity; for (const r of list) { if (r === self) continue; let v = 0; for (let j = 0; j < d; j++) v += (p[j] - Z[r * d + j]) ** 2; if (v < best) best = v; } return Math.sqrt(best); };
   const half = (all) => all.sort((a, b) => a - b)[all.length >> 1], a = half(Array.from({ length: k }, (_, i) => least(made.subarray(i * d, i * d + d), -1))), b = half(Array.from(list.slice(0, 200), (r) => least(Z.subarray(r * d, r * d + d), r)));
-  return `The nearest old row is ${say(a, 2)} away at the median, between two old rows it is ${say(b, 2)}.`;
+  return `The nearest old row is ${say(a < 1e-9 ? 0 : a, 2)} away at the median${Number.isFinite(b) ? `, between two old rows it is ${say(b, 2)}` : ''}.`;
 }
 
 /** One marked row, its noise, and what the net makes of it. Gives the numbers of the sentence and the marks for the plane. */

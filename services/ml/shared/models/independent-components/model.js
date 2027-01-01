@@ -304,12 +304,17 @@ function* single({ Z, n, k, W: start, H, params, look, paint, step, of }) {
 
 /* Uphill on the likelihood with the natural gradient: W ← W + η·(I − E[φ(u)uᵀ])·W. */
 function* climb({ Z, n, k, W: start, H, params, look, paint, step, of }) {
-  let W = Float64Array.from(start), over = false, values = { away: 0 }, work = 0, first = null;
+  let W = Float64Array.from(start), over = false, values = { away: 0 }, work = 0, before = null;
   const kinds = new Float64Array(k), keep = look ? thin(params.climbs, 130) : null;
+  // the cheapest weights so far: with steps that are too long a run leaves a good place again. They are only weighed where the slope rises afterwards
+  let best = { loss: Infinity, W };
+  const weigh = (V, sorts) => { const loss = surprise(Z, n, k, V, sorts); if (loss < best.loss) best = { loss, W: V }; return loss; };
+  const slopeAt = (V) => { const T = new Float64Array(k * k), U = new Float64Array(k * k), flat = new Float64Array(k); addClimb(Z, n, k, V, T, U, flat); return climbOf(T, U, flat, n, k, kinds); };
   for (let round = 1; round <= params.climbs && !over; round++) {
-    const T = new Float64Array(k * k), U = new Float64Array(k * k), flat = new Float64Array(k), old = W;
-    addClimb(Z, n, k, W, T, U, flat);
-    const D = climbOf(T, U, flat, n, k, kinds), slope = norm(D);
+    const old = W, D = slopeAt(W);
+    let slope = norm(D);
+    if (before && slope > before.slope) weigh(before.W, before.kinds);
+    before = { W, slope, kinds: Float64Array.from(kinds) };
     W = matMul(D, W, k, k, k);
     for (let i = 0; i < k * k; i++) W[i] = old[i] + params.rate * W[i];
     step++; work += n * k * (4 * k + 20);
@@ -318,8 +323,11 @@ function* climb({ Z, n, k, W: start, H, params, look, paint, step, of }) {
     // once only the last digits move there is nothing new to see: then every 25th round is enough
     if (look ? (!keep(round) || (slope < 1e-6 && round % 25)) && !last : work < 3e7 && !last) continue;
     work = 0;
-    const loss = surprise(Z, n, k, W, kinds);
-    first ??= loss;
+    let loss = surprise(Z, n, k, W, kinds), back = lost;
+    if (last) {                                           // what comes back is the best, and this frame shows it
+      weigh(W, kinds);
+      if (lost || loss > best.loss + 1e-9) { back = true; W = best.W; slope = norm(slopeAt(W)); loss = surprise(Z, n, k, W, kinds); }
+    }
     values = { loss, slope, away: gapOf(W, Z, n, k).mean };
     if (!look) { over = yield { phase: 'climb', step, of, values }; if (last) break; continue; }
     const now = paint.state(W, H);
@@ -327,7 +335,7 @@ function* climb({ Z, n, k, W: start, H, params, look, paint, step, of }) {
     const sort = k === 2 ? (kinds[0] === kinds[1] ? `Both signals count as ${kinds[0] > 0 ? 'long-tailed' : 'flat'}.` : `Signal ${kinds[0] > 0 ? 1 : 2} counts as long-tailed, the other as flat.`) : `${Array.from(kinds).filter((v) => v > 0).length} of ${k} count as long-tailed.`;
     over = yield {
       phase: 'climb', step, of, eq: 'natural', put: { eta: params.rate, t: round - 1 }, values,
-      say: lost ? 'The steps are too long and the weights run away. The last good ones are kept, take a smaller rate.' : `Round ${round}: one row costs ${say(loss, 4)} nats, the slope is ${say(slope)}. ${now.match !== null ? `The signals agree with the true ones to ${say(now.match)}.` : sort}`,
+      say: back ? `The steps are too long: ${lost ? 'the weights run away' : 'the run jumps to and fro'}. The best weights so far are kept, one row costs ${say(loss, 4)} nats with them. Take a smaller rate.` : `Round ${round}: one row costs ${say(loss, 4)} nats, the slope is ${say(slope)}. ${now.match !== null ? `The signals agree with the true ones to ${say(now.match)}.` : sort}${last && slope > 1e-3 ? ' It is not at rest yet.' : ''}`,
       views: { ...now.views, ...paint.flow(W, kinds) },
     };
     if (last) break;
@@ -381,8 +389,8 @@ const stream = {
     if (look) {
       const m = Math.min(n, 600), Y = matMul(Z.subarray(0, m * k), flip(state.W, k, k), m, k, k), x = Float32Array.from({ length: m }, (_, i) => Y[i * k]), y = Float32Array.from({ length: m }, (_, i) => (k > 1 ? Y[i * k + 1] : 0)), t = n ? tails(matMul(Z, flip(state.W, k, k), n, k, k), n, k) : new Float64Array(k);
       Object.assign(out, {
-        eq: way === 'natural' ? 'natural' : way === 'single' ? 'single' : 'fast', put: way === 'natural' ? { eta: params.rate } : way === 'single' ? { c: state.c + 1 } : { t: state.turns },
-        say: way === 'natural' ? `${state.steps} small steps uphill. ${n ? `One row of this piece costs ${say(out.values.loss, 4)} nats.` : ''}`.trim() : state.still ? `The directions stand still since pass ${state.turns + 1}. Nothing changes any more.` : `Pass ${pass + 1}: all rows vote for one step. The last step moved the directions by ${say(state.moved)}.`,
+        eq: way === 'natural' ? 'natural' : way === 'single' ? 'single' : 'fast', put: way === 'natural' ? { eta: say(params.rate / (1 + state.steps / state.calm)) } : way === 'single' ? { c: state.c + 1 } : { t: state.turns },
+        say: way === 'natural' ? `${state.steps} small steps uphill, the rate falls a little with each. ${n ? `One row of this piece costs ${say(out.values.loss, 4)} nats.` : ''}`.trim() : state.still ? `The directions stand still since pass ${state.turns + 1}. Nothing changes any more.` : `Pass ${pass + 1}: all rows vote for one step. ${state.turns ? `The last step moved the directions by ${say(state.moved)}.` : 'It is the first one.'}`,
         views: { 'plane:map': { title: `The map of ${m} rows of this piece`, points: { x, y }, axes: { x: 'signal 1', y: k > 1 ? 'signal 2' : 'all on one line' } }, bars: { title: 'Tails of each signal, 0 is a bell curve', items: Array.from({ length: Math.min(k, 16) }, (_, c) => ({ label: `signal ${c + 1}`, value: t[c], tone: TONES[c % 8] })) } },
       });
     }
@@ -415,7 +423,7 @@ export default {
   needs: { y: 'none', rows: [2, 200000], features: [2, 500] },
   params: [
     { id: 'k', label: 'Signals looked for', sign: 'k', kind: 'whole', min: 1, max: 20, step: 1, def: 2, say: 'How many independent signals the columns are a mix of. Never more than there are columns.' },
-    { id: 'contrast', label: 'Contrast', sign: 'G', kind: 'choice', choices: [['logcosh', 'ln cosh, for most signals'], ['bump', 'Bell-shaped, for rows with strays'], ['fourth', 'Fourth power, quick but easily misled']], def: 'logcosh', ways: ['parallel', 'single'], say: 'How the distance from a bell curve is measured.' },
+    { id: 'contrast', label: 'Contrast', sign: 'G', kind: 'choice', choices: [['logcosh', 'ln cosh, for most signals'], ['bump', 'Bell-shaped, for strays'], ['fourth', 'Fourth power, easily misled']], def: 'logcosh', ways: ['parallel', 'single'], say: 'How the distance from a bell curve is measured.' },
     { id: 'rounds', label: 'Most rounds', sign: 'T', kind: 'whole', min: 1, max: 500, step: 1, def: 200, ways: ['parallel', 'single'], say: 'The turning ends here even if the directions still move.' },
     { id: 'climbs', label: 'Steps uphill', sign: 'T', kind: 'whole', min: 5, max: 2000, step: 5, def: 300, ways: ['natural'], say: 'How many steps are taken, each with all rows.' },
     { id: 'rate', label: 'Learning rate', sign: '\\eta', kind: 'number', min: 0.005, max: 1, step: 0.005, def: 0.2, log: true, ways: ['natural'], say: 'How far each step goes uphill.' },

@@ -9,7 +9,7 @@ const levelsOf = ({ tau, band }) => [tau, Math.max(0.01, (1 - band) / 2), Math.m
 const percent = (v) => `${Number((100 * v).toFixed(1))} %`;
 const many = (v) => String(Math.round(v)).replace(/\B(?=(\d{3})+$)/g, ',');
 
-/** J = 1/n Σ ρ(y − b − w·x) and a subgradient of it, ρ(r) = τr above the line and (τ − 1)r below it. theta holds w and then b. below: the share of rows under the line. */
+/** J = 1/n Σ ρ(y − b − w·x) and a subgradient of it, ρ(r) = τr above the line and (τ − 1)r below it. theta holds w and then b. below: the share of rows under the line, without those that lie on it up to rounding. */
 function pinballAt(X, y, n, d, tau, theta, grad) {
   const b = theta[d];
   let sum = 0, under = 0;
@@ -18,7 +18,7 @@ function pinballAt(X, y, n, d, tau, theta, grad) {
     let r = y[i] - b;
     for (let j = 0; j < d; j++) r -= theta[j] * X[p + j];
     const pull = r < 0 ? tau - 1 : tau;                    // rows above pull the line up, rows below push it down
-    if (r < 0) under++;
+    if (r < -1e-9 * (1 + Math.abs(y[i]))) under++;
     sum += pull * r;
     for (let j = 0; j < d; j++) grad[j] -= pull * X[p + j];
     grad[d] -= pull;
@@ -332,6 +332,8 @@ function lineAt({ w, b, d }, X, n, l) {
 }
 
 /* ── Pictures ── */
+// a title begins with a capital; names like y, x1 or pH stay as they are
+const titled = (name) => name.replace(/^\p{Ll}(?=\p{Ll})/u, (c) => c.toUpperCase());
 function painter({ X, y, Z, t, n, d, columns, target, show, levels, S, middle, unit, rows: order, way, params }) {
   const c = d + 1, i = show[0], rows = someRows(n, 1200), place = new Map(Array.from(rows, (r, k) => [r, k])), x = Float64Array.from(rows, (r) => X[r * d + i]), real = Float64Array.from(rows, (r) => y[r]);
   const box = fitTo({ x, y: real }, { air: 0.04 }), tones = ['main', 'a', 'c'], names = levels.map((v) => `${percent(v)} line`), { mean, scale } = S;
@@ -343,7 +345,7 @@ function painter({ X, y, Z, t, n, d, columns, target, show, levels, S, middle, u
   const self = {
     plane(lines, lit = null, whole = false) {
       const side = Uint8Array.from(rows, (r, k) => (real[k] < height(lines[1], r) ? 0 : real[k] > height(lines[2], r) ? 2 : 1));
-      return { ...(whole ? { axes: { x: columns[i], y: target }, title: d > 1 ? `${target} against ${columns[i]}, other columns at their mean` : `${target} against ${columns[i]}` } : {}), points: { ...(whole ? { x, y: real } : {}), c: side }, lines: [1, 2, 0].map((l) => ({ points: ends(lines[l]), tone: tones[l], label: names[l] })), ...(lit ? { lit: lit.map((r) => place.get(r)).filter((k) => k !== undefined) } : {}) };
+      return { ...(whole ? { axes: { x: columns[i], y: target }, title: d > 1 ? `${titled(target)} against ${columns[i]}, other columns at their mean` : `${titled(target)} against ${columns[i]}` } : {}), points: { ...(whole ? { x, y: real } : {}), c: side }, lines: [1, 2, 0].map((l) => ({ points: ends(lines[l]), tone: tones[l], label: names[l] })), ...(lit ? { lit: lit.map((r) => place.get(r)).filter((k) => k !== undefined) } : {}) };
     },
     bars: (fits) => ({ title: 'Rows below each line', limit: 1, items: [1, 0, 2].map((l) => ({ label: names[l], value: fits[l].below, tone: tones[l] })) }),
     all(lines, fits, whole = false, first = true, lit = null) {
@@ -427,18 +429,8 @@ const stream = {
     }
     if (way === 'smooth') {
       h = Math.max(s.width, s.width ** Math.min(1, pass / Math.max(1, passes - 3)));
-      for (let l = 0; l < 3; l++) {
-        if (n) roundedAt(Z, t, n, d, levels[l], h, s.lines[l], s.grads[l], s.H[l]);
-        if (!last) continue;
-        const g = s.grads[l], H = s.H[l], rows = s.n - s.t;
-        let trace = 0;
-        for (let j = 0; j < c; j++) { g[j] /= rows; trace += H[j * c + j] / (rows * c); for (let k = j; k < c; k++) H[k * c + j] = H[j * c + k] /= rows; }
-        for (let j = 0; j < c; j++) H[j * c + j] += 1e-9 * trace + 1e-9;
-        const step = solveSpd(H, g, c) ?? g, size = Math.sqrt(dot(step, step));
-        axpy(-Math.min(1, 3 / (size || 1)), step, s.lines[l]);
-        g.fill(0); H.fill(0);
-      }
-      if (last) s.t = s.n;
+      if (n) for (let l = 0; l < 3; l++) roundedAt(Z, t, n, d, levels[l], h, s.lines[l], s.grads[l], s.H[l]);
+      if (last) jump(s);
     }
     if (way === 'subgradient' && n) {
       const order = rng.order(n), size = Math.min(n, 64), A = new Float64Array(size * d), a = new Float64Array(size);
@@ -460,10 +452,27 @@ const stream = {
     if (s.paint) out.views = { ...s.paint.all(way === 'subgradient' ? s.mean : s.lines, fits), ...(way === 'smooth' ? { series: s.paint.cost(h) } : {}) };
     return out;
   },
-  end: (s) => plain(s.way === 'subgradient' ? s.mean : s.lines, s),
+  end(s) {
+    if (s.way === 'smooth' && !s.t && s.n) jump(s);                        // stopped in the first pass: the step that the rows so far ask for
+    return plain(s.way === 'subgradient' ? s.mean : s.lines, s);
+  },
   keep: ({ paint, S, levels, ...s }) => s,
   back: (kept, context) => ({ ...stream.begin(context), ...kept }),
 };
+/** All rows of a pass are added up, and each line takes its Newton step. */
+function jump(s) {
+  const c = s.d + 1, rows = s.n - s.t;
+  for (let l = 0; l < 3; l++) {
+    const g = s.grads[l], H = s.H[l];
+    let trace = 0;
+    for (let j = 0; j < c; j++) { g[j] /= rows; trace += H[j * c + j] / (rows * c); for (let k = j; k < c; k++) H[k * c + j] = H[j * c + k] /= rows; }
+    for (let j = 0; j < c; j++) H[j * c + j] += 1e-9 * trace + 1e-9;
+    const step = solveSpd(H, g, c) ?? g, size = Math.sqrt(dot(step, step));
+    axpy(-Math.min(1, 3 / (size || 1)), step, s.lines[l]);
+    g.fill(0); H.fill(0);
+  }
+  s.t = s.n;
+}
 // columns and answers on the scales of the whole file
 function shrink({ X, y, n }, { S: { mean, scale }, middle, unit, d }) {
   const Z = new Float64Array(n * d), t = new Float64Array(n);

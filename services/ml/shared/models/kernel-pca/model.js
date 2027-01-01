@@ -229,7 +229,7 @@ function* showMap(state, paint, { step, of, values, total, sample = null }) {
     const share = total ? variance[c] / total : 0, { loss: left, kept } = lossOf(variance, c + 1, total);
     if (yield {
       phase: 'map', step: Math.min(of, step + 1 + c), of, eq: 'map', put: { c: c + 1, lambda_c: say(variance[c]) }, values: { ...values, left },
-      say: c === k - 1 ? `${k} ${k === 1 ? 'direction keeps' : 'directions keep'} ${percent(kept)} of the variance. ${sample ? `The map was made of ${sample[0]} of the ${sample[1]} rows, all others are placed on it.` : 'Any new row finds its place through its likeness to these rows.'}`
+      say: c === k - 1 ? `${k} ${k === 1 ? 'direction keeps' : 'directions keep'} ${percent(kept)} of the variance${sample ? ` of the ${sample[0]} drawn rows. All ${sample[1]} rows are placed on their map.` : '. Any new row finds its place through its likeness to these rows.'}`
         : c ? `Direction ${c + 1} holds ${percent(share)} of the variance, ${percent(kept)} together with those before.` : `Direction 1 holds ${percent(share)} of the variance in the space of the kernel. ${kernel === 'line' ? 'With the linear kernel its height is a flat slope.' : 'Its height over the plane bends with the rows.'}`,
       views: { plane: paint.height(state, c), 'plane:map': paint.map(state, c + 1), bars: paint.bars(variance, total, c + 1) },
     }) break;
@@ -334,7 +334,7 @@ const stream = {
     const S = { mean: Float64Array.from(stats.mean), scale: params.scale ? Float64Array.from(stats.scale) : new Float64Array(d).fill(1) };
     return { way, params, d, S, n: 0, m: 0, most: way === 'landmarks' ? params.landmarks : MOST[way], R: null, sums: null };
   },
-  first: ({ params, way, most }, { rows, look }) => ({ phase: 'start', values: { rows: 0 }, ...(look ? { eq: 'kernel', say: way === 'landmarks' ? `${rows} rows, and ${NAMES[params.kernel]}. The first piece gives ${most} landmarks.` : `A matrix of all pairs is made of at most ${most} rows. They are drawn from all ${rows}, each with the same chance.` } : {}) }),
+  first: ({ params, way, most }, { rows, look }) => ({ phase: 'start', values: { rows: 0 }, ...(look ? { eq: 'kernel', say: way === 'landmarks' ? `${rows} rows, and ${NAMES[params.kernel]}. The first piece gives ${most} landmarks.` : `A matrix of all pairs is made of at most ${most} rows. ${rows > most ? `They are drawn from all ${rows}, each with the same chance.` : `All ${rows} rows fit in.`}` } : {}) }),
   piece(state, { X, n }, { rng, look }) {
     const { d, S, params, way, most } = state, Z = apply(X.subarray(0, n * d), n, d, S);
     if (way === 'landmarks') {
@@ -350,7 +350,7 @@ const stream = {
     }
     state.n += n;
     const out = { phase: 'compare', values: { rows: state.n } };
-    if (look) Object.assign(out, { eq: way === 'landmarks' ? 'landmarks' : 'kernel', put: way === 'landmarks' ? { r: state.m } : { K: `${state.m} × ${state.m}` }, say: way === 'landmarks' ? `${state.n} rows are compared with ${state.m} landmarks. Only sums of ${state.m} × ${state.m} numbers stay.` : `${state.n} rows seen, ${state.m} of them are kept by chance.` });
+    if (look) Object.assign(out, { eq: way === 'landmarks' ? 'landmarks' : 'kernel', put: way === 'landmarks' ? { r: state.m } : { K: `${state.m} × ${state.m}` }, say: way === 'landmarks' ? `${state.n} rows are compared with ${state.m} landmarks. Only sums of ${state.m} × ${state.m} numbers stay.` : `${state.n} rows seen, ${state.m < state.n ? `${state.m} of them are kept by chance` : 'all of them are kept'}.` });
     return out;
   },
   end({ way, params, d, S, R, m, sums }) {
@@ -396,6 +396,7 @@ export default {
       return { ops: 20 * n * d + n * m * (3 * d + 30 + 1.2 * m) + 60 * m ** 3 + draw * (2800 * m * (3 * d + 30) + 30 * 2800 * m * 3 + 1e7) + 1e5, bytes: 8 * (8 * m * m + 2 * m * d + 16384 * (d + 2)) + 2e7 + draw * (2800 * (4 * m + 16 * d) + 1e7) };
     }
     const m = Math.min(n, MOST[way]), wide = Math.min(m, params.k + EXTRA);
+    // counted with all rounds: a very sharp kernel really needs them
     const solve = way === 'eigen' ? 12 * m ** 3 : params.rounds * wide * m * (1.5 * m + 12 * wide) + draw * (m <= MOST.eigen ? 12 * m ** 3 : 0);
     return { ops: 20 * n * d + m * m * (3 * d + 40) + solve + draw * (2800 * m * (3 * d + 30) + 100 * 2800 * m * 4 + 1e7) + 1e5, bytes: 8 * m * m * (way === 'eigen' ? 4 : draw ? 4 : 1.5) + 8 * m * (d + 6 * wide) + 2e6 + draw * (2800 * (4 * m + 16 * d) + 1.2e7) };
   },

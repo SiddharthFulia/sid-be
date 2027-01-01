@@ -173,8 +173,9 @@ export default {
   ],
   where: ['browser', 'server'],
   cost({ n, params, way, look }) {
-    const passes = way === 'fixed' ? 3 : way === 'em' ? params.rounds * 3 : params.rounds * 6 + 20, seen = look ? 90 : 0;
-    return { ops: 90 * n * (passes + seen) + 1e5 + (look ? 6e6 : 0), bytes: 8 * n * 34 + 2e6 + (look ? 5e6 : 0) };
+    // downhill the search ends by itself after some 10 rounds, EM does all that are asked for
+    const passes = way === 'fixed' ? 10 : way === 'em' ? params.rounds * 3 + 10 : Math.min(params.rounds, 12) * 4 + 20, seen = look ? 90 : 0;
+    return { ops: (params.motion === 'speed' || way === 'em' ? 90 : 40) * n * (passes + seen) + 1e5 + (look ? 6e6 : 0), bytes: 8 * n * 34 + 2e6 + (look ? 5e6 : 0) };
   },
   grads: ({ X, y, n, d, params, columns }) => {
     const clock = clockOf({ X, n, d, columns }), h = gaps(clock.t, clock.unit), move = params.motion === 'speed' ? 1 : 0;
@@ -226,7 +227,7 @@ export default {
         step++;
         if (yield {
           phase: 'predict', step, of, eq: 'predict', put: { '\\hat p_t^-': say(K.px[t], 4), 'P_{t,11}^-': say(K.pa[t]) }, values: { loss, gain: K.a[t - 1] / r },
-          say: `Before row ${t + 1}: ${target} should be ${say(K.px[t], 4)}, give or take ${say(Z * Math.sqrt(K.pa[t]))}.`,
+          say: `Before row ${t + 1} is read, the guess is ${say(K.px[t], 4)}, give or take ${say(Z * Math.sqrt(K.pa[t]))}.`,
           views: { series: paint.series(K, q, r, t - 1), bars: paint.bars(K, r, t, 'predict') },
         }) return done();
       }
@@ -250,7 +251,7 @@ export default {
         if (now.round > 40 && now.round % 5 && !now.done) continue;
         if (yield {
           phase: 'learn', step: step + now.round, of, eq: way === 'em' ? 'em' : 'slope', put: way === 'em' ? { q: say(q), r: say(r) } : { '\\partial L/\\partial\\log q': say(now.slope[0], 2), '\\partial L/\\partial\\log r': say(now.slope[1], 2) }, values: level(),
-          say: now.round > 1 && drop < 5e-7 ? `Round ${now.round}: nothing gets better any more. Measuring noise ${say(Math.sqrt(r))}, push ${say(Math.sqrt(q))} per step.`
+          say: now.round > 1 && drop < 5e-7 ? `Round ${now.round}: almost nothing is won any more. Measuring noise ${say(Math.sqrt(r))}, push ${say(Math.sqrt(q))} per step.`
             : `Round ${now.round}: the measuring noise ${sayPair(Math.sqrt(was.r), Math.sqrt(r))}, the push ${sayPair(Math.sqrt(was.q), Math.sqrt(q))}.`,
           views: { series: paint.series(K, q, r, n - 1), surface: paint.surface(q, r), 'series:variance': paint.variance(q, r) },
         }) return done();
@@ -272,7 +273,7 @@ export default {
     const state = done(), far = later(state, params.ahead);
     yield {
       phase: 'forecast', step: of, of, eq: 'ahead', put: { h: params.ahead, '\\hat p_{n+h}': say(far.x, 4), 'P_{n+h,11}': say(far.a) }, values: level(),
-      say: `${params.ahead} steps after the last row the place should be ${say(far.x, 4)}, give or take ${say(Z * Math.sqrt(far.a))}.`,
+      say: `${params.ahead} ${params.ahead === 1 ? 'step' : 'steps'} after the last row the place should be ${say(far.x, 4)}, give or take ${say(Z * Math.sqrt(far.a))}.`,
       views: { series: paint.series(K, q, r, n - 1, B, 0), 'series:variance': paint.variance(q, r) },
     };
     return state;

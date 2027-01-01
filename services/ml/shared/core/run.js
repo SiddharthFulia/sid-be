@@ -13,6 +13,8 @@ const breathe = () => new Promise((done) => {
   c.port2.postMessage(0);
 });
 const memoryNow = () => { const u = globalThis.process?.memoryUsage?.(); return u ? u.heapUsed + u.arrayBuffers : 0; };
+/** After a stop by the visitor the scores have this long, in ms: whoever stops does not want to wait, and a server ends such a run soon after. */
+export const AFTER_STOP = 3000;
 const fail = (text, code = 'input') => Object.assign(new Error(text), { code });
 
 /** The settings of a model, complete and inside their limits: unknown ones are left out, missing ones get their default. */
@@ -135,7 +137,7 @@ export async function judge(model, state, { X, y, n, d, classes }, { until = Inf
  */
 export function runModel(model, { data = null, params = {}, way = null, seed = 1, look = true, show = [0, 1], share = 0.2, budget = {}, onFrame = null, scoreTrain = true, rows = null } = {}) {
   const { ms = Infinity, bytes = Infinity } = budget;
-  let why = null, started = false, settle, refuse;
+  let why = null, limit = Infinity, started = false, settle, refuse;           // limit: when the scores have to end after a stop by the visitor
   const promise = new Promise((yes, no) => { settle = yes; refuse = no; });
   promise.catch(() => {});
 
@@ -154,12 +156,13 @@ export function runModel(model, { data = null, params = {}, way = null, seed = 1
     const before = memoryNow(), begin = clock();
     const at = [Math.min(show[0], Math.max(0, input.d - 1)), Math.min(show[1] ?? 1, Math.max(0, input.d - 1))];
     const walk = model.train({ ...input, params: settings, way: chosen, rng: rng.fork('train'), look, show: at });
-    let count = 0, steps = 0, values = null, last = begin, checked = begin, state, asked = 0;
+    let count = 0, steps = 0, values = null, words = null, last = begin, checked = begin, state, asked = 0;
     for (;;) {
-      const { done, value } = walk.next(why !== null);
+      const ending = why !== null, { done, value } = walk.next(ending);
       if (done) { state = value; break; }
       if (why !== null && ++asked > 2) { walk.return(); break; }       // it was asked to end and goes on: then without a state
       count++; steps = value.step; if (value.values) values = value.values;
+      if (ending && value.say) words = value.say;                       // what the model says about its early end
       const now = clock();
       if (!why && now - begin > ms) why = 'time';
       if (!why && bytes < Infinity && now - checked > 50) { checked = now; if (memoryNow() - before > bytes) why = 'memory'; }
@@ -169,13 +172,13 @@ export function runModel(model, { data = null, params = {}, way = null, seed = 1
     }
     const took = clock() - begin;
     if (state === undefined) throw fail(why === 'memory' ? 'This run needs more memory than it may take. Take fewer rows or smaller settings.' : why === 'time' ? 'This run did not end in the time it has. Take fewer rows or smaller settings.' : 'The run was stopped before there was a result.', why ?? 'model');
-    const scoring = { until: clock() + Math.min(20000, Math.max(2000, ms)), rng: rng.fork('score'), stopped: () => false };
+    const scoring = { until: clock() + Math.min(20000, Math.max(2000, ms)), rng: rng.fork('score'), stopped: () => clock() > limit };
     const held = cut ? inputOf(data, parts.test) : null;
     const test = held ? await judge(model, state, held, scoring) : null;
     const most = Math.min(input.n, 20000);                           // the training rows need no more for a fair look
     const train = scoreTrain ? await judge(model, state, input.n > most ? inputOf(data, parts ? parts.train.subarray(0, most) : Int32Array.from({ length: most }, (_, i) => i)) : input, scoring) : null;
     settle({
-      slug: model.slug, way: chosen, params: settings, seed, stopped: why, ms: took, steps, frames: count, values,
+      slug: model.slug, way: chosen, params: settings, seed, stopped: why, words, ms: took, steps, frames: count, values,
       n: { train: input.n, test: held?.n ?? 0 }, d: input.d, classes: input.classes, cost, state,
       rows: { train: cut ? parts.train : Int32Array.from({ length: whole.n }, (_, i) => i), test: cut ? parts.test : new Int32Array(0) },
       scores: { train: train?.scores ?? {}, test: test?.scores ?? null }, scored: { train: train?.rows ?? 0, test: test?.rows ?? 0 },
@@ -187,7 +190,7 @@ export function runModel(model, { data = null, params = {}, way = null, seed = 1
   const walk = async function* () { try { yield* frames(); } catch (e) { refuse(e); throw e; } finally { refuse(fail('The run was left before its end.', 'left')); } };
   const open = () => { if (started) throw new Error('A run can be walked through once.'); started = true; return walk(); };
   return {
-    stop: (reason = 'user') => { why ??= reason; },
+    stop: (reason = 'user') => { why ??= reason; if (reason === 'user') limit = Math.min(limit, clock() + AFTER_STOP); },
     [Symbol.asyncIterator]: open,
     get result() { if (!started) { const it = open(); (async () => { while (!(await it.next()).done); })().catch(() => {}); } return promise; },
   };

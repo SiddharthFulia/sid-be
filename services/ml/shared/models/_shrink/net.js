@@ -28,7 +28,7 @@ export function* trainNet(input, mix, table = null) {
 
   const { P, step: read, over: left } = table ? { P: table, step: 0 } : yield* gatherRows(input, { of, parts, loss: { loss: 0.5, penalty: 0, used: 0 } }, (rows, sums) => {
     const Q = sums.table(params.scale), [a, b, r] = closest(Q);
-    return { say: rows < 2 || d < 2 ? `${rows} of ${n} rows are in the table of products.` : `${rows} of ${n} rows are in the table. ${name(a)} and ${name(b)} are the closest pair, correlation ${say(r)}.`, eq: 'table', put: { n: rows }, views: { matrix: paint.alike(Q) } };
+    return { say: rows < 2 || d < 2 ? `${rows} of ${n} rows are in the table of products.` : `${rows} of ${n} rows are in the table. The closest pair is ${name(a)} and ${name(b)}, correlation ${say(r)}.`, eq: 'table', put: { n: rows }, views: { matrix: paint.alike(Q) } };
   });
   if (left) return plain(P, solveNet(P, l, { rounds: 50 }).w);
   if (way === 'ista' || way === 'fista') bend = bendOf(P);
@@ -131,7 +131,7 @@ export function* trainNet(input, mix, table = null) {
       for (let j = 0; j < d; j++) { if (w[j] !== 0 && before[j] === 0) came.push(j); if (w[j] === 0 && before[j] !== 0) went.push(j); }
       paint.add(w);
       if (!last && !came.length && !went.length && !keep(k)) continue;
-      const words = came.length ? `${came.slice(0, 2).map(name).join(' and ')} ${came.length > 1 ? 'get' : 'gets'} a first weight.` : went.length ? `The weight of ${name(went[0])} falls back to 0.` : `${cap(shareOf(now.used, d))}.`;
+      const words = came.length ? `${came.slice(0, 2).map(name).join(' and ')} ${came.length > 1 ? 'get' : 'gets'} a first weight.` : went.length ? `the weight of ${name(went[0])} falls back to 0.` : `${cap(shareOf(now.used, d))}.`;
       const end = last ? { phase: 'done', say: count === 1 && !now.used ? `${pure ? 'λ' : 'α·λ'} = ${say(l.l1)} is not less than the strongest pull of ${say(killsAll(P, 1))}, so no column gets a weight.` : `λ has arrived at ${say(lambda)}. ${cap(shareOf(now.used, d))}, and the loss is ${say(now.loss)}.`, eq: 'objective', put: { J: say(now.loss), lambda } } : { phase: 'path', say: k === 0 ? begins(list[0], now.used) : `λ = ${say(list[k])}: ${words}`, eq: 'path', put: { lambda: say(list[k]) } };
       if (yield { ...end, step, of, values: now, views: { ...paint.anew(w, list[k]), series: { ...paint.along(x, W), ...paint.at(list[k]) } } }) { full = true; break; }
     }
@@ -141,11 +141,11 @@ export function* trainNet(input, mix, table = null) {
 }
 const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
 
-/** What both cost: one pass over the rows, then rounds on the small table. */
+/** What both cost: one pass over the rows, then rounds on the small table. On the path each λ needs more rounds the weaker it is and the more columns there are. */
 export function costOf({ n, d, params, way, look }) {
-  const c = d + 2, rounds = way === 'path' ? params.values * (d > 60 ? 200 : 60) : params.rounds;
-  const pictures = look ? 4e6 + 3000 * d * d * 3 + 60 * d * d * d + 400 * d * 200 + 49 * 300 * d * d : 0, seen = look ? 8e6 + 3000 * 8 * d + 400 * 8 * 200 : 0;
-  return { ops: 3 * n * c + 1.2 * n * c * c + rounds * (2.5 * d * d + 20 * d) + (way === 'ista' || way === 'fista' ? 30 * d * d * Math.min(d, 200) : 0) + pictures + 1e5, bytes: 8 * (8 * c * c + 34000) + (way === 'path' ? 8 * d * params.values : 0) + 2e6 + seen };
+  const c = d + 2, each = Math.min(200 + 6 * d, 1500, Math.max(4, ((10 + 0.6 * d) * 0.05) / params.strength)), rounds = way === 'path' ? params.values * each : params.rounds;
+  const pictures = look ? 1.5e7 + 3000 * d * d * 3 + 60 * d * d * d + 400 * d * 200 + 49 * (d > 60 ? 300 : 900) * d * d : 0, seen = look ? 8e6 + 3000 * 8 * d + 400 * 8 * 200 : 0;
+  return { ops: 3 * n * c + 1.2 * n * c * c + rounds * (2.5 * d * d + 20 * d) + (way === 'ista' || way === 'fista' ? 30 * d * d * Math.min(d, 200) : 0) + pictures + 1e6, bytes: 8 * (8 * c * c + 34000) + (way === 'path' ? 8 * d * params.values : 0) + 2e6 + seen };
 }
 
 /** Half the mean squared error alone, and with its penalty away from the corners, both counted row by row; the slopes come from the table. */

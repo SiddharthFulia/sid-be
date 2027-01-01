@@ -135,7 +135,7 @@ function makeScene(input, Z, Y, { one, k, C, of, all, share }) {
       for (let i = 0; i < n; i++) for (let e = g.start[i]; e < g.start[i + 1]; e++) { if (i === one) near[g.to[e]] = g.w[e]; else if (g.to[e] === one) near[i] = g.w[e]; }
       x = far; tied = who.map((j) => near[j]);
       let step = 0;
-      yield { phase: 'near', step, of, eq: 'width', put: { '\\rho_i': say(g.rho[one]) }, values, views: first(force), say: `Row ${R} and its ${m} nearest rows, ${say(far[0])} to ${say(far[m - 1])} away. The picture shows the table along its two widest directions.` };
+      yield { phase: 'near', step, of, eq: 'width', put: { '\\rho_i': say(g.rho[one]) }, values, views: first(force), say: paint.same ?? `Row ${R} and its ${m} nearest rows, ${say(far[0])} to ${say(far[m - 1])} away. The picture shows the table along its two widest directions.` };
       const told = watch.tries.filter(([s], i) => !i || say(s) !== say(watch.tries[i - 1][0])), tries = told.length > 7 ? [...told.slice(0, 6), told[told.length - 1]] : told;
       for (const [t, [s, sum]] of tries.entries()) yield { phase: 'width', step: ++step, of, eq: 'width', put: { '\\sigma_i': say(s), '\\rho_i': say(g.rho[one]), k }, values, views: { series: strengths([{ label: 'in the table', y: hold(s), tone: 'main' }]) }, say: `Row ${R}, try ${t + 1}: with a width of ${say(s)} its strengths add up to ${say(sum)}. Wanted is log₂ ${k} = ${say(Math.log2(k))}.` };
       let q = 0;
@@ -156,7 +156,7 @@ function makeScene(input, Z, Y, { one, k, C, of, all, share }) {
     round({ t, over, rate, pulls, now, negatives, moved, slower }) {
       const views = { plane: paint.plane(Y, false, links()), flow: paint.flow(Y, force), series: onMap() }, loss = say(now.loss), frame = { phase: over ? 'done' : 'walk', step: 16 + t, of, values: now, views };
       if (slower) { views['series:kept'] = paint.kept(Y); views.bars = paint.widths(Y); }
-      if (over) { const y = views['series:kept'].lines[0].y, q = Math.min(10, y.length); views.plane.links = web(); return Object.assign(frame, { eq: 'loss', put: { C: loss }, say: `The loss is ${loss} for each row. Of the ${q} nearest rows in the table ${say(100 * y[q - 1])} % are among the ${q} nearest on the map.` }); }
+      if (over) { views.plane.links = web(); return Object.assign(frame, { eq: 'loss', put: { C: loss }, say: `The loss is ${loss} for each row. ${paint.told(Y)}` }); }
       return Object.assign(frame, all
         ? { eq: 'slope', put: { C: loss }, say: `Round ${t}: every pair pulls and pushes. The loss is ${loss} for each row, and row ${R} moved by ${say(moved)}.` }
         : { eq: 'step', put: { '\\eta': say(rate), m: negatives }, say: `Round ${t}: ${pulls} pulls along threads, each with ${negatives} ${negatives === 1 ? 'push' : 'pushes'}. The loss is ${loss} for each row, and row ${R} moved by ${say(moved)}.` });

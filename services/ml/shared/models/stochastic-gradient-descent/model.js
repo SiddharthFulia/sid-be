@@ -104,16 +104,17 @@ function* train({ params, way, rng, look }) {
     }
     const over = lost || step === of;
     if (look) scene.step(t, near || over || keep(step));
+    if (lost) { theta.set(kept); loss = best; }        // the last frame shows what comes back: the best place
     if (!(over || (look ? near || keep(step) : heavy && step % 4096 === 0))) continue;
     if (!look) { if (yield { phase: over ? 'done' : 'step', step, of, values: values() }) break; if (over) break; continue; }
     const turned = Math.floor(step / many) > Math.floor(shown / many), round = Math.floor(step / many);
     shown = step;
     const frame = { phase: over ? 'done' : near ? 'step' : turned ? 'round' : 'step', step, of, values: values(), views: scene.views(false) };
-    if (lost) Object.assign(frame, { say: `The steps are too long for so few rows: after ${step} steps the loss is out of all bounds. The best place so far is kept.`, eq: 'step', put: { eta: num(now) } });
+    if (lost) Object.assign(frame, { say: `The steps are too long for so few rows: after ${num(step)} steps the loss is out of all bounds. Kept: the best place so far, ${spot(kept)}, with a loss of ${num(best)}.`, eq: 'step', put: { eta: num(now) } }), (frame.views.surface.at = inside(land, kept));
     else if (over) Object.assign(frame, scene.ending());
     else if (near) Object.assign(frame, { say: `Step ${step} goes to ${spot(theta)}. The loss of all rows ${pair(before, loss)}.`, eq: equation ? 'equation' : 'step', put: { eta: num(now) } });
     else if (turned) Object.assign(frame, { say: `Round ${round} is over. ${scene.sentence()}`, eq: power > 0 ? 'falling' : 'ball', put: power > 0 ? { eta: num(rateAt(t, fall)), sum: num(sum), squares: num(squares) } : { eta: num(now), m: size } });
-    else Object.assign(frame, { say: `Step ${step}: the loss of all rows is ${num(loss)}. The mean over ${scene.crowd} runs is ${num(scene.height())}.`, eq: equation ? 'equation' : 'step', put: { eta: num(now) } });
+    else Object.assign(frame, { say: `Step ${num(step)}: the loss of all rows is ${num(loss)}. The mean over ${scene.crowd} runs is ${num(scene.height())}.`, eq: equation ? 'equation' : 'step', put: { eta: num(now) } });
     if (yield frame) break;
     if (over) break;
   }
@@ -213,7 +214,7 @@ function* train({ params, way, rng, look }) {
         return { title: 'Slope of each row', points: { x, y }, lit: rows ? [...new Set(rows)] : [], marks: [{ x: d[0], y: d[1], label: 'all rows', tone: 'b' }, ...(mean ? [{ x: mean[0], y: mean[1], label: 'this batch', tone: 'main' }] : [])], axes: { x: 'slope along a', y: 'slope along b' } };
       },
       sentence: () => (others ? `${others} of ${crowd} runs ${others > 1 ? 'are' : 'is'} in another hollow. The rest spread by ${num(now.wide)}.` : other ? `The runs of the equation spread by ${num(now.wide)}, the runs with steps by ${num(other.wide)}.` : M.off ? `${crowd} runs spread by ${num(now.wide)}, their mean loss is ${num(high)}.` : `${crowd} runs spread by ${num(now.wide)}, the equation says ${num(Math.sqrt(Math.max(0, M.C[0] + M.C[2])))}.`),
-      ending: () => ({ say: `After ${of} steps the loss is ${num(loss)}, over ${crowd} runs ${num(high)}. The middle of the second half has ${num(full(seen ? middle : theta))}, the lowest possible is ${num(land.least)}.`, eq: power > 0 ? 'falling' : 'ball', put: { eta: num(rateAt(of - 1, fall)), m: size } }),
+      ending: () => ({ say: `After ${num(of)} steps the loss is ${num(loss)}, over ${crowd} runs ${num(high)}. The middle of the second half has ${num(full(seen ? middle : theta))}, the lowest possible is ${num(land.least)}.`, eq: power > 0 ? 'falling' : 'ball', put: { eta: num(rateAt(of - 1, fall)), m: size } }),
     };
     return api;
   }

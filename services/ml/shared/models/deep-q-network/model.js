@@ -4,7 +4,7 @@ import { asFunction, makeNet } from '../../core/nn/index.js';
 import { makeOptimiser } from '../../core/optim.js';
 import { say } from '../../core/fit.js';
 import { makeRng } from '../../core/rng.js';
-import { agentScores, arenaOf, crowd, judgeAgent, perform, playOf, seeAll, shownMoves, stageOf, topOf, twoLayers } from '../_worlds/acting.js';
+import { agentScores, arenaOf, crowd, judgeAgent, perform, playOf, seeAll, shownMoves, spreadOf, stageOf, topOf, twoLayers } from '../_worlds/acting.js';
 import { GRIDS } from '../_worlds/worlds.js';
 import { PHYSICS } from '../_worlds/physics.js';
 
@@ -70,7 +70,7 @@ function makeAgent(arena, { params, way, rng }) {
     list.forEach((e, i) => { first.set(e.S.slice(0, d), i * d); me.mean += e.pay / TESTS; me.real += e.R.reduceRight((g, v) => v + gamma * g, 0) / TESTS; });
     const q = askNet(b, seeAll(arena, first, TESTS), TESTS);
     for (let i = 0; i < TESTS; i++) me.promise += q[i * k + topOf(q, i * k, k)] / unit / TESTS;
-    if (me.mean >= me.best) { me.best = me.mean; me.kept.set(b.net.theta); }
+    if (me.mean >= me.best) { me.best = me.mean; me.then = { promise: me.promise, real: me.real }; me.kept.set(b.net.theta); }
   };
   return me;
 }
@@ -104,15 +104,15 @@ function* train({ data, params, way, rng, look }) {
     note();
     const all = agents.map((a) => a.mean);
     if (yield frame('learn', look ? {
-      say: `After ${many(until, 'move')} a test episode pays ${say(me.mean)}. ${share(me.chance)} of the moves are chance now.${agents.length > 1 ? ` The ${agents.length} agents lie between ${say(Math.min(...all))} and ${say(Math.max(...all))}.` : ''}`,
+      say: `After ${many(until, 'move')} a test episode pays ${say(me.mean)}. ${share(me.chance)} of the moves are chance now.${spreadOf(all)}`,
       eq: 'chance', put: { '\\varepsilon': say(me.chance, 2) }, views: { ...P.mind(), series: curve.view(), 'series:trust': P.trust(trust) },
     } : {})) return state();
   }
-  const last = { promise: me.promise, real: me.real }, done = state();
+  const done = state();
   if (!look) { yield frame('done', {}); return done; }
   for (const f of P.watch(60, true)) if (yield frame(...f)) return done;
   const { reward, solved } = scoreOf(done, 50);
-  yield frame('done', { say: `With the weights that did best in the tests a new episode pays ${say(reward, 4)} on average. ${share(solved)} of the episodes ${arena.lasting ? 'last to the end' : 'reach the goal'}.`, eq: 'greedy', views: P.mind(), values: { ...values(), ...last } });
+  yield frame('done', { say: `With the weights that did best in the tests a new episode pays ${say(reward, 4)} on average. ${share(solved)} of the episodes ${arena.lasting ? 'last to the end' : 'reach the goal'}.`, eq: 'greedy', views: P.mind(), values: { ...values(), ...me.then, reward } });        // the numbers of the weights that come back
   return done;
 }
 
@@ -137,10 +137,10 @@ function painter(arena, me, { params, way, rng, limit }) {
       const e = perform(arena, me.act, rng, 1, { gamma })[0], every = Math.max(1, Math.min(grid ? 999 : last ? 5 : 3, Math.ceil(e.moves / most)));
       for (const t of shownMoves(e, most, every)) {
         const s = Float64Array.from(e.S.slice(t * d, t * d + d)), a = e.A[t], view = bars(s, a);
-        yield ['act', { say: `Move ${t + 1}: “${actions[a]}” is expected to bring ${say(view.items[a].value)}, more than every other action.`, eq: 'greedy', views: { ...scene(s, a, false), bars: view } }];
+        yield ['act', { say: `Move ${t + 1}: “${actions[a]}” is expected to bring ${say(view.items[a].value)}, and no other action more.`, eq: 'greedy', views: { ...scene(s, a, false), bars: view } }];
       }
       const won = e.R.reduceRight((g, v) => v + gamma * g, 0), first = bars(Float64Array.from(e.S.slice(0, d))).items[e.A[0]].value;
-      yield ['act', { say: `This episode ${e.end ? (arena.lasting ? 'was lost' : e.won ? 'reached the goal' : 'ended') : 'was cut'} after ${many(e.moves, 'move')}. At its start the net promised ${say(first)}, it got ${say(won)} (discounted).`, eq: 'gap', views: merge(scene(e.last, null, false), stage.trail(e)) }];
+      yield ['act', { say: `This episode ${e.end ? (arena.lasting ? 'was lost' : e.won ? 'reached the goal' : 'ended') : 'was cut'} after ${many(e.moves, 'move')}. At its start the net promised ${say(first)}, it got ${say(won)} (discounted${arena.aided ? ', with the pay for energy' : ''}).`, eq: 'gap', views: merge(scene(e.last, null, false), stage.trail(e)) }];
     },
     /** The first step of learning in its parts. */
     lesson(o) {
@@ -148,8 +148,8 @@ function painter(arena, me, { params, way, rng, limit }) {
       let gone = 0, all = 0;
       if (me.copy) { const p = me.copy.net.theta, q = b.net.theta; for (let j = 0; j < p.length; j++) { gone += (p[j] - q[j]) ** 2; all += q[j] ** 2; } }
       return [
-        ['draw', { say: parts.memory ? `${many(o.n, 'move')} are drawn from the ${o.have.toLocaleString('en')} in the memory. The oldest of them was made ${many(far, 'move')} ago.` : `There is no memory to draw from: the ${o.n} newest moves are taken, one after the other.`, eq: 'loss', put: { B: o.n }, views: stage.seen(o.S, o.n, off) }],
-        ['target', { say: `One of them: reward ${x(o.r[i])}. ${o.over[i] ? 'The episode was over, nothing more came.' : `${parts.copy ? 'The copy' : 'The net itself'} expects ${x(then)} afterwards.`} So the target is ${x(o.y[i])}, but the net said ${x(old)}.`, eq: parts.double ? 'double' : 'target', put: { '\\gamma': gamma, r: x(o.r[i]), y: x(o.y[i]) } }],
+        ['draw', { say: parts.memory ? o.n === 1 ? `One move is drawn from the ${o.have.toLocaleString('en')} in the memory. It was made ${many(far, 'move')} ago.` : `${many(o.n, 'move')} are drawn from the ${o.have.toLocaleString('en')} in the memory. The oldest of them was made ${many(far, 'move')} ago.` : `There is no memory to draw from: ${o.n === 1 ? 'only the newest move is taken' : `the ${o.n} newest moves are taken, one after the other`}.`, eq: 'loss', put: { B: o.n }, views: stage.seen(o.S, o.n, off) }],
+        ['target', { say: `${o.n === 1 ? 'The move paid' : 'One of them: reward'} ${x(o.r[i])}. ${o.over[i] ? 'The episode was over, nothing more came.' : `${parts.copy ? 'The copy' : 'The net itself'} expects ${x(then)} afterwards.`} So the target is ${x(o.y[i])}, but the net said ${x(old)}.`, eq: parts.double ? 'double' : 'target', put: { '\\gamma': gamma, r: x(o.r[i]), y: x(o.y[i]) } }],
         ['step', { say: `${many(b.net.size, 'weight')} move one step of Adam. For this move the net said ${x(old)}, now it says ${x(now)}.`, eq: 'loss', put: { B: o.n }, views: stage.mind() }],
         ...(me.copy ? [['copy', { say: `The copy goes ${say(100 * params.follow)} % of the way to the net. They differ by ${say(100 * Math.sqrt(gone / all), 2)} % of the length of the weights.`, eq: 'copy', put: { '\\tau': params.follow } }]] : []),
       ];
@@ -175,7 +175,7 @@ export default {
   params: [
     { id: 'moves', label: 'Moves in the world', sign: 'N', kind: 'whole', min: 2000, max: 500000, step: 1000, def: 60000, log: true, say: 'How much each agent may try.' },
     { id: 'agents', label: 'Agents side by side', kind: 'whole', min: 1, max: 10, step: 1, def: 3, say: 'The same training with other chances. One run alone proves nothing here.' },
-    { id: 'rate', label: 'Learning rate', sign: '\\eta', kind: 'number', min: 0.00001, max: 0.05, step: 0.00001, def: 0.002, log: true, say: 'The length of a step of Adam. It falls to zero in a straight line.' },
+    { id: 'rate', label: 'Learning rate', sign: '\\eta', kind: 'number', min: 0.00001, max: 0.05, step: 0.00001, def: 0.002, log: true, say: 'The length of a step of Adam. It falls in a straight line to a hundredth of this.' },
     { id: 'discount', label: 'Discount', sign: '\\gamma', kind: 'number', min: 0.8, max: 0.999, step: 0.001, def: 0.99, say: 'What a reward one move later is worth.' },
     { id: 'batch', label: 'Moves for a step', sign: 'B', kind: 'whole', min: 1, max: 256, step: 1, def: 64, say: 'How many moves are learned from at once.' },
     { id: 'every', label: 'Moves between two steps', kind: 'whole', min: 1, max: 64, step: 1, def: 4, say: 'After so many new moves the net learns once.' },
@@ -195,7 +195,7 @@ export default {
   seconds: 20,
   cost({ params: { moves, agents, hidden, batch, every, memory }, way, look }) {
     const { inputs, cells = 0, k, d, most } = widest, weights = hidden * (inputs + k + 1) + k, all = weights + hidden * cells, M = Math.min(memory, moves), nets = way === 'double' ? 4 : 3;
-    return { ops: agents * (moves * (5000 + 15 * weights) + (moves / every) * (6e4 + 4 * nets * batch * weights + 12 * all) + 81 * TESTS * most * (800 + 2 * weights)) + (look ? 1e9 : 1e8), bytes: 4e6 + agents * (M * 8 * (2 * d + 2) + 200 * all + batch * 8 * (40 + 20 * hidden)) };
+    return { ops: agents * (moves * (3000 + 4 * weights) + (moves / every) * (4e4 + 1.5 * nets * batch * weights + 6 * all) + 40 * TESTS * most * (800 + 2 * weights)) + (look ? 1e9 : 1e8), bytes: 4e6 + agents * (M * 8 * (2 * d + 2) + 200 * all + batch * 8 * (40 + 20 * hidden)) };
   },
   grads({ params, rng }) {
     const arena = arenaOf(null, worlds), b = build(arena, 6, rng), n = 24, S = new Float64Array(n * arena.d), N = new Float64Array(n * arena.d), R = new Float64Array(n), A = new Int32Array(n), end = new Uint8Array(n);

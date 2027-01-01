@@ -6,7 +6,7 @@ import { asFunction } from '../../core/nn/index.js';
 import { makeRng } from '../../core/rng.js';
 import { boundOf, carried, energy, energyTo, frameOf, groupsField, makeGuess, makeLearner, rowsField, weightsOf } from '../_noise/field.js';
 import { painter, sheet } from '../_noise/draw.js';
-import { closeUp, examCost, examOf, fillerOf, missOf, nearest } from '../_noise/exam.js';
+import { closeUp, examCost, examOf, fillerOf, longer, looksOf, many, missOf, nearest } from '../_noise/exam.js';
 import { piecesOf } from '../_noise/pieces.js';
 
 const SLIDE = 24, END = 0.99, MADE = 240, KNOWN = 2000, TEAM = 64, STOCK = 1024, CAREFUL = 12;
@@ -122,7 +122,7 @@ function* train({ X, y, n, d, classes, columns, params, way, rng, look, show, da
   const flowing = (t) => (g, k, out) => { const a = Math.min(t, 0.95); mid.clean(g, k, a, 1 - a, out); for (let q = 0; q < k * d; q++) out[q] = (out[q] - g[q]) / (1 - a); };
   const images = (title, x, k, place) => (picture ? { pictures: { ...paint.pictures(x, k, s.most), title } } : { pictures: { ...film.put(x, k, place), title: 'Into noise, and back' } });
   if (yield look
-    ? { phase: 'slide', step: 0, of, eq: 'line', put: { t: 1 }, say: `${n} rows, not moved yet. Each gets a partner made of pure noise${way === 'paired' ? ', chosen so that all lines are short' : ', by chance'}, and slides along a straight line to it.`, values: valuesOf({ apart: 0 }),
+    ? { phase: 'slide', step: 0, of, eq: 'line', put: { t: 1 }, say: `${many(n)} ${n === 1 ? 'row' : 'rows'}, not moved yet. Each gets a partner made of pure noise${way === 'paired' ? ', chosen so that all lines are short' : ', by chance'}, and slides along a straight line to it.`, values: valuesOf({ apart: 0 }),
       views: { plane: paint.plane(paint.clean, m, 1, 0, { title: 'The rows over their density', c: paint.known, whole: true }), flow: paint.flow(flowing(0.95), 'Mean velocity, t = 1', lines(1), paint.spot(paint.clean, 0)), series: paint.series(paint.clean, m, 1, 0, true), ...images('Rows slide into noise', paint.clean, m, 0), 'bars:steps': compare(net ? 'before the training' : null) } }
     : { phase: 'slide', step: 0, of, values: valuesOf() }) return s;
   if (look) for (let k = 1; k <= SLIDE; k++) {
@@ -150,14 +150,14 @@ function* train({ X, y, n, d, classes, columns, params, way, rng, look, show, da
         for (const _ of walk(s, to, STOCK, dice, CAREFUL, 'heun')) if (!look && (work += 40 * STOCK * unit) > 2e8) { work = 0; if (yield { phase: 'again', step, of, values: valuesOf() }) return s; }   // eslint-disable-line no-unused-vars
         fill = fillerOf({ Z: to, n: STOCK, d, size, rng: dice, mixOf: mixAt, coefs, mate: from });
         exam = examOf({ ...questions, Z: to, n: STOCK, mate: from, rng: dice, truth: null }); loss = exam.loss();
-        if (look && (yield { phase: 'again', step, of, eq: 'again', put: {}, values: valuesOf({ slope }), say: `${STOCK} noises were carried to the end with the field so far. Each noise and its end are a new pair. Their paths are ${say(100 * (old - 1), 2)} % longer than straight lines.`, views: { plane: paint.plane(to, Math.min(STOCK, count), 1, 0, { title: 'The ends of the new pairs' }) } })) return s;
+        if (look && (yield { phase: 'again', step, of, eq: 'again', put: {}, values: valuesOf({ slope }), say: `${many(STOCK)} noises were carried to the end with the field so far. Each noise and its end are a new pair. ${longer(old)}`, views: { plane: paint.plane(to, Math.min(STOCK, count), 1, 0, { title: 'The ends of the new pairs' }) } })) return s;
       }
       if (!shown(round) && (look || work < 2e8) && round !== rounds) continue;
       work = 0;
       learner.settle(); loss = exam.loss(); off = exam.off();
       if (!Number.isFinite(loss) || loss > 1e3 * (1 + first)) {
         tape.theta.set(before); loss = exam.loss(); off = exam.off();
-        yield look ? { phase: 'learn', step, of, eq: 'step', put: { '\\eta': rate }, say: 'The steps are too long: the loss explodes instead of falling. Take a smaller learning rate.', values: valuesOf({ slope: 0 }) } : { phase: 'learn', step, of, values: valuesOf({ slope: 0 }) };
+        yield look ? { phase: 'learn', step, of, eq: 'step', put: { '\\eta': rate }, say: 'The steps are too long: the loss explodes instead of falling. Take a smaller learning rate.', values: valuesOf() } : { phase: 'learn', step, of, values: valuesOf() };
         return s;
       }
       if (!look) { if (yield { phase: 'learn', step, of, values: valuesOf({ slope }) }) return s; continue; }
@@ -186,7 +186,7 @@ function* train({ X, y, n, d, classes, columns, params, way, rng, look, show, da
       if (!shownBack(no)) continue;
       const f = part / between, x = part === between ? z : Float64Array.from(old, (v, q) => v + f * h * V[q]), now = t - h + f * h, fast = Math.hypot(...V.subarray(0, d));
       const path = trail.map((p, i) => [...p, paint.spot(x, i)]);
-      if (yield { phase: 'flow', step: base + no, of, eq: solver, put: { t: say(t - h), h: say(h), v: say(fast) }, values: valuesOf({ apart: apart(x, count) }),
+      if (yield { phase: 'flow', step: base + no, of, eq: solver, put: { t: say(t - h), h: say(h) }, values: valuesOf({ apart: apart(x, count) }),
         say: `Step ${k} of ${steps}, t = ${say(now, 2)}: point 1 goes ${d <= 3 ? `with the velocity (${Array.from(V.subarray(0, d), (v) => say(v, 2)).join(', ')})` : `with the speed ${say(fast, 3)}`}, ${part < between ? 'straight on until the step ends' : `${say(h * fast, 2)} in this step`}.`,
         views: { plane: paint.plane(x, count, now, 1 - now, { title: `New rows on the way, t = ${say(now, 2)}` }), ...(part === between || part === 1 ? { flow: paint.flow(speedAt(part === between ? t : t - h), `Wind, 7 paths, t = ${say(part === between ? t : t - h, 2)}`, path, path[0].at(-1)) } : {}), series: paint.series(x, count, now, 1 - now), ...images(`Noise becomes rows, t = ${say(now, 2)}`, x, count, 1 + (0.999 * no) / all) } }) return s;
     }
@@ -197,7 +197,7 @@ function* train({ X, y, n, d, classes, columns, params, way, rng, look, show, da
   const end = apart(z, count);
   const bend = moved.reduce((t, v) => t + v, 0) / Math.max(1e-12, count * lengthOf(z, begin, count, d));
   yield look
-    ? { phase: 'done', step: of, of, eq: 'energy', put: { D: end ? say(end) : 'about 0' }, values: valuesOf({ apart: end }), say: `${count} new rows. Their paths are ${say(100 * (bend - 1), 2)} % longer than straight lines. ${nearest(z, count, Z, n, d)}`,
+    ? { phase: 'done', step: of, of, eq: 'energy', put: { D: end ? say(end) : 'about 0' }, values: valuesOf({ apart: end }), say: `${count} new rows. ${longer(bend)} ${nearest(z, count, Z, n, d)}`,
       views: { plane: paint.plane(z, count, 1, 0, { title: 'New rows over the density of the old ones' }), series: paint.series(z, count, 1, 0), 'bars:steps': compare(null) } }
     : { phase: 'done', step: of, of, values: valuesOf({ apart: end }) };
   return s;
@@ -219,8 +219,8 @@ function* train({ X, y, n, d, classes, columns, params, way, rng, look, show, da
   function near(step, when) {
     const mix = mixAt(0.5), q = closeUp({ paint, d, mix, see: seen }), m = paint.count;
     return {
-      phase: 'guess', step, of, eq: 'loss', put: { t: 0.5, L: say(4 * q.one) }, values: valuesOf({ slope }),
-      say: d <= 3 ? `${when}: the line through the marked point ends at the noise ${q.true}, the net thinks at ${q.seen}. Its velocity is off by ${say(4 * q.one)}, squared.` : `${when}: the velocity of one line is missed by ${say(4 * q.one)} on average over the ${d} numbers, squared, and by ${say(4 * q.all)} over all rows.`,
+      phase: 'guess', step, of, eq: 'loss', put: { t: 0.5, L: say(4 * q.one) }, values: valuesOf(slope ? { slope } : {}),
+      say: d <= 3 ? `${when}: the marked line ends at the noise ${q.true}, the net expects ${q.seen}. The mean squared miss of its velocity is ${say(4 * q.one)}.` : `${when}: the velocity of one line is missed by ${say(4 * q.one)} on average over the ${d} numbers, squared, and by ${say(4 * q.all)} over all rows.`,
       views: { plane: { ...paint.plane(q.at, m, mix.a, mix.s, { title: 'Half way, t = 0.5, and one guess', c: paint.known }), ...q.marks }, flow: paint.flow(speedAt(0.5), net ? 'Learned velocity' : 'Velocity, t = 0.5'), series: paint.series(q.at, m, mix.a, mix.s) },
     };
   }
@@ -256,7 +256,7 @@ export default {
     const ask = net ? 1.6 * w + 700 + 40 * d : 6 * few * d + 20 * few, walks = m * steps * (ask + 60 * d) * SOLVERS[solver].asks;
     const pairs = way === 'paired' ? rounds * Math.ceil(size / TEAM) * (TEAM * TEAM * (d + 60)) : 0, again = way === 'again' ? 2 * STOCK * CAREFUL * ask : 0;
     const learn = net ? rounds * (size * (5 * w + 60 * d + 900) + 12 * w) : 0, pictures = look ? 110 * (m * Math.min(n, m) * 2 * (d + 8) + 3e6 + 221 * m * 3 * d) + (net ? 46 * m * 5 : 0) * ask + 120 * m * ask : 0;
-    return { ops: learn + walks + pairs + again + examCost(n, d) + 1000 * 320 * ask * (net ? Math.min(1, (rounds * size * w) / 5e7) : 0) + 60 * n * d + pictures + 3e6, bytes: 8 * (n * d + 9 * w + 3 * (size + 1024) * (d + 6 + 6 * width) + 12 * m * d + 1280 * d + (way === 'again' ? 4 * STOCK * d : 0) + (net ? 0 : few * d)) + 6e6 + (look ? 3e7 : 0) };
+    return { ops: learn + walks + pairs + again + examCost(n, d) + ask * looksOf({ n, d, stops: net ? STOPS.length : 0, learn, look }) + 60 * n * d + pictures + 3e6, bytes: 8 * (n * d + 9 * w + 3 * (size + 1024) * (d + 6 + 6 * width) + 12 * m * d + 1280 * d + (way === 'again' ? 4 * STOCK * d : 0) + (net ? 0 : few * d)) + 6e6 + (look ? 3e7 : 0) };
   },
   grads({ X, n, d, way, rng }) {
     if (way === 'rows') return [];
@@ -266,10 +266,10 @@ export default {
   },
   train,
   stream: piecesOf({
-    make: build, noiseOf, mixOf: () => mixAt, coefs: () => coefs, see: (...a) => see(...a), pair: (s) => (s.way === 'paired' ? (z, e, k) => pairUp(z, e, k, s.d) : null),
+    make: build, noiseOf, phases: { first: 'slide', made: 'flow', again: 'again' }, mixOf: () => mixAt, coefs: () => coefs, see: (...a) => see(...a), pair: (s) => (s.way === 'paired' ? (z, e, k) => pairUp(z, e, k, s.d) : null),
     sample(s, x, n) { for (const _ of walk(s, x, n, null, 5, 'euler')); },                                                   // eslint-disable-line no-unused-vars
     arrows: (s) => ({ title: 'Learned velocity', push: (g, k, out) => { speed(s, g, k, 0.5, out); } }),
-    again: { half(s, rng) { const from = noiseOf(Math.min(STOCK, Math.max(64, Math.floor(1e5 / s.d))), s.d, rng), to = Float64Array.from(from); for (const _ of walk(s, to, from.length / s.d, rng, CAREFUL, 'heun')); return { from, to }; } },   // eslint-disable-line no-unused-vars
+    again: { most: (d) => Math.min(STOCK, Math.max(64, Math.floor(1e5 / d))), looks: 2 * CAREFUL, carry(s, m, rng) { const from = noiseOf(m, s.d, rng), to = Float64Array.from(from); for (const _ of walk(s, to, m, rng, CAREFUL, 'heun')); return { from, to }; } },   // eslint-disable-line no-unused-vars
   }),
   predict,
   more: (s, m, rng) => settled(s, make(s, m, rng), m),

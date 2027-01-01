@@ -2,7 +2,7 @@
 // Two ways: all rows pull together (batch), or one row after the other (Kohonen's own rule).
 import { standardise } from '../../core/data.js';
 import { fitTo, flowOf, say, someRows, thin } from '../../core/fit.js';
-import { judgeMap, widest } from '../_maps/numbers.js';
+import { allSame, judgeMap, widest } from '../_maps/numbers.js';
 import { found, heights, judgeNet, makeNet, nearestNode } from './net.js';
 
 const TONES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'], LOW = 0.01;   // LOW: the step length for the last row
@@ -24,8 +24,31 @@ function begin(Z, n, d, net, start, rng) {
   return M;
 }
 
+/** One row pulls: node c goes the part `rate` of the way to the row at place p of Z, the nodes around it a smaller part. */
+function pull(M, { K, gap }, d, Z, p, c, rate, reach) {
+  const f = -0.5 / (reach * reach), far = 40 * reach * reach;
+  for (let k = 0, o = c * K; k < K; k++) {
+    const s = gap[o + k];
+    if (s > far) continue;
+    const g = rate * Math.exp(f * s), m = k * d;
+    for (let j = 0; j < d; j++) M[m + j] += g * (Z[p + j] - M[m + j]);
+  }
+}
+/** All nodes move: each to the weighted mean of all rows, from the sum and the number of rows of each node. Gives the sum of the squared ways. */
+function moveAll(M, { K, gap }, d, sum, count, reach) {
+  const H = new Float64Array(K);
+  let moved = 0;
+  for (let k = 0; k < K; k++) {
+    let all = 0;
+    for (let c = 0; c < K; c++) if (count[c]) all += (H[c] = Math.exp((-0.5 * gap[k * K + c]) / (reach * reach))) * count[c];
+    if (!(all > 1e-300)) continue;                       // no row near enough on the net: this node stays
+    for (let j = 0; j < d; j++) { let s = 0; for (let c = 0; c < K; c++) if (count[c]) s += H[c] * sum[c * d + j]; s /= all; moved += (s - M[k * d + j]) ** 2; M[k * d + j] = s; }
+  }
+  return moved;
+}
+
 function* train(input) {
-  const { X, n, d, params, way, rng, look, data } = input, { rounds } = params, online = way === 'online', net = makeNet(params.across, params.up, params.shape), { K, gap } = net;
+  const { X, n, d, params, way, rng, look, data } = input, { rounds } = params, online = way === 'online', net = makeNet(params.across, params.up, params.shape), { K } = net;
   const S = standardise(X, n, d, params.scale && !data?.picture), Z = S.X, M = begin(Z, n, d, net, params.start, rng.fork('start')), wide = firstReach(params), some = someRows(n, look ? 2000 : 500);
   const end = () => ({ k: 2, d, across: params.across, up: params.up, shape: params.shape, nodes: M, mean: S.mean, scale: S.scale });
   const values = () => { const { error, fold } = judgeNet(Z, n, d, M, net, some); return { loss: error, fold }; };
@@ -33,7 +56,7 @@ function* train(input) {
   let now = values();
   if (yield look ? scene.start(now, wide) : { phase: 'start', step: 0, of: rounds, values: now }) return end();
 
-  const part = Math.max(1, Math.min(n, Math.floor(1.5e8 / (K * (d + 2) * (online ? 2.5 : 1))))), keep = look ? thin(rounds, online ? 70 : 45) : null, H = new Float64Array(K * K);
+  const part = Math.max(1, Math.min(n, Math.floor(1.5e8 / (K * (d + 2) * (online ? 2.5 : 1))))), keep = look ? thin(rounds, online ? 70 : 45) : null;
   if (online) {
     /* one row after the other. Step length and reach shrink with every row */
     const draw = rng.fork('draw'), all = rounds * n;
@@ -42,14 +65,9 @@ function* train(input) {
       const order = draw.order(n);
       for (let q = 0; q < n; q++, t++) {
         if (q && q % part === 0 && !look && (yield { phase: 'pull', step: round - 1, of: rounds, values: now })) return end();
-        const i = order[q], p = i * d, c = nearestNode(Z, p, M, K, d), reach = reachAt(t / all, wide, params.last), rate = params.rate * (LOW / params.rate) ** (t / all), f = -0.5 / (reach * reach), far = 40 * reach * reach;
+        const i = order[q], p = i * d, c = nearestNode(Z, p, M, K, d), reach = reachAt(t / all, wide, params.last), rate = params.rate * (LOW / params.rate) ** (t / all);
         const tell = look && round === 1 && q < 6 ? { i, c, rate, reach, from: M.slice(c * d, c * d + d), way: Math.sqrt(found) } : null;
-        for (let k = 0, o = c * K; k < K; k++) {
-          const s = gap[o + k];
-          if (s > far) continue;
-          const g = rate * Math.exp(f * s), m = k * d;
-          for (let j = 0; j < d; j++) M[m + j] += g * (Z[p + j] - M[m + j]);
-        }
+        pull(M, net, d, Z, p, c, rate, reach);
         if (tell) { now = values(); if (yield scene.single(tell, q + 1, now)) return end(); }
       }
       const over = round === rounds;
@@ -71,15 +89,8 @@ function* train(input) {
       for (let j = 0, o = c * d; j < d; j++) sum[o + j] += Z[p + j];
       if (i % part === part - 1 && i < n - 1 && !look && (yield { phase: 'match', step: round - 1, of: rounds, values: now })) return end();
     }
-    if (show && (yield scene.match({ round, reach, count, owner, now }))) return end();
-    for (let a = 0; a < K * K; a++) H[a] = Math.exp((-0.5 * gap[a]) / (reach * reach));
-    let moved = 0;
-    for (let k = 0; k < K; k++) {
-      let all = 0;
-      for (let c = 0; c < K; c++) if (count[c]) all += H[k * K + c] * count[c];
-      if (!(all > 1e-300)) continue;                     // no row near enough on the net: this node stays
-      for (let j = 0; j < d; j++) { let s = 0; for (let c = 0; c < K; c++) if (count[c]) s += H[k * K + c] * sum[c * d + j]; s /= all; moved += (s - M[k * d + j]) ** 2; M[k * d + j] = s; }
-    }
+    if (show && (yield scene.match({ round, reach, count, now }))) return end();
+    const moved = moveAll(M, net, d, sum, count, reach);
     if (show || over || (!look && round % Math.max(1, Math.floor(6e7 / (n * K * d + 1))) === 0)) {
       now = values();
       if (yield look ? scene.move({ round, over, reach, now, moved: Math.sqrt(moved / K) }) : { phase: over ? 'done' : 'move', step: round, of: rounds, values: now }) return end();
@@ -116,19 +127,67 @@ function makeScene(input, Z, M, net, { rounds, online }) {
     return { title: `Where node ${one + 1} is pulled`, x: across, y: up, arrows: flowOf(pullAt, { x: across, y: up }, 15, 11), axes, at: inside(path[path.length - 1]), paths: [{ points: path.map(inside), tone: 'main', label: `node ${one + 1}` }] };
   };
   const full = (reach, more) => ({ plane: plane(more), graph: map(), matrix: walls(), flow: flow(reach), ...(grey ? { pictures: pictures() } : {}) });
+  const alike = allSame(Z, n, d), last = (now) => (alike ? 'All rows are the same, so the net is still one point.' : `The net lies in the data. ${numbers(now)}`);
   const numbers = ({ loss, fold }) => `The error is ${say(loss)}, and ${say(100 * fold)} % of the rows lie across a fold.`;
   return {
-    start: (values, reach) => ({ phase: 'start', step: 0, of: rounds, eq: 'error', put: { K, E: say(values.loss) }, values, views: full(reach, { marks: [] }), say: params.start === 'plane' ? `A net of ${w} × ${h} nodes lies flat along the two widest directions of the rows. ${numbers(values)}` : `Each of the ${K} nodes starts on a row drawn by chance, so the net is crumpled. ${numbers(values)}` }),
-    match: ({ round, reach, count, owner: who, now }) => {
+    views: (reach) => full(reach, { marks: [], lit: [] }),
+    start: (values, reach) => ({ phase: 'start', step: 0, of: rounds, eq: 'error', put: { K, E: say(values.loss) }, values, views: full(reach, { marks: [] }), say: alike ? `All ${n} rows are the same, so all ${K} nodes begin on one point and the net can't unfold.` : params.start === 'plane' ? `A net of ${w} × ${h} nodes lies ${d > 1 ? 'flat along the two widest directions of the rows' : 'along the only column of the table'}. ${numbers(values)}` : `Each of the ${K} nodes starts on a row drawn by chance, so the net is crumpled. ${numbers(values)}` }),
+    match: ({ round, reach, count, now }) => {
       let empty = 0, top = 0;
       for (let k = 0; k < K; k++) { if (!count[k]) empty++; if (count[k] > count[top]) top = k; }
-      void who;
       return { phase: 'match', step: round, of: rounds, eq: 'winner', put: { c: top + 1 }, values: now, views: { plane: plane({ node: top, marks: [{ x: place(M, top * d)[0], y: place(M, top * d)[1], label: `node ${top + 1}` }] }) }, say: `Round ${round}: every row looks for its nearest node. Node ${top + 1} gets the most, ${count[top]} of ${n}, and ${empty} ${empty === 1 ? 'node gets' : 'nodes get'} none. The reach is ${say(reach)}.` };
     },
-    move: ({ round, over, reach, now, moved }) => ({ phase: over ? 'done' : 'move', step: round, of: rounds, eq: over ? 'error' : 'batch', put: over ? { E: say(now.loss) } : { '\\sigma': say(reach), 'h_{ck}': say(Math.exp(-0.5 / (reach * reach))) }, values: now, views: full(reach, { marks: [] }), say: over ? `The net lies in the data. ${numbers(now)}` : `Round ${round}: the nodes move by ${say(moved)} on average. A neighbour counts ${say(Math.exp(-0.5 / (reach * reach)))}. ${numbers(now)}` }),
+    move: ({ round, over, reach, now, moved }) => ({ phase: over ? 'done' : 'move', step: round, of: rounds, eq: over ? 'error' : 'batch', put: over ? { E: say(now.loss) } : { '\\sigma': say(reach), 'h_{ck}': say(Math.exp(-0.5 / (reach * reach))) }, values: now, views: full(reach, { marks: [] }), say: over ? last(now) : `Round ${round}: the nodes move by ${say(moved)} on average. A neighbour counts ${say(Math.exp(-0.5 / (reach * reach)))}. ${numbers(now)}` }),
     single: ({ i, c, rate, reach, way }, t, now) => ({ phase: 'pull', step: 0, of: rounds, eq: 'online', put: { '\\eta': say(rate), '\\sigma': say(reach), 'h_{ck}': say(Math.exp(-0.5 / (reach * reach))) }, values: now, views: { plane: plane({ node: c, lit: rows.includes(i) ? [rows.indexOf(i)] : [], marks: [{ x: place(Z, i * d)[0], y: place(Z, i * d)[1], label: `row ${i + 1}` }] }) }, say: `Step ${t}: row ${i + 1} is ${say(way)} away from its nearest node ${c + 1}. That node goes ${say(100 * rate)} % of the way, a neighbour ${say(100 * rate * Math.exp(-0.5 / (reach * reach)))} %.` }),
-    round: ({ round, over, now, reach, rate }) => ({ phase: over ? 'done' : 'pull', step: round, of: rounds, eq: over ? 'error' : 'shrink', put: over ? { E: say(now.loss) } : { '\\eta': say(rate), '\\sigma': say(reach) }, values: now, views: full(reach, { marks: [], lit: [] }), say: over ? `The net lies in the data. ${numbers(now)}` : `Round ${round}: every row has pulled ${round === 1 ? 'once' : `${round} times`}. Step length ${say(rate)}, reach ${say(reach)}. ${numbers(now)}` }),
+    round: ({ round, over, now, reach, rate }) => ({ phase: over ? 'done' : 'pull', step: round, of: rounds, eq: over ? 'error' : 'shrink', put: over ? { E: say(now.loss) } : { '\\eta': say(rate), '\\sigma': say(reach) }, values: now, views: full(reach, { marks: [], lit: [] }), say: over ? last(now) : `Round ${round}: every row has pulled ${round === 1 ? 'once' : `${round} times`}. Step length ${say(rate)}, reach ${say(reach)}. ${numbers(now)}` }),
   };
+}
+
+/* ── Learning from a file that comes in pieces ── */
+// Row by row it is the same rule, and the schedules run over all pieces of all passes. All rows together: one pass is one round, the nodes move at its end.
+const stream = {
+  passes: ({ way }) => (way === 'online' ? [1, 20, 2] : [4, 20, 10]),
+  exact: false,
+  rows: ({ d, params, way }) => [1, Math.max(256, Math.min(16384, Math.floor((way === 'online' ? 2.5e7 : 6e7) / (params.across * params.up * (d + 6)))))],
+  begin({ d, params, way, stats, sample, classes, names, columns, look, rng }) {
+    const net = makeNet(params.across, params.up, params.shape), flat = new Float64Array(d);
+    return { d, params, way, net, M: new Float64Array(net.K * d), sum: new Float64Array(way === 'online' ? 0 : net.K * d), count: new Float64Array(way === 'online' ? 0 : net.K), ready: false, now: null, mean: params.scale ? Float64Array.from(stats.mean) : flat, scale: params.scale ? Float64Array.from(stats.scale) : flat.slice().fill(1), spread: Float64Array.from(stats.scale), show: look && sample?.n ? { sample, classes, names, columns, rng } : null, scene: null };
+  },
+  first: (s, { rows }) => ({ phase: 'start', values: {}, say: `${String(Math.round(rows)).replace(/\B(?=(\d{3})+$)/g, ',')} rows come piece by piece. The first piece decides where the net begins.` }),
+  piece(s, { X, n }, { look, rng, last, pass, passes, step, steps, rows }) {
+    const { d, M, net, params, way, mean, scale } = s, { K } = net, online = way === 'online', wide = firstReach(params), Z = new Float64Array(n * d);
+    for (let i = 0; i < n; i++) for (let j = 0; j < d; j++) Z[i * d + j] = (X[i * d + j] - mean[j]) / scale[j];
+    const fresh = !s.ready && n > 0;
+    if (!s.ready && !n) return { phase: 'start', values: {} };
+    if (fresh) { M.set(layOut(s, Z, n, rng)); s.ready = true; }
+    if (n) { const { error, fold } = judgeNet(Z, n, d, M, net, someRows(n, 500)); s.now = { loss: error, fold }; }   // before the net learns from these rows
+    let phase = online ? 'pull' : 'match', reach = passes > 1 ? reachAt(pass / (passes - 1), wide, params.last) : params.last, rate = params.rate, moved = 0;
+    if (online) {
+      const order = rng.order(n);
+      for (let q = 0; q < n; q++) { const t = (step + q / n) / steps, p = order[q] * d; reach = reachAt(t, wide, params.last); rate = params.rate * (LOW / params.rate) ** t; pull(M, net, d, Z, p, nearestNode(Z, p, M, K, d), rate, reach); }
+    } else {
+      for (let i = 0; i < n; i++) { const p = i * d, c = nearestNode(Z, p, M, K, d), o = c * d; s.count[c]++; for (let j = 0; j < d; j++) s.sum[o + j] += Z[p + j]; }
+      if (last) { phase = 'move'; moved = Math.sqrt(moveAll(M, net, d, s.sum, s.count, reach) / K); s.sum.fill(0); s.count.fill(0); }
+    }
+    if (!look) return { phase, values: s.now };
+    if (s.show && !s.scene) { const { sample, rng: own, ...rest } = s.show, A = new Float64Array(sample.n * d); for (let i = 0; i < sample.n; i++) for (let j = 0; j < d; j++) A[i * d + j] = (sample.X[i * d + j] - mean[j]) / scale[j]; s.scene = makeScene({ ...rest, n: sample.n, d, y: sample.y ?? null, params, rng: own }, A, M, net, { rounds: passes, online }); s.show = null; }
+    const so = `The newest rows were ${say(s.now.loss)} away from their nodes, squared and on average.`, seen = String(rows + n).replace(/\B(?=(\d{3})+$)/g, ','), h = say(Math.exp(-0.5 / (reach * reach)));
+    return {
+      phase, values: s.now, eq: phase === 'match' ? 'winner' : phase === 'move' ? 'batch' : 'online', put: phase === 'match' ? {} : { '\\sigma': say(reach), 'h_{ck}': h, ...(online ? { '\\eta': say(rate) } : {}) },
+      say: fresh ? `The net of ${K} nodes begins on the first ${n} rows. ${so}` : phase === 'move' ? `Pass ${pass + 1} of ${passes} is over: the nodes move by ${say(moved)} on average. The reach was ${say(reach)}.` : online ? `${seen} rows have pulled. Step length ${say(rate)}, reach ${say(reach)}. ${so}` : `Pass ${pass + 1} of ${passes}: the rows look for their nearest node. ${so}`,
+      ...(s.scene ? { views: s.scene.views(reach) } : {}),
+    };
+  },
+  end: ({ d, params: { across, up, shape }, M, mean, scale }) => ({ k: 2, d, across, up, shape, nodes: M, mean, scale }),
+  keep: ({ M, sum, count, ready, now }) => ({ M, sum, count, ready, now }),
+  back: (kept, context) => ({ ...stream.begin(context), ...kept }),
+};
+/** The start on the first piece. When its rows are all alike, the net lies along the first two columns, one deviation to each side. */
+function layOut({ d, net, params, scale, spread }, Z, n, rng) {
+  const M = begin(Z, Math.min(n, 5000), d, net, params.start, rng), { K, w, h, x, y } = net, X = Math.max(...x), U = Math.max(...y);
+  for (let k = 1; k < K; k++) for (let j = 0; j < d; j++) if (Math.abs(M[k * d + j] - M[j]) > 1e-9) return M;
+  for (let k = 0; k < K; k++) { if (w > 1) M[k * d] += ((2 * x[k]) / X - 1) * (spread[0] / scale[0]); if (d > 1 && h > 1) M[k * d + 1] += ((2 * y[k]) / U - 1) * (spread[1] / scale[1]); }
+  return M;
 }
 
 /* ── What a trained net answers ── */
@@ -190,7 +249,7 @@ export default {
       },
     }];
   },
-  train, predict, space, score,
+  train, predict, space, score, stream,
   save: ({ nodes, d, mean, scale, across, up, shape }) => ({ nodes: Array.from({ length: across * up }, (_, k) => Array.from(nodes.subarray(k * d, k * d + d))), mean: Array.from(mean), scale: Array.from(scale), across, up, shape }),
   load: ({ nodes, mean, scale, across, up, shape }) => ({ k: 2, d: mean.length, across, up, shape, nodes: Float64Array.from(nodes.flat()), mean: Float64Array.from(mean), scale: Float64Array.from(scale) }),
 };

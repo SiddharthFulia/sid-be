@@ -112,8 +112,9 @@ export default {
   ],
   where: ['browser', 'server'],
   cost({ n, params, way, look }) {
-    const passes = way === 'hand' ? 3 : way === 'grid' ? 360 + params.rounds * 40 : params.rounds * 10 + 20;
-    return { ops: n * 9 * passes + 1e5 + (look ? n * 9 * 700 + 8e6 : 0), bytes: 8 * n * 8 + 2e6 + (look ? 5e6 : 0) };
+    // downhill the search ends by itself after 10 to 20 rounds; the grid has 7 values for each share, and 3 around the best one
+    const many = SHARES[params.kind], passes = way === 'hand' ? 10 : way === 'grid' ? 7 ** many + params.rounds * [3, 9, 45][many - 1] : Math.min(params.rounds, 20) * 9 + 20;
+    return { ops: n * [8, 9, 18][many - 1] * passes + 1e5 + (look ? n * 9 * 700 + 8e6 : 0), bytes: 8 * n * 8 + 2e6 + (look ? 5e6 : 0) };
   },
   grads: ({ X, y, n, d, params, columns }) => {
     clockOf({ X, n, d, columns });
@@ -187,7 +188,7 @@ export default {
     const H = params.ahead, wide = Z * S.sd * spreads(S, H)[H];
     yield {
       phase: 'forecast', step: of, of, eq: 'band', put: { h: H, '\\hat y_{n+h}': say(later(S, H), 4), '\\sigma': say(S.sd) }, values: lossOf(loss),
-      say: `${H} steps after the last row: ${say(later(S, H), 4)}, give or take ${say(wide)}. One step ahead it is ${say(Z * S.sd)}.`,
+      say: `${H} ${H === 1 ? 'step' : 'steps'} after the last row: ${say(later(S, H), 4)}, give or take ${say(wide)}. One step ahead it is ${say(Z * S.sd)}.`,
       views: { series: paint.series(S, n - 1, true) },
     };
     return S;

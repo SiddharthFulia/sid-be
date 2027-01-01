@@ -16,6 +16,9 @@ export const gapOf = (Z, d, a, b, most = Infinity) => {
   return s;
 };
 
+/** Are all rows the same? Then there are no neighbours, and a map says nothing. */
+export const allSame = (Z, n, d) => { for (let i = 1; i < n; i++) if (gapOf(Z, d, 0, i) > 0) return false; return true; };
+
 const everyPair = (n, d, pairs) => 0.5 * n * n * (d + 15) <= pairs || n < 400;
 const BACK = 16;                                         // rows that are remembered as having a row in their list
 /**

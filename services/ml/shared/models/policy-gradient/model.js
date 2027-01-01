@@ -4,7 +4,7 @@ import { asFunction, makeNet } from '../../core/nn/index.js';
 import { makeOptimiser } from '../../core/optim.js';
 import { say } from '../../core/fit.js';
 import { makeRng } from '../../core/rng.js';
-import { agentScores, arenaOf, crowd, draw, judgeAgent, perform, playOf, seeAll, shownMoves, stageOf, topOf, twoLayers } from '../_worlds/acting.js';
+import { agentScores, arenaOf, crowd, draw, judgeAgent, perform, playOf, seeAll, shownMoves, spreadOf, stageOf, topOf, twoLayers } from '../_worlds/acting.js';
 import { GRIDS } from '../_worlds/worlds.js';
 import { PHYSICS } from '../_worlds/physics.js';
 
@@ -185,24 +185,25 @@ function* train({ data, params, way, rng, look }) {
       me.round((o) => notes.push(o.batch ? ['judge', P.judge(o.batch)] : o.clipped !== undefined ? ['again', P.again(o)] : null));
       me.measure();
       for (const f of notes) if (f && (yield frame(...f))) return state();
-      if (yield frame('learn', { say: `All ${many(b.part, 'weight')} of the policy move one step of Adam. Actions that paid more than others are now a little more likely.`, eq: 'step', put: { '\\eta': params.rate }, views: P.mind() })) return state();
+      if (yield frame('learn', { say: P.step(me.batch), eq: 'step', put: { '\\eta': params.rate }, views: P.mind() })) return state();
     }
     for (const a of agents) {
       a.run(until);
       if (!look && a !== agents[agents.length - 1] && (yield { phase: 'learn', step: now, of, values: values() })) return state();
     }
     me.measure(); now = until; curve.add(until, agents.map((a) => a.mean));
-    const all = agents.map((a) => a.mean), low = Math.min(...all), high = Math.max(...all);
+    const all = agents.map((a) => a.mean);
     if (yield frame('learn', look ? {
-      say: `After ${many(of > until || me.moves < until ? until : of, 'move')} an episode pays ${say(me.mean)}.${agents.length > 1 ? ` The ${agents.length} agents lie between ${say(low)} and ${say(high)}.` : ''}`, eq: LAW[way],
-      put: way === 'ppo' ? { '\\epsilon': params.clip } : way === 'actor' ? { '\\gamma': gamma, '\\lambda': params.trace } : { m: params.episodes, '\\gamma': gamma }, views: { ...P.mind(), ...P.batch(me.batch), series: curve.view() },
+      say: `After ${many(of > until || me.moves < until ? until : of, 'move')} an episode pays ${say(me.mean)}.${spreadOf(all)}`, eq: LAW[way],
+      put: way === 'ppo' ? { '\\epsilon': params.clip } : way === 'actor' ? { '\\gamma': gamma, '\\lambda': params.trace } : way === 'reinforce' ? { m: params.episodes, '\\gamma': gamma } : {}, views: { ...P.mind(), ...P.batch(me.batch), series: curve.view() },
     } : {})) return state();
   }
   const end = state();
+  me.measure();                                                        // the last numbers belong to the weights that come back
   if (!look) { yield frame('done', {}); return end; }
   for (const f of P.watch(60, true)) if (yield frame(...f)) return end;
-  const { reward, solved } = scoreOf(end, 50);
-  yield frame('done', { say: `With the weights that did best, and always the most likely action, an episode pays ${say(reward, 4)} on average. ${share(solved)} of the episodes ${arena.lasting ? 'last to the end' : 'reach the goal'}.`, eq: 'objective', put: { 'J': say(reward, 4) }, views: P.mind() });
+  const { reward, solved } = scoreOf(end, 50);                         // what comes back are the kept weights, so the last numbers are theirs too
+  yield frame('done', { values: { ...values(), reward }, say: `With the weights that did best, and always the most likely action, an episode pays ${say(reward, 4)} on average. ${share(solved)} of the episodes ${arena.lasting ? 'last to the end' : 'reach the goal'}.`, eq: 'objective', put: { 'J': say(reward, 4) }, views: P.mind() });
   return end;
 }
 
@@ -231,7 +232,7 @@ function painter(arena, me, { params, way, rng }) {
         const s = Float64Array.from(e.S.slice(t * d, t * d + d)), a = e.A[t], view = bars(s, a), p = view.items[a].value;
         yield ['act', { say: last ? `Move ${t + 1}: the most likely action is “${actions[a]}” with ${share(p)}.` : `Move ${t + 1}: “${actions[a]}” had a chance of ${share(p)} and was drawn.`, eq: 'policy', put: { '\\pi(a|s)': say(p, 2) }, views: { ...scene(s, a, false), bars: view } }];
       }
-      yield ['act', { say: `This episode ${e.end ? (arena.lasting ? 'was lost' : e.won ? 'reached the goal' : 'ended') : 'was cut'} after ${many(e.moves, 'move')} and paid ${say(e.pay, 4)}. Its discounted return is ${say(returnsOf(e.R, gamma)[0])}.`, eq: 'return', put: { 'G_0': say(returnsOf(e.R, gamma)[0]), '\\gamma': gamma }, views: merge(scene(e.last, null, false), stage.trail(e)) }];
+      yield ['act', { say: `This episode ${e.end ? (arena.lasting ? 'was lost' : e.won ? 'reached the goal' : 'ended') : 'was cut'} after ${many(e.moves, 'move')} and paid ${say(e.pay, 4)}. ${arena.aided ? 'With the pay for energy its' : 'Its'} discounted return is ${say(returnsOf(e.R, gamma)[0])}.`, eq: 'return', put: { 'G_0': say(returnsOf(e.R, gamma)[0]), '\\gamma': gamma }, views: merge(scene(e.last, null, false), stage.trail(e)) }];
       if (last) return;
       const { all: [whole, onward, minus], view } = noise(list);
       yield ['noise', { say: whole > 0 ? `Over 16 episodes the gradient has ${share(onward / whole)} of the variance when only later rewards count${critic ? `, and ${share(minus / whole)} with the value of the critic subtracted` : ''}.` : 'All 16 episodes give the same gradient, there is no noise to measure.', eq: 'variance', views: { 'bars:noise': view } }];
@@ -242,6 +243,10 @@ function painter(arena, me, { params, way, rng }) {
         : way === 'baseline' ? `The first move was followed by ${x(o.goal[0])} in all. The critic expected ${x(o.goal[0] - o.weight[0])}, so its weight is ${x(o.weight[0])}.`
           : `Of ${many(o.n, 'move')} this one did best: reward ${x(o.R[i])}, critic ${x(o.V[i])} before and ${x(o.next[i])} after. With what followed its weight is ${x(o.weight[i])}.`;
       return { say: text, eq: way === 'reinforce' ? 'return' : way === 'baseline' ? 'baseline' : 'trace', put: way === 'reinforce' ? { 'G_0': x(o.goal[0]) } : way === 'baseline' ? { 'G_t': x(o.goal[0]), 'V(s_t)': x(o.goal[0] - o.weight[0]) } : { '\\gamma': gamma, '\\lambda': params.trace, r_t: x(o.R[i]) }, views: stage.seen(o.S, o.n, o.weight) };
+    },
+    step(o) {
+      const size = Math.max(1, Math.ceil(o.n / 4)), times = way === 'ppo' ? params.epochs * Math.ceil(o.n / size) : 1, still = (o.list ? o.list.map((e) => e.R) : [o.R]).every((R) => R.every((r) => r === 0));
+      return `${times > 1 ? `Adam moves the ${many(b.part, 'weight')} of the policy ${times} times, once for each part of the moves.` : `All ${many(b.part, 'weight')} of the policy move one step of Adam.`} ${still ? 'No move has paid anything yet, so there is nothing to praise.' : 'Actions that paid more than others are now a little more likely.'}`;
     },
     again: ({ epoch, clipped }) => ({ say: `Pass ${epoch} of ${params.epochs} through the same ${many(SIDE * params.stretch, 'move')}: ${share(clipped)} of the ratios have left the range of the clip.`, eq: 'clip', put: { '\\epsilon': params.clip } }),
   };
@@ -286,7 +291,7 @@ export default {
   seconds: 12,
   cost({ params: { moves, agents, hidden, epochs, study, stretch, episodes }, way, look }) {
     const { inputs, cells = 0, k, d, most } = widest, n = way === 'reinforce' || way === 'baseline' ? episodes * most : SIDE * stretch, weights = hidden * (2 * inputs + k + 5) + k + 1, all = weights + 2 * hidden * cells;
-    const passes = way === 'ppo' ? epochs : way === 'actor' ? 1 + study / 2 : 1, steps = moves / Math.min(n, 8 * 20) * (way === 'ppo' ? 4 * epochs : passes);
+    const passes = way === 'ppo' ? epochs : way === 'actor' ? 1 + study / 4 : 1, steps = moves / Math.min(n, 8 * 20) * (way === 'ppo' ? 4 * epochs : passes);
     return { ops: agents * (moves * (4000 + 20 * hidden + passes * (1500 + 15 * weights)) + steps * 8 * all) + (look ? 2e9 : 2e8), bytes: 4e6 + agents * (400 * all + n * 8 * (3 * d + 2 * inputs + 30 * hidden / (way === 'ppo' ? 4 : 1) + 40)) };
   },
   grads({ params, way, rng }) {

@@ -1,6 +1,6 @@
 // The pictures that t-SNE and UMAP share: the map itself, one watched row and the force on it, neighbours kept, and widths of groups.
-import { fitTo, flowOf, someRows } from '../../core/fit.js';
-import { keeping, widest } from './numbers.js';
+import { fitTo, flowOf, say, someRows } from '../../core/fit.js';
+import { allSame, judgeMap, keeping, widest } from './numbers.js';
 
 const TONES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
 
@@ -29,11 +29,13 @@ export function widthsOf(Z, n, d, { of, names }) {
 export function mapPainter(input, Z, one, start) {
   const { n, d, y, classes } = input, rows = someRows(n, 1800), m = rows.length, seat = rows.reduce((best, r, i) => (Math.abs(r - one) < Math.abs(rows[best] - one) ? i : best), 0);
   rows[seat] = one;                                      // the watched row is always on the picture
-  const groups = groupsOf({ ...input, Z }), real = widthsOf(Z, n, d, groups), path = [];
+  const groups = groupsOf({ ...input, Z }), real = widthsOf(Z, n, d, groups), path = [], same = allSame(Z, n, d);
   let kept = null, first = null;
   const places = (Y) => { const x = new Float32Array(m), v = new Float32Array(m); for (let i = 0; i < m; i++) { x[i] = Y[2 * rows[i]]; v[i] = Y[2 * rows[i] + 1]; } return { x, y: v }; };
   return {
     groups, real,
+    /** The first sentence when all rows are the same, otherwise null. */
+    same: same ? `All ${n} rows are the same, so there are no neighbours to find. The map is still drawn, but its places mean nothing.` : null,
     plane(Y, whole = false, links = null) {
       const points = places(Y);
       if (whole && y) { if (classes > 0) points.c = Uint8Array.from(rows, (r) => y[r]); else points.v = Float32Array.from(rows, (r) => y[r]); }
@@ -47,6 +49,8 @@ export function mapPainter(input, Z, one, start) {
       const inside = (p) => [Math.min(box.x1, Math.max(box.x0, p[0])), Math.min(box.y1, Math.max(box.y0, p[1]))];
       return { title: `Where row ${one + 1} is pulled`, x: across, y: up, arrows: force ? flowOf(force, { x: across, y: up }, w, h) : { w, h, dx: new Float32Array(w * h), dy: new Float32Array(w * h) }, axes: { x: 'map, across', y: 'map, up' }, at: inside(path[path.length - 1]), paths: [{ points: path.map(inside), tone: 'main', label: `row ${one + 1}` }] };
     },
+    /** The last sentence: how many near rows the map keeps, counted like the score. */
+    told(Y) { if (same) return 'All rows are the same, so the places on the map mean nothing.'; const q = Math.min(10, Math.floor((n - 1) / 2)); return `Of the ${q} nearest rows in the table ${say(100 * judgeMap(Z, n, d, Y).near)} % are among the ${q} nearest on the map.`; },
     /** How many near rows are kept: costs some time, so it is asked for only now and then. */
     kept(Y) {
       kept ??= keeping(Z, n, d, { rows: n > 4000 ? 60 : 160, most: 60 });

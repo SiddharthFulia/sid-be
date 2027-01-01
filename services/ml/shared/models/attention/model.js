@@ -106,10 +106,10 @@ function painter(s, one) {
       const said = Array.from({ length: asked }, (_, i) => best(z.data, i * k, k));
       return { loss: loss.item(), shares, k, said, S: seen.S.data.slice(), A: seen.A.data.slice(), Q: seen.Q.data.slice(), K: seen.K.data.slice(), V: seen.V.data.slice(), slope: back ? seen.S.grad.slice() : null };
     },
-    scores: (r) => grid(s.way === 'scaled' ? 'Scores, divided by the root of d' : 'Scores', 'two-sided', r.S),
-    weights: (r) => grid('Weights: how much each question looks at each item', 'one-sided', r.A),
-    slopes: (r) => grid('Slope of the loss by each score', 'two-sided', r.slope),
-    parts: (r) => ({ 'matrix:queries': own('Queries, one row for each question', r.Q, asked, asks), 'matrix:keys': own('Keys, one row for each item', r.K, T, items), 'matrix:values': own('Values, one row for each item', r.V, T, items) }),
+    scores: (r) => grid(s.way === 'scaled' ? 'Scaled scores' : 'Scores', 'two-sided', r.S),
+    weights: (r) => grid('Weights', 'one-sided', r.A),
+    slopes: (r) => grid('Slope by each score', 'two-sided', r.slope),
+    parts: (r) => ({ 'matrix:queries': own('Queries', r.Q, asked, asks), 'matrix:keys': own('Keys', r.K, T, items), 'matrix:values': own('Values', r.V, T, items) }),
     tokens(r, links = true) {
       const list = [];
       if (links) for (let i = 0; i < asked; i++) for (let j = 0; j < T; j++) if (r.A[i * T + j] > 0.03) list.push([0, i, 1, j, r.A[i * T + j]]);
@@ -136,7 +136,7 @@ function painter(s, one) {
       }, { x: [box.x0, box.x1], y: [box.y0, box.y1] }, 15, 11);
       return { title: 'Questions pulled towards the keys', x: [box.x0, box.x1], y: [box.y0, box.y1], arrows, paths, axes: { x: 'first direction of the keys', y: 'second direction' } };
     },
-    bars: (list) => ({ title: 'Spread of q · k, as it is and divided by the root of d', items: list.flatMap(({ d: w, spread }) => [{ label: `d = ${w}`, value: spread, tone: 'bad' }, { label: `d = ${w}, divided`, value: spread / Math.sqrt(w), tone: 'good' }]) }),
+    bars: (list) => ({ title: 'Spread of q · k', items: list.flatMap(({ d: w, spread }) => [{ label: `d = ${w}`, value: spread, tone: 'bad' }, { label: `d = ${w}, divided`, value: spread / Math.sqrt(w), tone: 'good' }]) }),
   };
 }
 

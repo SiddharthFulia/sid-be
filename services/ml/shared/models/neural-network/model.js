@@ -88,7 +88,7 @@ function painter(s, { X, y, n, d, columns, target, names, show, data }) {
     for (let a = 0; a < r; a++) for (let b = 0; b < c; b++) values[a * c + b] = from[a * colsOf + b];
     return { rows: r, cols: c, values };
   };
-  const label = (l) => (l === 0 ? 'inputs' : l === sizes.length - 1 ? 'outputs' : sizes.length === 3 ? 'hidden layer' : `hidden layer ${l}`);
+  const label = (l) => (l === 0 ? 'inputs' : l === sizes.length - 1 ? 'outputs' : sizes.length === 3 ? 'hidden' : `hidden ${l}`);
   const layers = (acts) => sizes.map((size, l) => ({ label: label(l), size, ...(acts[l] ? { act: Float32Array.from(acts[l].subarray(0, DRAWN)) } : {}) }));
   const weights = (kind) => f.layers.map(({ W }, l) => ({ from: l, to: l + 1, ...cut(W[kind], sizes[l], sizes[l + 1]) }));
   return {
@@ -161,7 +161,6 @@ function* train(input) {
     const close = look && (round <= 3 || round === middle), old = now.loss;
     let stop = false, blown = false;
     before.set(net.theta);
-    const calm = slope;
     if (!all) chance.shuffle(order);
     for (let from = 0; from < n && !stop && !blown; from += size) {
       const to = Math.min(n, from + size), one = close && from === 0 ? paint.inside(Z, t, order[0]) : null, walk = gradient(s, Z, t, order, from, to);
@@ -186,10 +185,11 @@ function* train(input) {
     now = measure(s, Z, t, some);
     if (blown || !(now.loss < bar) || !Number.isFinite(norm(net.theta))) {
       net.theta.set(before);
-      slope = calm;
+      for (const done of gradient(s, Z, t, early, 0, early.length)) work += done * net.size;
+      slope = norm(net.grad);
       now = measure(s, Z, t, some);
       yield look
-        ? { phase: 'done', step: round, of: rounds, say: `${BLOWN} The last good weights are kept. Take a smaller learning rate.`, eq: EQ[way], put: { [eta]: say(used) }, values: valuesOf(), views: { plane: paint.plane(false), net: paint.net(null, null, null) } }
+        ? { phase: 'done', step: round, of: rounds, say: `${BLOWN} The last good weights are kept. Take a smaller learning rate.`, eq: EQ[way], put: { [eta]: say(used) }, values: valuesOf(), views: { plane: paint.plane(false), net: paint.net(null, null, null), 'bars:slopes': paint.slopes() } }
         : { phase: 'done', step: round, of: rounds, values: valuesOf() };
       return s;
     }
@@ -252,14 +252,17 @@ const pieces = {
   },
   first(s, { look, sample }) {
     if (!look) return null;
+    const halfway = s.net.grad.slice();                            // after a pause some gradients are added up already
     if (sample) {
       s.learn.paint = painter(s, { ...s.learn.words, ...sample, d: s.d });
       const { Z, t } = bring(s, sample), some = Int32Array.from(someRows(sample.n, 512));
       s.net.start();
-      s.net.backward(lossOf(s, Z, t, some, 0, some.length));       // only for the picture, the first piece starts from zero
+      s.net.backward(lossOf(s, Z, t, some, 0, some.length));       // only for the picture
     }
     const paint = s.learn.paint ?? painter(s, { ...s.learn.words, X: new Float64Array(s.d), y: new Float64Array(1), n: 1, d: s.d });
-    return { phase: 'start', say: `${begins(s.sizes)} Now the rows come in pieces.`, eq: 'layer', put: { l: 1 }, views: { ...(sample ? { plane: paint.plane(true) } : {}), net: paint.net(null, null, 0), 'bars:slopes': paint.slopes() } };
+    const out = { phase: 'start', say: `${begins(s.sizes)} Now the rows come in pieces.`, eq: 'layer', put: { l: 1 }, views: { ...(sample ? { plane: paint.plane(true) } : {}), net: paint.net(null, null, 0), 'bars:slopes': paint.slopes() } };
+    s.net.grad.set(halfway);
+    return out;
   },
   piece(s, { X, y, n }, c) {
     const { net, d, classes, learn: l } = s, { way, go, params } = l, all = way === 'descent', rateAt = (share) => (params.fall && !all ? schedules.cosine(c.step + share, c.steps, l.rate) : l.rate);

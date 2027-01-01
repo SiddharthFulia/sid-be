@@ -108,7 +108,7 @@ const VIEWS = {
   },
   bars: shape({ items: list(shape({ label: text, value: num }, { tone, low: num, high: num }), { min: 1, max: 200 }) }, { ...title, limit: num, line: shape({ value: num }, { label: text }) }),
   pictures(v, at, no) {
-    shape({ ...size, count: whole(1, 400), values: nums() }, { ...title, captions: list(text), lit: list(whole(0)), cols: whole(1, 100), gap: num })(v, at, no);
+    shape({ ...size, count: whole(1, 400), values: nums() }, { ...title, tone: (t, a, n) => { if (t !== 'one-sided') n(`${a} is ${show(t)}, pictures know only 'one-sided'`); }, captions: list(text), lit: list(whole(0)), cols: whole(1, 100), gap: num })(v, at, no);
     grid(v, at, no, v.w, v.h, v.count);
     if (isList(v.values) && !(v.values instanceof Uint8Array || v.values instanceof Uint8ClampedArray)) no(`${at}.values must be a Uint8Array (grey, 0 to 255)`);
     if (v.captions && v.captions.length !== v.count) no(`${at}.captions has ${v.captions.length} texts for ${v.count} pictures`);
@@ -297,7 +297,7 @@ export function checkPage(page, { model = null, katex = null, slugs = null, sets
     cost: shape({ train: text, predict: text, memory: text, say: short(15, 500) }),
     good: points(2, 7), bad: points(2, 7), mistakes: points(2, 8),
     code: shape({ numpy: text, library: text }, { way: text, params: (v, a) => { if (!isPlain(v)) no(`${a} must be an object`); }, same: (v, a) => { if (!['exact', 'labels', 'sign', 'score'].includes(v)) no(`${a} is ${show(v)}, it must be exact, labels, sign or score`); }, near: num, gives: text, libraryName: text }),
-    stage: shape({ sets: list(text, { min: model?.needs === null && !model.worlds ? 0 : 1 }), views: list(text, { min: 1 }) }, { set: text, params: (v, a) => { if (!isPlain(v)) no(`${a} must be an object`); }, way: text, show: nums(2), names: shape({}, { class: text, classes: list(text, { min: 1 }), values: (v, a) => { if (!isPlain(v)) return no(`${a} must be an object of texts`); for (const k in v) text(v[k], `${a}.${k}`, no); return undefined; } }) }),
+    stage: shape({ sets: list(text, { min: model?.needs === null && !model.worlds ? 0 : 1 }), views: list(text, { min: 1 }) }, { set: text, params: (v, a) => { if (!isPlain(v)) no(`${a} must be an object`); }, way: text, show: nums(2), names: shape({}, { class: text, none: text, classes: list(text, { min: 1 }), values: (v, a) => { if (!isPlain(v)) return no(`${a} must be an object of texts`); for (const k in v) text(v[k], `${a}.${k}`, no); return undefined; } }) }),
     large: (v, a) => { if (v !== null) shape({}, { server: text, gpu: text })(v, a, no); },
     related: list(text, { min: 1, max: 6 }),
     sources: list(shape({ title: short(5, 200), url: (v, a) => { if (!/^https:\/\/[^\s]+\.[^\s]+/.test(v)) no(`${a} is ${show(v)}, it must be an https address`); } }), { min: 2, max: 10 }),

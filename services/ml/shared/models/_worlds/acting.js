@@ -6,7 +6,7 @@
 //   judgeAgent(arena, choose, rng)  how good a behaviour is: { reward, solved }
 //   stageOf(arena, …)               the pictures: the world, the chances or values over its states, its differential equation under the learned behaviour
 //   crowd(labels)                   the curves of several agents with their spread
-import { flowOf } from '../../core/fit.js';
+import { flowOf, say } from '../../core/fit.js';
 import { MOVES, MOVE_NAMES, makeGrid, worldOf, worthOf } from './worlds.js';
 import { makePhysics, problemOfPhysics } from './physics.js';
 
@@ -22,7 +22,7 @@ export function arenaOf(data, worlds) {
   // payments over an episode depends only on its start, so they change no best behaviour (Ng, Harada, Russell 1999).
   const top = world.paid === 'energy' ? P.energy([world.set.goal, 0]) : 0, worth = world.paid === 'energy' ? (s) => 2000 * (P.energy(s) - top) : null;
   return {
-    world, kind: world.rules, physics: P, d, k: P.actions.length, inputs: d, actions: P.actions, columns: P.columns, most: world.most, start: P.start,
+    world, kind: world.rules, physics: P, aided: world.paid === 'energy', d, k: P.actions.length, inputs: d, actions: P.actions, columns: P.columns, most: world.most, start: P.start,
     step(s, a, rng, { gamma = 1, push = 0, free = false } = {}) {
       const o = P.step(s, a, { push, free });
       return { next: o.next, pay: o.pay, learn: worth ? o.pay + gamma * (o.end ? 0 : worth(o.next)) - worth(s) : o.pay, end: o.end, won: o.end && world.rules === 'car' };
@@ -157,6 +157,13 @@ export function crowd(count, { title, name }) {
   };
 }
 
+/** The sentence on how far the agents lie apart, or nothing when there is only one. */
+export function spreadOf(all) {
+  if (all.length < 2) return '';
+  const low = say(Math.min(...all)), high = say(Math.max(...all));
+  return low === high ? ` ${all.length === 2 ? 'Both' : `All ${all.length}`} agents are equal.` : ` The ${all.length} agents lie between ${low} and ${high}.`;
+}
+
 /* ── live: the trained agent acts, and the visitor pushes ── */
 /**
  * The `play` of both models. choose(S, 1) → [action]; bars(s) → items for the bars. A push lasts 0.1 s (pole) or one step (car).
@@ -176,10 +183,10 @@ export function playOf(arena, choose, bars, rng, title) {
       if (hand === 'left' || hand === 'right') { side = hand === 'left' ? -1 : 1; hit = pole ? 5 : 1; survived++; }
       const a = choose(s, 1)[0], o = arena.step(s, a, rng, { push: hit > 0 ? (pole ? side * NEWTON : side * 0.01) : 0, free: true }), views = (s = o.next, moves++, view(a, false));
       if (hit > 0) hit--;
-      const over = o.end || moves >= most, seconds = Math.floor((moves * 20) / 1000);
+      const over = o.end || moves >= most, full = Math.floor((moves * 20) / 1000), seconds = full === 1 ? '1 second' : `${full} seconds`;
       return {
         over, values: { moves }, views,
-        say: pole ? (over ? `The pole fell after ${seconds} seconds and ${survived === 1 ? '1 push' : `${survived} pushes`}.` : `It has stood for ${seconds} seconds${survived ? `, with ${survived === 1 ? '1 push' : `${survived} pushes`}` : ''}.`)
+        say: pole ? (over ? `The pole fell after ${seconds} and ${survived === 1 ? '1 push' : `${survived} pushes`}.` : `It has stood for ${seconds}${survived ? `, with ${survived === 1 ? '1 push' : `${survived} pushes`}` : ''}.`)
           : over ? (o.won ? `The goal is reached after ${moves} moves.` : lasting || !o.end ? `The time is over after ${moves} moves.` : `The episode ended after ${moves} moves.`) : `${moves === 1 ? '1 move' : `${moves} moves`} so far.`,
       };
     },

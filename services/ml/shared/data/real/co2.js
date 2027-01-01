@@ -1,4 +1,4 @@
-// Monthly mean carbon dioxide at Mauna Loa, NOAA Global Monitoring Laboratory, https://gml.noaa.gov/ccgg/trends/. January 1975 to December 2025. Packed by scripts/ml/data/pack.py, read by ../real.js.
+// Monthly mean carbon dioxide at Mauna Loa, NOAA Global Monitoring Laboratory, https://gml.noaa.gov/ccgg/trends/. January 1975 to December 2025; December 2022 to early July 2023 from Maunakea, as the volcano had cut the way. Packed by scripts/ml/data/pack.py, read by ../real.js.
 export default {
   columns: ["months since January 1975"],
   target: {"name": "carbon dioxide (ppm)", "kind": "number"},

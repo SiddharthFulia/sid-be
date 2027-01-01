@@ -150,7 +150,7 @@ function* atOnce(input) {
     views: { plane: { points: paint.points, axes: paint.axes, box: paint.box, rings: [{ ...paint.rings(now)[0], tone: 'quiet' }] }, series: paint.curves(now, last), bars: paint.bars(now.prior, 'Share of each class') } }) return goal;
   for (const c of there) {
     now.prior[c] = goal.prior[c]; step++;
-    const frame = { phase: 'count', step, of, say: params.prior === 'equal' ? `${short(names[c])} has ${readable(count[c])} of ${readable(n)} rows. By your setting every class counts the same, ${say(goal.prior[c])}.` : `${short(names[c])} has ${readable(count[c])} of ${readable(n)} rows, so its share is ${say(goal.prior[c])}.`, eq: 'prior', put: { n_c: count[c], n, '\\pi_c': say(goal.prior[c]) }, values: {}, views: { bars: paint.bars(now.prior, 'Share of each class'), series: paint.curves(now, last) } };
+    const frame = { phase: 'count', step, of, say: params.prior === 'equal' ? `${short(names[c])} has ${readable(count[c])} of ${readable(n)} rows. By your setting every class counts the same, ${say(goal.prior[c])}.` : `${short(names[c])} has ${readable(count[c])} of ${readable(n)} rows, so its share is ${say(goal.prior[c])}.`, eq: 'prior', put: { n_c: count[c], n, ...(params.prior === 'equal' ? {} : { '\\pi_c': say(goal.prior[c]) }) }, values: {}, views: { bars: paint.bars(now.prior, 'Share of each class'), series: paint.curves(now, last) } };
     if (c === there.at(-1)) frame.values = values();
     if (keep(step) && (yield frame)) return goal;
   }
@@ -246,7 +246,7 @@ function* finish({ X, y, n, d, classes: k, names, columns, params, show, data },
     for (const q of those) for (let c = 0; c < k; c++) if (goal.prior[c] > 0) L[c] += gain(c, q);
     const p = shares(L.slice(), 1, k), best = greatest(p, 0, k);
     const line = rest ? `${those.length === 1 ? 'The last column' : `The other ${readable(those.length)} columns together`}: now ${short(names[best])} has ${say(p[best])}.` : `Row ${row}: ${short(columns[j])} is ${fine(x[j], paint.wide[j])}. Multiplied in, ${short(names[best])} is ahead with ${say(p[best])}.`;
-    if (yield { phase: 'ask', step: ++step, of, say: line, eq: 'bayes', put: { ...(rest ? {} : { x_j: fine(x[j], paint.wide[j]) }), 'P(c \\mid x)': say(p[best]) }, values, views: { plane: { lit: [ask] }, series: paint.curves(goal, j, x[j], last), bars: paint.bars(p, `Row ${row}: chance of each class`) } }) return goal;
+    if (yield { phase: 'ask', step: ++step, of, say: line, eq: 'bayes', put: { ...(rest ? {} : { x_j: fine(x[j], paint.wide[j]) }), ...(i === asked - 1 ? { 'P(c \\mid x)': say(p[best]) } : {}) }, values, views: { plane: { lit: [ask] }, series: paint.curves(goal, j, x[j], last), bars: paint.bars(p, `Row ${row}: chance of each class`) } }) return goal;
     last = j;
   }
   const sure = greatest(goal.prior.map((_, c) => P[ask * k + c]), 0, k);
@@ -257,13 +257,13 @@ function* finish({ X, y, n, d, classes: k, names, columns, params, show, data },
 /* ── The same numbers out of pieces of a large file ── */
 const stream = {
   passes: [1, 1], exact: true,
-  begin: ({ d, classes, params, look, names, columns, show, stats }) => ({ ...empty(classes, d), params, eye: look ? { names, columns, show, stats } : null }),
+  begin: ({ d, classes, params, way, look, names, columns, show, stats }) => ({ ...empty(classes, d), params, phase: way === 'rows' ? 'row' : 'mean', eye: look ? { names, columns, show, stats } : null }),
   first: (t, { look, rows }) => (look ? { phase: 'start', values: {}, say: `${readable(rows)} rows come in pieces. Of each class only the number of rows, the means and the spreads are kept.`, eq: 'merge', put: { n_a: 0 }, views: { bars: piles(t, t.eye.names) } } : { phase: 'start', values: {} }),
   piece(t, { X, y, n }, { look }) {
     const part = empty(t.k, t.d);
     twoPasses(part, X, y, 0, n);
     merge(t, part);
-    const seen = t.count.reduce((a, b) => a + b, 0), state = settle(t, t.params), frame = { phase: 'row', values: { loss: lossOf(t, state) } };
+    const seen = t.count.reduce((a, b) => a + b, 0), state = settle(t, t.params), frame = { phase: t.phase, values: { loss: lossOf(t, state) } };
     if (!look) return frame;
     const { names, columns, show, stats } = t.eye, j = show[0], views = { bars: piles(t, names) };
     if (stats) views.series = curvesOf(state, j, stats.min[j], stats.max[j], names, columns[j]);

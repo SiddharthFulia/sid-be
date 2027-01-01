@@ -108,24 +108,24 @@ function painter(s, { params, names }, ids, counts, rng) {
   const swarm = (x, title) => {
     plane ??= planeOf(x, m, s.width);
     const spots = Array.from({ length: m }, (_, i) => spotOf(plane, x, i * s.width)), { of, k } = groupsOf(x, m, s.width);
-    return { k, view: { title, points: { x: Float64Array.from(spots, (p) => p[0]), y: Float64Array.from(spots, (p) => p[1]), c: Float64Array.from(of, (g) => g % 8) }, marks: spots.map(([x1, y1], i) => ({ x: x1, y: y1, label: texts[i] })), axes: { x: 'first direction', y: 'second direction' } } };
+    return { k, view: { title, points: { x: Float64Array.from(spots, (p) => p[0]), y: Float64Array.from(spots, (p) => p[1]) }, marks: spots.map(([x1, y1], i) => ({ x: x1, y: y1, label: texts[i], tone: 'abcdefgh'[of[i] % 8] })), axes: { x: 'first direction', y: 'second direction' } } };
   };
   return {
     m, texts, sentence,
     /** The sentence goes through the net: what is likely next, and where every head looks. */
     see() {
       const r = look(s, sentence), heads = r.heads(), count = s.blocks * s.heads, values = new Uint8Array(count * m * m), mean = new Float64Array(m);
-      heads.forEach((A, b) => { for (let h = 0; h < s.heads; h++) for (let i = 0; i < m * m; i++) values[((b * s.heads + h) * m * m) + i] = Math.round(255 * A[h * m * m + i]); });
+      heads.forEach((A, b) => { for (let h = 0; h < s.heads; h++) for (let i = 0; i < m * m; i++) values[((b * s.heads + h) * m * m) + i] = Math.round(255 * Math.sqrt(A[h * m * m + i])); });      // the root, or small shares could not be seen
       const A = heads.at(-1);
       for (let h = 0; h < s.heads; h++) for (let j = 0; j < m; j++) mean[j] += A[h * m * m + (m - 1) * m + j] / s.heads;
       const order = Array.from(r.chances, (_, i) => i).sort((a, b) => r.chances[b] - r.chances[a] || a - b).slice(0, 6), one = heads[0].subarray(0, m * m), peak = best(one, (m - 1) * m, m);
       return {
         chances: r.chances, top: order[0], peak, share: one[(m - 1) * m + peak], first: r.first(),
         views: {
-          pictures: { title: 'Where each head looks: a row for each sign, a column for what it looks at', w: m, h: m, count, values, captions: Array.from({ length: count }, (_, i) => `${s.blocks > 1 ? `block ${Math.floor(i / s.heads) + 1}, ` : ''}head ${(i % s.heads) + 1}`), cols: s.heads },
-          matrix: { title: `${s.blocks > 1 ? 'Block 1, head 1' : 'Head 1'}: each row adds up to 1`, rows: m, cols: m, values: Float32Array.from(one), rowNames: texts, colNames: texts, tone: 'one-sided', numbers: false },
-          tokens: { title: 'What the last sign looks at, mean of the heads in the last block', rows: [{ items: texts.map((text, j) => ({ text, value: mean[j], ...(j === m - 1 ? { tone: 'main' } : {}) })) }], links: Array.from(mean).flatMap((v, j) => (v > 0.03 && j < m - 1 ? [[0, m - 1, 0, j, v]] : [])) },
-          bars: { title: 'The likeliest next signs: the net, and the counts beside it', limit: 1, items: order.flatMap((c) => [{ label: shown(names[c] ?? String(c)), value: r.chances[c], tone: 'a' }, { label: `${shown(names[c] ?? String(c))}, counts`, value: chances[c], tone: 'quiet' }]) },
+          pictures: { title: 'Where each head looks', tone: 'one-sided', w: m, h: m, count, values, captions: Array.from({ length: count }, (_, i) => `${s.blocks > 1 ? `block ${Math.floor(i / s.heads) + 1}, ` : ''}head ${(i % s.heads) + 1}`), ...(s.blocks > 1 && s.heads > 1 ? { cols: s.heads } : {}) },
+          matrix: { title: `${s.blocks > 1 ? 'Block 1, head 1' : 'Head 1'} in numbers`, rows: m, cols: m, values: Float32Array.from(one), rowNames: texts, colNames: texts, tone: 'one-sided', numbers: false },
+          tokens: { title: 'What the last sign looks at', rows: [{ items: texts.map((text, j) => ({ text, value: mean[j], ...(j === m - 1 ? { tone: 'main' } : {}) })) }], links: Array.from(mean).flatMap((v, j) => (v > 0.03 && j < m - 1 ? [[0, m - 1, 0, j, v]] : [])) },
+          bars: { title: 'Likeliest next signs', limit: 1, items: order.flatMap((c) => [{ label: shown(names[c] ?? String(c)), value: r.chances[c], tone: 'a' }, { label: `${shown(names[c] ?? String(c))}, counts`, value: chances[c], tone: 'quiet' }]) },
         },
       };
     },
@@ -136,14 +136,14 @@ function painter(s, { params, names }, ids, counts, rng) {
     },
     written() {
       const old = write(s, start, many, { rng: rng.fork('text'), warmth: params.warmth, top: params.top, counts });
-      return { title: `Written with temperature ${say(params.warmth)}${params.top ? ` from the ${params.top} likeliest` : ''}`, rows: [...stages, { label: `counts of ${counts.order} signs`, items: pieces(s, old).map((p) => ({ ...p, tone: 'quiet' })) }] };
+      return { title: `Written at temperature ${say(params.warmth)}`, rows: [...stages, { label: `counts of ${counts.order} signs`, items: pieces(s, old).map((p) => ({ ...p, tone: 'quiet' })) }] };
     },
-    swarm(first) { const x = onSphere(first, m, s.width); plane = null; return swarm(x, 'The signs as points on a sphere, before the first block').view; },
+    swarm(first) { const x = onSphere(first, m, s.width); plane = null; return swarm(x, 'Signs on a sphere, before the block').view; },
     /** The same points, moved by the differential equation of the layers. */
     * travel(first, beta) {
       const times = [0, 0.5, 1, 1.5, 2, 3, 4, 6, 8, 12, 16], x = onSphere(first, m, s.width), list = travel(x, m, s.width, beta, times);
       plane = null;
-      for (let i = 0; i < times.length; i++) yield { t: times[i], ...swarm(list[i], `The signs at the time ${say(times[i])}`) };
+      for (let i = 0; i < times.length; i++) yield { t: times[i], ...swarm(list[i], `Signs on a sphere, time ${say(times[i])}`) };
     },
   };
 }
@@ -152,21 +152,21 @@ function painter(s, { params, names }, ids, counts, rng) {
 function* train(input) {
   const { X, y, n, classes, names, params, way, rng, look: watched, data } = input, { steps } = params, code = signsOf(X, n, data, names);
   const ids = idsOf(code, X, n), next = Int32Array.from(y), held = n >= 200 ? Math.min(EXAM, Math.round(n / 10)) : 0, cut = n - held;
-  const s = { ...build(shapeOf(params, code.signs.length, classes, cut), rng.fork('weights')), ...code, seen: null, order: 0 }, { net, length: T } = s, B = params.size;
+  const s = { ...build(shapeOf(params, code.signs.length, classes, cut), rng.fork('weights')), ...code, seen: null, order: 0, less: 0.9 }, { net, length: T } = s, B = params.size;
   if (data?.start) net.theta.set(data.start);            // first weights from outside: the references begin where PyTorch begins
-  const counts = new Counts(ids, next, cut, s.V, classes), test = held ? [ids.subarray(cut), next.subarray(cut), held] : [ids, next, Math.min(n, EXAM)], rivals = counts.losses(...test);
-  counts.order = s.order = rivals.indexOf(Math.min(...rivals));
+  const counts = new Counts(ids, next, cut, s.V, classes), test = held ? [ids.subarray(cut), next.subarray(cut), held] : [ids, next, Math.min(n, EXAM)], rival = counts.choose(...test);
+  s.order = counts.order; s.less = counts.less;
   s.seen = { ids: ids.slice(0, cut), next: next.slice(0, cut) };
   const rate = way === 'momentum' ? params.pace : params.rate, go = makeOptimiser(way, { rate, decay: params.decay }, net.size), plan = schedules[params.plan], windows = rng.fork('windows');
   const paint = watched ? painter(s, input, ids, counts, rng.fork('picture')) : null, keep = thin(steps, watched ? 60 : 40), close = new Set(watched ? [1, Math.max(2, Math.round(steps / 3))] : []), texts = new Set([0.01, 0.04, 0.1, 0.3, 1].map((v) => Math.max(1, Math.round(v * steps))));
   const x = new Int32Array(B * T), t = new Int32Array(B * T), good = net.theta.slice(), one = Math.max(1, Math.floor((watched ? 1.2e9 : 1e8) / (B * T * tokenOf(s) * 1.2)));
-  const first = exam(s, ...test), rival = rivals[s.order];
+  const first = exam(s, ...test);
   let now = first, mean = first.loss, slope = 0;
   const values = () => ({ loss: mean, exam: now.loss, counts: rival });
   const than = () => (now.loss < rival ? 'less' : 'more');
   if (watched) {
     const seen = paint.see(), text = s.loops ? paint.write('before the first step') : null;
-    if (yield { phase: 'start', step: 0, of: steps, eq: 'in', put: { d: s.width, T }, values: values(), say: `${net.size} random numbers. A new text costs the net ${say(first.loss)} a sign, and the best counts, of ${s.order} signs, ${say(rival)}.`,
+    if (yield { phase: 'start', step: 0, of: steps, eq: 'in', put: { d: s.width, T }, values: values(), say: `${net.size} random numbers. A new text costs the net ${say(first.loss)} a sign, and the counts, of ${s.order} signs, ${say(rival)}.`,
       views: { ...seen.views, ...(text ? { 'tokens:written': text.view } : {}), plane: paint.swarm(seen.first) } }) return s;
   } else if (yield { phase: 'start', step: 0, of: steps, values: values() }) return s;
 
@@ -197,7 +197,7 @@ function* train(input) {
     } else if (yield { phase: 'step', step, of: steps, eq: 'step', put: { '\\eta_t': say(pace) }, values: values(), say: `Step ${step}: ${B} windows of ${T} signs cost ${say(cost)} a sign. A new text costs ${say(now.loss)}, the counts need ${say(rival)}.`, views }) return s;
     if (!over) continue;
     for (const { t: time, k, view } of paint.travel(seen.first, params.beta)) if (yield { phase: 'swarm', step, of: steps, eq: 'swarm', put: { beta: params.beta }, values: values(), say: `Time ${say(time)}: if the signs only pulled each other, these ${paint.m} would stand in ${k} ${k === 1 ? 'group' : 'groups'} now.`, views: { plane: view } }) return s;
-    if (yield { phase: 'done', step, of: steps, eq: 'loss', put: { L: say(now.loss) }, values: values(), say: `After ${steps} steps a new text costs ${say(now.loss)} a sign, ${than()} than the best counts with ${say(rival)}. ${say(100 * now.right)} % of the signs are guessed.`, views: { plane: paint.swarm(seen.first) } }) return s;
+    if (yield { phase: 'done', step, of: steps, eq: 'loss', put: { L: say(now.loss) }, values: values(), say: `After ${steps} steps a new text costs ${say(now.loss)} a sign, ${than()} than the counts with ${say(rival)}. ${say(100 * now.right)} % of the signs are guessed.`, views: { plane: paint.swarm(seen.first) } }) return s;
   }
   return s;
 
@@ -224,9 +224,9 @@ function predict(s, X, n) {
   return out;
 }
 /** The counts of the text that the net has learned from, made when somebody asks for them. */
-const countsOf = (s) => { if (!s.counts && s.seen) { s.counts = new Counts(s.seen.ids, s.seen.next, s.seen.ids.length, s.V, s.K); s.counts.order = Math.min(s.order, s.counts.most); } return s.counts ?? null; };
+const countsOf = (s) => { if (!s.counts && s.seen) { s.counts = new Counts(s.seen.ids, s.seen.next, s.seen.ids.length, s.V, s.K, { order: s.order, less: s.less }); } return s.counts ?? null; };
 
-const KEEP = ['V', 'K', 'width', 'heads', 'blocks', 'length', 'places', 'before', 'drop', 'signs', 'values', 'loops', 'letters', 'order'];
+const KEEP = ['V', 'K', 'width', 'heads', 'blocks', 'length', 'places', 'before', 'drop', 'signs', 'values', 'loops', 'letters', 'order', 'less'];
 export default {
   slug: 'transformer',
   task: 'sequence',
@@ -260,8 +260,8 @@ export default {
   cost({ n, params, classes = 2, look: watched }) {
     const s = shapeOf(params, classes, classes, Math.max(1, n)), { width: d, heads, blocks, length: T } = s, B = params.size, numbers = sizeOf(s);
     const token = tokenOf(s), exams = watched ? 75 : 40, back = 2.6;
-    return { ops: 0.45 * (params.steps * (B * T * token * back + 30 * numbers) + (exams * 2 * EXAM + 4 * n) * token) + n * 7 * 900 + (watched ? 75 * 2e6 + 6 * 90 * T * token : 0),
-      bytes: 8 * (Math.max(B * T, AT_ONCE) * (blocks * (26 * d + 5 * heads * T) + 6 * d + 4 * s.K) * 2 + 6 * numbers) + n * 260 + 6e6 + (watched ? 75 * 48 * 48 * (blocks * heads + 6) + 1e7 : 0) };
+    return { ops: 0.45 * (params.steps * (B * T * token * back + 30 * numbers) + (exams * 2 * EXAM + 4 * n) * token) + n * 7 * 1500 + (watched ? 75 * 2e6 + 6 * 90 * T * token : 0),
+      bytes: 8 * (Math.max(B * T, AT_ONCE) * (blocks * (26 * d + 5 * heads * T) + 6 * d + 4 * s.K) * 2 + 6 * numbers) + n * 500 + 6e6 + (watched ? 75 * 48 * 48 * (blocks * heads + 6) + 1e7 : 0) };
   },
   grads({ rng }) {
     return [['learned', true], ['waves', false]].map(([places, before]) => {
@@ -275,9 +275,9 @@ export default {
   proba,
   score(s, { X, y, n }) {
     const counts = n && y ? countsOf(s) : null;
-    return counts ? { counts: Math.min(...counts.losses(idsOf(s, X, n), Int32Array.from(y), n)) } : {};
+    return counts ? { counts: counts.losses(idsOf(s, X, n), Int32Array.from(y), n)[counts.order] } : {};
   },
-  scoreNames: { counts: { label: 'Log loss of the best counts', better: 'down', form: 'number' } },
+  scoreNames: { counts: { label: 'Log loss of the counts', better: 'down', form: 'number' } },
   ask: [
     { id: 'write', title: 'Let it write', button: 'Write', say: 'It reads your beginning and adds one sign after the other.',
       fields: [
@@ -310,7 +310,7 @@ export default {
   ],
   save: (s) => ({ ...Object.fromEntries(KEEP.filter((k) => s[k] !== null).map((k) => [k, s[k]])), theta: s.net.save().theta, ...(s.seen ? { seen: { ids: Array.from(s.seen.ids), next: s.loops ? s.seen.next.at(-1) : Array.from(s.seen.next) } } : {}) }),
   load(json) {
-    const s = { ...build(json), signs: json.signs, values: json.values ?? null, loops: !!json.loops, letters: !!json.letters, order: json.order ?? 0, seen: null };
+    const s = { ...build(json), signs: json.signs, values: json.values ?? null, loops: !!json.loops, letters: !!json.letters, order: json.order ?? 0, less: json.less ?? 0.9, seen: null };
     s.net.load({ theta: json.theta });
     if (json.seen) { const ids = Int32Array.from(json.seen.ids); s.seen = { ids, next: Array.isArray(json.seen.next) ? Int32Array.from(json.seen.next) : Int32Array.from(ids, (_, i) => (i + 1 < ids.length ? ids[i + 1] : json.seen.next)) }; }
     return s;

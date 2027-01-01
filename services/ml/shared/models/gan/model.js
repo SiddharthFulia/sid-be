@@ -1,7 +1,7 @@
 // A generative adversarial network: two small nets against each other. The maker turns noise into rows, the judge tells real
 // rows from made ones, and each learns from the other. Four losses, and a stretch at the start in which groups are forgotten on purpose.
 import { apply, spread, unapply } from '../../core/data.js';
-import { fitTo, flowOf, say, someRows } from '../../core/fit.js';
+import { fitTo, flowOf, readable, say, someRows } from '../../core/fit.js';
 import { eigSym, gram } from '../../core/linalg.js';
 import { makeOptimiser } from '../../core/optim.js';
 import { makeRng } from '../../core/rng.js';
@@ -12,6 +12,7 @@ const MADE = 400;                                        // made rows that are m
 const DRAWN = 300;                                       // made rows in the picture
 const SLOW = 0.1;                                        // the judge's speed, in rates of the maker, while groups are forgotten on purpose
 const SW = '\\mathrm{SW}';                                // the sign of the distance in page.js
+const LENGTH = { calm: '\\lVert \\nabla_x s(x) \\rVert', hold: '\\lVert \\nabla_{\\hat x} s(\\hat x) \\rVert' };          // the length of the slope, as it stands in both penalties
 const LOGS = new Set(['original', 'nonsaturating']);     // the ways whose judge gives a probability
 
 /* ── The two nets ── */
@@ -63,6 +64,7 @@ function roundOf(d, params, way) {
   return { g, j, units, penalty, round: 1.6 * (size * (turns * (g + (6 + 4 * penalty) * j + 60 * units * (1 + penalty / 2)) + 3 * (g + j) + 40 * units) + (turns * j + g) * 8) };
 }
 
+const count = (n, word) => `${readable(n)} ${word}${n === 1 ? '' : 's'}`;
 const meanOf = (x) => { let s = 0; for (let i = 0; i < x.length; i++) s += x[i]; return s / x.length; };
 const sigmoid = (v) => 1 / (1 + Math.exp(-v));
 /** The judge's opinion as it is told: a probability, or its plain number. */
@@ -76,7 +78,7 @@ function trainer(s, params) {
   const { net, cut, way, noise, d } = s, { rate, lead, turns, calm, hold, size } = params, W = way === 'wasserstein';
   const how = { beta1: W ? 0 : 0.5, beta2: 0.9 }, goMaker = makeOptimiser('adam', { rate, ...how }, cut), goJudge = makeOptimiser('adam', { rate: rate * lead, ...how }, net.size - cut);
   const part = (x, maker) => (maker ? x.subarray(0, cut) : x.subarray(cut));
-  const now = { judge: 0, maker: 0, slope: 0 };
+  const now = { judge: null, maker: null, slope: 0 };      // no loss is known before the first step
   return {
     now, goMaker, goJudge,
     /** slow: the judge learns at a tenth of the speed of the maker and without a penalty. fall: the rate of this round as a share. */
@@ -112,12 +114,18 @@ function trainer(s, params) {
   };
 }
 
+/** The weights of both nets, without the offsets, which start at 0. */
+const weightsOf = ({ net, cut }) => { const of = (maker) => net.parts.reduce((a, { shape, from, to }) => a + (shape.length > 1 && from < cut === maker ? to - from : 0), 0); return `the maker has ${readable(of(true))}, the judge ${readable(of(false))}`; };
+/** The losses of the last step, as far as there was one. */
+const lossesOf = ({ judge, maker }) => ({ ...(judge === null ? {} : { judge }), ...(maker === null ? {} : { maker }) });
 /** New rows in the scale of the nets, from given noise. */
 function rowsFrom(s, Z, m) {
   const out = new Float64Array(m * s.d);
   s.net.inChunks(m, 512, (a, b) => { out.set(s.make(s.net.rows(Z, s.noise, a, b)).data, a * s.d); });
   return out;
 }
+/** What a distance of 1 is: rows are brought to one scale before the nets see them. */
+const unitOf = (s) => (s.picture ? 'where 1 is half the range of a pixel' : `counted in deviations of the ${s.d === 1 ? 'column' : 'columns'}`);
 const noiseOf = (m, noise, rng) => Float64Array.from({ length: m * noise }, () => rng.normal());
 /** The judge's plain number for every row, in the scale of the nets. */
 function judged(s, Z, n) {
@@ -273,7 +281,7 @@ function sheetOf(noise) {
  * the real rows is γ/2·y² here and pulls y to 0, that of Wasserstein is λ(|y| − 1)² and pulls it to 1 or −1.
  */
 function circles({ calm, hold }, W) {
-  const h = 0.15, edge = [-3.4, 3.4], arrows = flowOf((x, y) => [-y, x], { x: edge, y: edge }, 15, 13), exact = [], keep = W ? Math.min(0.4, hold) : Math.min(2, calm), brake = (y) => (W ? 2 * keep * (Math.abs(y) - 1) * Math.sign(y) : keep * y);
+  const h = 0.15, edge = [-3.4, 3.4], arrows = flowOf((x, y) => [-y, x], { x: edge, y: edge }, 15, 13), exact = [], keep = W ? Math.min(0.4, hold) : calm, brake = (y) => (W ? 2 * keep * (Math.abs(y) - 1) * Math.sign(y) : keep * y);
   const both = [[1, 0]], turns = [[1, 0]], held = [[1, 0]], inside = ([x, y]) => Math.abs(x) <= edge[1] && Math.abs(y) <= edge[1];
   for (let i = 0; i <= 72; i++) exact.push([Math.cos((i * Math.PI) / 36), Math.sin((i * Math.PI) / 36)]);
   return {
@@ -306,30 +314,30 @@ function* train(input) {
   const paint = look ? painter(s, input, ruler, params) : null;
   let F = rowsFrom(s, eye, MADE), now = ruler.of(F, MADE), best = null, last = now;
   const all = ruler.fair.reduce((a, v) => a + (v > 0 ? 1 : 0), 0), pc = (v) => `${say(100 * v, 2)} %`;
-  const valuesOf = () => ({ distance: now.distance, ...(ruler.group ? { groups: now.groups } : {}), fits: now.fits, covered: now.covered, judge: t.now.judge, maker: t.now.maker });
-  const reach = () => (ruler.group ? `${now.groups} of ${all} groups` : `${pc(now.covered)} of the real rows`);
+  const valuesOf = () => ({ distance: now.distance, ...(ruler.group ? { groups: now.groups } : {}), fits: now.fits, covered: now.covered, ...lossesOf(t.now) });
+  const reach = () => (ruler.group ? `${now.groups} of ${count(all, 'group')}` : `${pc(now.covered)} of the real rows`);
   const views = (whole) => ({ plane: paint.plane(F, whole), bars: paint.bars(now), flow: paint.flow.view(whole), 'plane:sheet': paint.sheet(whole), ...(picture ? { pictures: paint.pictures(F) } : {}) });
   // below the distance of two real samples all distances count the same: then the rows that fit and cover best win
   const merit = (v) => [Math.max(v.distance, ruler.floor), -v.fits - v.covered], better = (a, b) => a[0] < b[0] || (a[0] === b[0] && a[1] < b[1]);
-  const keepIt = (round) => { if (!best || better(merit(now), merit(best.now))) best = { now, round, theta: net.theta.slice() }; };
-  const end = () => { if (best) { net.theta.set(best.theta); s.round = best.round; } return s; };
+  const keepIt = (round) => { if (!best || better(merit(now), merit(best.now))) best = { now, round, theta: net.theta.slice(), judge: t.now.judge, maker: t.now.maker }; };
+  const end = () => { if (best) { net.theta.set(best.theta); s.round = best.round; now = best.now; t.now.judge = best.judge; t.now.maker = best.maker; } return s; };          // losses and measures go back with the weights
 
   if (yield look
-    ? { phase: 'start', step: 0, of: rounds, say: `Two nets with random weights: the maker has ${cut}, the judge ${net.size - cut}. The made rows lie ${say(now.distance)} from the real ones.`, eq: 'made', put: { z: `${noise} numbers`, 'G(z)': `${d} ${d === 1 ? 'number' : 'numbers'}` }, values: valuesOf(), views: views(true) }
+    ? { phase: 'start', step: 0, of: rounds, say: `Two nets with random weights: ${weightsOf(s)}. The made rows lie ${say(now.distance)} from the real ones, ${unitOf(s)}.`, eq: 'made', put: { z: count(noise, 'number'), 'G(z)': count(d, 'number') }, values: valuesOf(), views: views(true) }
     : { phase: 'start', step: 0, of: rounds, values: valuesOf() }) return s;
 
   for (let round = 1; round <= rounds; round++) {
     const slow = round <= caught, fall = 1 - (0.9 * Math.max(0, round - caught)) / Math.max(1, rounds - caught), how = { slow, fall };
     const close = look && (round <= 2 || round === caught + 1 || round === middle), step = round - 1, seen = {};
     if (look && trap && round === caught + 1) {
-      if (yield { phase: 'cure', step, of: rounds, say: `From now on the judge learns ${params.lead === 1 ? 'as fast' : `${say(params.lead)} times as fast`} as the maker${W ? ', and its slope is held near 1' : params.calm > 0 ? ', and a penalty keeps its slope small' : ''}.`, eq: W ? 'hold' : 'calm', values: valuesOf() }) return end();
+      if (yield { phase: 'cure', step, of: rounds, say: `From now on the judge learns ${params.lead === 1 ? 'as fast' : `${say(params.lead)} times as fast`} as the maker${W ? ', and its slope is pulled towards 1' : params.calm > 0 ? ', and a penalty keeps its slope small' : ''}.`, eq: W ? 'hold' : 'calm', values: valuesOf() }) return end();
     }
     for (let q = 0; q < turns; q++) t.judge(real, chance, how, close && q === turns - 1 ? (told) => Object.assign(seen, told) : null);
     if (close) {
       const { real: a, made: b, slope } = seen, held = W || params.calm > 0;
       if (yield { phase: 'judge', step, of: rounds, eq: JUDGE[way], put: { [LOGS.has(way) ? 'D(x)' : 's(x)']: say(a), [LOGS.has(way) ? 'D(G(z))' : 's(G(z))']: say(b), L_D: say(t.now.judge) }, values: valuesOf(),
         say: LOGS.has(way) ? `The judge sees ${m} real and ${m} made rows. It gives the real ones a chance of ${pc(a)} to be real, the made ones ${pc(b)}.` : `The judge sees ${m} real and ${m} made rows. It gives ${say(a)} to the real ones and ${say(b)} to the made ones.`, views: { plane: paint.plane(F, false) } }) return end();
-      if (held && !slow && (yield { phase: 'slope', step, of: rounds, eq: W ? 'hold' : 'calm', put: { g: say(slope) }, values: valuesOf(),
+      if (held && !slow && (yield { phase: 'slope', step, of: rounds, eq: W ? 'hold' : 'calm', put: { [LENGTH[W ? 'hold' : 'calm']]: say(slope) }, values: valuesOf(),
         say: W ? `Between real and made rows the judge's slope is ${say(slope)} long on average. The penalty pulls it towards 1.` : `At the real rows the judge's slope is ${say(slope)} long on average. The penalty pulls it towards 0.` })) return end();
     }
     t.maker(chance, how, close ? (told) => { seen.pull = told; } : null);
@@ -339,9 +347,9 @@ function* train(input) {
       if (yield { phase: 'maker', step, of: rounds, eq: MAKER[way], put: { L_G: say(t.now.maker) }, values: valuesOf(), say: `The judge's slope tells every made row where it would look more real. On average it pulls with strength ${say(long)}.`, views: { plane: paint.pulls(seen.pull) } }) return end();
     }
     if (!Number.isFinite(t.now.judge + t.now.maker) || !Number.isFinite(norm(net.theta))) {          // one of the nets ran away: back to the best there was
-      if (best) end(); else net.theta.set(build(s, rng.fork('weights')).net.theta);
-      t.now.judge = t.now.maker = 0; now = best?.now ?? now; F = rowsFrom(s, eye, MADE);
-      yield { phase: 'done', step: round, of: rounds, values: valuesOf(), ...(look ? { say: 'The steps are too long: the nets run away from each other. The best maker so far is kept. Take a smaller learning rate.', eq: 'step', put: { eta: params.rate }, views: views(false) } : {}) };
+      if (best) end(); else { net.theta.set(build(s, rng.fork('weights')).net.theta); t.now.judge = t.now.maker = null; }
+      F = rowsFrom(s, eye, MADE); if (!best) now = ruler.of(F, MADE);
+      yield { phase: 'done', step: round, of: rounds, values: valuesOf(), ...(look ? { say: `The steps are too long: the nets run away from each other. ${best ? 'The best maker so far is kept.' : 'What is left has learned nothing.'} Take a smaller learning rate.`, eq: 'step', put: { '\\eta': say(params.rate) }, views: views(false) } : {}) };
       return s;
     }
     if (round % every && round !== rounds && round !== caught) { if (!look && round % 20 === 0 && net.size * size > 2e5) { if (yield { phase: slow ? 'forget' : 'play', step: round, of: rounds, values: valuesOf() }) return end(); } continue; }
@@ -351,17 +359,17 @@ function* train(input) {
     const frame = { phase: slow ? 'forget' : 'play', step: round, of: rounds, values: valuesOf() };
     if (look) {
       const most = ruler.group ? now.near.indexOf(Math.max(...now.near)) : 0;
-      Object.assign(frame, { eq: slow ? 'groups' : 'distance', put: slow ? (ruler.group ? { 'K': now.groups } : {}) : { [SW]: say(now.distance) }, views: views(false) });
-      if (slow) frame.say = ruler.group ? `Round ${round}: the judge is too slow. ${pc(now.near[most])} of the made rows crowd near group ${short(names[most])}. They reach ${reach()}.` : `Round ${round}: the judge is too slow. Only ${pc(now.covered)} of the real rows have a made row nearby.`;
-      else frame.say = ruler.group && now.groups < last.groups ? `Round ${round}: the made rows moved on, and ${last.groups - now.groups} ${last.groups - now.groups === 1 ? 'group is' : 'groups are'} lost again. ${now.groups} of ${all} are left.` : `Round ${round}: the made rows reach ${reach()}. They lie ${say(now.distance)} from the real ones, and ${pc(now.fits)} of them fit.`;
+      Object.assign(frame, { eq: slow ? 'groups' : 'distance', put: slow ? (ruler.group ? { K: now.groups } : {}) : { [SW]: say(now.distance) }, views: views(false) });
+      if (slow) frame.say = ruler.group ? `Round ${readable(round)}: the judge is too slow. ${pc(now.near[most])} of the made rows crowd near group ${short(names[most])}. They reach ${reach()}.` : `Round ${readable(round)}: the judge is too slow. Only ${pc(now.covered)} of the real rows have a made row nearby.`;
+      else frame.say = ruler.group && now.groups < last.groups ? `Round ${readable(round)}: the made rows moved on, and ${last.groups - now.groups} ${last.groups - now.groups === 1 ? 'group is' : 'groups are'} lost again. ${now.groups} of ${all} are left.` : `Round ${readable(round)}: the made rows reach ${reach()}. They lie ${say(now.distance)} from the real ones, and ${pc(now.fits)} of them fit.`;
     }
     if (yield frame) return end();
   }
-  end(); now = best.now;
+  end();
   if (look) F = rowsFrom(s, eye, MADE);
   yield look
     ? { phase: 'done', step: rounds, of: rounds, eq: 'distance', put: { [SW]: say(now.distance) }, values: valuesOf(), views: views(false),
-      say: `The maker of round ${s.round} was the best and is kept. Its rows lie ${say(now.distance)} from the real ones and reach ${reach()}. Two real samples differ by ${say(ruler.floor)}.` }
+      say: `The maker of round ${readable(s.round)} was the best and is kept. Its rows lie ${say(now.distance)} from the real ones and reach ${reach()}. Two real samples differ by ${say(ruler.floor)}.` }
     : { phase: 'done', step: rounds, of: rounds, values: valuesOf() };
   return s;
 }
@@ -377,10 +385,20 @@ const stream = {
     const s = build({ d, noise: noiseFor(params.noise, d), width: params.width, way, mean: Float64Array.from(stats.mean), scale: Float64Array.from(stats.scale) }, rng);
     return Object.assign(s, { params, learn: trainer(s, params), count: 0 });
   },
+  /** The first picture, from a sample of the rows. After a pause it comes once more. */
+  first(s, { look, sample, columns, show, params }) {
+    if (!look) return null;
+    const { cut, net, noise, d } = s, words = weightsOf(s), out = { phase: 'start', eq: 'made', put: { z: count(noise, 'number'), 'G(z)': count(d, 'number') } };
+    if (!sample?.n) return { ...out, say: `Two nets with random weights: ${words}. Now the rows come in pieces.` };
+    const ruler = rulerOf(scaled(s, sample.X, sample.n), null, sample.n, d, 0), eye = noiseOf(MADE, noise, makeRng('picture')), paint = painter(s, { d, columns, show, names: [] }, ruler, params);
+    s.see = (whole) => { const F = rowsFrom(s, eye, MADE), now = ruler.of(F, MADE); return { now, views: { plane: paint.plane(F, whole), bars: paint.bars(now), flow: paint.flow.view(whole), 'plane:sheet': paint.sheet(whole) } }; };
+    const { now, views } = s.see(true), { distance, fits, covered } = now;
+    return { ...out, values: s.told ?? { distance, fits, covered }, say: `Two nets with random weights: ${words}. The made rows lie ${say(distance)} from the real ones, ${unitOf(s)}.`, views };
+  },
   /** The ruler looks at this piece before the nets learn from it, so the distance is an honest one. */
   piece(s, { X, n }, { look, rng, step, steps, rows }) {
     const { learn, d, net, params } = s, phase = 'play';
-    if (!n) return { phase, values: s.told ?? { distance: 0, fits: 0, covered: 0, judge: 0, maker: 0 } };
+    if (!n) return { phase, values: s.told ?? {} };          // the last piece may hold only rows that are kept back
     const Z = scaled(s, X, n), order = rng.order(n), batches = Math.ceil(n / params.size), R = Math.min(n, 1000), some = new Float64Array(R * d);
     for (let i = 0; i < R; i++) some.set(Z.subarray(order[i] * d, order[i] * d + d), i * d);
     const ruler = rulerOf(some, null, R, d, 0), now = ruler.of(rowsFrom(s, noiseOf(MADE, s.noise, rng.fork('ruler')), MADE), MADE);
@@ -390,11 +408,11 @@ const stream = {
       if (++s.count % params.turns === 0) learn.maker(rng, { fall });
     }
     if (!Number.isFinite(norm(net.theta))) throw new Error('The steps are too long: the nets run away from each other. Take a smaller learning rate.');
-    const { distance, fits, covered } = now, values = { distance, fits, covered, judge: learn.now.judge, maker: learn.now.maker };
+    const { distance, fits, covered } = now, values = { distance, fits, covered, ...lossesOf(learn.now) };
     s.told = values; s.round = Math.floor(s.count / params.turns);
-    return look ? { phase, values, say: `${rows + n} rows seen, ${s.round} rounds. Before this piece the made rows lay ${say(distance)} from its real ones, and ${say(100 * fits, 2)} % of them fitted.`, eq: 'distance', put: { [SW]: say(distance) } } : { phase, values };
+    return look ? { phase, values, say: `${count(rows + n, 'row')} seen, ${count(s.round, 'round')}. Before the nets learned from this piece, the made rows lay ${say(distance)} from its real ones.`, eq: 'distance', put: { [SW]: say(distance) }, views: s.see?.(false).views ?? {} } : { phase, values };
   },
-  end: (s) => s,
+  end(s) { delete s.see; return s; },
   keep: ({ d, noise, width, way, mean, scale, net, learn, count, told, round }) => ({ d, noise, width, way, mean, scale, theta: net.theta.slice(), goMaker: learn.goMaker.keep(), goJudge: learn.goJudge.keep(), count, told: told ?? null, round }),
   back(kept, { params }) {
     const { d, noise, width, way, count, told, round } = kept, s = build({ d, noise, width, way, mean: Float64Array.from(kept.mean), scale: Float64Array.from(kept.scale) }), learn = trainer(s, params);
@@ -434,7 +452,7 @@ export default {
     { id: 'squares', label: 'Least squares', say: 'The judge aims at 1 for real and 0 for made rows.' },
     { id: 'wasserstein', label: 'Wasserstein', say: 'The judge measures how far the made rows have to be moved.' },
   ],
-  where: ['browser', 'server'],
+  where: ['browser', 'server', 'gpu'],
   cost({ n, d, params, way, look }) {
     const { rounds, size, width } = params, { g, j, units, penalty, round } = roundOf(d, params, way), looks = Math.min(rounds, LOOKS) + 2;
     return { ops: rounds * round + looks * (MADE * MADE * (d + 2) * 2 + MADE * 32 * (d + 40) + MADE * g) + 20 * n * d + (look ? looks * 2400 * (3 * j + 20 * units) : 0) + 2e6, bytes: 8 * (n * d + 6 * (g + j) + 30 * size * units * (1 + penalty) + 1024 * units * 2 + MADE * MADE) + 4e6 + (look ? 2e7 : 0) };

@@ -115,14 +115,14 @@ function painter(T, s, params, rng) {
       const list = nearest(s, vectorOf(s, mine), 6, [mine]), close = new Set(list.map((v) => v.w)), spots = Array.from(dots, (w) => spotOf(old, s.U, w * d));
       const shownNow = [...new Set([...close, ...shown])];
       return {
-        plane: { points: { x: Float64Array.from(spots, (p) => p[0]), y: Float64Array.from(spots, (p) => p[1]), c: Float64Array.from(dots, (w) => (w === mine ? 1 : close.has(w) ? 2 : 0)) }, axes: { x: 'first direction of the vectors', y: 'second direction' },
+        plane: { title: 'Map of the words', points: { x: Float64Array.from(spots, (p) => p[0]), y: Float64Array.from(spots, (p) => p[1]), c: Float64Array.from(dots, (w) => (w === mine ? 1 : close.has(w) ? 2 : 0)) }, axes: { x: 'first direction of the vectors', y: 'second direction' },
           marks: shownNow.map((w) => { const [x, y] = spotOf(old, s.U, w * d); return { x, y, label: words[w], tone: w === mine ? 'main' : close.has(w) ? 'c' : 'quiet' }; }) },
         bars: { title: `Nearest to “${words[mine]}”, by cosine`, items: list.map(({ word, value }) => ({ label: word, value, tone: 'c' })), limit: 1 },
       };
     },
     should: (shift, title) => ({ title, rows: grid.length, cols: grid.length, values: real.map((v, i) => (cellOf(grid[Math.floor(i / grid.length)], grid[i % grid.length]) < 0 ? 0 : v - shift)), rowNames: names, colNames: names, tone: 'two-sided', numbers: true }),
-    counts: () => ({ title: 'Counts: how often the word stood beside the other', rows: grid.length, cols: grid.length, values: Float32Array.from({ length: grid.length ** 2 }, (_, i) => { const at = cellOf(grid[Math.floor(i / grid.length)], grid[i % grid.length]); return at < 0 ? 0 : T.count[at]; }), rowNames: names, colNames: names, tone: 'one-sided', numbers: true }),
-    said: (C) => ({ title: 'u · v, what the vectors say now', rows: grid.length, cols: grid.length, values: Float32Array.from({ length: grid.length ** 2 }, (_, i) => { const w = grid[Math.floor(i / grid.length)], c = grid[i % grid.length]; let v = 0; for (let j = 0; j < d; j++) v += s.U[w * d + j] * C[c * d + j]; return v; }), rowNames: names, colNames: names, tone: 'two-sided', numbers: true }),
+    counts: () => ({ title: 'How often in a pair', rows: grid.length, cols: grid.length, values: Float32Array.from({ length: grid.length ** 2 }, (_, i) => { const at = cellOf(grid[Math.floor(i / grid.length)], grid[i % grid.length]); return at < 0 ? 0 : T.count[at]; }), rowNames: names, colNames: names, tone: 'one-sided', numbers: true }),
+    said: (C) => ({ title: 'u · v as it is now', rows: grid.length, cols: grid.length, values: Float32Array.from({ length: grid.length ** 2 }, (_, i) => { const w = grid[Math.floor(i / grid.length)], c = grid[i % grid.length]; let v = 0; for (let j = 0; j < d; j++) v += s.U[w * d + j] * C[c * d + j]; return v; }), rowNames: names, colNames: names, tone: 'two-sided', numbers: true }),
     /** A sentence with one word in the middle, its neighbours, and words drawn as wrong neighbours. */
     around(x, i, wide, wrong = []) {
       const items = Array.from(x, (w, j) => ({ text: words[w], tone: j === i ? 'main' : Math.abs(j - i) <= wide ? 'good' : 'quiet' })), rows = [{ label: 'the text', items }];
@@ -141,7 +141,7 @@ function painter(T, s, params, rng) {
         let dx = 0, dy = 0; for (let i = 0; i < d; i++) { dx -= g[mine * d + i] * plane.e[i]; if (plane.f) dy -= g[mine * d + i] * plane.f[i]; }
         return [dx, dy];
       }, { x, y }, 13, 11);
-      return { title: `Where the vector of “${words[mine]}” is pulled to`, x, y, arrows, at: spot, paths: [{ points, tone: 'main', label: words[mine] }], axes: { x: 'first direction of the neighbours', y: 'second direction' } };
+      return { title: `Pull on “${words[mine]}”`, x, y, arrows, at: spot, paths: [{ points, tone: 'main', label: words[mine] }], axes: { x: 'first direction of the neighbours', y: 'second direction' } };
     },
     random: (list, k) => Array.from({ length: k }, () => rng.weighted(list)),
   };
@@ -167,7 +167,7 @@ function* skipGram(job) {
   const all = rounds * ids.length, of = rounds * 4, quarter = Math.max(1, Math.ceil(ids.length / 4));
   let loss = (1 + k) * Math.log(2), step = 0, seen = 0;
   const values = () => ({ loss, fit: s.fit });
-  if (yield look ? { phase: 'start', step: 0, of, eq: 'objective', put: { k }, values: values(), say: opening(job), views: { ...paint.map(), matrix: paint.should(Math.log(k), 'PMI minus log k, what u · v should become'), 'matrix:said': paint.said(C), tokens: paint.around(paint.sentence, Math.max(0, paint.sentence.indexOf(paint.mine)), window), flow: paint.flow(C, k) } } : { phase: 'start', step: 0, of, values: values() }) return s;
+  if (yield look ? { phase: 'start', step: 0, of, eq: 'objective', put: { k }, values: values(), say: opening(job), views: { ...paint.map(), matrix: paint.should(Math.log(k), 'PMI minus log k, the aim'), 'matrix:said': paint.said(C), tokens: paint.around(paint.sentence, Math.max(0, paint.sentence.indexOf(paint.mine)), window), flow: paint.flow(C, k) } } : { phase: 'start', step: 0, of, values: values() }) return s;
   for (let round = 0; round < rounds; round++) {
     pick.shuffle(order);
     for (let part = 0; part < 4; part++) {
@@ -224,7 +224,7 @@ function* glove(job) {
   const values = () => ({ loss, fit: s.fit });
   for (let at = 0; at < m; at++) { const e = -Math.log(T.count[at]); loss += Math.min(1, (T.count[at] / most) ** EVEN) * e * e / m; }
   both();
-  const said = () => ({ ...paint.said(C), title: 'u · v, what the vectors say now' });
+  const said = () => ({ ...paint.said(C), title: 'u · v as it is now' });
   if (yield look ? { phase: 'start', step: 0, of, eq: 'glove', put: {}, values: values(), say: opening(job), views: { ...paint.map(), matrix: paint.counts(), 'matrix:said': said(), tokens: paint.around(paint.sentence, Math.max(0, paint.sentence.indexOf(paint.mine)), params.window) } } : { phase: 'start', step: 0, of, values: values() }) return s;
   for (let round = 1; round <= rounds; round++) {
     pick.shuffle(order);
@@ -329,6 +329,9 @@ function space(s, X, n) {
 }
 
 const wordField = (id, label, def) => ({ id, label, kind: 'text', most: 24, def, say: 'Any word of the text.' });
+/** Words that occur often and mean something: the long ones, the most frequent first. */
+const common = (s) => s.words.filter((w) => w.length > 4);
+
 export default {
   slug: 'word-embeddings',
   task: 'reduction',
@@ -352,9 +355,9 @@ export default {
     { id: 'glove', label: 'GloVe', say: 'Count all pairs first, then fit the logs of the counts.' },
     { id: 'matrix', label: 'Matrix of counts', say: 'Count, weigh against chance, and take the matrix apart.' },
   ],
-  where: ['browser', 'server'],
+  where: ['browser', 'server', 'gpu'],
   cost({ n, params, way, look }) {
-    const V = Math.min(MOST, 40 + 12 * Math.sqrt(n)), d = Math.min(params.width, V), pairs = 2 * params.window * n, cells = Math.min(pairs, V * V), b = d + 10;
+    const V = Math.min(MOST, 40 + 7 * Math.sqrt(n)), d = Math.min(params.width, V), pairs = 2 * params.window * n, cells = Math.min(0.4 * pairs, V * V / 10), b = d + 10;
     const ops = { skipgram: params.rounds * (pairs * (1 + params.negative) * (6 * d + 60) + 4 * cells * (d + 20)), glove: params.rounds * cells * (16 * d + 120), matrix: params.turns * (cells * b * 2 + 6 * V * b * b + 40 * b ** 3) }[way];
     return { ops: ops + 300 * pairs + 600 * n + 1e6 + (look ? 90 * (V * d * 60 + 143 * V * d * 4 + 20 * d ** 3) : 0), bytes: 200 * n + 140 * cells + 8 * V * (8 * d + 4 * b) + 6e6 + (look ? 2e7 : 0) };
   },
@@ -373,13 +376,13 @@ export default {
   ask: [
     { id: 'near', title: 'Neighbours of a word', say: 'The words whose vectors point most nearly the same way.', fields: [wordField('word', 'Word', 'king')],
       answer(s, { word }) {
-        const w = word.trim().toLowerCase(), list = near(s, w) ?? near(s, s.words[Math.min(20, s.V - 1)]), known = s.words.includes(w);
-        return { text: known ? `Nearest to “${w}”.` : `“${w}” is not among the ${s.V} words of this text, or too rare. Here are the neighbours of “${s.words[Math.min(20, s.V - 1)]}”.`, views: { bars: { title: 'Cosine', items: list.map(({ word: label, value }) => ({ label, value, tone: 'c' })), limit: 1 } } };
+        const w = word.trim().toLowerCase(), known = s.words.includes(w), other = common(s)[0] ?? s.words[0], list = near(s, known ? w : other);
+        return { text: known ? `Nearest to “${w}”.` : `“${w}” is not among the ${s.V} words that were learned. Here are the neighbours of “${other}”.`, views: { bars: { title: 'Cosine', items: list.map(({ word: label, value }) => ({ label, value, tone: 'c' })), limit: 1 } } };
       } },
     { id: 'solve', title: 'Calculate with words', say: 'The first word is to the second as the third is to what?', fields: [wordField('a', 'First', 'man'), wordField('b', 'Second', 'woman'), wordField('c', 'Third', 'king')],
       answer(s, { a, b, c }) {
         const [x, y, z] = [a, b, c].map((v) => v.trim().toLowerCase()), list = solve(s, x, y, z), lost = [x, y, z].filter((v) => !s.words.includes(v));
-        return list ? { text: `${y} − ${x} + ${z} lies nearest to “${list[0].word}”.`, views: { bars: { title: 'Cosine', items: list.map(({ word: label, value }) => ({ label, value, tone: 'b' })), limit: 1 } } } : { text: `${lost.map((v) => `“${v}”`).join(' and ')} ${lost.length > 1 ? 'are' : 'is'} not among the words of this text, or too rare.` };
+        return list ? { text: `${y} − ${x} + ${z} lies nearest to “${list[0].word}”.`, views: { bars: { title: 'Cosine', items: list.map(({ word: label, value }) => ({ label, value, tone: 'b' })), limit: 1 } } } : { text: `${lost.map((v) => `“${v}”`).join(' and ')} ${lost.length > 1 ? 'are' : 'is'} not among the ${s.V} words that were learned. This text has ${common(s).slice(0, 6).map((v) => `“${v}”`).join(', ')} and others.` };
       } },
   ],
   save: ({ words, V, d, U, fit, letters, names, sizes }) => ({ words, d, vectors: Array.from({ length: V }, (_, w) => Array.from(U.subarray(w * d, w * d + d))), fit, ...(sizes ? { sizes } : {}), ...(letters ? { letters } : names ? { names } : {}) }),

@@ -5,7 +5,7 @@
 //            null: there is no piece now. Then the run ends with result.paused and goes on later with `resume`.
 import { hashOf, makeRng } from './rng.js';
 import { takeRows, take } from './data.js';
-import { aimOf, cleanParams, judge, runModel, splitOf } from './run.js';
+import { AFTER_STOP, aimOf, cleanParams, judge, runModel, splitOf } from './run.js';
 import { rocAuc } from './metrics.js';
 import { thin } from './fit.js';
 
@@ -157,10 +157,12 @@ export function runStream(model, source, { params = {}, way = null, seed = 1, pa
   onFrame = null, onReport = null, onKeep = null, keepEvery = 20000 } = {}) {
   const saved = resume?.keep ?? resume, { ms = Infinity, bytes = Infinity } = budget;
   let why = null, leave = false, gate = null, open = null, started = false, settle, refuse, keepNow = null;
+  let limit = Infinity, inner = null;              // limit: when the scores have to end after a stop by the visitor. inner: the run over a sample
   const promise = new Promise((yes, no) => { settle = yes; refuse = no; });
   promise.catch(() => {});
   const waiting = async () => { while (gate && !why && !leave) await gate; };
   const release = () => { const f = open; gate = open = null; f?.(); };
+  const halt = (reason = 'user') => { why ??= reason; if (reason === 'user') limit = Math.min(limit, clock() + AFTER_STOP); inner?.stop(reason); release(); };
 
   async function* frames() {
     const { info } = source, { rows, d, parts, stats = null } = info, k = Array.isArray(info.classes) ? info.classes.length : info.classes ?? 0;
@@ -193,24 +195,23 @@ export function runStream(model, source, { params = {}, way = null, seed = 1, pa
     else state = part.begin({ ...context, rng: rng.fork('begin') });
     let begin = clock(), last = begin, keptAt = begin;
     const time = () => worked + clock() - begin;
-    keepNow = () => ({ v: 1, slug: model.slug, way: plan.way, params: plan.params, seed: chance, share: part0, passes: all, d, rows, parts, at: [Math.floor(spot / parts), spot % parts], learned, phase: now, values, ms: Math.round(time()), model: pack(part.keep(state)), kept: pack({ held: held.keep(), seen: seen.keep() }) });
+    keepNow = () => ({ v: 1, slug: model.slug, way: plan.way, params: plan.params, seed: chance, share: part0, passes: all, d, rows, parts, at: [Math.floor(spot / parts), spot % parts], done: spot % parts ? report.sums() : [0, 0], learned, phase: now, values, ms: Math.round(time()), model: pack(part.keep(state)), kept: pack({ held: held.keep(), seen: seen.keep() }) });
 
-    const report = reporter({ onReport, source, rows, parts, passes: all, extra: () => held.bytes + seen.bytes + (X?.byteLength ?? 0), time, done: () => step / of });
+    const report = reporter({ onReport, source, rows, parts, passes: all, extra: () => held.bytes + seen.bytes + (X?.byteLength ?? 0), time, done: () => step / of, from: saved });
     let X = null, y = null;
     const frameOf = (found) => {
       const f = { phase: now = found?.phase ?? now, step, of, values: found?.values ?? values ?? {} };
       if (look) { for (const key of ['say', 'eq', 'put', 'views']) if (found?.[key] !== undefined) f[key] = found[key]; f.say ??= `${many(learned)} rows are learned so far.`; }
       return f;
     };
-    const send = function* (frame) { count++; onFrame?.(frame); if (yield frame) why ??= 'user'; };
+    const send = function* (frame) { count++; onFrame?.(frame); if (yield frame) halt(); };
 
     if (!saved) {
       const first = part.first?.(state, { ...context, rng: rng.fork('first') });
       if (look || first?.phase) yield* send(frameOf({ ...first, say: first?.say ?? `${many(rows)} rows wait in ${many(parts)} ${parts === 1 ? 'piece' : 'pieces'}. They are read one after the other.` }));
     } else if (look) {
       // whoever looks may have closed the page since: the picture that all later frames only change comes once more
-      // (from a state of its own: first() may count and draw as it likes, for it was made for the beginning)
-      const first = part.first?.(part.back(unpack(saved.model), { ...context, rng: rng.fork('begin') }), { ...context, rng: rng.fork('first') }), views = first?.views;
+      const first = part.first?.(state, { ...context, rng: rng.fork('first') }), views = first?.views;
       yield* send(frameOf({ phase: now === 'read' ? first?.phase : now, say: `The training goes on after the pause. ${many(learned)} rows are learned already.`, ...(views ? { views } : {}) }));
     }
 
@@ -271,7 +272,7 @@ export function runStream(model, source, { params = {}, way = null, seed = 1, pa
     keepNow = null;
 
     // ── the scores ──
-    const scoring = { until: clock() + Math.min(20000, Math.max(2000, ms)), rng: rng.fork('score'), stopped: () => why !== null && why !== 'time' && why !== 'user' };
+    const scoring = { until: clock() + Math.min(20000, Math.max(2000, ms)), rng: rng.fork('score'), stopped: () => clock() > limit || (why !== null && why !== 'time' && why !== 'user') };
     const H = inOrder(held, d), S = inOrder(seen, d), input = (B) => ({ X: B.X, y: info.target ? B.y : null, n: B.n, d, classes: k });
     const whole = heldShare >= 1 || H.n >= heldAll;
     let test = back > 0 && H.n ? await judge(model, state, input(H), scoring) : null;
@@ -293,9 +294,10 @@ export function runStream(model, source, { params = {}, way = null, seed = 1, pa
           let i = 0;
           for (const [row0, size] of piece.spans ?? [[piece.from, piece.n]]) for (let r = 0; r < size; r++, i++) if (away(row0 + r)) { for (let j = 0; j < d; j++) X[m * d + j] = piece.X[i * d + j]; y[m++] = piece.y[i]; }
         }
-        for (let a = 0; a < m; a += 8192) {
-          const now = Math.min(8192, m - a), part2 = X.subarray(a * d, (a + now) * d);
+        for (let a = 0; a < m; a += 1024) {
+          const now = Math.min(1024, m - a), part2 = X.subarray(a * d, (a + now) * d);
           tally.add(y.subarray(a, a + now), model.predict(state, part2, now), aim === 'class' && model.proba ? model.proba(state, part2, now) : null, now);
+          if (clock() - last > 12) { await turn(); last = clock(); if (why) break; }       // a slow model: a stop is heard within a piece
         }
         report.tell({ pass: all, number: p, rows: piece.n, state: 'released' });
         report.piece(all, p, piece.rows ?? piece.n, piece.bytes ?? 0);
@@ -334,16 +336,18 @@ export function runStream(model, source, { params = {}, way = null, seed = 1, pa
     const unit = rowHash(seed), how = splitOf(model), train = [], test = [];
     if (how !== 'none' && share > 0) { for (let i = 0; i < n; i++) ((how === 'time' ? i >= Math.round(n * (1 - share)) : unit(number[i]) < share * 4294967296) ? test : train).push(i); }
     const parts = test.length && train.length ? { train: Int32Array.from(train), test: Int32Array.from(test) } : null;
-    const names = data.columns?.map((c) => c?.name ?? c), run = runModel(model, { data: { ...data, columns: names, target: info.target?.name ?? info.target ?? null }, params: plan.params, way: plan.way, seed, look, show, budget, onFrame, rows: parts });
-    for await (const frame of run) { if (why) run.stop(why); await waiting(); if (leave) { run.stop('pause'); } yield frame; }
-    const result = await run.result;
+    const names = data.columns?.map((c) => c?.name ?? c);
+    inner = runModel(model, { data: { ...data, columns: names, target: info.target?.name ?? info.target ?? null }, params: plan.params, way: plan.way, seed, look, show, budget, onFrame, rows: parts });
+    if (why) inner.stop(why);                      // from here on halt() tells it at once, in the middle of its scores too
+    for await (const frame of inner) { await waiting(); if (leave) inner.stop('pause'); yield frame; }
+    const result = await inner.result;
     settle({ ...result, data, recipe: source.recipe ?? null, columns: source.used ?? null, passes: 0, learned: result.n.train, stream: { rows: info.rows, parts: info.parts, passes: 0, exact: false, sampled: true, used: n } });
   }
 
   const walk = async function* () { try { yield* frames(); } catch (e) { refuse(e); throw e; } finally { refuse(fail('The run was left before its end.', 'left')); source.rest?.(); } };
   const begin = () => { if (started) throw new Error('A run can be walked through once.'); started = true; return walk(); };
   return {
-    stop(reason = 'user') { why ??= reason; release(); },
+    stop: halt,
     pause() { leave = true; release(); source.hurry?.(); },
     hold() { gate ??= new Promise((done) => { open = done; }); },
     go: release,
@@ -386,9 +390,10 @@ function merge(a, b, d) {
 }
 
 // Ten times a second at the most: where the run is, how quick it is, and which pieces are in memory
-function reporter({ onReport, source, rows, parts, passes, extra, time, done }) {
+function reporter({ onReport, source, rows, parts, passes, extra, time, done, from = null }) {
   const now = new Map(), gone = [], marks = [];
-  let phase = 'train', sent = 0, pass = 0, piece = 0, inPass = 0, bytesIn = 0, allRows = 0, allBytes = 0;
+  // after a pause the counts of this pass go on where they were
+  let phase = 'train', sent = 0, [pass, piece] = from?.at ?? [0, 0], [inPass, bytesIn] = from?.done ?? [0, 0], allRows = 0, allBytes = 0;
   const key = (p) => `${p.pass}/${p.number}`;
   const show = (force = false) => {
     const t = clock();
@@ -412,6 +417,7 @@ function reporter({ onReport, source, rows, parts, passes, extra, time, done }) 
   return {
     tell, phase(p) { phase = p; show(true); },
     piece(p, number, n, bytes) { if (p !== pass) { pass = p; inPass = bytesIn = 0; } piece = number + 1; inPass += n; bytesIn += bytes; allRows += n; allBytes += bytes; show(); },
+    sums: () => [inPass, bytesIn],
     end(how) { phase = how === 'pause' ? phase : 'done'; now.clear(); show(true); },
   };
 }

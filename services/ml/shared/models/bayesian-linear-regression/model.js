@@ -232,7 +232,7 @@ function* climbing(input, s) {
   const state = stateOf(s, T, alpha, beta);
   yield* band(state, paint, s, { step: turns, of, values: values() });
   const gap = goal.evidence - j.evidence;
-  yield { phase: 'done', step: of, of, say: `After ${readable(turns)} ${turns === 1 ? 'round' : 'rounds'} α = ${say(alpha)} and β = ${say(beta)}: noise of ${say(s.wide / Math.sqrt(beta))} in ${short(input.target)}. ${gap > 1e-6 ? `The top is ${say(gap)} higher.` : 'This is the top of the evidence.'}`, eq: 'evidence', put: { '\\alpha': say(alpha), '\\beta': say(beta) }, values: values(), views: world.views() };
+  yield { phase: 'done', step: of, of, say: `After ${readable(turns)} ${turns === 1 ? 'round' : 'rounds'} α = ${say(alpha)} and β = ${say(beta)}: noise of ${say(s.wide / Math.sqrt(beta))} in ${short(input.target)}. ${alpha >= HIGH || beta >= HIGH ? 'One precision is at its limit, so there is no top before it.' : gap > 1e-6 ? `The top is ${say(gap)} higher.` : 'This is the top of the evidence.'}`, eq: 'evidence', put: { '\\alpha': say(alpha), '\\beta': say(beta) }, values: values(), views: world.views() };
   return state;
 }
 
@@ -284,8 +284,8 @@ const stream = {
   piece(s, { X, y, n }, { look }) {
     for (let i = 0; i < n; i++) s.up += addRow(s, X, y, i);
     if (!s.n || s.D > 120) return { phase: 'start', values: {}, ...(look ? { say: `${readable(s.n)} rows are in the two tables of sums.` } : {}) };
-    const { state, loss } = finish(rescaled(s), 'rows', s.params), out = { phase: 'start', values: { loss } }, D = s.D, tilt = state.wide / state.scale[0];
-    return look ? { ...out, say: `${readable(s.n)} rows are in the sums. With your precisions the slope of ${short(s.column)} is ${say(tilt * state.w[1])}, give or take ${say(tilt * Math.sqrt(state.S[D + 1]))}.`, eq: 'posterior', ...(s.paint ? { views: s.paint.look(turned(s), s.params.alpha, s.params.beta) } : {}) } : out;
+    const { state, loss } = finish(rescaled(s), s.way, s.params), out = { phase: 'start', values: { loss } }, D = s.D, tilt = state.wide / state.scale[0];
+    return look ? { ...out, say: `${readable(s.n)} rows are in the sums. ${s.way === 'rows' ? 'With your precisions the' : `Their evidence asks for α = ${say(state.alpha)} and β = ${say(state.beta)}. The`} slope of ${short(s.column)} is ${say(tilt * state.w[1])}, give or take ${say(tilt * Math.sqrt(state.S[D + 1]))}.`, eq: 'posterior', ...(s.paint ? { views: s.paint.look(turned(s), state.alpha, state.beta) } : {}) } : out;
   },
   end: (s) => finish(rescaled(s), s.way, s.params).state,
   keep: ({ phi, paint, ...s }) => s,
