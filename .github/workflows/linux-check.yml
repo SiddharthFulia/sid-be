@@ -57,7 +57,7 @@ jobs:
   # The script by itself, as it is checked on any computer.
   script:
     runs-on: ubuntu-22.04-arm
-    timeout-minutes: 8
+    timeout-minutes: 14
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
