@@ -136,6 +136,20 @@ export const postCreate = async (req, res) => {
   }
 };
 
+// POST /api/combine/:id/again: one press, for a film that did not work out. Its parts are in its row
+// and the uploads stay on the disk. The same film under the same id, so the page goes on following it.
+export const postAgain = (req, res) => {
+  const row = getCombine(filmNumber(req.params.id, req.vault));
+  if (!row || (row.vault && !req.vault)) return error(res, 'combine job not found', 404);
+  if (row.status !== 'failed') return refuse(res, 409, 'NOT_FAILED', row.status === 'completed' ? 'This film is ready already.' : 'This film is being joined already.');
+  if (db.prepare('SELECT 1 FROM cinema_renders WHERE combineJobId = ?').get(row.id)) return refuse(res, 409, 'PART_OF_A_FILM', 'This belongs to a film with several shots. Start it again on the page of that film.');
+  if (row.sources.some(({ url }) => !/^https?:/i.test(url) && !fs.existsSync(url))) return refuse(res, 410, 'GONE', 'One of its videos is not on the server any more. Please add it again.');
+  try { assertRoom(row.sources.reduce((n, { url }) => n + sizeOf(url), 0), { message: NO_ROOM }); } catch (err) { return refuse(res, err.status, err.code, err.message); }
+  updateCombine(row.id, { status: 'queued', progress: 0, error: null, completedAt: null });
+  startCombine(row.id);
+  return success(res, { jobId: filmId(row.id), status: 'queued' });
+};
+
 export const getStatus = (req, res) => {
   const row = getCombine(filmNumber(req.params.id, req.vault));
   if (!row) return error(res, 'combine job not found', 404);
@@ -313,6 +327,7 @@ export const postUpload = (req, res) => {
 try {
   const files = fs.readdirSync(COMBINE_UPLOADS_DIR);
   for (const f of files) {
+    if (f.endsWith('.tmp')) continue;          // half of one (services/care/work/leftovers.js)
     const uploadId = path.basename(f, path.extname(f));
     uploadRegistry.set(uploadId, path.join(COMBINE_UPLOADS_DIR, f));
   }

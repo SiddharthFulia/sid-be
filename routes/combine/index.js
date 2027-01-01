@@ -4,7 +4,7 @@ import { Router } from 'express';
 import { maybeVault, requireVault } from '../../services/auth/vault.js';
 import { limitLane } from '../../services/limits/lanes.js';
 import {
-  postCreate, getStatus, getList, streamFile, removeJob,
+  postCreate, postAgain, getStatus, getList, streamFile, removeJob,
   postUpload, uploadMiddleware,
 } from '../../controllers/combine/index.js';
 
@@ -15,6 +15,7 @@ const router = Router();
 // makes its own visibility call inside the handler — see controller.
 router.post(  '/combine',             maybeVault, limitLane('join'), postCreate);
 router.post(  '/combine/upload',      maybeVault, limitLane('joinUpload'), uploadMiddleware, postUpload);
+router.post(  '/combine/:id/again',   maybeVault, limitLane('join'), postAgain);
 router.get(   '/combine/list',        maybeVault, getList);
 router.get(   '/combine/status/:id',  maybeVault, getStatus);
 router.get(   '/combine/file/:id',    maybeVault, streamFile);

@@ -40,9 +40,9 @@ test('joining videos: done already, but the line is still there. It is not made 
   assert.equal(one('SELECT * FROM combined_videos').completedAt, completedAt);
 });
 
-test('after three attempts its visitor is told in plain words, and it is not begun a fourth time', async () => {
+test('after three attempts its visitor is told in plain words, it is not begun a fourth time, and one press starts it anew', async () => {
   S.hold('ffmpeg');
-  await S.join();
+  const film = await S.join();
   for (let n = 1; n <= 3; n += 1) {
     await S.until(`attempt ${n}`, () => lines()[0]?.attempt === n && S.programs() > 0);
     await S.kill();
@@ -51,6 +51,16 @@ test('after three attempts its visitor is told in plain words, and it is not beg
   const row = await S.until('told', () => { const r = one('SELECT * FROM combined_videos ORDER BY id DESC'); return r.status === 'failed' && r; });
   assert.match(row.error, /restarted several times.*send it again/);
   assert.equal(S.programs(), 0);
+  await quiet();
+
+  S.free('ffmpeg');
+  const press = () => S.call('POST', `/combine/${film}/again`);
+  const [a, b] = await Promise.all([press(), press()]);
+  assert.deepEqual([a.http, b.http].sort(), [200, 409], JSON.stringify([a, b]));
+  await S.until('made', () => one('SELECT * FROM combined_videos WHERE id = ?', row.id).status === 'completed');
+  assert.equal(one('SELECT * FROM combined_videos WHERE id = ?', row.id).error, null);
+  assert.match((await press()).message, /ready already/);
+  assert.equal((await S.call('POST', '/combine/nothing/again')).http, 404);
   await quiet();
 });
 
@@ -66,6 +76,22 @@ test('rows of a version without lines: today\'s is made, one from last week is e
   await quiet();
 });
 
+test('a film whose video is gone says which one to add again', async () => {
+  S.hold('ffmpeg');
+  const film = await S.join(), row = () => one('SELECT * FROM combined_videos ORDER BY id DESC');
+  await S.until('joining', () => S.programs() > 0);
+  await S.kill();
+  S.db.prepare("UPDATE combined_videos SET status = 'failed', error = 'x' WHERE id = ?").run(row().id);
+  fs.rmSync(JSON.parse(row().sources)[0].url);
+  S.free('ffmpeg');
+  await S.start();
+  const r = await S.call('POST', `/combine/${film}/again`);
+  assert.deepEqual([r.http, r.code], [410, 'GONE']);
+  assert.doesNotMatch(r.message, /data[\\/]/);
+  assert.equal(row().status, 'failed');
+  await quiet();
+});
+
 test('restyling a picture: asked again, and the result has one place in the store', async () => {
   S.hold('gemini');
   const r = await S.call('POST', '/image-enhance', { imageUrl: 'https://example.com/a.png', prompt: 'make it bright', engine: 'cloud' });
@@ -77,6 +103,59 @@ test('restyling a picture: asked again, and the result has one place in the stor
   assert.equal(S.out('gemini').length, 2);
   assert.deepEqual(S.out('upload').filter((u) => u.id === imageId).length, 1);
   await quiet();
+});
+
+test('restyling a picture: once it is painted it is only uploaded again, not painted and paid twice', async () => {
+  const painted = S.out('gemini').length;
+  S.hold('upload');
+  const r = await S.call('POST', '/image-enhance', { imageUrl: 'https://example.com/a.png', prompt: 'make it dark', engine: 'cloud' });
+  const { imageId } = r.data, kept = () => fs.readdirSync(path.join(S.home, 'data', 'open-pictures'));
+  await S.until('on its way into the store', () => S.out('upload').some((u) => u.id === imageId));
+  assert.deepEqual(kept(), [`${imageId}.json`]);
+  await again();
+  await S.until('made', () => one('SELECT * FROM enhanced_images WHERE imageId = ?', imageId).status === 'completed');
+  assert.equal(S.out('gemini').length, painted + 1);
+  await quiet();
+  assert.deepEqual(kept(), []);
+});
+
+test('a picture and a room that are done already, but their line is still there: nothing is asked or sent again', async () => {
+  const picture = one("SELECT * FROM enhanced_images WHERE status = 'completed'"), form = new FormData();
+  form.append('video', new Blob([Buffer.alloc(4000, 3)], { type: 'video/mp4' }), 'my room.mp4');
+  const { data: { jobId } } = await S.call('POST', '/room/analyze', form), room = () => one('SELECT * FROM room_jobs WHERE jobId = ?', jobId);
+  await S.until('seen', () => room().status === 'analyzed');
+  await quiet();
+  const was = room(), out = S.out().length, file = path.join(S.home, 'data', 'room-uploads', 'room_0123456789ab.mp4');
+  await S.kill();
+  const add = S.db.prepare("INSERT INTO open_work VALUES (?, ?, ?, 1, ?)");
+  add.run('picture', picture.imageId, null, Date.now());
+  add.run('room', jobId, JSON.stringify({ file, originalName: 'my room.mp4' }), Date.now());
+  fs.writeFileSync(file, 'its upload, which the last process did not get to remove');
+  await S.start();
+  await quiet();
+  assert.equal(S.out().length, out);
+  assert.deepEqual([one('SELECT * FROM enhanced_images WHERE imageId = ?', picture.imageId), room()], [picture, was]);
+  await S.until('its upload is gone', () => !fs.existsSync(file));
+});
+
+test('the half of an upload does not stay on the disk, and nothing else goes with it', async () => {
+  const uploads = path.join(S.home, 'data', 'combine-uploads'), whole = fs.readdirSync(uploads);
+  let go = true;
+  const head = '--x\r\nContent-Disposition: form-data; name="file"; filename="clip.mp4"\r\nContent-Type: video/mp4\r\n\r\n';
+  const body = new ReadableStream({ start(c) { c.enqueue(Buffer.from(head)); }, async pull(c) { if (!go) { c.close(); return; } c.enqueue(Buffer.alloc(20_000, 1)); await sleep(50); } });
+  const sent = fetch(`${S.base}/combine/upload`, { method: 'POST', body, duplex: 'half', headers: { 'content-type': 'multipart/form-data; boundary=x' } }).catch(() => 'cut');
+  await S.until('half of it', () => fs.readdirSync(uploads).some((f) => f.endsWith('.tmp')));
+  await S.kill();
+  go = false;
+  assert.equal(await sent, 'cut');
+  const tmp = path.join(S.home, 'tmp'), put = (name, hours) => { fs.mkdirSync(path.join(tmp, name), { recursive: true }); const at = new Date(Date.now() - hours * 3_600_000); fs.utimesSync(path.join(tmp, name), at, at); };
+  put('edit_0123456789ab', 7); put('cinema-frame-a1B2c3', 7); put('edit_0123456789ac', 1); put('edit_of_somebody', 7);
+  await sleep(50);
+  await S.start();
+  await S.until('gone', () => !fs.readdirSync(uploads).some((f) => f.endsWith('.tmp')));
+  await S.until('the folders', () => !fs.existsSync(path.join(tmp, 'edit_0123456789ab')) && !fs.existsSync(path.join(tmp, 'cinema-frame-a1B2c3')));
+  assert.deepEqual(fs.readdirSync(uploads), whole);
+  assert.ok(fs.existsSync(path.join(tmp, 'edit_0123456789ac')) && fs.existsSync(path.join(tmp, 'edit_of_somebody')));
 });
 
 test('the video of a room: the upload is still there, and its copy in the store is not sent twice', async () => {

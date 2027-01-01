@@ -2,10 +2,13 @@
 
 import { lateStats } from './loop.js';
 import { MOST_LIVE, close, lobbyCard, rooms, tellRoom } from './room.js';
+import { saveRooms } from './restart.js';
 import { bare } from './shared/names.js';
 
 const ANSWERS = {
   rooms: () => ({ tick: lateStats(), limits: { live: MOST_LIVE.rooms, people: MOST_LIVE.people }, rooms: [...rooms.values()].map((r) => ({ ...lobbyCard(r), isOpen: r.isOpen, round: r.round, people: r.members.filter((m) => m.conn).length, startedAt: r.startedAt })) }),
+  // Before a restart by force, in which nobody has time to write anything down any more.
+  save: () => ({ kept: saveRooms() }),
   end({ id }) {
     const room = rooms.get(id);
     if (room) close(room, 'owner');

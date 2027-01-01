@@ -94,6 +94,7 @@ export function startBroker(port = 0) {
     depth: (name) => queue(name)?.messages.length ?? 0,
     consumers: (name) => queue(name)?.consumers.length ?? 0,
     names: () => [...queues.keys()],
+    messages: (name) => (queue(name)?.messages ?? []).map((m) => JSON.parse(Buffer.from(m.content, 'base64').toString())),
     inject: (name, content) => enqueue(name, { content: Buffer.from(content).toString('base64'), props: {} }),
     dropConnections: () => { for (const s of sockets) s.destroy(); },
     close: () => new Promise((r) => { for (const s of sockets) s.destroy(); server.close(r); }),
