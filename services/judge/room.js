@@ -55,7 +55,7 @@ export function state() {
       const value = told.version !== VERSION ? no('The room is of another version than the server. The setup has to run once more.')
         : !told.ready ? no(told.why || 'The setup of the room is not finished.')
           : Date.now() - looked > OLD ? no('The walls of the room have not been renewed for 90 days, so nothing runs in it. "judge-setup.sh renew" does that.')
-          : hide({ ok: true, why: null, languages, startMs: told.startMs || {}, mode: told.mode, gvisor: told.gvisor, at: told.at, looked }, { socket: told.socket, base: told.base })
+          : hide({ ok: true, why: null, languages, startMs: told.startMs || {}, speed: told.speed || null, mode: told.mode, gvisor: told.gvisor, at: told.at, looked }, { socket: told.socket, base: told.base })
       kept = { path, at, looked: Date.now(), value }
       return value
     } catch (e) { if (e.code !== 'ENOENT') return no('What the setup wrote down cannot be read.') }
