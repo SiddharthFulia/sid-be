@@ -1,8 +1,10 @@
 // What happens here when an account goes. services/player asks, so nothing in here asks back there.
 
+import fs from 'fs';
 import logger from '../../helpers/logger.js';
 import { db as accounts } from '../aiVideo/db.js';
 import { accountOwner } from '../ml/account.js';
+import { FILE } from './config.js';
 import { accountsAfter, isOpen, marksOf, personOf, ready, runsOf, slugFor, textOf, write } from './store.js';
 import { shownRun } from './mine.js';
 import { unpack } from './pack.js';
@@ -27,7 +29,7 @@ export async function forgetGone() {
   return gone;
 }
 /** Has this account anything here? true as well when nobody can say right now. */
-export const accountHasMarks = (id) => !isOpen() || personOf({ owner: accountOwner(id), born: bornOf(id) }) !== undefined;
+export const accountHasMarks = (id) => (isOpen() ? personOf({ owner: accountOwner(id), born: bornOf(id) }) !== undefined : fs.existsSync(FILE));
 
 const when = (ms) => (ms ? new Date(ms).toISOString() : null);
 /** Everything we keep of an account in this section, for its export. */
