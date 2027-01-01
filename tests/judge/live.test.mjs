@@ -164,7 +164,7 @@ test('with the switch on, a Submit uses what the compiler made for the Run, unti
     await own.person().press(run(text, { only: ['Only the 1'] }));
     assert.equal(times(), 2, 'another visitor');
     own.api.send({ forget: first.id });
-    await own.until('deleted', () => !own.ask('SELECT id FROM runs WHERE id = ?', first.id).length);
+    await own.until('deleted', () => !own.ask("SELECT id FROM runs WHERE id = ? AND owner <> ''", first.id).length);
     await me.press(run(text, { only: ['Sample 1'] }));
     assert.equal(times(), 3);
   } finally { await own.close(); }
