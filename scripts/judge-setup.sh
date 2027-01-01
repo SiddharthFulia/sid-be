@@ -379,6 +379,8 @@ install() {
   done
   room; rm -rf "$J/work" "$J/load"; mkdir -p "$J/load" "$J/work"
   say 'Every wall and every language is tried'; prove
+  [ -e "$J/looked" ] || touch -d "$(cut -c1-8 "$J/gvisor/version")" "$J/looked"
+  flock -u 9; say 'Is there a newer gVisor?'; (renew) || say 'The newest gVisor could not be taken, the one of the list stays. "renew" tries again.'
   say "Done. $(du -sm "$J" | cut -f1) MB in $J, $(room_mb "$J") MB stay free."
 }
 
@@ -392,12 +394,12 @@ renew() {
   curl -fsSL -o Packages "$at/dists/release/main/binary-arm64/Packages"
   sum=$(awk '/^SHA256:/ {p=1; next} /^[^ ]/ {p=0} p && $3=="main/binary-arm64/Packages" {print $1}' Release); printf '%s  Packages\n' "$sum" | sha256sum -c --status || stop 'The list of gVisor differs from its signature.'
   v=$(awk '/^Version:/ {print $2}' Packages)
-  [ "$(printf '%s\n%s\n' "$have" "$v" | sort -V | tail -1)" != "$have" ] || { say "gVisor $have is the newest."; rm -rf "$d"; return; }
+  [ "$(printf '%s\n%s\n' "$have" "$v" | sort -V | tail -1)" != "$have" ] || { say "gVisor $have is the newest."; touch "$J/looked"; cd /; rm -rf "$d"; return; }
   say "gVisor $v is there, $have is in use."; curl -fsSL -o runsc.deb "$at/$(awk '/^Filename:/ {print $2}' Packages)"
   printf '%s  runsc.deb\n' "$(awk '/^SHA256:/ {print $2}' Packages)" | sha256sum -c --status || stop 'The file differs from the signed list.'
   rm -rf x "$J/gvisor.new"; dpkg-deb -x runsc.deb x; mkdir "$J/gvisor.new"; cp -r "$(dirname "$(find x -name runsc -type f | head -1)")"/. "$J/gvisor.new/"; slim_gvisor; echo "$v" > "$J/gvisor.new/version"
   rm -rf "$J/gvisor.old"; mv "$J/gvisor" "$J/gvisor.old"; mv "$J/gvisor.new" "$J/gvisor"; cd /; rm -rf "$d"
-  if prove quick; then rm -rf "$J/gvisor.old"; say "gVisor $v is in use."
+  if prove quick; then rm -rf "$J/gvisor.old"; touch "$J/looked"; say "gVisor $v is in use."
   else rm -rf "$J/gvisor"; mv "$J/gvisor.old" "$J/gvisor"; prove quick || true; stop "With gVisor $v not every wall held. $have stays."; fi
 }
 
