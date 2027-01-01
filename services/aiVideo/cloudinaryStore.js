@@ -4,6 +4,8 @@
 
 import { v2 as cloudinary } from 'cloudinary';
 import { publicOnly } from './hiddenVideos.js';
+import { SentFile, fileOf } from '../limits/readLarge.js';
+import { pour } from '../../helpers/pour.js';
 import {
   CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET, CLOUDINARY_FOLDER,
 } from '../../helpers/constants.js';
@@ -70,16 +72,21 @@ function parseContext(custom = {}) {
 // destroy enough detail to break face detection.
 export async function uploadSourceImage(dataUrl) {
   configure();
-  if (!dataUrl || typeof dataUrl !== 'string' || !dataUrl.startsWith('data:')) {
-    throw new Error('Expected a data: URL');
-  }
-  const result = await cloudinary.uploader.upload(dataUrl, {
+  const options = {
     resource_type: 'image',
     folder: `${FOLDER}/sources`,
     tags: ['ai-video-source'],
     format: 'jpg',                    // PIL/ffmpeg compatibility
     quality: 'auto:best',             // preserve detail for face detection
-  });
+  };
+  let result;
+  if (dataUrl instanceof SentFile) {
+    const { bytes } = fileOf(dataUrl);
+    result = await new Promise((resolve, reject) => { pour(bytes, cloudinary.uploader.upload_stream(options, (err, res) => (err ? reject(err) : resolve(res)))); });
+  } else {
+    if (!dataUrl || typeof dataUrl !== 'string' || !dataUrl.startsWith('data:')) throw new Error('Expected a data: URL');
+    result = await cloudinary.uploader.upload(dataUrl, options);
+  }
   return {
     url: result.secure_url,
     publicId: result.public_id,
@@ -127,7 +134,7 @@ export async function uploadVideoBuffer(buffer, videoId, meta = {}, opts = {}) {
       if (err) return reject(err);
       resolve(res);
     });
-    stream.end(buffer);
+    pour(buffer, stream);
   });
 }
 
@@ -154,7 +161,7 @@ export async function uploadAudioBuffer(buffer, mimeType = 'audio/mpeg') {
         resolve({ url: res.secure_url, publicId: res.public_id, bytes: res.bytes });
       },
     );
-    stream.end(buffer);
+    pour(buffer, stream);
   });
 }
 
@@ -189,17 +196,8 @@ export async function uploadAudioBuffer(buffer, mimeType = 'audio/mpeg') {
  */
 export async function uploadChatAttachment(dataUrl) {
   configure();
-  if (!dataUrl || typeof dataUrl !== 'string' || !dataUrl.startsWith('data:')) {
-    throw new Error('Expected a data: URL');
-  }
-  const m = dataUrl.match(/^data:([^,]+),(.+)$/);
-  if (!m) throw new Error('Malformed data: URL');
-  const header = m[1];
-  const isBase64 = /;\s*base64/i.test(header);
+  const { header, bytes: buf } = fileOf(dataUrl);
   const mime = (header.split(';')[0] || '').toLowerCase();
-  const buf = isBase64
-    ? Buffer.from(m[2], 'base64')
-    : Buffer.from(decodeURIComponent(m[2]), 'utf8');
 
   // Pick the resource_type Cloudinary expects. `image/*` → 'image';
   // anything else (audio + video share the 'video' bucket on Cloudinary).
@@ -239,23 +237,15 @@ export async function uploadChatAttachment(dataUrl) {
         });
       },
     );
-    stream.end(buf);
+    pour(buf, stream);
   });
 }
 
 export async function uploadAudioDataUrl(dataUrl) {
   configure();
-  if (!dataUrl || typeof dataUrl !== 'string' || !dataUrl.startsWith('data:')) {
-    throw new Error('Expected a data: URL');
-  }
-  const m = dataUrl.match(/^data:([^,]+),(.+)$/);
-  if (!m) throw new Error('Malformed data: URL');
-  const header = m[1];        // e.g. "audio/webm;codecs=opus;base64"
-  const isBase64 = /;\s*base64/i.test(header);
+  const { header, bytes: buf } = fileOf(dataUrl);
+  // header: e.g. "audio/webm;codecs=opus;base64"
   const mime = header.split(';')[0] || 'audio/mpeg';
-  const buf = isBase64
-    ? Buffer.from(m[2], 'base64')
-    : Buffer.from(decodeURIComponent(m[2]), 'utf8');
 
   return new Promise((resolve, reject) => {
     const stream = cloudinary.uploader.upload_stream(
@@ -280,7 +270,7 @@ export async function uploadAudioDataUrl(dataUrl) {
         });
       },
     );
-    stream.end(buf);
+    pour(buf, stream);
   });
 }
 
