@@ -19,11 +19,9 @@ jobs:
         with:
           node-version: 22.22.2
       - run: npm ci --no-audit --no-fund
-      - name: Two cores, like the server
-        run: |
-          for c in 2 3; do echo 0 | sudo tee "/sys/devices/system/cpu/cpu$c/online" > /dev/null || true; done
-          nproc; free -m; df -h .
-      - run: timeout 1500 node --test --test-force-exit tests/judge/check/line.test.mjs
+      # The server has two cores for everything: the API, the judge and its rooms. What asks them runs on the other two.
+      - run: free -m; df -h .
+      - run: JUDGE_TEST_CORES=0,1 timeout 1500 taskset -c 2,3 node --test --test-force-exit tests/judge/check/line.test.mjs
 
   real:
     name: The same with the locked room
@@ -36,8 +34,10 @@ jobs:
           node-version: 22.22.2
       - run: npm ci --no-audit --no-fund
       - run: bash scripts/judge-setup.sh install small
-      - name: Two cores, like the server
-        run: |
-          for c in 2 3; do echo 0 | sudo tee "/sys/devices/system/cpu/cpu$c/online" > /dev/null || true; done
-          nproc; free -m
-      - run: JUDGE_CHECK_ROOM=real timeout 1200 node --test --test-force-exit tests/judge/check/line.test.mjs
+      # The server has two cores for everything: the API, the judge and its rooms. What asks them runs on the other two.
+      - name: The rooms stay on two cores
+        run: sudo systemctl set-property --runtime sidjudge.slice AllowedCPUs=0-1; free -m
+      - run: JUDGE_CHECK_ROOM=real JUDGE_TEST_CORES=0,1 timeout 1200 taskset -c 2,3 node --test --test-force-exit tests/judge/check/line.test.mjs
+      - name: Where the rooms were
+        if: always()
+        run: systemctl show sidjudge.slice -p AllowedCPUs -p EffectiveCPUs
