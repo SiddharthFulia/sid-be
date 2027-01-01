@@ -11,18 +11,18 @@ import logger from '../../helpers/logger.js';
 import { onWork } from './account.js';
 import { AGED_MS, PIECES } from './config.js';
 import { Job, close } from './job.js';
+import { paceOf } from './pace.js';
 import { available, tables } from './schema.js';
 import { Diary } from './store.js';
 import { hangUp, note, quietFor, say } from './stream.js';
 import { Window } from './window.js';
 
-const START_MS = 400;                                   // between two runs
+const GAP_MS = 50;                                      // between two runs
 const clamp = (v, low, high) => Math.min(high, Math.max(low, v));
-const PER_OP = { server: 3e-6, gpu: 2e-7 };             // ms for one step of arithmetic, until the first runs say better
 
 export class Lane {
   /** numbers: SERVER or CARD. work: { free(): null or why nobody can start, start(lane, run, window), called?(): a run that waits to be fetched } */
-  constructor(name, numbers) { Object.assign(this, { name, numbers, work: null, working: null, ahead: null, served: new Map(), perOp: PER_OP[name], places: new Map(), blockedSince: null, called: null, resends: false }); }
+  constructor(name, numbers) { Object.assign(this, { name, numbers, work: null, working: null, ahead: null, served: new Map(), pace: paceOf[name](), places: new Map(), blockedSince: null, called: null, resends: false }); }
 
   rows() { return tables().q.waiting.all({ lane: this.name }); }
   /** The fair order of those who wait. */
@@ -44,7 +44,7 @@ export class Lane {
 
   rest(run) {
     const job = this.working?.run.id === run.id ? this.working : null, ms = job ? job.ms() : run.ms, most = (run.kind === 'file' ? this.numbers.streamMs : this.numbers.runMs) - ms;
-    const guess = run.ops > 0 ? run.ops * this.perOp : 5000;
+    const guess = run.ops > 0 ? this.pace.guess(run.model, run.ops) : 5000;
     let left = guess - ms;
     if (run.kind === 'file') {
       const all = run.passes * run.parts, done = job?.window ? job.window.next : run.pass * run.parts + run.part;
@@ -57,8 +57,8 @@ export class Lane {
   waits(list = this.order()) {
     if (this.work?.free()) return null;
     const out = new Map();
-    let at = this.working ? Math.min(this.rest(this.working.run), this.working.file ? Math.max(0, this.numbers.sliceMs - (Date.now() - this.working.since)) : Infinity) + START_MS : 0;
-    for (const run of list) { out.set(run.id, Math.round(at)); at += this.turn(run) + START_MS; }
+    let at = this.working ? Math.min(this.rest(this.working.run), this.working.file ? Math.max(0, this.numbers.sliceMs - (Date.now() - this.working.since)) : Infinity) + GAP_MS : 0;
+    for (const run of list) { out.set(run.id, Math.round(at)); at += this.turn(run) + GAP_MS; }
     return out;
   }
   /** How long somebody would wait who came now. */
@@ -172,7 +172,7 @@ export class Lane {
     this.served.delete(job.run.owner);
     this.served.set(job.run.owner, Date.now());
     if (this.served.size > 200) this.served.delete(this.served.keys().next().value);
-    if (status === 'done' && job.run.ops > 0 && job.before > 200) this.perOp = clamp(0.7 * this.perOp + 0.3 * (job.before / job.run.ops), PER_OP[this.name] / 100, PER_OP[this.name] * 100);
+    if (status === 'done' && !job.file) this.pace.learn(job.run.model, job.run.ops, job.before);
     setImmediate(() => this.tick());
   }
   pause(run, why, diary = new Diary(run.id)) {

@@ -11,6 +11,12 @@ import { MlError } from './errors.js';
 export const guestOwner = (key) => `k:${crypto.createHash('sha256').update(`ml:${key}`).digest('hex').slice(0, 40)}`;
 const keyOf = (req) => { const key = req.get('x-client-key'); return typeof key === 'string' && KEY_RE.test(key) ? key : null; };
 
+/** What this browser made as a guest belongs to the account from now on. Gives what the account has no room for, or null. Nobody is kept out when it fails. */
+export function bringAlong(req, id) {
+  const key = keyOf(req);
+  if (!key) return null;
+  try { return bringWork(guestOwner(key), accountOwner(id)); } catch (err) { logger.warn('Machine learning: the work of a browser could not go to its account', err.code ?? err.message); return null; }
+}
 /** { owner, ip, signedIn, left }, or null when there is neither a cookie that counts nor a key. left: work of this browser that the account has no room for. */
 export function person(req, res) {
   const ip = ipHash(req), key = keyOf(req);
@@ -18,10 +24,7 @@ export function person(req, res) {
   // Without accounts right now, everybody is a guest. What is in an account waits there.
   try { account = whoIs(req, res); } catch { account = undefined; }
   if (!account) return key ? { owner: guestOwner(key), ip, signedIn: false, left: null } : null;
-  const owner = accountOwner(account.id);
-  let left = null;
-  try { if (key) left = bringWork(guestOwner(key), owner); } catch (err) { logger.warn('Machine learning: the work of a browser could not go to its account', err.code ?? err.message); }
-  return { owner, ip, signedIn: true, left };
+  return { owner: accountOwner(account.id), ip, signedIn: true, left: bringAlong(req, account.id) };
 }
 export function mustBe(req, res) {
   const who = person(req, res);

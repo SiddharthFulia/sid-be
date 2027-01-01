@@ -2,7 +2,7 @@
 
 import logger from '../../helpers/logger.js';
 import { adoptRunning } from './card.js';
-import { PIECES, SERVER } from './config.js';
+import { DAY, PIECES, SERVER } from './config.js';
 import { close } from './job.js';
 import { closeServer } from './lane.js';
 import { closeLanes, lanes, look } from './line.js';
@@ -24,6 +24,7 @@ function recover() {
 export function startMl() {
   try {
     if (!available()) return;
+    for (const { lane, model, ops, ms } of tables().q.lately.all({ from: Date.now() - 7 * DAY }).reverse()) lanes[lane]?.pace.learn(model, ops, ms);
     recover();
     clear();
     look();
