@@ -113,8 +113,8 @@ export function tables() {
     old: 'DELETE FROM runs WHERE id IN (SELECT id FROM runs WHERE finishedAt < @before ORDER BY finishedAt LIMIT 20)',
     ofAll: `SELECT ${LIGHT} FROM runs WHERE owner = @owner`,
     clear: `UPDATE runs SET owner = '', status = 'done', code = NULL, kind = '', lang = '', version = '', slug = NULL, same = '', guess = 0, queuedAt = startedAt, finishedAt = COALESCE(finishedAt, @at),
-      attempt = 0, turn = 0, judge = NULL, stop = 0, again = 0, made = NULL, cpuMs = 0, kept = 0, told = 2, saved = NULL WHERE owner = @owner AND startedAt IS NOT NULL`,
-    drop: 'DELETE FROM runs WHERE owner = @owner',
+      attempt = 0, turn = 0, judge = NULL, stop = 0, again = 0, made = NULL, cpuMs = 0, kept = 0, told = 2, saved = NULL WHERE id = @id AND startedAt IS NOT NULL`,
+    drop: "DELETE FROM runs WHERE id = @id AND owner <> ''",
     dropResult: 'DELETE FROM results WHERE id = @made AND NOT EXISTS (SELECT 1 FROM runs WHERE made = @made)',
     pace: 'SELECT ms, n FROM pace WHERE name = @name',
     learn: 'INSERT INTO pace (name, ms, n, at) VALUES (@name, @ms, 1, @at) ON CONFLICT (name) DO UPDATE SET ms = ms + (@ms - ms) / MIN(n + 1, 12), n = n + 1, at = @at',
@@ -203,13 +203,12 @@ export const counts = () => tables().q.counts.get();
 /**
  * Everything of somebody who deletes it: programs, results, and whose they were. Of a run that had the place only the time
  * is left, at its address, until the hour is over. Otherwise deleting would make the line and the limits forget it.
+ * saved: only the run that has this name in the history.
  * → { id, ip, cpuMs } of each, cpuMs: what nobody has counted yet. One at work has used the processor since it began.
  */
-export const dropAll = (owner, now = Date.now()) => (!owner ? [] : step((q) => {
-  const all = q.ofAll.all({ owner });
-  for (const { id } of all) q.dropOrder.run({ id });
-  q.clear.run({ owner, at: now });
-  q.drop.run({ owner });
+export const dropAll = (owner, { saved = null, now = Date.now() } = {}) => (!owner ? [] : step((q) => {
+  const all = q.ofAll.all({ owner }).filter((r) => saved === null || r.saved === saved);
+  for (const { id } of all) { q.dropOrder.run({ id }); q.clear.run({ id, at: now }); q.drop.run({ id }); }
   for (const made of new Set(all.map((r) => r.made))) if (made) q.dropResult.run({ made });
   return all.map(({ id, ip, cpuMs, told, status, startedAt }) => ({ id, ip, cpuMs: told ? 0 : cpuMs + (status === 'running' && startedAt ? now - startedAt : 0) }));
 }));

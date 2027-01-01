@@ -10,6 +10,7 @@ import { Worker } from 'node:worker_threads';
 process.env.NODE_ENV = 'test';
 const { ADDRESS_ROUND, AGED_MS, DATA_DIR, HAD, KEEP, LIMITS, QUICK } = await import('../../services/judge/config.js');
 const { careful, order, waits } = await import('../../services/judge/order.js');
+const { forgetRun } = await import('../../services/judge/account.js');
 const { Built } = await import('../../services/judge/built.js');
 const { countBytes, takeCall } = await import('../../services/judge/limits.js');
 const { inTurn } = await import('../../services/judge/turns.js');
@@ -102,7 +103,7 @@ test('between two presses everybody else has their turn', async () => {
   for (const n of [1, 2, 3]) inTurn(say(`press ${n}`), { press: true });
   inTurn(say('read 1'));
   setImmediate(() => { said.push('the rest of the site'); inTurn(say('read 2')); });
-  await new Promise((ok) => setTimeout(ok, 50));
+  for (let i = 0; i < 1000 && said.length < 6; i++) await new Promise((ok) => setTimeout(ok, 5));
   assert.deepEqual(said, ['read 1', 'the rest of the site', 'read 2', 'press 1', 'press 2', 'press 3']);
 });
 
@@ -249,11 +250,20 @@ test('somebody who goes takes everything along, and only the time it took stays'
   store.end(over, 'j', { result: { verdict: 'accepted', tests: [] }, again: true, cpuMs: 1500 }, now - 6000);
   const spent = () => store.line(now).spent.get(ip);
   assert.deepEqual([store.sameRun('over', now), spent()], [over, 7000]);
-  assert.deepEqual(store.dropAll('k:gone', now).sort((a, b) => mine.indexOf(a.id) - mine.indexOf(b.id)), [{ id: over, ip, cpuMs: 1500 }, { id: works, ip, cpuMs: 4000 }, { id: waits, ip, cpuMs: 0 }]);
+  assert.deepEqual(store.dropAll('k:gone', { now }).sort((a, b) => mine.indexOf(a.id) - mine.indexOf(b.id)), [{ id: over, ip, cpuMs: 1500 }, { id: works, ip, cpuMs: 4000 }, { id: waits, ip, cpuMs: 0 }]);
   for (const id of mine) assert.deepEqual([store.runOf(id), store.orderOf(id), store.textOf(id), store.briefly(id), store.claim(id, 'j'), store.end(id, 'j', {})], [null, null, null, null, false, false]);
   assert.deepEqual([store.sameRun('over', now), store.countAt(ip), store.untold().filter((r) => r.ip === ip), spent()], [null, 0, [], 7000], 'the address had its turn all the same');
   assert.deepEqual([store.dropAll('k:gone'), store.dropAll('')], [[], []]);
   assert.ok(store.runOf(other));
+});
+test('one run that is deleted from the history goes here too, and the others of its visitor stay', () => {
+  const ids = ['one', 'two'].map((same) => add({ owner: 'k:one', ip: 'one', same }));
+  for (const [i, id] of ids.entries()) { store.claim(id, 'j'); store.begin(id, 'j'); store.end(id, 'j', { result: { verdict: 'accepted', tests: [] } }); store.setTold(id, `h${i}`); }
+  const there = () => ids.map((id) => store.runOf(id) !== null);
+  for (const [owner, name] of [['k:two', 'h0'], ['k:one', 'h7'], ['k:one'], ['k:one', null], ['k:one', '']]) { assert.equal(forgetRun(owner, name), true); assert.deepEqual(there(), [true, true], 'not for somebody else, no other, and nothing at all without a name'); }
+  assert.equal(forgetRun('k:one', 'h0'), true);
+  assert.deepEqual(there(), [false, true]);
+  assert.deepEqual([store.runOf(ids[0]), store.textOf(ids[0]), store.runOf(ids[1]).saved, store.textOf(ids[1]) !== null], [null, null, 'h1', true]);
 });
 test('the end of a run is told in the bytes the judge has written, and what the API adds stands before them', () => {
   const read = ({ bytes }) => { const [, seq, type, data] = bytes.toString().match(/^id: (\d+)\nevent: (\w+)\ndata: (.*)\n\n$/); return [Number(seq), type, JSON.parse(data)]; };
