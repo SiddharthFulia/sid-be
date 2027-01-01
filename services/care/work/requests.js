@@ -4,7 +4,7 @@
 
 import { refuse } from '../../../helpers/refuse.js';
 import { endpointOf } from '../../apiCatalog/names.js';
-import { ending } from './atwork.js';
+import { closing, ending, idOf } from './atwork.js';
 
 // What takes long, by its address. later: while the server is about to restart, a new one is asked to come back in
 // a minute. The others are short enough, or are only taken into a line, and go on until the last moment.
@@ -38,6 +38,7 @@ export function countOpen(req, res, next) {
   const one = { req, res, ref: `request-${process.pid}-${count += 1}`, at: Date.now(), name: null };
   open.add(one);
   res.once('close', () => open.delete(one));
+  if (closing()) res.setHeader('Connection', 'close');
   if (ending() && req.method !== 'GET') {
     const long = LONG.get(`${req.method} ${endpointOf(req)}`);
     if (typeof long?.later === 'function' ? long.later(req) : long?.later) return refuse(res, 503, 'RESTARTING', SORRY, { retryAfterMs: 60_000 });
@@ -52,13 +53,13 @@ const kindOf = (one) => {
   if (long) return long.kind;
   return name.startsWith('/api/gpu-worker/') ? 'result' : 'answer';
 };
-/** The requests that are work, as items. `all`: also those that have only just come. */
-export function longRequests({ all = false } = {}) {
+/** The requests that are work, as items: those of LONG after a second, others when they take longer than usual. */
+export function longRequests() {
   const now = Date.now(), items = [];
   for (const one of open) {
-    const kind = now - one.at >= SHOWN_MS || all ? kindOf(one) : null;
-    if (!kind || own(one) || (!all && now - one.at < (LONG.has(`${one.req.method} ${nameOf(one)}`) ? SHOWN_MS : LATE_MS))) continue;
-    items.push({ kind, ref: one.ref, at: one.at, progress: null });
+    const kind = now - one.at >= SHOWN_MS ? kindOf(one) : null;
+    if (!kind || own(one) || now - one.at < (LONG.has(`${one.req.method} ${nameOf(one)}`) ? SHOWN_MS : LATE_MS)) continue;
+    items.push({ id: idOf(kind, one.ref), kind, ref: one.ref, at: one.at, progress: null });
   }
   return items;
 }
@@ -92,4 +93,5 @@ export function endAll() {
     } else if (isStream(one)) res.end();
   }
 }
-export const openRequests = () => open.size;
+/** How many still wait for an answer. */
+export const openWork = () => [...open].filter((one) => !isStream(one)).length;
