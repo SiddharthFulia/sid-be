@@ -17,15 +17,17 @@ import path from 'path';
 import crypto from 'crypto';
 import multer from 'multer';
 import { success, error } from '../../helpers/res_helper.js';
+import { isHalf } from '../../helpers/half.js';
 import { refuse } from '../../helpers/refuse.js';
 import { withoutPaths } from '../../helpers/withoutPaths.js';
 import { listFor } from '../../services/auth/vaultOnly.js';
-import { roomStorage, withRoom } from '../../middlewares/uploads.js';
+import { endingOf, roomStorage, withRoom } from '../../middlewares/uploads.js';
 import { assertRoom } from '../../services/diskRoom.js';
 import { sizeOf } from '../../services/editor/storage.js';
 import { checkUrl } from '../../services/swarm/safeFetch.js';
 import logger from '../../helpers/logger.js';
-import { NO_ROOM, combineVideos } from '../../services/ffmpeg/combine.js';
+import { NO_ROOM } from '../../services/ffmpeg/combine.js';
+import { startCombine } from '../../services/ffmpeg/combineJob.js';
 import {
   createCombine, getCombine, listCombines, updateCombine, deleteCombine,
 } from '../../services/ffmpeg/combineStore.js';
@@ -124,43 +126,29 @@ export const postCreate = async (req, res) => {
     const inheritVault = resolved.some(r => r.vault) ? 1 : 0;
     const job = createCombine({ sources: resolved, title, vault: inheritVault });
 
-    // Fire-and-forget — controller returns immediately with the jobId;
-    // FE polls /status/:id. ffmpeg writes progress/log into the row +
-    // job_logs table for the live log feed.
-    (async () => {
-      updateCombine(job.id, { status: 'processing', progress: 0 });
-      try {
-        const result = await combineVideos(job.id, resolved.map(r => r.url), {
-          onLog: (line) => appendJobLog(job.id, 'combine', line),
-          onProgress: (pct) => updateCombine(job.id, { progress: pct }),
-        });
-        updateCombine(job.id, {
-          status:      'completed',
-          progress:    100,
-          strategy:    result.strategy,
-          outputPath:  result.outputPath,
-          fileSize:    result.sizeBytes,
-          completedAt: new Date().toISOString(),
-        });
-        appendJobLog(job.id, 'combine', `Combine ${job.id} complete (${(result.sizeBytes / 1024 / 1024).toFixed(1)} MB, ${result.strategy})`);
-        logger.info(`combine done jobId=${job.id} size=${result.sizeBytes} strategy=${result.strategy}`);
-      } catch (err) {
-        const why = withoutPaths(err?.message || err);
-        updateCombine(job.id, {
-          status:      'failed',
-          error:       why.slice(0, 800),
-          completedAt: new Date().toISOString(),
-        });
-        appendJobLog(job.id, 'combine', `Failed: ${why}`);
-        logger.warn(`combine failed jobId=${job.id}: ${err?.message || err}`);
-      }
-    })();
+    // The answer goes out at once with the jobId, the page asks /status/:id. After a restart
+    // of the server the work begins again by itself (services/care/work/long.js).
+    startCombine(job.id);
 
     return success(res, { jobId: filmId(job.id), status: job.status });
   } catch (err) {
     logger.error('combine postCreate failed', err.message);
     return error(res, err.message);
   }
+};
+
+// POST /api/combine/:id/again: one press, for a film that did not work out. Its parts are in its row
+// and the uploads stay on the disk. The same film under the same id, so the page goes on following it.
+export const postAgain = (req, res) => {
+  const row = getCombine(filmNumber(req.params.id, req.vault));
+  if (!row || (row.vault && !req.vault)) return error(res, 'combine job not found', 404);
+  if (row.status !== 'failed') return refuse(res, 409, 'NOT_FAILED', row.status === 'completed' ? 'This film is ready already.' : 'This film is being joined already.');
+  if (db.prepare('SELECT 1 FROM cinema_renders WHERE combineJobId = ?').get(row.id)) return refuse(res, 409, 'PART_OF_A_FILM', 'This belongs to a film with several shots. Start it again on the page of that film.');
+  if (row.sources.some(({ url }) => !/^https?:/i.test(url) && !fs.existsSync(url))) return refuse(res, 410, 'GONE', 'One of its videos is not on the server any more. Please add it again.');
+  try { assertRoom(row.sources.reduce((n, { url }) => n + sizeOf(url), 0), { message: NO_ROOM }); } catch (err) { return refuse(res, err.status, err.code, err.message); }
+  updateCombine(row.id, { status: 'queued', progress: 0, error: null, completedAt: null });
+  startCombine(row.id);
+  return success(res, { jobId: filmId(row.id), status: 'queued' });
 };
 
 export const getStatus = (req, res) => {
@@ -293,8 +281,7 @@ const uploadStorage = roomStorage({
   destination: (_req, _file, cb) => cb(null, COMBINE_UPLOADS_DIR),
   filename: (req, file, cb) => {
     const uploadId = crypto.randomUUID();
-    const ext = (path.extname(file.originalname) || '.mp4').toLowerCase();
-    cb(null, `${uploadId}${ext}`);
+    cb(null, `${uploadId}${endingOf(file.originalname, '.mp4')}`);
   },
 });
 const upload = multer({
@@ -340,6 +327,7 @@ export const postUpload = (req, res) => {
 try {
   const files = fs.readdirSync(COMBINE_UPLOADS_DIR);
   for (const f of files) {
+    if (isHalf(f)) continue;
     const uploadId = path.basename(f, path.extname(f));
     uploadRegistry.set(uploadId, path.join(COMBINE_UPLOADS_DIR, f));
   }

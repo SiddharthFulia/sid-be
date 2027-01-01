@@ -5,6 +5,11 @@
 // entries, restarts existing ones. Processes NOT listed here (face-service)
 // stay untouched.
 
+// A process that falls is started again, always. PM2 would give one up for good that fell ten times in its first
+// 100 seconds, so that limit is out of reach. What grows instead is the wait: 0.1 s at first, then half as much
+// again each time, 15 s at most, and from the beginning once it has been up for 30 s.
+const ALWAYS = { autorestart: true, exp_backoff_restart_delay: 100, max_restarts: 1_000_000 };
+
 module.exports = {
   apps: [
     // Main API + cron scheduler + producer
@@ -14,13 +19,22 @@ module.exports = {
       cwd:               '/home/ubuntu/sid-be',
       exec_mode:         'fork',
       instances:         1,
-      autorestart:       true,
+      ...ALWAYS,
       watch:             false,
       max_memory_restart: '1G',
-      // server.js gives open requests 8 s to finish; PM2 would stop it after 1.6 s.
-      kill_timeout:      10000,
+      // services/care/stop.js lets work end for up to 10 s, then gives back the rest and is gone after 18 s at the latest.
+      kill_timeout:      20000,
+      // The signal is for the process itself. It ends its children in order: a training that hears it too would
+      // be gone before it could be saved.
+      treekill:          false,
       env: {
         NODE_ENV: 'production',
+        // Large memory goes back to the system instead of staying with the process. Measured on ARM with five bodies
+        // of 40 MB at once: 499 MB with the first two, 652 MB without. One alone brings little. For the API only:
+        // helpers/mallocHere.js keeps them from what it starts.
+        MALLOC_ARENA_MAX: '2',
+        MALLOC_MMAP_THRESHOLD_: '262144',
+        MALLOC_TRIM_THRESHOLD_: '262144',
       },
     },
 
@@ -33,14 +47,13 @@ module.exports = {
       cwd:               '/home/ubuntu/sid-be',
       exec_mode:         'fork',
       instances:         1,
-      autorestart:       true,
+      ...ALWAYS,
       watch:             false,
       // Runs the agent chat (services/swarm): several model streams at once.
       max_memory_restart: '512M',
-      // Time to hand unfinished runs back to the queue on a deploy.
-      kill_timeout:      8000,
-      min_uptime:        '10s',
-      max_restarts:      10,
+      // Time to finish answers, or to hand them back to the queue, on a deploy.
+      kill_timeout:      15000,
+      treekill:          false,
       env: {
         NODE_ENV: 'production',
       },
@@ -56,13 +69,12 @@ module.exports = {
       cwd:               '/home/ubuntu/sid-be',
       exec_mode:         'fork',
       instances:         1,
-      autorestart:       true,
+      ...ALWAYS,
       watch:             false,
       max_memory_restart: '600M',
-      // Time to stop ffmpeg and hand the job back to the queue on a deploy.
-      kill_timeout:      8000,
-      min_uptime:        '10s',
-      max_restarts:      10,
+      // Time to finish what has almost ended, to stop ffmpeg and hand the job back to the queue on a deploy.
+      kill_timeout:      15000,
+      treekill:          false,
       env: {
         NODE_ENV: 'production',
       },

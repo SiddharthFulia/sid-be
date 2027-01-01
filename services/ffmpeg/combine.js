@@ -10,13 +10,14 @@
 // same encoder + resolution, so (1) succeeds most of the time. yt-dl
 // outputs occasionally differ; (2) catches those.
 
-import { spawn } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
+import { halfOf } from '../../helpers/half.js';
 import { NoRoom, holdRoom } from '../diskRoom.js';
 import { sizeOf } from '../editor/storage.js';
 import { downloadPublic } from '../swarm/safeFetch.js';
+import { program } from '../care/work/programs.js';
 
 export const NO_ROOM = 'The server has no room for new videos right now. Your film was not joined.';
 
@@ -34,7 +35,7 @@ const downloadTo = (url, dest) => downloadPublic(url, dest, { kind: 'video', max
 // on exit 0 with the stderr text, rejects with the same text on non-zero.
 function runFfmpeg(args, { onProgress, room }) {
   return new Promise((resolve, reject) => {
-    const proc = spawn('ffmpeg', args, { windowsHide: true });
+    const proc = program('ffmpeg', args);
     room.watch(proc);
     let stderr = '';
     proc.stderr.on('data', (chunk) => {
@@ -63,12 +64,12 @@ function runFfmpeg(args, { onProgress, room }) {
 // length and report (currentTime / totalSeconds) % during the concat.
 async function probeDuration(filePath) {
   return new Promise((resolve) => {
-    const proc = spawn('ffprobe', [
+    const proc = program('ffprobe', [
       '-v', 'error',
       '-show_entries', 'format=duration',
       '-of', 'default=noprint_wrappers=1:nokey=1',
       filePath,
-    ], { windowsHide: true });
+    ]);
     let out = '';
     proc.stdout.on('data', (c) => { out += String(c); });
     proc.on('close', () => {
@@ -90,15 +91,18 @@ export async function combineVideos(jobId, sources, { onLog, onProgress } = {}) 
     throw new Error('combineVideos needs at least 2 sources');
   }
   const tmpDir = path.join(os.tmpdir(), `sid-combine-${jobId}`);
-  const outputPath = path.join(COMBINED_DIR, `${jobId}.mp4`);
+  // Under another name until it is whole: the file that a row names is always a whole film.
+  const outputPath = path.join(COMBINED_DIR, `${jobId}.mp4`), partPath = halfOf(outputPath);
   fs.mkdirSync(tmpDir, { recursive: true });
   let room;
   try {
     const localPaths = await fetchSources(sources, { tmpDir, onLog });
     room = holdRoom(localPaths.reduce((n, p) => n + sizeOf(p), 0), { message: NO_ROOM });   // the film is about as large as its parts
-    return await join(localPaths, { tmpDir, outputPath, room, onLog, onProgress });
+    const made = await join(localPaths, { tmpDir, outputPath: partPath, room, onLog, onProgress });
+    await fs.promises.rename(partPath, outputPath);
+    return { ...made, outputPath };
   } catch (err) {
-    try { fs.rmSync(outputPath, { force: true }); } catch {}   // half a video
+    try { fs.rmSync(partPath, { force: true }); } catch {}   // half a video
     throw err;
   } finally {
     room?.release();

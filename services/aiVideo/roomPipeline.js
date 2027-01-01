@@ -26,7 +26,7 @@ import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import crypto from 'crypto';
-import { spawn } from 'child_process';
+import { program } from '../care/work/programs.js';
 import { detectObjects } from '../face.js';
 import { critiqueRoom } from './roomCritique.js';
 import { appendLog as appendJobLog } from './logStore.js';
@@ -54,7 +54,7 @@ async function extractKeyframes(videoPath) {
       '-frames:v', String(KEYFRAME_COUNT),
       path.join(tmp, 'frame_%02d.jpg'),
     ];
-    const proc = spawn('ffmpeg', args, { stdio: 'pipe' });
+    const proc = program('ffmpeg', args, { stdio: 'pipe' });
     let stderr = '';
     proc.stderr.on('data', (d) => { stderr += d.toString(); });
     proc.on('error', (err) => reject(new Error(`ffmpeg spawn failed: ${err.message}`)));

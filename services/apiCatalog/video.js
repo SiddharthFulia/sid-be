@@ -56,6 +56,7 @@ const films = [
 const joined = [
   { at: 'POST /api/combine', kind: 'combine/concat', page: VIDEO, service: FFMPEG, limit: `${laneLimit('join')}; 2 to 12 videos`, body: ['sources!:array', 'title'], what: 'Joins several videos into one. The answer gives the ID that opens it.' },
   { at: 'POST /api/combine/upload', kind: 'combine/upload', page: VIDEO, limit: `${laneLimit('joinUpload')}; 500 MB`, body: ['file!:file'], what: 'Takes a video of your own that will be joined with others.' },
+  { at: 'POST /api/combine/:id/again', kind: 'combine/concat', page: VIDEO, service: FFMPEG, limit: laneLimit('join'), what: 'Joins the videos of a film once more that did not work out, under the same ID.' },
   { at: 'GET /api/combine/list', kind: 'combine/list', page: VIDEO, query: ['visibility', 'status', 'page:number=1', 'pageSize:number=20'], what: `Lists the joined videos. ${LIST_OF_OWNER}` },
   { at: 'GET /api/combine/status/:id', kind: 'combine/status', page: RENDER, what: `Says how far the joining of several videos is. ${PRIVATE_ONE}` },
   { at: 'GET /api/combine/file/:id', kind: 'combine/stream', page: [VIDEO, RENDER], what: `Sends a joined video, for playing and for saving. ${PRIVATE_ONE}` },

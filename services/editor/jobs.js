@@ -31,6 +31,8 @@ export const renew = (job, now = Date.now()) => db.prepare('UPDATE editor_jobs S
 export const release = (job) => db.prepare("UPDATE editor_jobs SET status = 'queued', owner = NULL, leaseUntil = 0, attempt = attempt - 1 WHERE jobId = ? AND owner = ?").run(job.jobId, job.owner);
 /** Puts a job back for another try after a mishap. */
 export const retry = (job, afterMs = 5_000, now = Date.now()) => db.prepare("UPDATE editor_jobs SET status = 'queued', owner = NULL, leaseUntil = ? WHERE jobId = ? AND owner = ?").run(now + afterMs, job.jobId, job.owner);
+/** Everything a worker had that was ended in the middle. Only for one that knows the other is gone. The attempt counts. */
+export const freeAll = () => db.prepare("UPDATE editor_jobs SET status = 'queued', owner = NULL, leaseUntil = 0 WHERE status = 'running'").run();
 export const finish = (job) => db.prepare('DELETE FROM editor_jobs WHERE jobId = ? AND owner = ?').run(job.jobId, job.owner);
 
 export const waiting = () => db.prepare('SELECT COUNT(*) AS n FROM editor_jobs').get().n;

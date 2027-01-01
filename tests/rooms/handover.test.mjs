@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
+import { pauseAfter } from '../../services/rooms/handover.js';
 import live from './games/test-live.js';
 import { newKey, ticketFrom } from './client.mjs';
 import { freePort, sleep, startServer, twoIn } from './server.mjs';
@@ -116,6 +117,12 @@ test('the rooms crash again and again: 503 at once, later and later starts, and 
     assert.equal(await S.api.ended, 0);
     assert.ok(Date.now() - from < 3000);
   } finally { await S.stop(); }
+});
+
+test('however often they fall, the next ones start within 15 s, and one that lived for a minute begins anew', () => {
+  const falls = (lives, pause = 0) => lives.map((lived) => (pause = pauseAfter(lived, pause)) / 1000);
+  assert.deepEqual(falls([500, 500, 500, 500, 500, 500, 500]), [1, 2, 4, 8, 15, 15, 15]);
+  assert.deepEqual(falls([500, 500, 20_000, 59_000, 61_000, 500]), [1, 2, 4, 8, 1, 2]);
 });
 
 test('too much memory: the rooms write themselves down, and the match goes on in the next process', async () => {
@@ -234,7 +241,7 @@ test('two hundred who ask for such an address and never hang up do not hold up a
     S.api.signal();
     assert.equal(await S.api.ended, 0, S.log.slice(-600));
     assert.ok(performance.now() - from < 6000, `${Math.round(performance.now() - from)} ms`);
-    assert.match(S.log, /HTTP server closed/);
+    assert.match(S.log, /The server has ended after/);
   } finally { for (const s of lines) s.destroy(); await S.stop(); }
 });
 

@@ -41,7 +41,8 @@ const COLUMN_SET = new Set([
   'negativePrompt', 'continuityFrameTime',
 ]);
 
-export async function createInflightJob(jobData) {
+/** At once, so that it can be one step with something else (a transaction). */
+export function addInflightJob(jobData) {
   const job = {
     videoId: newVideoId(),
     status: 'queued',
@@ -59,6 +60,7 @@ export async function createInflightJob(jobData) {
   insertStmt.run(jobToRow(job));
   return job;
 }
+export const createInflightJob = async (jobData) => addInflightJob(jobData);
 
 export async function getInflightJob(videoId) {
   return rowToJob(selectStmt.get(videoId));

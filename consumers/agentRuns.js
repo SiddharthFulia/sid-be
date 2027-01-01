@@ -11,6 +11,7 @@ export default {
   failed:   QUEUES.failed,
   prefetch: RUN.concurrency,
   setup:    assertTopology,
+  work:     ({ runId }) => ['chat', runId],
 
   async handle({ runId }, { publish, replyTo, redelivered }) {
     if (!runId) return;

@@ -18,9 +18,12 @@ import fs from 'fs';
 import path from 'path';
 import { Readable, Transform } from 'stream';
 import { pipeline } from 'stream/promises';
+import { halfOf } from '../../helpers/half.js';
 import logger from '../../helpers/logger.js';
 import { db } from '../aiVideo/db.js';
-import { updateJob } from './store.js';
+import { getJob, updateJob } from './store.js';
+import { ending } from '../care/work/atwork.js';
+import { begin, define } from '../care/work/long.js';
 import { NoRoom, holdRoom } from '../diskRoom.js';
 
 export const NO_ROOM = 'The server has no room for new downloads right now. Your file was not saved.';
@@ -66,7 +69,7 @@ function buildCobaltBody({ url, format, quality }) {
   };
 }
 
-async function callCobalt(body) {
+async function callCobalt(body, stop) {
   const headers = {
     'Content-Type': 'application/json',
     'Accept':       'application/json',
@@ -77,7 +80,7 @@ async function callCobalt(body) {
     method:  'POST',
     headers,
     body:    JSON.stringify(body),
-    signal:  AbortSignal.timeout(30_000),
+    signal:  AbortSignal.any([stop, AbortSignal.timeout(30_000)]),
   });
   if (!res.ok) {
     const text = await res.text().catch(() => '');
@@ -100,12 +103,12 @@ async function callCobalt(body) {
 
 // Stream the Cobalt tunnel response straight into the final job file
 // path, updating the progress column at most once per percentage point.
-async function streamToDisk(downloadUrl, finalPath, jobId) {
-  const res = await fetch(downloadUrl, { signal: AbortSignal.timeout(15 * 60_000) });
+async function streamToDisk(downloadUrl, finalPath, jobId, progress, stop) {
+  const res = await fetch(downloadUrl, { signal: AbortSignal.any([stop, AbortSignal.timeout(15 * 60_000)]) });
   if (!res.ok) throw new Error(`Tunnel HTTP ${res.status} ${res.statusText}`);
   const totalBytes = parseInt(res.headers.get('content-length') || '0', 10);
 
-  const tmpPath = finalPath + '.tmp';
+  const tmpPath = halfOf(finalPath);
   let received = 0;
   let lastPct = 0;
   const room = holdRoom(totalBytes, { message: NO_ROOM });
@@ -116,12 +119,14 @@ async function streamToDisk(downloadUrl, finalPath, jobId) {
     if (pct > lastPct) {
       lastPct = pct;
       updateJob(jobId, { progress: pct });
+      progress(pct / 100);
     }
     done(null, part);
   } });
   try {
-    await pipeline(Readable.fromWeb(res.body), count, fs.createWriteStream(tmpPath));
+    await pipeline(Readable.fromWeb(res.body), count, fs.createWriteStream(tmpPath), { signal: stop });
   } catch (err) {
+    fs.rmSync(tmpPath, { force: true });
     throw err.code === 'ENOSPC' ? new NoRoom(NO_ROOM) : err;
   } finally { room.release(); }
   fs.renameSync(tmpPath, finalPath);
@@ -131,60 +136,53 @@ async function streamToDisk(downloadUrl, finalPath, jobId) {
 // Sanitise the filename Cobalt returns so it's safe on every FS we care
 // about. We DON'T restrict to ASCII — Cobalt's 'pretty' style produces
 // readable Unicode titles which we want to keep for the FE display.
-function safeFilename(name) {
-  return String(name || '')
-    .replace(/[\/\\:*?"<>|\x00-\x1f]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 160);
+// A name may have 255 bytes, and a letter of many languages has three, so it is cut by bytes.
+export function safeFilename(name) {
+  const plain = String(name || '').replace(/[/\\:*?"<>|\x00-\x1f\x7f]/g, ' ').replace(/\s+/g, ' ').trim();
+  const ending = plain.match(/(?<=.)\.[a-z0-9]{1,8}$/i)?.[0] ?? '';
+  return Buffer.from(plain.slice(0, plain.length - ending.length)).subarray(0, 200).toString('utf8').replace(/\uFFFD+$/, '').trim() + ending;
 }
 
-// Public entry point — controller calls scheduleNext() after creating a
-// row, which calls this for each free slot.
-async function startDownload(job) {
-  updateJob(job.id, { status: 'processing', progress: 0 });
-  try {
-    const body = buildCobaltBody({ url: job.url, format: job.format, quality: job.quality });
-    logger.info(`cobalt start jobId=${job.id} fmt=${job.format} q=${job.quality} url=${job.url}`);
-    const { downloadUrl, filename } = await callCobalt(body);
+const isOver = (row) => !row || row.status === 'completed' || row.status === 'failed';
 
-    const fallbackName = `yt-${job.id}.${job.format}`;
-    const cleanFilename = safeFilename(filename) || fallbackName;
-    // Prefix with jobId so concurrent jobs can't collide on the same name.
-    const finalName = `${job.id}-${cleanFilename}`;
-    const finalPath = path.join(DOWNLOADS_DIR, finalName);
-
-    const bytes = await streamToDisk(downloadUrl, finalPath, job.id)
-      .catch((err) => { fs.rmSync(`${finalPath}.tmp`, { force: true }); throw err; });
-
-    updateJob(job.id, {
-      status:      'completed',
-      progress:    100,
-      title:       cleanFilename.replace(/\.[^.]+$/, ''),
-      filePath:    finalPath,
-      fileName:    finalName,
-      fileSize:    bytes,
-      completedAt: new Date().toISOString(),
-    });
-    logger.info(`cobalt done jobId=${job.id} size=${bytes} file=${finalName}`);
-  } catch (err) {
-    updateJob(job.id, {
-      status:      'failed',
-      error:       err?.message || String(err),
-      completedAt: new Date().toISOString(),
-    });
-    logger.warn(`cobalt failed jobId=${job.id}: ${err?.message || err}`);
-  } finally {
-    // Whether we succeeded or failed, give the next queued job a chance
-    // to start now that we've freed a slot.
-    setImmediate(scheduleNext);
-  }
+async function download(job, progress, stop) {
+  const { id } = job;
+  updateJob(id, { status: 'processing', progress: 0 });
+  logger.info(`cobalt start jobId=${id} fmt=${job.format} q=${job.quality}`);
+  const { downloadUrl, filename } = await callCobalt(buildCobaltBody(job), stop);
+  const cleanFilename = safeFilename(filename) || `yt-${id}.${job.format}`;
+  // Prefix with jobId so concurrent jobs can't collide on the same name.
+  const fileName = `${id}-${cleanFilename}`, filePath = path.join(DOWNLOADS_DIR, fileName);
+  const fileSize = await streamToDisk(downloadUrl, filePath, id, progress, stop);
+  updateJob(id, { status: 'completed', progress: 100, title: cleanFilename.replace(/\.[^.]+$/, ''), filePath, fileName, fileSize, completedAt: new Date().toISOString() });
+  logger.info(`cobalt done jobId=${id} size=${fileSize} file=${fileName}`);
 }
 
-// ─── Scheduler ──────────────────────────────────────────────────────
-// Picks the oldest queued job and spawns it, as long as the count of
-// 'processing' rows is below MAX_CONCURRENT.
+// Those at work in this process. No other program works for them, so there is none to end.
+const running = new Map();
+/** Its row is being deleted. */
+export const stopDownload = (id) => running.get(String(id))?.abort();
+
+// One download, from asking Cobalt to the finished file. After a restart it begins again by itself
+// (services/care/work/long.js).
+define('download', {
+  over: (id) => isOver(getJob(id)),
+  async run(id, _args, progress) {
+    const stop = new AbortController();
+    running.set(id, stop);
+    try { await download(getJob(id), progress, stop.signal); } catch (err) { if (!stop.signal.aborted) throw err; } finally { running.delete(id); setImmediate(scheduleNext); }
+  },
+  fail: (id, message, err) => updateJob(id, { status: 'failed', error: message ?? (err.message || String(err)), completedAt: new Date().toISOString() }),
+  // Only its own: what the PC downloads ('home') goes on there while this server restarts.
+  unfinished: () => db.prepare(`SELECT id AS ref, createdAt FROM yt_jobs WHERE status = 'processing' AND COALESCE(worker, 'cobalt') = 'cobalt'`).all()
+    .map(({ ref, createdAt }) => ({ ref: String(ref), args: null, at: Date.parse(createdAt) })),
+});
+
+// ─── Scheduler ─────────────────────────────────────────────────
+// Picks the oldest queued job and starts it, as long as the count of 'processing' rows is below
+// MAX_CONCURRENT. Called after creating a row, whenever one is over, and after a start of the server.
 export function scheduleNext() {
+  if (ending()) return;                    // the next process goes on with the line
   // Only count + pick rows the BE actually owns. 'home' rows are the
   // 5090 worker's responsibility — they live in RabbitMQ + the worker's
   // own process pool, not ours.
@@ -193,35 +191,10 @@ export function scheduleNext() {
     .get().n;
   if (active >= MAX_CONCURRENT) return;
   const next = db
-    .prepare(`SELECT * FROM yt_jobs
+    .prepare(`SELECT id FROM yt_jobs
               WHERE status = 'queued'
                 AND COALESCE(worker, 'cobalt') = 'cobalt'
               ORDER BY createdAt ASC LIMIT 1`)
     .get();
-  if (!next) return;
-  startDownload(next);
+  if (next) begin('download', String(next.id));
 }
-
-// ─── Orphan recovery ────────────────────────────────────────────────
-// On boot, any row still flagged 'processing' is stale (the BE was
-// restarted mid-download). Mark them failed so the FE shows truth.
-function recoverOrphans() {
-  try {
-    const res = db.prepare(
-      `UPDATE yt_jobs
-       SET status='failed',
-           error='BE restarted while this job was running — please re-submit',
-           completedAt=?,
-           pid=NULL
-       WHERE status='processing'`
-    ).run(new Date().toISOString());
-    if (res.changes > 0) logger.warn(`yt-dl recovered ${res.changes} orphan(s) on boot`);
-  } catch (err) {
-    logger.warn(`yt-dl orphan recovery failed: ${err.message}`);
-  }
-}
-
-setImmediate(() => {
-  recoverOrphans();
-  scheduleNext();
-});

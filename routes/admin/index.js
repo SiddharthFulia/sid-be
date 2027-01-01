@@ -24,6 +24,7 @@ import { getRooms, getRoomMatches, searchRoomMatches, getRoomDays, deleteRoom, p
 import { getBoards, getBoardLines, deleteBoardLine } from '../../controllers/admin/scoreboards.js';
 import { getPlayCounts, getPlayCountsOf } from '../../controllers/admin/playCounts.js';
 import { getMl } from '../../controllers/admin/ml.js';
+import { getWork, getWorkLive } from '../../controllers/admin/careWork.js';
 import { getPlayers, searchPlayers, getPlayersSummary, getPlayer, deletePlayer } from '../../controllers/admin/players.js';
 
 const router = Router();
@@ -38,6 +39,10 @@ router.get( '/admin/workers',      requireVault, getWorkers);
 router.get( '/admin/ml',           requireVault, getMl);
 router.get( '/admin/activity',     requireVault, getActivityTimeseries);
 router.post('/admin/queues/purge', requireVault, postPurgeQueue);
+
+// What the server works on right now, and what a restart would do to it.
+router.get( '/admin/care/work',      requireVault, getWork);
+router.get( '/admin/care/work/live', requireVault, getWorkLive);
 
 // Cloudinary management — Settings → Cloudinary tab.
 router.get( '/admin/cloudinary/usage',     requireVault, getCloudinaryUsage);
