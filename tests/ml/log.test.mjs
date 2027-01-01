@@ -51,6 +51,29 @@ test('while it is written into the file somebody writes on: nothing is lost, and
   await cut.empty();
   assert.equal(cut.owed, false);
 });
+// Whoever writes first after everything is in the file begins the log anew. From then until his commit the index says "0 pages", and the file still holds
+// the old ones. Usually that is as long as one wait for the disk. Here it is held: a large transaction writes its pages before its commit.
+test('the log says 0 pages while the old ones are still in its file: that is not taken for empty', async () => {
+  const file = path.join(config.DATA_DIR, '..', 'log-anew.db'), one = new Database(file), old = (name = file) => fs.existsSync(`${name}-wal`) && fs.readFileSync(`${name}-wal`).includes('hedgehog');
+  one.pragma('journal_mode = WAL'); one.pragma('wal_autocheckpoint = 0'); one.pragma('secure_delete = ON'); one.pragma('cache_size = 5');
+  one.exec('CREATE TABLE t (id INTEGER PRIMARY KEY, body TEXT)');
+  const cut = new DbLog(one), add = one.prepare('INSERT INTO t (body) VALUES (?)'), pages = () => one.pragma('wal_checkpoint(NOOP)')[0].log;
+  const anew = () => { for (let i = 0; i < 300; i++) add.run(`hedgehog ${i} `.repeat(400)); one.exec('DELETE FROM t'); one.pragma('wal_checkpoint(PASSIVE)'); one.exec('BEGIN IMMEDIATE'); for (let i = 0; i < 20; i++) add.run('x'.repeat(4000)); };
+  const look = new Database(file, { timeout: 0 }), seen = () => look.pragma('wal_checkpoint(NOOP)')[0].log;
+  // He is still writing: not done, and tried again until he is.
+  anew(); assert.deepEqual([seen(), old()], [0, true]);
+  assert.equal(await cut.write(true), false); assert.equal(old(), true);
+  // The server is killed just then: so the files lie there, and the next start finds 0 pages as well.
+  const left = `${file}-left`; for (const end of ['', '-wal']) fs.copyFileSync(file + end, left + end);
+  const gone = cut.empty(); await sleep(400); one.exec('COMMIT'); await gone; assert.equal(old(), false);
+  const next = new Database(left); next.pragma('wal_autocheckpoint = 0'); assert.equal(next.prepare('SELECT COUNT(*) FROM t').pluck().get(), 0);
+  assert.deepEqual([next.pragma('wal_checkpoint(NOOP)')[0].log, old(left)], [0, true]);
+  assert.equal(await new DbLog(next).write(true), true); assert.deepEqual([old(left), next.pragma('integrity_check', { simple: true })], [false, 'ok']);
+  // He takes it back: nobody is writing any more, and the index goes on saying 0.
+  one.exec('DELETE FROM t'); anew(); one.exec('ROLLBACK'); assert.deepEqual([pages(), old()], [0, true]);
+  assert.equal(await cut.write(true), true); assert.deepEqual([old(), one.pragma('integrity_check', { simple: true })], [false, 'ok']);
+  for (const d of [look, next, one]) d.close();
+});
 test('the server dies right after the answer: the next start clears it', async () => {
   const server = await second(), me = browser({ base: server.base }), data = path.join(server.folder, 'data', 'ml');
   const has = (file, word) => { try { return fs.readFileSync(file).includes(word); } catch { return false; } };            // gone between the list and the look
