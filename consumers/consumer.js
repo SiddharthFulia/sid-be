@@ -217,6 +217,6 @@ process.on('SIGINT',  () => shutdown('SIGINT'));
 
 logger.info('[consumer] boot');
 up();                                // without a broker it is up as well, and goes on asking for one
+part.follow();                       // before the line to the broker: after a restart it says that nothing more comes, also when there is none
 await new Promise(keep);
-part.follow();
 await new Promise(() => {}); // block forever — shutdown() calls process.exit

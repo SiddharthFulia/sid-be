@@ -17,7 +17,7 @@ const root = fileURLToPath(new URL('../../', import.meta.url)), around = new URL
 export const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
 const FILES = { 'sid-be': 'server.js', 'sid-be-consumer': 'consumers/index.js', 'sid-be-editor': 'workers/videoEditor.js' };
 const PASS = 'a password of the tests', TOKEN = 'a token of the tests';
-// The tests of this folder run side by side on a PC where others need ports too: 4170 to 4174 are ours, one for each file.
+// The tests of this folder run side by side on a PC where others need ports too: 4170 to 4175 are ours, one for each file.
 const over = (child) => !child || child.exitCode !== null || child.signalCode !== null;
 /** Windows lets go of the folder of a process a little after its end, on a full PC after more than ten seconds. rmSync does not try again for that one. */
 export async function clear(folder) {
