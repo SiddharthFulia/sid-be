@@ -31,8 +31,8 @@ export function note(diary, type, fields) {
 }
 /** Only told. */
 export const say = (id, type, fields) => { if (ears.has(id)) tell(id, { seq: null, at: Date.now(), type, body: JSON.stringify(fields) }); };
-/** The run is somebody else's now, or gone: whoever listens has to ask again. */
-export const hangUp = (id) => { for (const hear of [...(ears.get(id) ?? [])]) hear(null); };
+/** Runs are somebody else's now, or gone: whoever listens to one for which others(id) is true has to ask again. */
+export const hangUp = (others) => { for (const [id, all] of [...ears]) if (others(id)) for (const hear of [...all]) hear(null); };
 export const openNow = () => { let n = 0; for (const all of ears.values()) n += all.size; return n; };
 
 const ENDS = new Set(['run.done', 'run.failed', 'run.stopped']);

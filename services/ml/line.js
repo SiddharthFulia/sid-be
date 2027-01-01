@@ -215,19 +215,20 @@ export function closeLanes() { clearInterval(timer); timer = null; }
 // The work of a browser went to an account: its runs go on, and whoever listens asks again with the login.
 onWork('moved', (from, to) => {
   for (const lane of Object.values(lanes)) {
-    if (lane.working?.run.owner === from) { lane.working.run.owner = to; hangUp(lane.working.run.id); }
+    if (lane.working?.run.owner === from) lane.working.run.owner = to;
     if (lane.served.has(from)) { lane.served.set(to, Math.max(lane.served.get(from), lane.served.get(to) ?? 0)); lane.served.delete(from); }
-    for (const run of lane.rows()) if (run.owner === to) hangUp(run.id);
   }
+  hangUp((id) => tables().q.runById.get({ id })?.owner === to);          // the old events of a finished one too
 });
 /** Lines are gone from the tables: whatever was at work on them ends, and nothing of it is written down. */
 export function letGoOfDeleted() {
   if (!available()) return;
   const { q } = tables();
+  hangUp((id) => !q.runById.get({ id }));
   for (const lane of Object.values(lanes)) {
     const { working } = lane;
-    if (working && !q.runById.get({ id: working.run.id })) { hangUp(working.run.id); working.gone(); }
-    for (const one of [lane.ahead, lane.called]) if (one && !q.runById.get({ id: one.id })) { hangUp(one.id); lane.forget(one.id); }
+    if (working && !q.runById.get({ id: working.run.id })) working.gone();
+    for (const one of [lane.ahead, lane.called]) if (one && !q.runById.get({ id: one.id })) lane.forget(one.id);
   }
   lookSoon();
 }

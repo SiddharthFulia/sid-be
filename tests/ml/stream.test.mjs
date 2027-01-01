@@ -7,6 +7,8 @@ process.env.ML_STILL_MS = '2500';
 const { PAGE, base, browser, close, lanes, log, second, sleep, tables, until } = await import('./stand.mjs');
 after(close);
 const { port } = new URL(base), MB = 1024 * 1024;
+// Linux takes 4 MB of a connection into buffers of its own, and more when it is read. Somebody who doesn't read is only seen when more than that waits for him.
+const MUCH = 200;
 process.on('uncaughtException', (err) => { process.exitCode = 1; console.error(err); throw err; });
 
 /** A finished run with a diary of `n` events of `size` bytes. */
@@ -40,7 +42,7 @@ test('200 readers who never read cost little memory, the server answers, and the
   // In a process of its own, where the memory of the readers doesn't count.
   const server = await second(), at = new URL(server.base).port, me = browser({ base: server.base }), people = Array.from({ length: 20 }, () => browser()), { id } = await me.ends((await me.slow({ steps: 1 })).id);
   await server.in(`const all = tables().p.events.all({ id: '${id}', after: 0, limit: 100 }), end = all.at(-1); tables().own.prepare('DELETE FROM events WHERE id = ? AND seq = ?').run('${id}', end.seq);
-    for (let i = 0; i < 38; i++) tables().p.addEvent.run({ id: '${id}', seq: end.seq + i, at: 1, type: 'run.progress', body: JSON.stringify({ step: 1, views: { m: 'x'.repeat(100000) } }) }); tables().p.addEvent.run({ id: '${id}', seq: end.seq + 38, at: 1, type: 'run.done', body: end.body });`);
+    for (let i = 0; i < ${MUCH}; i++) tables().p.addEvent.run({ id: '${id}', seq: end.seq + i, at: 1, type: 'run.progress', body: JSON.stringify({ step: 1, views: { m: 'x'.repeat(100000) } }) }); tables().p.addEvent.run({ id: '${id}', seq: end.seq + ${MUCH}, at: 1, type: 'run.done', body: end.body });`);
   const rss = () => server.in('return process.memoryUsage.rss()'), before = await rss();
   const all = await Promise.all(Array.from({ length: 200 }, (_, i) => silent({ key: me.key, from: people[i % 20].from }, id, at)));
   await sleep(300);
@@ -57,10 +59,12 @@ test('200 readers who never read cost little memory, the server answers, and the
   await server.stop();
 });
 test('live: somebody who stops reading is cut off after a while and the run goes on, for the others as well', async () => {
-  const me = browser(), { id } = await me.slow({ steps: 900, ms: 5 }), dead = await silent(me, id), ears = me.listen(id);
+  const me = browser(), { id } = await me.slow({ steps: 1800, ms: 5 }), dead = await silent(me, id), ears = me.listen(id);
   await me.runs(id);
-  const { diary } = lanes.server.working, { note, openNow } = await import('../../services/ml/stream.js');
+  const { diary } = lanes.server.working, { note, openNow, say } = await import('../../services/ml/stream.js');
   for (let i = 0; i < 38; i++) { note(diary, 'run.progress', { step: 0, views: { m: { rows: 'x'.repeat(100_000) } } }); if (i % 8 === 7) await sleep(20); }
+  // What is only told is not kept for him, so it fills nothing but the connection.
+  for (let i = 0; i < MUCH; i++) { say(id, 'run.feed', { want: [], x: 'x'.repeat(100_000) }); await sleep(2); }
   await until('the run works on', async () => (await me.run(id)).step > 0);
   await until('the silent one is cut off', () => openNow() === 1, 6000);
   await ears.done;
@@ -70,10 +74,10 @@ test('live: somebody who stops reading is cut off after a while and the run goes
   dead.end();
 });
 test('the account is deleted or the run goes to one while an old diary is read: the stream ends, nothing else happens', async () => {
-  const me = browser(), { id } = await heavy(me), slow = await silent(me, id);
+  const me = browser(), { id } = await heavy(me, MUCH), slow = await silent(me, id);
   await me.del(`/runs/${id}`);
   await until('it ends', () => { slow.res.read(); return slow.res.destroyed || slow.res.readableEnded; }, 5000);
-  const two = await heavy(me), again = await silent(me, two.id);
+  const two = await heavy(me, MUCH), again = await silent(me, two.id);
   await me.join('ivy');
   await until('it ends', () => { again.res.read(); return again.res.destroyed || again.res.readableEnded; }, 5000);
   assert.equal((await browser().get('/status')).http, 200);

@@ -35,7 +35,7 @@ over the few runs that wait, work or pause (partial, `WHERE status IN …`).
 |---|---|
 | `rows` | the pack of a data set as it was sent, its recipe |
 | `inputs` | what a run was given when the numbers came with the order, or what is known of its file. Dropped when the run is over |
-| `events` | the events of a run, for streams that come back. Dropped 24 hours after its end |
+| `events` | the events of a run, for streams that come back. Dropped 24 hours after its end, or when the visitor has three newer runs |
 | `results`, `states` | result with curves, trained model |
 | `keeps` | what a run with a file goes on with after a pause. Dropped at its end |
 
