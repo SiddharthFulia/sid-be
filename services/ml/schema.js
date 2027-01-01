@@ -30,20 +30,19 @@ const ID = 'TEXT NOT NULL CHECK (length(id) = 22)';
 const SIZE = 'INTEGER NOT NULL CHECK (bytes >= 0)';
 // ml_room counts what everybody has, by triggers, so that no sum has to walk through a table. The line with owner ''
 // is everybody together. Who has nothing has no line.
-const counted = (table, what) => `
-  CREATE TRIGGER IF NOT EXISTS ${table}_came AFTER INSERT ON ${table} BEGIN
+const came = (what) => `BEGIN
     INSERT INTO ml_room (owner) VALUES (NEW.owner), ('') ON CONFLICT (owner) DO NOTHING;
     UPDATE ml_room SET bytes = bytes + NEW.bytes, ${what} = ${what} + 1 WHERE owner IN (NEW.owner, '');
-  END;
-  CREATE TRIGGER IF NOT EXISTS ${table}_went AFTER DELETE ON ${table} BEGIN
+  END`;
+const went = (what) => `BEGIN
     INSERT INTO ml_gone (id, due) VALUES (OLD.id, 0) ON CONFLICT (id) DO UPDATE SET due = 0;
     UPDATE ml_room SET bytes = bytes - OLD.bytes, ${what} = ${what} - 1 WHERE owner IN (OLD.owner, '');
-  END;
-  CREATE TRIGGER IF NOT EXISTS ${table}_grew AFTER UPDATE OF bytes, owner ON ${table} WHEN NEW.bytes <> OLD.bytes OR NEW.owner <> OLD.owner BEGIN
+  END`;
+const grew = (what) => `WHEN NEW.bytes <> OLD.bytes OR NEW.owner <> OLD.owner BEGIN
     INSERT INTO ml_room (owner) VALUES (NEW.owner) ON CONFLICT (owner) DO NOTHING;
     UPDATE ml_room SET bytes = bytes - OLD.bytes, ${what} = ${what} - 1 WHERE owner IN (OLD.owner, '');
     UPDATE ml_room SET bytes = bytes + NEW.bytes, ${what} = ${what} + 1 WHERE owner IN (NEW.owner, '');
-  END;`;
+  END`;
 /** Who stands in the line or works. A paused run doesn't. */
 export const ACTIVE = "status IN ('queued', 'feeding', 'running')";
 
@@ -164,15 +163,32 @@ const SCHEMA = `
     temperature REAL,                           -- the highest
     PRIMARY KEY (day, model, lane, ending)
   ) WITHOUT ROWID;
-  ${counted('ml_datasets', 'datasets')}
-  ${counted('ml_runs', 'runs')}
-  ${counted('ml_models', 'models')}
+  CREATE TRIGGER IF NOT EXISTS ml_datasets_came AFTER INSERT ON ml_datasets ${came('datasets')};
+  CREATE TRIGGER IF NOT EXISTS ml_datasets_went AFTER DELETE ON ml_datasets ${went('datasets')};
+  CREATE TRIGGER IF NOT EXISTS ml_datasets_grew AFTER UPDATE OF bytes, owner ON ml_datasets ${grew('datasets')};
+  CREATE TRIGGER IF NOT EXISTS ml_runs_came AFTER INSERT ON ml_runs ${came('runs')};
+  CREATE TRIGGER IF NOT EXISTS ml_runs_went AFTER DELETE ON ml_runs ${went('runs')};
+  CREATE TRIGGER IF NOT EXISTS ml_runs_grew AFTER UPDATE OF bytes, owner ON ml_runs ${grew('runs')};
+  CREATE TRIGGER IF NOT EXISTS ml_models_came AFTER INSERT ON ml_models ${came('models')};
+  CREATE TRIGGER IF NOT EXISTS ml_models_went AFTER DELETE ON ml_models ${went('models')};
+  CREATE TRIGGER IF NOT EXISTS ml_models_grew AFTER UPDATE OF bytes, owner ON ml_models ${grew('models')};
 `;
 
 const OWN = JSON.stringify([...SCHEMA.matchAll(/CREATE (?:TABLE|INDEX|TRIGGER) IF NOT EXISTS (\w+)/g)].map(([, name]) => name));
 const missing = db.prepare('SELECT COUNT(*) FROM json_each(?) WHERE value NOT IN (SELECT name FROM sqlite_master)').pluck();
 
 const ready = (where, sql) => Object.fromEntries(Object.entries(sql).map(([name, text]) => [name, where.prepare(text)]));
+
+// Apart from the words CREATE TABLE, because services/dbCopies reads the tables of sid.db out of the source, and looks
+// for a copy of it from before each new one. These are in the other file, and have no copy.
+const SHAPES = {
+  rows:    'id TEXT PRIMARY KEY NOT NULL, head TEXT NOT NULL, recipe TEXT, body BLOB NOT NULL',
+  inputs:  'id TEXT PRIMARY KEY NOT NULL, head TEXT NOT NULL, body BLOB NOT NULL',
+  events:  'id TEXT NOT NULL, seq INTEGER NOT NULL, at INTEGER NOT NULL, type TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY (id, seq)',
+  results: 'id TEXT PRIMARY KEY NOT NULL, result TEXT, curves TEXT, note TEXT',
+  keeps:   'id TEXT PRIMARY KEY NOT NULL, pass INTEGER NOT NULL, part INTEGER NOT NULL, body BLOB NOT NULL',
+  states:  'id TEXT PRIMARY KEY NOT NULL, body BLOB NOT NULL',
+};
 
 /**
  * The file with the numbers. secure_delete: a deleted page is filled with zeros at once, so the numbers are gone from
@@ -188,14 +204,7 @@ function openPrivate() {
   own.pragma('journal_mode = WAL');
   own.pragma('synchronous = NORMAL');
   own.pragma('secure_delete = ON');
-  own.exec(`
-    CREATE TABLE IF NOT EXISTS rows    (id TEXT PRIMARY KEY NOT NULL, head TEXT NOT NULL, recipe TEXT, body BLOB NOT NULL);
-    CREATE TABLE IF NOT EXISTS inputs  (id TEXT PRIMARY KEY NOT NULL, head TEXT NOT NULL, body BLOB NOT NULL);
-    CREATE TABLE IF NOT EXISTS events  (id TEXT NOT NULL, seq INTEGER NOT NULL, at INTEGER NOT NULL, type TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY (id, seq));
-    CREATE TABLE IF NOT EXISTS results (id TEXT PRIMARY KEY NOT NULL, result TEXT, curves TEXT, note TEXT);
-    CREATE TABLE IF NOT EXISTS keeps   (id TEXT PRIMARY KEY NOT NULL, pass INTEGER NOT NULL, part INTEGER NOT NULL, body BLOB NOT NULL);
-    CREATE TABLE IF NOT EXISTS states  (id TEXT PRIMARY KEY NOT NULL, body BLOB NOT NULL);
-  `);
+  for (const [name, columns] of Object.entries(SHAPES)) own.exec(`CREATE TABLE IF NOT EXISTS ${name} (${columns})`);
   return own;
 }
 
