@@ -41,6 +41,7 @@ function make(r, n, room, most) {
 }
 export default {
   level: 'medium',
+  sections: ['strings'],
   call: {
     name: 'writeOut',
     takes: { text: { type: 'string', label: 'Short form', least: 0, upTo: 100000, most: 16, letters: 'a-z0-9\\[\\]', lettersSay: 'only small letters, digits and the brackets [ ]' } },

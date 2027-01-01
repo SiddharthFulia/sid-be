@@ -2,6 +2,7 @@
 const span = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + i)
 export default {
   level: 'easy',
+  sections: ['arrays'],
   call: {
     name: 'keepOnce',
     takes: { visits: { type: 'int[]', label: 'Visits in order', min: 0, max: 1000000, least: 0, upTo: 100000, most: 10 } },

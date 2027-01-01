@@ -6,6 +6,7 @@ const lampsOf = (x) => { const row = bitsOf(x, 31); return worthOf(31).filter((_
 const onesOf = (x) => lampsOf(x).length
 export default {
   level: 'easy',
+  sections: ['backtracking', 'dp-advanced'],
   call: {
     name: 'allSignals',
     takes: { working: { type: 'int', label: 'Working lamps', min: 0, max: 1000000000, most: 63 } },

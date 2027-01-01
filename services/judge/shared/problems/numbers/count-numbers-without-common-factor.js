@@ -3,6 +3,7 @@ const isPrime = (n) => { if (n < 2) return false; for (let d = 2; d * d <= n; d+
 const primeUpTo = (n) => { while (n > 2 && !isPrime(n)) n--; return Math.max(n, 1) }
 export default {
   level: 'medium',
+  sections: ['number-theory'],
   call: {
     name: 'fullRounds',
     takes: { n: { type: 'long', label: 'Lamps in the ring', min: 1, max: 1000000000000, most: 60 } },

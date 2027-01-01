@@ -3,6 +3,7 @@ const upTo = (n) => Array.from({ length: n }, (_, i) => i)
 const rises = (list) => list.every((x, i) => !i || list[i - 1] <= x)
 export default {
   level: 'easy',
+  sections: ['two-pointers'],
   call: {
     name: 'mergeLists',
     takes: {

@@ -30,6 +30,7 @@ const treeFrom = (sorted, top) => {
 const swapped = (cells, x, y) => cells.map((v) => (v === x ? y : v === y ? x : v))
 export default {
   level: 'hard',
+  sections: ['binary-trees'],
   call: {
     name: 'repairTree',
     takes: { root: { type: 'tree', label: 'Tree with two swapped values', min: 0, max: 1000000000, least: 2, upTo: 50000, most: 11 } },

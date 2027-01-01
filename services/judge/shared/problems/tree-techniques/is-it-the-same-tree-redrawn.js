@@ -31,6 +31,7 @@ function grown(n, int, deep) {
 }
 export default {
   level: 'hard',
+  sections: ['advanced-graphs'],
   call: {
     name: 'sameMolecule',
     takes: {

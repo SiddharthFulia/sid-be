@@ -2,6 +2,7 @@
 const list = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}` : String(xs[0]))
 export default {
   level: 'medium',
+  sections: ['binary-search', 'matrices'],
   call: {
     name: 'smallestLimit',
     takes: { heights: { type: 'int[][]', label: 'Heights of the slabs in cm', min: 0, max: 1000, least: 1, upTo: 100, most: 5 } },

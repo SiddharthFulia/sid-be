@@ -1,6 +1,7 @@
 // Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
 export default {
   level: 'medium',
+  sections: ['heaps'],
   call: {
     name: 'copyWidths',
     takes: { n: { type: 'int', label: 'How many widths', min: 1, max: 1600, most: 15 } },

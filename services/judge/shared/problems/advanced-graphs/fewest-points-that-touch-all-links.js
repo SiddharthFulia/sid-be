@@ -1,7 +1,7 @@
 // Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
 const upTo = (k) => Array.from({ length: k }, (_, i) => i)
 export default {
-  level: 'hard',
+  level: 'very hard',
   call: {
     name: 'placeBoxes',
     takes: {

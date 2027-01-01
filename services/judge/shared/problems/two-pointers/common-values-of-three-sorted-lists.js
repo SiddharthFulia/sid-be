@@ -4,6 +4,7 @@ const NAMES = ['north', 'east', 'south']
 const rising = (r, n, most) => r.ints(n, 1, most).sort((a, b) => a - b)
 export default {
   level: 'easy',
+  sections: ['binary-search'],
   call: {
     name: 'heardByAll',
     takes: {

@@ -2,6 +2,7 @@
 const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + i)
 export default {
   level: 'easy',
+  sections: ['arrays'],
   call: {
     name: 'turnAround',
     takes: { wagons: { type: 'int[]', label: 'Wagons', min: 0, max: 1000000, least: 0, upTo: 100000, most: 10 } },

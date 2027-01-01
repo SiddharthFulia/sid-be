@@ -3,6 +3,7 @@ const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a +
 const upTo = (r) => (r === 1 ? 'rank 1' : r === 2 ? 'rank 1 or 2' : `rank 1 to ${r}`)
 export default {
   level: 'medium',
+  sections: ['offline-methods'],
   call: {
     name: 'risingTrips',
     takes: { people: { type: 'int[]', label: 'People in each town', min: 1, max: 1000000000, least: 1, upTo: 20000, most: 8 } },

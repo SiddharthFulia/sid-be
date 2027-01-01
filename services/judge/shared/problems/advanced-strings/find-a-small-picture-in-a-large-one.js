@@ -3,6 +3,7 @@ const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a +
 const some = (n, one, more) => (n === 1 ? `1 ${one}` : `${n} ${more}`)
 export default {
   level: 'hard',
+  sections: ['matrices'],
   call: {
     name: 'countPlaces',
     takes: {

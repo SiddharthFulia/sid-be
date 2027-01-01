@@ -11,7 +11,8 @@ function valley(n, count, int, many) {
   return { n, roads, important }
 }
 export default {
-  level: 'hard',
+  level: 'very hard',
+  sections: ['shortest-paths', 'dp-advanced'],
   call: {
     name: 'fewestHours',
     takes: {

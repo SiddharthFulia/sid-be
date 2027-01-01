@@ -3,6 +3,7 @@ const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a +
 const name = (p) => 'ABCDEFGH'[p]
 export default {
   level: 'hard',
+  sections: ['range-queries', 'geometry'],
   call: {
     name: 'sheepOnPhotos',
     takes: {

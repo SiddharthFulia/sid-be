@@ -2,6 +2,7 @@
 const range = (n, from = 0) => Array.from({ length: n }, (_, i) => from + i)
 export default {
   level: 'medium',
+  sections: ['dp-grids'],
   call: {
     name: 'cableLengths',
     takes: { hall: { type: 'string[]', label: 'Rows of the hall', least: 1, upTo: 150, most: 6 } },

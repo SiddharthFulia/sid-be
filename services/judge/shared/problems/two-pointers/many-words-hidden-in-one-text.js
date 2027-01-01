@@ -4,6 +4,7 @@ const list = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs.at
 const total = (words) => words.reduce((sum, word) => sum + word.length, 0)
 export default {
   level: 'medium',
+  sections: ['strings', 'offline-methods'],
   call: {
     name: 'wordsFinished',
     takes: {

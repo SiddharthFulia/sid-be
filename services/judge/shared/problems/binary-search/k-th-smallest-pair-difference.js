@@ -3,6 +3,7 @@ const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a +
 const pairsOf = (n) => (n * (n - 1)) / 2
 export default {
   level: 'hard',
+  sections: ['two-pointers', 'sorting'],
   call: {
     name: 'kthGap',
     takes: {

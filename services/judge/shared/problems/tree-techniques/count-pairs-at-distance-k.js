@@ -8,7 +8,7 @@ function search(links, start, cut = []) {
   return { up, far, order }
 }
 export default {
-  level: 'hard',
+  level: 'very hard',
   call: {
     name: 'countCourses',
     takes: {

@@ -2,6 +2,7 @@
 const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + i)
 export default {
   level: 'easy',
+  sections: ['graph-search'],
   call: {
     name: 'largestIsland',
     takes: { bay: { type: 'string[]', label: 'Rows of the map', least: 1, upTo: 300, most: 7 } },

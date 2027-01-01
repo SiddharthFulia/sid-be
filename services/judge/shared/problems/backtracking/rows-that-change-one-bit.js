@@ -2,6 +2,7 @@
 const ones = (x) => [...x.toString(2)].filter((d) => d === '1').length
 export default {
   level: 'medium',
+  sections: ['bits'],
   call: {
     name: 'fieldsOfDisc',
     takes: { n: { type: 'int', label: 'Marks on a field', min: 1, max: 16, most: 4 } },

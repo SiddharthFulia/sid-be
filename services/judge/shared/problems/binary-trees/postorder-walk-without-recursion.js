@@ -2,6 +2,7 @@
 const branch = (n, side = 0) => { const out = [0]; for (let i = 1; i < n; i++) out.push(...(side ? [null, i % 1000] : [i % 1000, null])); if (n > 1 && !side) out.pop(); return out }
 export default {
   level: 'medium',
+  sections: ['stacks-and-queues'],
   call: {
     name: 'leavesFirst',
     takes: { root: { type: 'tree', label: 'Folders, level by level', min: -1000, max: 1000, least: 0, upTo: 50000, most: 11, stays: true } },

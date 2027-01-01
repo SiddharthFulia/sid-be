@@ -2,6 +2,7 @@
 const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + i)
 export default {
   level: 'medium',
+  sections: ['advanced-strings', 'search-trees'],
   call: {
     name: 'mostPoints',
     takes: { cards: { type: 'int[]', label: 'Cards in your hand', min: 0, max: 1000000000, least: 2, upTo: 50000, most: 6 } },

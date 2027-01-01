@@ -2,6 +2,7 @@
 const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + i)
 export default {
   level: 'hard',
+  sections: ['two-pointers', 'sliding-window'],
   call: {
     name: 'shortestExposure',
     takes: { flashes: { type: 'int[][]', label: 'Flashes of each light', min: 0, max: 1000000, least: 1, upTo: 1000, most: 4 } },

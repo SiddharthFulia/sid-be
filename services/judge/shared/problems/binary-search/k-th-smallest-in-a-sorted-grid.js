@@ -4,6 +4,7 @@ const cellsOf = (heights) => heights.flatMap((row, r) => row.map((_, c) => [r, c
 const upTo = (heights, level) => cellsOf(heights).filter(([r, c]) => heights[r][c] <= level)
 export default {
   level: 'medium',
+  sections: ['heaps', 'matrices'],
   call: {
     name: 'kthHeight',
     takes: {

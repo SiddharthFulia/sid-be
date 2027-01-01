@@ -2,7 +2,8 @@
 const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + i)
 const name = (q) => 'ABCDEFGH'[q]
 export default {
-  level: 'hard',
+  level: 'very hard',
+  sections: ['range-queries'],
   call: {
     name: 'kthCheapest',
     takes: {

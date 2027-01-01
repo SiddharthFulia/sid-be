@@ -5,6 +5,7 @@ const freeIn = (f) => [...f.keys()].filter((i) => f[i] === '.')
 const toMove = (free) => (free % 2 ? 'X' : 'O')
 export default {
   level: 'medium',
+  sections: ['backtracking'],
   call: {
     name: 'caramelsForX',
     takes: { board: { type: 'string[]', label: 'Board, three rows', least: 3, upTo: 3, most: 3 } },

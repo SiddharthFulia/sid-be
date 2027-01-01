@@ -1,6 +1,7 @@
 // Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
 export default {
   level: 'easy',
+  sections: ['hashing'],
   call: {
     name: 'emptyPlaces',
     takes: { stickers: { type: 'int[]', label: 'Stickers', min: 1, max: 50000, least: 1, upTo: 50000, most: 8 } },

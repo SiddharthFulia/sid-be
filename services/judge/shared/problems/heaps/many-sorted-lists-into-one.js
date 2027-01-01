@@ -2,6 +2,7 @@
 const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + i)
 export default {
   level: 'hard',
+  sections: ['sorting', 'linked-lists'],
   call: {
     name: 'mergeLists',
     takes: { lists: { type: 'int[][]', label: 'Sorted lists', min: -1000000000, max: 1000000000, least: 0, upTo: 10000, most: 6 } },

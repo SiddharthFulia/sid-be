@@ -28,6 +28,7 @@ const misplaced = (cells) => {
 }
 export default {
   level: 'easy',
+  sections: ['binary-search'],
   call: {
     name: 'nearestValue',
     takes: {
