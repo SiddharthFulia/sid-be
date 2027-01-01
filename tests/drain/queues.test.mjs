@@ -24,9 +24,12 @@ test('an answer that is being written is finished, one that comes now waits in t
   await S.until('writing', () => run(first).status === 'running');
   const item = (await S.work()).items.find((i) => i.kind === 'chat');
   assert.deepEqual([item.where, item.normal, item.force], ['messages', 'finishes', 'goes-back']);
+  S.broker.slowCancel(2000);
   S.drain(name, 30_000);
+  await S.until('it has heard the notice', () => S.care(`process-${CONSUMER}.json`).ending);
+  const second = await say('hello');                 // comes to the consumer while that is taking its leave
   await S.until('no one listens', () => S.broker.consumers('agent_runs') === 0);
-  const second = await say('hello');
+  S.broker.slowCancel(0);
   await S.until('in the queue', () => S.broker.depth('agent_runs') === 1);
   await S.until('nothing left', () => S.care(`process-${CONSUMER}.json`).left === 0);
   assert.deepEqual([run(first).status, run(second).status], ['done', 'queued']);
