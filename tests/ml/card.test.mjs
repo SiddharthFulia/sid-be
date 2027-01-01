@@ -203,6 +203,14 @@ test('the card takes more rows of a sample set than a browser can carry', async 
   const all = await me.post('/runs', { model: 't-sne', where: 'gpu', data: { set: 'mixture-large', rows: 60_000 } });
   assert.deepEqual([all.http, all.code], [400, 'UNFIT'], all.text); assert.match(all.message, /at most 50,000 rows/);
 });
+test('a PC that is too full to begin a run says so, and nobody reads that their data were wrong', async () => {
+  const me = browser(); await on();
+  const { id } = await me.order(set); assert.equal(await fetchNext().then((a) => a.runId ?? a), id);
+  assert.equal((await pc.post('/ml-failed', { runId: id, code: 'BUSY' })).http, 200);
+  const run = await me.ends(id);
+  assert.deepEqual([run.status, run.code, run.error], ['failed', 'BUSY', 'The computer with the graphics card was too busy to begin this run. Try it again in a moment.']);
+});
+
 test('words from the PC that are odd do no harm', async () => {
   const me = browser(); await on();
   const { id } = await me.order(set); await fetchNext();

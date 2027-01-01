@@ -26,3 +26,6 @@ export const ENDS = {
   INTERRUPTED: 'The server was restarted in the middle of this run more than once. Please start it again.',
   FAILED: 'The training did not work out. Other settings or other data may help.',
 };
+const ON_THE_CARD = { BUSY: 'The computer with the graphics card was too busy to begin this run. Try it again in a moment.' };
+/** The sentence for it. */
+export const endOf = (code, lane) => (lane === 'gpu' && ON_THE_CARD[code]) || ENDS[code] || ENDS.FAILED;
