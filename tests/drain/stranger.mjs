@@ -6,7 +6,10 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { startStand } from './stand.mjs';
+
+// Without the real PM2 and broker: this is about the stand-in for PM2, which is also what runs on a PC.
+process.env.STRESS_PM2 = 'no'; delete process.env.RABBITMQ_REAL;
+const { startStand } = await import('./stand.mjs');
 
 const say = (text) => console.log(text), sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
 let red = 0;

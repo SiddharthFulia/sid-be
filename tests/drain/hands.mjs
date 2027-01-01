@@ -20,6 +20,7 @@ const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
 /** `env`: for every process. `run`: an empty folder; the data of the server lies in <run>/home. */
 export async function startHands({ run, env, outside, log }) {
   const home = path.join(run, 'home'), pids = path.join(run, 'pids'), signals = path.join(run, 'signals');
+  if (fs.existsSync(pids)) throw new Error(`${run} was used before. Its numbers are of processes that are long gone.`);
   for (const f of [home, pids, signals, path.join(run, 'tmp')]) fs.mkdirSync(f, { recursive: true });
   const { apps } = createRequire(import.meta.url)(path.join(ROOT, 'ecosystem.config.cjs'));
   const out = fs.createWriteStream(log, { flags: 'a' });

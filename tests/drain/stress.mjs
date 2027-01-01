@@ -23,6 +23,11 @@ import { scenes } from './scenes.mjs';
 const args = Object.fromEntries(process.argv.slice(2).join(' ').split('--').filter(Boolean).map((a) => { const [k, ...v] = a.trim().split(/[ =]+/); return [k, v.join(' ') || 'yes']; }));
 const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
 const PORT = Number(args.port ?? process.env.PORT ?? 4179), LANES = Number(args.lanes ?? 1), lane = Number(args.lane ?? 0);
+// It starts and ends processes all the time and takes the whole processor, so its place is GitHub's machine.
+if (process.env.GITHUB_ACTIONS !== 'true' && process.env.STRESS_HERE !== 'yes') {
+  console.log('This goes on GitHub\'s machine: push a branch named linux-check-drain-<n>. With STRESS_HERE=yes it starts here all the same.');
+  process.exit(2);
+}
 const seed = args.seed && args.seed !== 'yes' ? args.seed : randomBytes(3).toString('hex');
 const born = Date.now(), say = (text) => console.log(`${((Date.now() - born) / 1000).toFixed(0).padStart(4)} s ${LANES > 1 || args.lane ? `[${lane}] ` : ''}${text}`);
 
