@@ -154,6 +154,7 @@ plan() {
     if done_with "$t"; then say "  there     $t  $(field "$t" 3)  $(du -sm "$J/lang/$t" 2>/dev/null | cut -f1) MB"; continue; fi
     say "  to come   $t  $(field "$t" 3)  $mb MB, $load MB to load"; sum=$((sum + mb)); [ "$load" -gt "$most" ] && most=$load
   done
+  [ "$MODE" = system ] || [ -e "/var/lib/systemd/linger/$ME" ] || say "  The services of $ME do not run without a login yet. The setup tries to change that; if the system says no, it needs once, over SSH: sudo loginctl enable-linger $ME"
   NEED=$((sum + most * 3)); say "Together $sum MB more, free are $left MB."
   ROOM_LEFT=$((left - NEED))
 }
