@@ -53,6 +53,7 @@ const NO_COMPRESSION_PATHS = [
   /^\/api\/ml\/runs\/[^/]+\/events$/,               // SSE — training
   /^\/api\/admin\/care\//,                         // SSE: the jobs on the server
   /^\/api\/ml\/live$/,                             // SSE — how the training places are doing
+  /^\/api\/admin\/ml\/live$/,                       // SSE — training, for the owner
   /^\/api\/city-graphs\/[^/]+\/graph\.json\.gz$/,  // pre-gzipped BLOB (manual header)
   /^\/api\/qr-saves\/[^/]+$/,                      // base64 png_data_url — poor ratio
   /^\/api\/job-logs\//,                            // polled at 500 ms — keep raw

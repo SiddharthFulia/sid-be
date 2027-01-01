@@ -6,6 +6,7 @@
 //   3. The door closes. Who still waits is told that it did not work out, streams end, and the process is gone.
 
 import logger from '../../helpers/logger.js';
+import { closeLive } from '../../controllers/admin/ml.js';
 import { closeStreams as closeMlStreams } from '../../controllers/ml/index.js';
 import { closeStreams as closeChatStreams } from '../../controllers/swarm/index.js';
 import { disconnect as disconnectBroker } from '../aiVideo/messageQueue.js';
@@ -67,6 +68,7 @@ export function beginAndEnd(server) {
     const closed = new Promise((r) => { server.close(r); });
     closeChatStreams();
     closeMlStreams();
+    closeLive();
     endStreams();
     closeRelay();
     closePc();
