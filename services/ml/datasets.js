@@ -9,6 +9,7 @@ import { send } from './large.js';
 import { letGoOfDeleted } from './line.js';
 import { checkNumbers, unpack } from './pack.js';
 import { tables } from './schema.js';
+import { touched } from './stream.js';
 
 const json = (text) => (text ? JSON.parse(text) : null);
 
@@ -20,7 +21,7 @@ export async function add(who, body) {
   const data = datasetIn(pack);
   assertRoom(owner, 'datasets', body.length);
   takeBytes(who, body.length);
-  return withLarge('rows', body, (id) => { assertRoom(owner, 'datasets', body.length); return showDataset(addDataset(id, owner, data, body.length)); });
+  return withLarge('rows', body, (id) => { assertRoom(owner, 'datasets', body.length); const made = showDataset(addDataset(id, owner, data, body.length)); touched({ owner }); return made; });
 }
 export function list({ owner }, query) {
   const { limit, at, before } = pageIn(query), rows = tables().q.datasets.all({ owner, at, before, limit: limit + 1 });
@@ -48,14 +49,16 @@ export function change({ owner }, id, body) {
     p.setRecipe.run({ id, recipe });
   }
   q.setDataset.run({ id, owner, name, bytes: Math.max(0, bytes), at: Date.now(), endsAt: endsAt(owner) });
+  touched({ owner });
   return one({ owner }, id);
 }
 /** With all runs on it and their models. */
 export function remove({ owner }, id) {
   const { q } = tables();
   datasetOf(owner, id);
-  const gone = inOne(() => { const count = q.countOfDataset.get({ dataset: id, owner }); q.dropDataset.run({ id, owner }); return count; });
+  const runs = q.idsOfDataset.all({ dataset: id, owner }).map((r) => r.id), gone = inOne(() => { const count = q.countOfDataset.get({ dataset: id, owner }); q.dropDataset.run({ id, owner }); return count; });
   letGoOfDeleted();
+  touched({ owner, gone: runs });
   clearSoon();
   return gone;
 }
