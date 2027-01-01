@@ -31,7 +31,7 @@ test('no question walks through a table', () => {
   assert.deepEqual(sorts, []);
 });
 test('with many rows the triggers and the joins stay small as well', () => {
-  const at = Date.now(), add = db.prepare(QUERIES.addRun), base = { ipHash: 'x', request: null, name: null, model: 'test-slow', way: null, params: '{}', seed: 1, lane: 'server', look: 0, kind: 'none', setId: null, options: null, datasetId: null, rows: 0, columns: 0, classes: 0, fromRows: null, print: null, passes: 0, parts: 0, ops: 0, bytes: 10, endsAt: at + DAY };
+  const at = Date.now(), add = db.prepare(QUERIES.addRun), base = { ipHash: 'x', request: null, name: null, model: 'test-slow', way: null, params: '{}', seed: 1, lane: 'server', auto: 0, look: 0, kind: 'none', setId: null, options: null, datasetId: null, rows: 0, columns: 0, classes: 0, fromRows: null, print: null, passes: 0, parts: 0, ops: 0, bytes: 10, endsAt: at + DAY };
   db.transaction(() => { for (let i = 0; i < 20_000; i++) { const id = store.newId(); add.run({ ...base, id, owner: `k:many${i % 200}`, at: at - i }); db.prepare("UPDATE ml_runs SET status = 'done', finishedAt = ? WHERE id = ?").run(at, id); } })();
   const t = performance.now();
   for (let i = 0; i < 200; i++) tables().q.runs.all({ owner: 'k:many7', status: null, at: at + 1, before: '', limit: 21 });

@@ -302,7 +302,7 @@ name of a column. A line has its own `at`, and the lines stand in order. A `what
 | `slot` | `attempt` | its turn, from 1. Above 1 it begins anew or goes on, as `run.started.goesOn` says; the log goes on in either case |
 | `loaded` | `rows`, `columns`, `bytes`, `ms` | the numbers are where the training is. `bytes`: as they are in memory there. Not for a file, which comes in pieces |
 | `piece` | `pass`, `passes`, `part`, `parts`, `rows`, `bytes`, `ms`, `count?` | a piece was learned. `pass` and `part` count from 1. `bytes`: not zipped. `ms`: since the one before. Several within a second are one line: `count` of them, `part` of the last, the rest as sums |
-| `phase` | `phase` | a phase that comes for the first time in this run, with the id of the frames |
+| `phase` | `phase` | a phase that comes for the first time in this run (again when the run begins anew), with the id of the frames |
 | `round` | `step`, `of`, `loss?`, `score?` | the first at once, then one a second at most and fewer in long runs, and always the last. `loss` and `score` are `loss` and `accuracy` of the points, when the model has them |
 | `use` | `memory`, `temperature?`, `load?`, `speed?` | every 5 s. Bytes; °C and only on the card; percent, 100 is one whole core or the whole card; rows a second and only where they can be counted |
 | `kept` | `bytes` | what it has learned was put aside: a restart goes on from here |

@@ -21,7 +21,7 @@ against the indexes).
 | Table | One row per | Notes |
 |---|---|---|
 | `ml_datasets` | saved data set | name, size, `endsAt` (moved on by every use) |
-| `ml_runs` | run | settings as they really ran, place in the line (`lane`, `status`, `queuedAt`), scores, the most memory, the highest temperature. `why`: why it is paused, and of a run that is done whether its time or its memory ended it early. `ipHash` only while it waits or works. `datasetId` goes with its data set (`ON DELETE CASCADE`) |
+| `ml_runs` | run | settings as they really ran, place in the line (`lane`, `status`, `queuedAt`), whether the server chose the place (`auto`) and how often it changed it (`moves`), scores, the most memory, the highest temperature. `why`: why it is paused, and of a run that is done whether its time or its memory ended it early. `ipHash` only while it waits or works. `datasetId` goes with its data set (`ON DELETE CASCADE`) |
 | `ml_models` | trained model | goes with its run |
 | `ml_room` | owner with something in here | bytes and counts, kept by triggers so that no sum walks through a table. The row with owner `''` is everybody together |
 | `ml_gone` | id whose numbers are to be cleared | written by the trigger of the delete, in the same step. New things stand here for ten minutes before they have their line |
