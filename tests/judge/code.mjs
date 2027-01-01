@@ -22,6 +22,8 @@ export const CHATTY = js(`console.log('hello', ${ARG}.length); const n = ${ARG}.
 export const TYPO = js('return (1');
 export const TYPO_PY = `def ${snake(NAME)}(x)\n    return 1`;
 export const DEEP = js(`return ${NAME}(${ARG}) + 1`);
+/** Right, but it works for so many ms in every test. */
+export const late = (ms) => GOOD.replace('{', `{ for (const end = Date.now() + ${ms}; Date.now() < end;);`);
 /** Its answer can be read, but not be written down again. */
 export const ABYSS = js("JSON.stringify = () => '['.repeat(200000) + ']'.repeat(200000); return 1");
 /** Good, but never the same text twice, so no old result answers it. */
