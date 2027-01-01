@@ -14,7 +14,7 @@ import { openToRead, ready as prepared } from './file.js';
 import { questions } from './list.js';
 import { READS, runsSql } from './sql.js';
 
-const side = new Side('../services/algo/write.js', { idle: Infinity, heap: 96 });
+const side = new Side('../services/algo/write.js', { idle: 600_000, heap: 96 });
 const log = new Side('../services/algo/settle.js', { idle: 60_000, heap: 32, nice: 5 });
 const sizeOf = (file) => { try { return fs.statSync(file).size; } catch { return 0; } };
 const AGAIN = 60_000, FRESH = 60_000, CUT = 250;
