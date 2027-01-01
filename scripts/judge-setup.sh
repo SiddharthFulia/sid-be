@@ -363,6 +363,9 @@ U
   ctl daemon-reload; ctl enable --quiet sid-judge.socket; ctl restart sid-judge.socket
 }
 
+not_measuring() { # a file for the measurements on GitHub: with it the room takes other ways to read files
+  [ ! -e "$J/measure" ] || stop 'The room is set to measuring. That is for tests only, so the setup does not finish. Take the file "measure" out of its folder.'
+}
 prove() { # every wall and every language, by the server's own code; writes installed.json
   JUDGE_HOME=$J JUDGE_SOCKET=$SOCKET JUDGE_KIND=$MODE node "$HERE/services/judge/room/prove.mjs" "$@"
 }
@@ -375,7 +378,7 @@ install() {
   fi
   mkdir -p "$J"/{done,load,lang,bin,work}; echo "$MODE" > "$J/mode"
   exec 9> "$J/lock"; flock -n 9 || CODE=5 stop 'The setup is running already.'
-  lasting; half_renewed
+  not_measuring; lasting; half_renewed
   printf '{"version":1,"ready":false,"why":"The compilers are being put in place. That takes some minutes."}\n' > "$J/installed.new"; [ -e "$J/installed.json" ] || mv "$J/installed.new" "$J/installed.json"
   local t list n=0 all at; list=$(in_set "$@"); all=$(wc -w <<< "$list"); tr '\n' ' ' <<< "$list" > "$J/want"
   for t in $list; do
@@ -384,7 +387,7 @@ install() {
     "make_$t"; mark "$t" > "$J/done/$t"; rm -rf "${J:?}"/load/*
     say "        in place after $((SECONDS - at)) s, $(du -sm "$([[ $t =~ ^(base|gcc|gvisor) ]] && echo "$J/$([ "$t" = gvisor ] && echo gvisor || echo base)" || echo "$J/lang/$t")" | cut -f1) MB"
   done
-  room; rm -rf "$J/work" "$J/load"; mkdir -p "$J/load" "$J/work"
+  room; rm -rf "$J/work" "$J/load"; mkdir -p "$J/load" "$J/work"; not_measuring
   say 'Every wall and every language is tried'; prove
   say "gVisor $(cat "$J/gvisor/version") is in use. The button \"renew\" looks for a newer one; nothing does that by itself."
   say "Done. $(du -sm "$J" | cut -f1) MB in all, $(room_mb "$J") MB stay free."
@@ -399,7 +402,7 @@ renewed() { printf '{"at":"%s","from":"%s","to":"%s","end":"%s"}\n' "$(date -u +
 renew() {
   [ -e "$J/done/gvisor" ] || stop 'The room is not set up yet.'
   exec 9> "$J/lock"; flock -n 9 || CODE=5 stop 'The setup is running already.'
-  half_renewed; FROM=$(cat "$J/gvisor/version"); TO=; trap 'renewed failed' EXIT
+  not_measuring; half_renewed; FROM=$(cat "$J/gvisor/version"); TO=; trap 'renewed failed' EXIT
   local at=https://storage.googleapis.com/gvisor/releases d=$J/load/renew v have sum; have=$(cat "$J/gvisor/version"); rm -rf "$d"; mkdir -p "$d"; cd "$d"
   get_bwrap
   local key; key=$(fetch "${GVISOR_KEY%%|*}" "${GVISOR_KEY#*|}"); awk '/^-----END/ {p=0} p && !/^=/ {print} /^$/ {p=1}' "$key" | base64 -d > key.gpg
@@ -442,7 +445,7 @@ for word in "$@"; do [[ " small all $(names | tr '\n' ' ')" == *" $word "* ]] ||
 case $verb in
   plan) m=$(missing_here); [ -z "$m" ] || printf 'Missing: %s\n' "$m"; plan "${@:-small}" ;;
   install) install "${@:-small}" ;;
-  check) prove ;;
+  check) not_measuring; prove ;;
   look) prove look ;;
   renew) renew ;;
   clock) if [ -e "$J/daily" ]; then renew; else say 'Renewing by the clock is switched off.'; fi ;;
