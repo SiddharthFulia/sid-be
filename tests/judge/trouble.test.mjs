@@ -119,13 +119,30 @@ test('a restart that waits: what is at work ends, nobody new begins, and when no
   fs.writeFileSync(path.join(care, 'restart.json'), JSON.stringify({ job: 'x', mode: 'normal', until: new Date(until).toISOString() }));
   stack.judge.send('restart');
   await stack.until('it says so', () => card().ending && card().left >= 1);
+  const log = () => fs.readFileSync(path.join(care, 'x.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)), states = () => log().filter((l) => l.step === 'item').map((l) => l.state);
+  const [{ of, items }] = log();
+  assert.deepEqual([of, items.length, items[0].label, items[0].where], ['sid-be-judge', 1, 'A program of a visitor', 'judge']);
   fine(last(await first));
   await stack.until('nothing is at work', () => card().left === 0);
+  await stack.until('the log says so', () => states().length === 2);
+  assert.deepEqual(states(), ['finishing', 'finished']);
   await sleep(1500);
   assert.deepEqual(status(), { status: 'queued', startedAt: null, attempt: 0 }, 'the next one keeps its place');
   assert.ok(Date.now() < until, 'this computer was too slow for the test');
   fine(last(await b.watch(id)), 'nobody came, so it goes on');
   assert.equal(card().ending, false);
+  // One that takes longer than there is time for goes back into the line, and the log says that too.
+  const long = await a.post(submit(code.straw(900))), end = later(a.watch(long.id));
+  await stack.until('it runs', () => stack.ask('SELECT startedAt FROM runs WHERE id = ?', long.id)[0].startedAt);
+  fs.writeFileSync(path.join(care, 'restart.json'), JSON.stringify({ job: 'x', mode: 'normal', until: new Date(Date.now() + 20_000).toISOString() }));
+  stack.judge.send('restart');
+  await stack.until('it says so', () => states().length === 3);
+  await quit(stack.judge);
+  assert.deepEqual(states().slice(2), ['finishing', 'gave-back']);
+  assert.equal(stack.ask('SELECT status FROM runs WHERE id = ?', long.id)[0].status, 'queued');
+  assert.ok(!fs.readFileSync(path.join(care, 'x.jsonl'), 'utf8').includes(long.id), 'nothing in it leads to a program');
+  await a.call('DELETE', `/runs/${long.id}`);
+  await end;
 }));
 
 test('the broker goes away and comes back', () => at({}, async (stack) => {
