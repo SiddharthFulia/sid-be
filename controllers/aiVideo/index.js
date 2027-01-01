@@ -37,6 +37,7 @@ import { liesInVault } from '../../services/auth/vaultOnly.js';
 import { noteMaker, seesAll } from '../../services/auth/madeBy.js';
 import { openRow } from '../../helpers/withoutPaths.js';
 import { isWorker } from '../../services/auth/workerKey.js';
+import { SentFile, isFile } from '../../services/limits/readLarge.js';
 
 const ALIASES = {
   gpu: 'worker', comfyui: 'worker',
@@ -509,7 +510,7 @@ export const deleteVideoById = async (req, res) => {
 export const postUploadSourceImage = async (req, res) => {
   try {
     const { dataUrl } = req.body || {};
-    if (!dataUrl || typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/')) {
+    if (!isFile(dataUrl, 'data:image/')) {
       return error(res, 'dataUrl (base64 image) is required', 400);
     }
     if (!isCloudinaryConfigured()) {
@@ -553,14 +554,14 @@ export const postMusicGenerate = async (req, res) => {
 export const postSpeechToText = async (req, res) => {
   try {
     const { dataUrl, language = '' } = req.body || {};
-    if (!dataUrl || typeof dataUrl !== 'string' || !dataUrl.startsWith('data:')) {
+    if (!isFile(dataUrl)) {
       return error(res, 'dataUrl is required (data:audio/... base64)', 400);
     }
     // Parse the data URL → { mime, buf }
-    const m = dataUrl.match(/^data:([^;,]+)[^,]*,(.+)$/);
-    if (!m) return error(res, 'Malformed dataUrl', 400);
-    const mime = m[1] || 'audio/mpeg';
-    const buf = Buffer.from(m[2], 'base64');
+    const m = dataUrl instanceof SentFile ? !dataUrl.wrong && [null, /^[^;,]+/.exec(dataUrl.header)?.[0]] : dataUrl.match(/^data:([^;,]+)[^,]*,(.+)$/);
+    if (!m?.[1]) return error(res, 'Malformed dataUrl', 400);
+    const mime = m[1];
+    const buf = dataUrl.bytes ?? Buffer.from(m[2], 'base64');
 
     const t0 = Date.now();
     const out = await transcribeViaHF({ buf, mime, language: language.trim() });
