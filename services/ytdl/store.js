@@ -5,7 +5,7 @@ import { emitJobUpdate } from '../events/jobEvents.js';
 
 const ALLOWED_UPDATES = new Set([
   'status', 'progress', 'title', 'duration', 'fileSize',
-  'fileName', 'filePath', 'thumbnail', 'error', 'pid', 'completedAt',
+  'fileName', 'filePath', 'thumbnail', 'error', 'completedAt',
   'worker',
 ]);
 
