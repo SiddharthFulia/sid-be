@@ -22,6 +22,7 @@ import signal
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 
 VERSION = 1
@@ -37,6 +38,7 @@ ROOM = GROUP + '/room'
 
 class Broken(Exception):
     """The room itself failed, not the visitor's program."""
+    log = None
 
 
 def read(path):
@@ -126,8 +128,9 @@ def bwrap():
 
 
 class Sandbox:
-    def __init__(self, core, more):
+    def __init__(self, core, more, talk):
         self.pipes, keep, passed = [], [], []
+        self.talk = tempfile.mkdtemp(prefix='talk-') if talk else None
 
         def pipe(outward):
             r, w = os.pipe2(os.O_CLOEXEC)
@@ -158,11 +161,11 @@ class Sandbox:
         args = [
             bwrap(), '--unshare-user', '--unshare-pid', '--unshare-net', '--unshare-ipc', '--unshare-uts', '--unshare-cgroup',
             '--uid', '0', '--gid', '0', '--cap-add', 'ALL', '--die-with-parent', '--new-session', '--clearenv',
-            '--json-status-fd', str(theirs), '--proc', '/proc', '--dev', '/dev', '--tmpfs', '/state', '--dir', '/bundle',
+            '--json-status-fd', str(theirs), '--proc', '/proc', '--dev', '/dev', '--tmpfs', '/state', '--tmpfs', '/tmp', '--dir', '/bundle',
             '--ro-bind-data', str(bundle), '/bundle/config.json', '--ro-bind', HOME + '/base', '/base', '--ro-bind', HOME + '/lang', '/lang',
-            '--ro-bind', HOME + '/gvisor', '/gvisor', '--ro-bind', HOME + '/room', '/room', '--chdir', '/',
+            '--ro-bind', HOME + '/gvisor', '/gvisor', '--ro-bind', HOME + '/room', '/room', *(['--bind', self.talk, '/log'] if talk else []), '--chdir', '/',
             '/gvisor/runsc', '--root', '/state', '--rootless', '--network=none', '--ignore-cgroups', '--host-settings=ignore', '--platform=systrap',
-            '--directfs=false', '--overlay2=none', '--file-access-mounts=exclusive', *more,
+            '--directfs=false', '--overlay2=none', '--file-access-mounts=exclusive', *(['--debug', '--debug-log=/log/'] if talk else []), *more,
             'run', '--bundle', '/bundle', *[x for m, n in passed for x in ('--pass-fd', '%d:%d' % (m, n))], 'room',
         ]
 
@@ -177,10 +180,21 @@ class Sandbox:
             os.close(fd)
         try:
             self.walls = self.look(self.line(15))
-        except Broken:
+        except Broken as e:
             self.end()
+            if talk:
+                e.log = self.told(args)
             raise
         self.base, self.fixed = self.memory(), self.held()
+
+    def told(self, args):
+        """Everything gVisor wrote down about a room that did not open, with the exact call. Only when somebody asks (judge-setup.sh look)."""
+        parts = ['the call: ' + ' '.join(args)]
+        for name in sorted(os.listdir(self.talk)):
+            rows = [x[:500] for x in open(os.path.join(self.talk, name), errors='replace').read().splitlines()]
+            parts.append('== %s, %d lines' % (name, len(rows)))
+            parts += rows if len(rows) < 220 else rows[:60] + ['   …'] + rows[-160:]
+        return '\n'.join(parts)[:400000]
 
     def look(self, up):
         """Both walls, seen from outside where that is possible. Anything that isn't as it must be ends the room."""
@@ -190,24 +204,27 @@ class Sandbox:
             apart = all(os.stat('/proc/self/ns/' + k).st_ino != os.stat('/proc/%d/ns/%s' % (first, k)).st_ino for k in ('user', 'net', 'pid', 'mnt', 'ipc', 'uts', 'cgroup'))
         except (OSError, TypeError) as e:
             apart, first = False, str(e)
-        locked, held, seen = 0, 0, []
+        locked, held, seen, own = [], 0, [], int(dict(x.split(':\t', 1) for x in read('/proc/self/status').splitlines() if ':\t' in x).get('Seccomp_filters', 0))
         for pid in read(ROOM + '/cgroup.procs').split():
             try:
                 s = dict(x.split(':\t', 1) for x in read('/proc/%s/status' % pid).splitlines() if ':\t' in x)
+                name = read('/proc/%s/cmdline' % pid).split('\0')[0]
             except OSError:
                 continue
             held += 1
-            seen.append('%s/%s/%s' % (s['Name'], s.get('NoNewPrivs'), s.get('Seccomp')))
-            if 'sentry' in s['Name'] or 'sandbox' in s['Name'] or 'exe' == s['Name']:
-                locked += s.get('NoNewPrivs') == '1' and s.get('Seccomp') == '2'
+            seen.append('%s %s/%s' % (name or s['Name'], s.get('NoNewPrivs'), s.get('Seccomp_filters')))
+            # gVisor's own list of allowed system calls comes on top of the one of the service, which the warden has as well.
+            if name == 'runsc-sandbox':
+                locked.append(s.get('NoNewPrivs') == '1' and s.get('Seccomp') == '2' and int(s.get('Seccomp_filters', 0)) > own)
         walls = {
             'kernel': inside.get('kernel') == '1', 'network': inside.get('network') == '0', 'readonly': inside.get('readonly') == '1',
-            'apart': apart, 'locked': locked > 0, 'held': held > 2,
+            'apart': apart, 'locked': bool(locked) and all(locked), 'held': held > 2,
             'limits': os.path.exists(ROOM + '/memory.max') and os.path.exists(ROOM + '/pids.max'),
         }
+        self.seen = ', '.join(seen)
         missing = [k for k, v in walls.items() if not v]
         if missing:
-            raise Broken('a wall is missing: %s (%s, %s, %s processes: %s)' % (', '.join(missing), up, first, held, ' '.join(seen)))
+            raise Broken('a wall is missing: %s (%s, %s, %s processes: %s)' % (', '.join(missing), up, first, held, self.seen))
         return walls
 
     # what the first process inside says
@@ -450,13 +467,14 @@ class Program:
 class Warden:
     def __init__(self):
         self.line, self.box, self.files, self.sealed, self.program, self.core, self.extra = Line(), None, {}, False, None, None, []
+        self.talk = False
 
     def sandbox(self):
         if self.box and (self.box.dead or self.box.slot >= SLOTS):
             self.box.end()
             self.box = None
         if not self.box:
-            self.box = Sandbox(self.core, self.extra)
+            self.box = Sandbox(self.core, self.extra, self.talk)
             self.box.put(self.files)
             if self.sealed:
                 self.box.seal()
@@ -552,13 +570,14 @@ class Warden:
         cores = sorted(os.sched_getaffinity(0))
         self.core = cores[job['core'] % len(cores)] if isinstance(job.get('core'), int) else None
         self.extra = [x for x in job.get('flags', []) if re.match(r'^--[a-z0-9-]+=[a-z0-9]+$', x)] if os.path.exists(HOME + '/measure') else []
+        self.talk = job.get('talk') is True
         self.files = {}
         for name, text in job['files'].items():
             if not NAME.match(name) or '/' in name:
                 raise Broken('a file with that name is not taken')
             self.files[name] = (0o644, text.encode())
         box = self.sandbox()
-        self.line.send('r', {'v': VERSION, 'walls': box.walls, 'own': os.getuid(), 'base': box.base, 'core': self.core})
+        self.line.send('r', {'v': VERSION, 'walls': box.walls, 'own': os.getuid(), 'base': box.base, 'core': self.core, **({'seen': box.seen} if self.talk else {})})
 
     def compile(self, job):
         words = []
@@ -595,7 +614,7 @@ class Warden:
                         raise Broken('an order out of turn')
                 except (Broken, OSError, ValueError, KeyError) as e:
                     self.drop()
-                    self.line.send('!', {'why': '%s: %s' % (type(e).__name__, e)})
+                    self.line.send('!', {'why': '%s: %s' % (type(e).__name__, e), **({'log': e.log} if getattr(e, 'log', None) else {})})
 
 
 if __name__ == '__main__':
