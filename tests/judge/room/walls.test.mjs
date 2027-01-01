@@ -72,13 +72,13 @@ for f in ${JSON.stringify(Object.keys(why))}:
 
 test('wants to be root, to mount, to reach the first process: refused', { skip }, async () => {
   const out = await say(`
-import os, ctypes, signal
+import os, ctypes, signal, socket
 libc = ctypes.CDLL(None, use_errno=True)
 def tries(f):
     try: return "done" if f() in (None, 0) else "refused"
     except OSError: return "refused"
 print(os.getuid() != 0, tries(lambda: os.setuid(0)), tries(lambda: libc.mount(b"none", b"/tmp", b"tmpfs", 0, None)), tries(lambda: os.kill(1, signal.SIGKILL)),
-      tries(lambda: libc.ptrace(16, 1, 0, 0)), tries(lambda: os.chroot("/tmp")), tries(lambda: os.sethostname("x")), tries(lambda: open("/dev/mem").close()))
+      tries(lambda: libc.ptrace(16, 1, 0, 0)), tries(lambda: os.chroot("/tmp")), tries(lambda: socket.sethostname("x")), tries(lambda: open("/dev/mem").close()))
 print([l.split()[1] for l in open("/proc/self/status") if l.startswith("CapEff")])`)
   assert.equal(out, 'True refused refused refused refused refused refused refused\n[\'0000000000000000\']')
 })
@@ -208,7 +208,7 @@ print(os.listdir("/tmp"))`
 })
 
 test('a compiler that takes too long, or writes without an end: stopped', { skip }, async () => {
-  const room = await open({ lang: 'cpp', files: { 'main.cpp': 'constexpr long f(long n) { long s = 0; for (long i = 0; i < n; i++) s += i % 7; return s; }\n' + Array.from({ length: 200 }, (_, i) => `constexpr long a${i} = f(250000);`).join('\n') + '\nint main() {}' } })
+  const room = await open({ lang: 'cpp', files: { 'main.cpp': 'constexpr long f(long n) { long s = 0; for (long i = 0; i < n; i++) s += i % 7; return s; }\n' + Array.from({ length: 200 }, (_, i) => `constexpr long a${i} = f(${250000 - i});`).join('\n') + '\nint main() {}' } })
   const made = await room.compile({ timeMs: 1000 }); await room.close()
   assert.equal(made.ok, false); assert.equal(made.end, 'time', JSON.stringify(made))
   const big = await run({ lang: 'c', code: 'char a[1 << 30] = {1};\nint main(void) { return a[5]; }' })

@@ -24,7 +24,8 @@ async function refused(name, wall) {
 }
 const missing = (...walls) => new RegExp(`a wall is missing: [a-z, ]*\\b(${walls.join('|')})\\b`)
 async function without(name, wall, ...changes) {
-  await opens()      // with every wall it does, else the refusal below shows nothing
+  if (changes[0] !== 'open already') await opens()      // with every wall it does, else the refusal below shows nothing
+  else changes.shift()
   const text = readFileSync(warden, 'utf8'); let less = text
   for (const [from, to] of changes) { assert.ok(less.includes(from), from); less = less.replaceAll(from, to) }
   writeFileSync(warden, less)
@@ -33,7 +34,7 @@ async function without(name, wall, ...changes) {
 // The same for a line of the service, which systemd reads again.
 const own = there.mode === 'system', unit = own ? '/etc/systemd/system/sid-judge@.service' : join(homedir(), '.config/systemd/user/sid-judge@.service')
 const root = (word, args, input) => { const r = own ? spawnSync('sudo', ['-n', word, ...args], { input }) : spawnSync(word, args, { input }); assert.equal(r.status, 0, String(r.stderr)) }
-const put = (text) => { if (own) root('tee', [unit], text); else writeFileSync(unit, text); root('systemctl', [...(own ? [] : ['--user']), 'daemon-reload']) }
+const put = (text, file = unit) => { if (own) root('tee', [file], text); else writeFileSync(file, text); root('systemctl', [...(own ? [] : ['--user']), 'daemon-reload']) }
 async function looser(name, from, to, what) {
   await opens()
   const text = readFileSync(unit, 'utf8'); assert.match(text, from)
@@ -41,7 +42,7 @@ async function looser(name, from, to, what) {
   try { await refused(name, new RegExp(`a wall is missing: [a-z, ]*service.*around it: [a-z ]*${what}`)) } finally { put(text) }
 }
 
-for (const part of ['net', 'pid', 'ipc', 'uts', 'cgroup']) test(`without a ${part} namespace of its own: refused`, { skip: no }, () => without(`no ${part} namespace`, missing('apart'), [`'--unshare-${part}', `, '']))
+for (const part of ['net', 'pid', 'ipc', 'uts', 'cgroup']) test(`without a ${part} namespace of its own: refused`, { skip: no }, () => without(`no ${part} namespace`, missing('apart'), [`'--unshare-${part}',`, '']))
 test('without a limit for memory: refused', { skip: no }, () => without('no memory limit', /memory/, ["'+memory +pids'", "'+pids'"]))
 test('without a limit for processes: refused', { skip: no }, () => without('no process limit', /pids|limits/, ["'+memory +pids'", "'+memory'"]))
 test('with a system that can be written: refused', { skip: no }, () => without('writable', missing('readonly'), ["'root': {'path': '/base', 'readonly': True}", "'root': {'path': '/state', 'readonly': False}"]))
@@ -49,7 +50,11 @@ for (const [place, more] of [['/base', "'/base', '--ro-bind'"], ['/lang', "'/lan
   test(`with ${place} not read only on the server's side: refused`, { skip: no }, () => without(`${place} not read only`, missing('readonly'), [`'--ro-bind', HOME + '${place}', ${more}`, `'--bind', HOME + '${place}', ${more}`]))
 }
 test('with processes that are not in the group of the room: refused', { skip: no }, () => without('not in the group', missing('held'), ["write(ROOM + '/cgroup.procs', os.getpid())", 'pass']))
-test('with a way to the network through all three: refused', { skip: no }, () => without('a network', missing('network', 'apart'), ["'--unshare-net', ", ''], ["'--network=none'", "'--network=host'"]))
+test('with a way to the network through all three: refused, and the first process inside says so', { skip: no }, async () => {
+  const text = readFileSync(unit, 'utf8'); await opens()
+  put(text.replace(/^PrivateNetwork=.*\n/m, ''))
+  try { await without('a network', missing('network'), 'open already', ["'--unshare-net',", ''], ["'--network=none'", "'--network=host'"]) } finally { put(text) }
+})
 test('a part of gVisor without its own list of system calls counts as a missing wall', { skip: no }, () => {
   const row = (filters, more = {}) => ({ NoNewPrivs: '1', Seccomp: '2', Seccomp_filters: String(filters), ...more })
   const ask = (seen) => JSON.parse(execFileSync('python3', ['-I', '-B', '-c', 'import json,sys,importlib.util as u\ns=u.spec_from_file_location("w",sys.argv[1]); w=u.module_from_spec(s); s.loader.exec_module(w)\nprint(json.dumps(w.locked(json.loads(sys.argv[2]), 1)))', warden, JSON.stringify(seen)], { encoding: 'utf8' }))
@@ -60,9 +65,15 @@ test('a part of gVisor without its own list of system calls counts as a missing 
   assert.equal(ask([good[0], ['runsc-sandbox', row(2, { NoNewPrivs: '0' })], good[2]]), false); assert.equal(ask([good[0], good[1], ['runsc-gofer', row(2, { Seccomp: '0' })]]), false)
 })
 
-test('the service without its list of system calls: refused', { skip: no }, () => looser('no list of calls', /^SystemCall.*\n/gm, '', 'calls'))
+test('the service without its list of system calls: refused', { skip: no }, () => looser('no list of calls', /^SystemCallFilter.*\n/gm, '', 'calls'))
 test('the service without a limit for memory, or with a larger one: refused', { skip: no }, async () => { await looser('no limit', /^MemoryMax=.*\n/m, '', 'limits'); await looser('a larger limit', /^MemoryMax=.*$/m, 'MemoryMax=2500M', 'limits') })
 test('the service with swap, or with more processes: refused', { skip: no }, async () => { await looser('swap', /^MemorySwapMax=.*\n/m, '', 'limits'); await looser('processes', /^TasksMax=.*$/m, 'TasksMax=5000', 'limits') })
+test('all rooms together without a limit: refused', { skip: no }, async () => {
+  const slice = unit.replace('sid-judge@.service', 'sidjudge.slice'), text = readFileSync(slice, 'utf8')
+  await opens(); put(text.replace(/^MemoryMax=.*\n/m, ''), slice)
+  try { await refused('no limit for all', /service.*around it: [a-z ]*together/) } finally { put(text, slice) }
+  await opens()
+})
 test('the service with the network of the server: refused', { skip: no }, () => looser('the network', /^PrivateNetwork=.*\n/m, '', 'network'))
 test('the service as the owner of the compilers: refused', { skip: no || (own ? false : 'only where the setup may use sudo') }, () => looser('the owner', /^DynamicUser=.*$/m, `User=${process.env.USER}`, 'user'))
 
