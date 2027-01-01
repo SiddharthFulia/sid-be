@@ -85,7 +85,7 @@ export function largeBody(at) {
   const [small, refuse] = jsonBody(limit, says, undefined, trusted ? undefined : fewBrackets);
   const read = readLarge(small, { limit, files, shape: trusted ? undefined : SHAPE });
   const own = Object.assign((req, res, next) => read(req, res, next), { body: at });
-  return trusted ? [own, refuse] : [holdMemory(limit), own, refuse];
+  return trusted ? [own, refuse] : [holdMemory(limit, { line: true }), own, refuse];
 }
 
 // The PC signs each request in its header, so that is known before the body is read.
