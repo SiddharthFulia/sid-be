@@ -91,7 +91,7 @@ test('M2 an older program without an attempt: its result is taken, and a finishe
 });
 test('V10 a result without an attempt ends nothing that somebody has claimed', async () => {
   const id = await mesh(), one = await claim(id, 'w');
-  await failed(id);
+  const no = await failed(id); assert.equal(no.code, 200); assert.equal(no.data.taken, false); agree(id, 'processing', 'processing');
   const r = await done(id, one.attempt);
   assert.equal(r.data.taken, true); agree(id, 'finished', 'completed');
 });
