@@ -18,6 +18,7 @@ import fs from 'fs';
 import path from 'path';
 import { Readable, Transform } from 'stream';
 import { pipeline } from 'stream/promises';
+import { halfOf } from '../../helpers/half.js';
 import logger from '../../helpers/logger.js';
 import { db } from '../aiVideo/db.js';
 import { getJob, updateJob } from './store.js';
@@ -107,7 +108,7 @@ async function streamToDisk(downloadUrl, finalPath, jobId, progress) {
   if (!res.ok) throw new Error(`Tunnel HTTP ${res.status} ${res.statusText}`);
   const totalBytes = parseInt(res.headers.get('content-length') || '0', 10);
 
-  const tmpPath = finalPath + '.tmp';
+  const tmpPath = halfOf(finalPath);
   let received = 0;
   let lastPct = 0;
   const room = holdRoom(totalBytes, { message: NO_ROOM });
@@ -125,6 +126,7 @@ async function streamToDisk(downloadUrl, finalPath, jobId, progress) {
   try {
     await pipeline(Readable.fromWeb(res.body), count, fs.createWriteStream(tmpPath));
   } catch (err) {
+    fs.rmSync(tmpPath, { force: true });
     throw err.code === 'ENOSPC' ? new NoRoom(NO_ROOM) : err;
   } finally { room.release(); }
   fs.renameSync(tmpPath, finalPath);
@@ -152,8 +154,7 @@ async function download(job, progress) {
   const cleanFilename = safeFilename(filename) || `yt-${id}.${job.format}`;
   // Prefix with jobId so concurrent jobs can't collide on the same name.
   const fileName = `${id}-${cleanFilename}`, filePath = path.join(DOWNLOADS_DIR, fileName);
-  const fileSize = await streamToDisk(downloadUrl, filePath, id, progress)
-    .catch((err) => { fs.rmSync(`${filePath}.tmp`, { force: true }); throw err; });
+  const fileSize = await streamToDisk(downloadUrl, filePath, id, progress);
   updateJob(id, { status: 'completed', progress: 100, title: cleanFilename.replace(/\.[^.]+$/, ''), filePath, fileName, fileSize, completedAt: new Date().toISOString() });
   logger.info(`cobalt done jobId=${id} size=${fileSize} file=${fileName}`);
 }
