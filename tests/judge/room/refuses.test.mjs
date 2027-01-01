@@ -61,9 +61,10 @@ test('the service with the compilers not read only: refused, though bubblewrap s
   try { await refused('not read only', /a wall is missing: service \(.*around it: files,/) } finally { put(text) }
 })
 test('with processes that are not in the group of the room: refused', { skip: no }, () => without('not in the group', missing('held'), ["write(ROOM + '/cgroup.procs', os.getpid())", 'pass']))
-test('with a way to the network through all four: refused, and the first process inside says so', { skip: no }, async () => {
+test('with a way to the network through everything that closes it: refused, and the first process inside says so', { skip: no }, async () => {
   const text = readFileSync(unit, 'utf8'); await opens()
-  put(text.replace(/^PrivateNetwork=.*\n/m, ''))
+  // The service holds three times: no network of the server, no kind of connection that leads out, no address. Without all of it the look from inside is asked.
+  put(text.replace(/^(PrivateNetwork|RestrictAddressFamilies|IPAddressDeny)=.*\n/gm, ''))
   try { await without('a network', missing('network'), 'open already', ["'--unshare-net',", ''], ["'--network=none'", "'--network=host'"], ["('pid', 'network', 'ipc', 'uts', 'mount')", "('pid', 'ipc', 'uts', 'mount')"]) } finally { put(text) }
 })
 test('a part of gVisor without its own list of system calls counts as a missing wall', { skip: no }, () => {
