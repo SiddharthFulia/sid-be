@@ -35,7 +35,7 @@ import {
 } from '../../services/aiVideo/cloudinaryStore.js';
 import { classifyPrompt as classifyNsfw } from '../../services/auth/nsfwFilter.js';
 import { liesInVault } from '../../services/auth/vaultOnly.js';
-import { noteMaker, seesAll } from '../../services/auth/madeBy.js';
+import { forgetMaker, noteMaker, seesAll } from '../../services/auth/madeBy.js';
 import { openRow } from '../../helpers/withoutPaths.js';
 import { isWorker } from '../../services/auth/workerKey.js';
 import { SentFile, isFile } from '../../services/limits/readLarge.js';
@@ -248,6 +248,7 @@ async function handleAsyncWorker(req, res, opts, role, originalProvider) {
     negativePrompt: typeof opts.negativePrompt === 'string' ? opts.negativePrompt.slice(0, 2000) : null,
     vault: opts.vault ? 1 : 0,
   });
+  noteMaker(req, 'video', job.videoId);
 
   const ws = await getWorkerStatus(role);
   const online = isWorkerOnline(ws);
@@ -477,6 +478,7 @@ export const deleteVideoById = async (req, res) => {
     //    blip / already-deleted), we still want the DB row gone so the
     //    UI doesn't keep showing a card with a 404 video.
     const videoRemoved = deleteLocalVideo(id);
+    forgetMaker('video', id);
     let cloudinaryRemoved = false;
     if (videoRemoved) {
       const result = await deleteVideo(id).catch(err => ({ ok: false, result: err.message }));
