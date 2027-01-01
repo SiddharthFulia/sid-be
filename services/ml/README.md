@@ -288,7 +288,9 @@ only make a model quicker; one that used up its time says only "at least so long
 it right. `cost()` is an upper bound, and on easy data some models end after a hundredth of it. So a model whose pace two runs have not shown yet may be expected to take twice as long: a run that is cut off still
 gives a model, a refusal gives nothing. The pictures for watching never cost anybody the run: where it fits only without them, it trains without them (`run.look` is false). The refusal (`TOO_BIG`) says it: "That would take about 12 min, and a training on the server may take 5 min. Fewer rows or rounds help: with these settings 41,000 rows fit."
 After a start the steps of the runs of the last 7 days are counted anew with the `cost()` of today. So a model with better costs needs no mark and no date, and its old runs still teach. The first
-values are measured: `node tests/ml/speed.mjs` prints steps, time and ns a step for 18 models.
+value for the server is 1.5 ns a step, 1.7 times the middle that `node tests/ml/speed.mjs` showed for 18 models on an ARM machine of GitHub (`pace.js` says why).
+A run that used up its time is `done` with `result.stopped: 'time'`, its scores and the model as far as it got. The scores are not in the expected time: they take up to 20 s more, and then only some of the rows are scored
+(`result.scored`).
 On the card a step takes from 0.004 to 3 ns (measured with 56,000 pictures), because there the number of batches decides and `cost()` doesn't tell it. So only what is expected to take ten times too long is refused.
 
 **Memory, all together at the worst.** The training 300 MB, above that it is ended. Short work on somebody's table (what a recipe makes of it, the pack for the card) is one more process, one at a

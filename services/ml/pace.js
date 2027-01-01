@@ -63,7 +63,10 @@ export class Arrivals {
   /** ms for so many, or null. */
   guess(numbers) { return this.numbers ? (numbers * this.ms) / this.numbers : null; }
 }
-// The first values. Server: tests/ml/speed.mjs on a machine like it. Card: what the pictures took there.
+// The first values. Server: on an ARM machine of GitHub the runs of tests/ml/speed.mjs that took over 1.5 s needed 0.61 to
+// 2.54 ns a step, the middle one 0.86 (1 Jan 2027). Ours is likely slower, an older core that has the rest of the API to do
+// as well: so 1.7 times the middle. Too slow is the better mistake, a model not seen here yet may have twice the time anyway.
+// Card: what the pictures took there.
 export const paceOf = {
   server: () => new Pace({ start: 600, perOp: 1.5e-6, wide: 4, quick: 100, slow: 5, place: SERVER }),
   gpu: () => new Pace({ start: 5000, perOp: 7e-8, wide: 30, quick: 30, slow: 30, place: CARD }),

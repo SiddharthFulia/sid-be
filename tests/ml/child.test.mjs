@@ -29,6 +29,25 @@ test('after all of that the next one trains, and nothing of them stands in the l
   // With NODE_ENV test the reason is logged for whoever writes a model. On the live server it is not.
   assert.ok(!log.filter((line) => !/Machine learning: Error|Machine learning: EvalError/.test(line)).some((line) => /4711|row 17/.test(line)));
 });
+test('a run that used up its time: done, the model as far as it got, and the reason for the page. After two of them a third is refused', async () => {
+  // Expected to take 6.6 s, and 4 s are there: let in as long as the model was not seen here twice (pace.js). It really needs an hour.
+  const order = { model: 'test-slow', where: 'server', data: null, params: { steps: 800_000, ms: 5 } };
+  lanes.server.pace.models.delete('test-slow');
+  for (const time of ['first', 'second']) {
+    const me = browser(), { id } = await me.order(order), ears = me.listen(id); await me.ends(id); await ears.done;
+    const last = ears.events.at(-1), later = await me.run(id);
+    assert.deepEqual([last.type, last.result.stopped, last.run.status, last.run.code], ['run.done', 'time', 'done', null], time);
+    // The same for whoever opens it tomorrow, when its events are gone.
+    assert.deepEqual([later.status, later.result.stopped, later.code], ['done', 'time', null]);
+    assert.ok(later.result.steps > 100 && later.result.steps < 800_000, `${later.result.steps}`);
+    assert.ok(later.result.ms >= 4000 && later.ms < 8000, `${later.result.ms} of ${later.ms}`);
+    assert.ok(later.modelId && later.curves.step.length > 0);
+    assert.equal((await me.get(`/runs/${id}/model`)).http, 200);
+  }
+  const no = await browser().post('/runs', order);
+  assert.deepEqual([no.http, no.code], [413, 'TOO_BIG'], no.text);
+  assert.match(no.message, /^That would take about \d s\. Of the 8 s a training on the server may take, its scores need some too\. Smaller settings help\.$/);
+});
 test('a model that is too large to keep: the scores stay, and it says so', async () => {
   const me = browser(), { id } = await me.order({ model: 'test-bad', way: 'largeState', params: { mb: 9 } }), ears = me.listen(id), run = await me.ends(id);
   await ears.done;
