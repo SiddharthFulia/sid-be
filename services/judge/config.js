@@ -62,6 +62,9 @@ export const PRESS = {
   // long it is ended, and the press with it.
   idle:           { ms: int('JUDGE_IDLE_MS', 2 * SECOND), part: 0.02 },
   clock:          int('JUDGE_CLOCK_PERCENT', 10) / 100,                  // a press costs its processor's time, or this much of the time it had the slot, whichever is more
+  // 1: what the compiler made for a Run starts again for the Submit of the same program (built.js)
+  keepBuilt:      int('JUDGE_KEEP_BUILT', 0) === 1,
+  builtMs:        3 * SECOND,                                            // to take it out of the room. After that it is compiled again next time
   makeMs:         int('JUDGE_MAKE_MS', 20 * SECOND),                     // our own part of one test: making the input, or the right answer
   ownMs:          { one: int('JUDGE_OWN_MS', SECOND), all: int('JUDGE_OWN_ALL_MS', 3 * SECOND) },   // and to check inputs of a visitor and answer them. It counts as their time
   shown:          2000,                                                  // letters of an input or an answer that go to the page
@@ -85,6 +88,8 @@ export const KEEP = {
   awayMs:         int('JUDGE_AWAY_MS', 30 * SECOND),                     // a Run nobody listens to leaves the line. A Submit stays: its result goes into the history
   waitMs:         int('JUDGE_WAIT_MS', 30 * MINUTE),
   fileBytes:      int('JUDGE_FILE_MB', 200) * MB,                        // above this nothing new is taken. At three quarters of it the oldest results go before their hour is over
+  builtBytes:     64 * MB,                                               // what the compiler made, in the memory of the judge (built.js)
+  builtMs:        int('JUDGE_BUILT_MS', 20 * MINUTE),
   answers:        64 * MB,                                               // right answers in the memory of the judge
 };
 
@@ -92,6 +97,8 @@ export const KEEP = {
 export const AGED_MS = int('JUDGE_AGED_MS', 2 * MINUTE);
 /** How much earlier a slow one has to come to go before a quick one, in times of what it takes longer (order.js). 0: only who came first counts. */
 export const QUICK = int('JUDGE_QUICK', 8);
+/** What an address had of the place in the last `ms` counts: each `round` of it is one turn of everybody (order.js). */
+export const HAD = { ms: 10 * MINUTE, round: int('JUDGE_ROUND_MS', 30 * SECOND) };
 /** So many from one address have their turn together; the next ones count as their second press (order.js). */
 export const ADDRESS_ROUND = int('JUDGE_ADDRESS_ROUND', 8);
 
