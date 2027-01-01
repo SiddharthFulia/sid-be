@@ -38,7 +38,8 @@ export class Budget {
     const first = !this.#seen && isBad(test);
     if (first) this.#seen = true;
     const least = bare(test), may = this.#left - (this.#seen ? 0 : KEPT), { output, stderr, got, want, gotCut, wantCut, fault } = test, more = (o) => size(o) - size(least);
-    let out = { ...bare(test), ...there({ got, want, gotCut, wantCut, stderr: stderr && short(stderr, ERROR) }) };
+    // An answer can be null: that is what a function gives back that forgot its return.
+    let out = { ...bare(test), ...(got !== undefined && { got }), ...(want !== undefined && { want }), ...there({ gotCut, wantCut, stderr: stderr && short(stderr, ERROR) }) };
     if (fault?.text) out.fault.text = short(fault.text, ERROR);
     if (more(out) > may) out = { ...least, short: true };
     if (output) {
@@ -55,8 +56,9 @@ export function finished(result) {
   const text = Buffer.from(JSON.stringify(result));
   return text.length <= PRESS.result.most ? text : Buffer.from(JSON.stringify({ ...result, tests: result.tests?.slice(0, 200).map(bare), error: result.error && short(result.error, ERROR), short: true }));
 }
-/** The little of it the history of a visitor needs. */
-export function briefOf({ verdict, passed, total, ms, memory, error, tests = [] }) {
+/** The little of it the history of a visitor needs. Its error is what the language itself said, and where. */
+export function briefOf({ verdict, passed, total, ms, memory, error, line, tests = [] }) {
   const bad = tests.find((t) => t.status !== 'unknown' && isBad(t)), { fault } = bad ?? {};
-  return there({ verdict, passed, total, ms, memory, error: short(error ?? fault?.text ?? fault?.fault ?? '', ERROR), failed: bad && { name: bad.name, group: bad.group } });
+  const text = error ?? fault?.text ?? '', at = error ? line : fault?.line, where = text && at && !/\bline \d/i.test(text) ? `Line ${at}: ` : '';
+  return there({ verdict, passed, total, ms, memory, error: short(where + text, ERROR), failed: bad && { name: bad.name, group: bad.group } });
 }
