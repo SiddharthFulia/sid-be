@@ -324,6 +324,7 @@ room() {
 User=sj-%i
 ProtectHome=yes
 PrivateNetwork=yes
+IPAddressDeny=any
 PrivateTmp=yes
 ProtectSystem=strict
 ProtectClock=yes
@@ -381,6 +382,8 @@ MemorySwapMax=0
 TasksMax=800
 LimitCORE=0
 LimitNOFILE=4096
+LimitMSGQUEUE=0
+KeyringMode=private
 OOMScoreAdjust=1000
 Nice=10
 NoNewPrivileges=yes
