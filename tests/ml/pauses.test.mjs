@@ -38,7 +38,8 @@ test('paused, stopped and deleted by the visitor', async () => {
   f.stop();
   await me.post(`/runs/${id}/resume`, { print: file.print });
   f = feeder(me, id, file);
-  await me.runs(id);
+  // Right when it goes on, before its process has said a word: what it learned before the pause is not lost.
+  await until('it goes on', () => lanes.server.working?.run.id === id);
   await me.post(`/runs/${id}/stop`);
   const run = await me.ends(id);
   assert.deepEqual([run.status, !!run.modelId], ['stopped', true]);

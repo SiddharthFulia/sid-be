@@ -49,7 +49,9 @@ export class Lane {
 
   /** ms, or null: how long a file takes is mostly a matter of the line it comes over, and that is not known before one came. */
   rest(run) {
-    const job = this.working?.run.id === run.id ? this.working : null, ms = job ? job.ms() : run.ms, most = (run.kind === 'file' ? this.numbers.streamMs : this.numbers.runMs) - ms;
+    const job = this.working?.run.id === run.id ? this.working : null;
+    if (job?.stopping) return Math.max(0, job.stopBy - Date.now());
+    const ms = job ? job.ms() : run.ms, most = (run.kind === 'file' ? this.numbers.streamMs : this.numbers.runMs) - ms;
     const guess = run.ops > 0 ? this.pace.guess(run.model, run.ops) : 5000;
     let left = guess - ms;
     if (run.kind === 'file') {

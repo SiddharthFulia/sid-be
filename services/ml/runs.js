@@ -113,6 +113,7 @@ export function stop(who, id) {
   if (run.status === 'running') {
     const job = jobOf(id);
     if (job) job.stop(); else close(run, { status: 'stopped' });
+    lookSoon();                                                       // the next one in line hears that it is sooner
   } else if (!run.finishedAt) { lanes[run.lane].forget(id); close(runOf(who.owner, id), { status: 'stopped' }); lookSoon(); }
   return again(who, id);
 }

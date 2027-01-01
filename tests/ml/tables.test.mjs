@@ -46,7 +46,7 @@ test('with many rows the triggers and the joins stay small as well', () => {
 test('every question a visitor can cause has the owner in it, and nothing else is asked for them', () => {
   for (const [name, sql] of Object.entries(OF_VISITORS)) assert.match(sql, /owner = @owner|\(id, owner,/, name);
   // What goes without an owner is only called with the number of a line that was found before.
-  const mayUse = /runById|waiting|working|countWaiting|activeFrom|setStatus|start|progress|kept|again|pause|move|finish|setBytes|addModel|[gG]one|ended|leftRuns|quietRuns|watchedRuns|lately|known|next|[dD]ays?$/;
+  const mayUse = /runById|waiting|working|countWaiting|activeFrom|setStatus|start|stopping|progress|kept|again|pause|move|finish|setBytes|addModel|[gG]one|ended|leftRuns|quietRuns|watchedRuns|lately|known|next|[dD]ays?$/;
   for (const name of Object.keys(OF_SERVER)) assert.match(name, mayUse);
   const dir = new URL('../../services/ml/', import.meta.url);
   for (const file of ['datasets.js', 'runs.js', 'who.js']) assert.doesNotMatch(fs.readFileSync(new URL(file, dir), 'utf8'), /runById|db\.prepare|own\.prepare/, file);

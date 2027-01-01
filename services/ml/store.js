@@ -149,7 +149,7 @@ export const showRun = (r, now = {}) => ({
   id: r.id, name: r.name, model: r.model, way: r.way, params: json(r.params) ?? {}, seed: r.seed, where: r.lane, look: !!r.look, status: r.status,
   position: 0, inLine: 0, estimateMs: null, data: dataOf(r), phase: r.phase, step: r.step, of: r.steps, scores: json(r.scores),
   code: r.code, error: r.code ? ENDS[r.code] ?? ENDS.FAILED : null, modelId: now.modelId ?? null, createdAt: r.createdAt, startedAt: r.startedAt, finishedAt: r.finishedAt,
-  ms: r.ms, memory: r.memory, temperature: r.temperature, feed: null, passes: r.kind === 'file' ? r.passes : null, pauses: r.pauses, why: r.why, until: r.until, ...now,
+  ms: r.ms, memory: r.memory, temperature: r.temperature, feed: null, passes: r.kind === 'file' ? r.passes : null, pauses: r.pauses, why: r.why === 'stop' ? null : r.why, until: r.until, stopping: r.status === 'running' && r.why === 'stop', ...now,
 });
 export const showModel = (m) => ({ id: m.id, runId: m.runId, name: m.name, model: m.model, way: m.way, params: json(m.params) ?? {}, data: dataOf(m), scores: json(m.scores), bytes: m.bytes, createdAt: m.createdAt });
 export const showDataset = (d) => {

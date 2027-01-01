@@ -52,13 +52,13 @@ and `message` is a sentence for the visitor. Times are milliseconds since 1970, 
 | GET | `/runs/compare?ids=a,b,c` | 2 to 6 ids → `{ runs: [Run + { result, curves }], differ: ['params.k', 'way', …] }` |
 | GET | `/runs/:id` | → `{ run: Run + { result, curves } }` |
 | GET | `/runs/:id/events?after=<seq>` | SSE, see below |
-| POST | `/runs/:id/stop` | → `{ run }`. Waiting: ends at once. Running: within a second |
+| POST | `/runs/:id/stop` | → `{ run }`. Waiting: ends at once. Running: the training ends at once and `run.stopping` is true; the scores and the model of what was learned so far come within five seconds (card: six), with `run.stopped` |
 | POST | `/runs/:id/pause` | → `{ run }`. Only a run with a file: it gives back the slot or its place and keeps what it has learned |
 | POST | `/runs/:id/resume` | `{ print? }` → `{ run }`: back into the line. With a file `print` must be the same as at the start, else 409 `OTHER_FILE` |
 | POST | `/runs/:id/move` | `{ where }` → `{ run }`: to the line of the other place, for a run that waits or pauses. What it had learned begins anew there |
 | PUT | `/runs/:id/pieces/:pass/:part` | one piece of the file, see *A large file* |
 | PATCH | `/runs/:id` | `{ name }` → `{ run }` |
-| DELETE | `/runs/:id` | → `{ deleted: true }`, with its events and its model. A running one is stopped |
+| DELETE | `/runs/:id` | → `{ deleted: true }`, with its events and its model. A running one ends at once, also while it is stopping |
 | GET | `/runs/:id/model` | → `Model + { state }` |
 | GET | `/models?model=&after=&limit=` | → `{ items: [Model], next }` |
 | GET | `/models/:id` | → `Model + { state }` |
@@ -91,6 +91,7 @@ Run      { id, name, model, way, params, seed, where, look,
            data: { kind: 'set' | 'dataset' | 'own' | 'file' | 'none', id, rows, features, classes, from },     id is null for 'own' and 'file'
            phase, step, of, scores: { test: {…}, train: {…} } | null, code, error, modelId, createdAt, startedAt, finishedAt,
            ms, memory, temperature,                              ms: time at work. memory: the most it took. temperature: the highest, card only
+           stopping,                                             true from the stop until `run.stopped`; status is still 'running' then
            feed: Feed | null, passes, pauses, why, until }       only with a file. feed: as long as it is not over. why, until: of the last pause
 result   what core/worker.js gives to the page for these data (without what is in `thinned` below), the same from all three places. Null until it is done
 curves   { step: [0, 1, …], loss: [12.4, …], … }   every value of the frames over the steps, at most 1,000 points each. null where a frame had none
@@ -229,6 +230,7 @@ event. Come back with `?after=<last seq>` (or `Last-Event-ID`); nothing is misse
 | `run.feed` | the fields of `Feed` | **without `seq`**, only the newest counts. It comes when the stream opens, when `want` changes (also to nothing), and every 5 s while something is missing |
 | `run.progress` | `phase`, `step`, `of`, `frames?` or `say?`, `eq?`, `put?`, `views?`, `points: [{ step, loss, … }]`, `pieces?: [[pass, part], …]`, `ms`, `memory`, `temperature?` | at most four a second, fewer later; a quick run that is watched can send up to 16 at once. The frame is the newest one, `points` has the values of all since the last event (thinned out when there are thousands), `views` everything that changed since then, `pieces` what was learned and let go since then. `frames`: see below |
 | `run.paused` | `why: 'late' \| 'away' \| 'visitor' \| 'time' \| 'card'`, `until` | it needs `resume` |
+| `run.stopping` | `within` | it was told to stop: say so now. `run.stopped` follows within so many ms, with the scores and the model if it had learned something and was quick enough |
 | `run.done` | `run`, `result`, `notKept?: 'FULL' \| 'TOO_LARGE' \| 'DISK_FULL'` | terminal. Then `GET /runs/:id/model`, unless `notKept` says why there is none |
 | `run.failed` | `run`, `code`, `message` | terminal |
 | `run.stopped` | `run`, `result`, `notKept?` | terminal. The curves so far stay. With `result` and `run.modelId` when the model could still give what it had |
@@ -323,7 +325,7 @@ when the message itself can't be read.
 | POST | `/ml-progress` | `{ runId, workerId, phase, step, of, frames? or say?, eq?, put?, views?, points: [{ step, … }], temperature, memory }` → `{ ok: true, stop: false, giveBack: false }`. At least every 10 s, at most four a second |
 | POST | `/ml-complete` | `{ runId, workerId, result, state, ms, temperature, memory }` → `{ ok: true }`, also when it comes twice. 410 when the run is gone. Above 2 MB in the binary form |
 | POST | `/ml-failed` | `{ runId, workerId, code: 'MEMORY' \| 'HOT' \| 'TIMEOUT' \| 'BAD_NUMBERS' \| 'UNFIT' \| 'FAILED', message? }`. The visitor reads our sentence for the code; only with `UNFIT` they read `message`, which names no value of the data |
-| POST | `/ml-stopped` | `{ runId, workerId }`, after `stop: true` |
+| POST | `/ml-stopped` | `{ runId, workerId }`, after `stop: true` when there is nothing to keep. Else `/ml-complete` with `result.stopped: 'user'`, within five seconds: after six the server ends the run without it |
 
 - Head of the job's pack: `{ runId, model, way, params, seed, look, task, n, d, type: 'f32' | 'f64', y, classes, columns, target, budget: { ms, memory, temperature }, data: { kind, set?, make? } }`.
   The server makes the numbers, also those of sample sets, so the PC needs no code of DATA. `budget.ms` is time at work, without cooling.

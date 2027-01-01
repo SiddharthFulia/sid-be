@@ -15,6 +15,7 @@ import { note } from './stream.js';
 function recover() {
   const { q } = tables();
   for (const run of q.working.all({ lane: 'server' })) {
+    if (run.why === 'stop') { close(run, { status: 'stopped' }); continue; }
     if (run.attempt >= (run.kind === 'file' ? PIECES.attempts : SERVER.attempts)) { close(run, { status: 'failed', code: 'INTERRUPTED' }); continue; }
     q.again.run({ id: run.id, at: run.queuedAt, late: run.late, attempt: run.attempt, pauses: 0 });
     note(new Diary(run.id), 'run.queued', { ...lanes.server.placeOf(run.id), where: 'server', why: 'restart' });

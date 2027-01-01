@@ -75,3 +75,16 @@ test('killed again and again while people save and delete: whatever is answered 
   assert.deepEqual([left.numbers, left.both], [left.lines, ['ok', 'ok']]);
   await server.stop();
 });
+
+test('a run that was told to stop does not begin anew when the server ends in these seconds', async () => {
+  for (const how of ['kill', 'stop']) {
+    let server = await second(); const { folder } = server, me = browser({ base: server.base }), { id } = await me.order({ model: 'test-bad', way: 'hang' });
+    await until('it works', () => server.in('return lanes.server.working?.diary.seq > 2'));
+    assert.equal((await me.post(`/runs/${id}/stop`)).data.run.stopping, true);
+    await server[how]();
+    server = await second({ folder }); me.base = server.base;
+    const run = await me.ends(id, 2000), ears = me.listen(id); await ears.done;
+    assert.deepEqual([run.status, run.stopping, ears.of('started').length, ears.events.at(-1).type], ['stopped', false, 1, 'run.stopped'], how);
+    await server.stop();
+  }
+});

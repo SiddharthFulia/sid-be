@@ -91,7 +91,7 @@ export const SERVER = {
   memoryBytes:    int('ML_SERVER_MEMORY_MB', 300) * MB,                  // the whole process is ended above this
   heapMb:         int('ML_SERVER_HEAP_MB', 220),
   attempts:       2,                                                     // a restart of the server in the middle of it is one
-  stopMs:         int('ML_STOP_MS', 700),                                // then it is ended the hard way
+  stopMs:         int('ML_STOP_MS', 5 * SECOND),                         // after a stop, for the scores and the model of what was learned. Then it is ended the hard way
   startMs:        int('ML_START_MS', 30 * SECOND),                       // to load the code and make the numbers
   scoreMs:        int('ML_SCORE_MS', 45 * SECOND),                       // kept of runMs for the scores at the end
 };
@@ -115,6 +115,7 @@ export const CARD = {
   silentMs:       int('ML_GPU_SILENT_MS', 45 * SECOND),                  // a run without a word from the worker is lost
   packBytes:      int('ML_GPU_PACK_MB', 40) * MB,                        // larger sample sets are made on the PC
   makeMs:         60 * SECOND,
+  stopMs:         int('ML_GPU_STOP_MS', 6 * SECOND),                     // the PC hears of it within a second, then as on the server
   pollMs:         int('ML_GPU_POLL_MS', 10 * SECOND),                    // a piece is waited for so long in one request
 };
 

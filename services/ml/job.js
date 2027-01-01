@@ -156,7 +156,13 @@ export class Job {
     if (this.asking) this.asking(null);
     this.hand?.pause?.();
   }
-  stop() { if (this.ended || this.stopping) return; this.stopping = true; if (this.asking) this.asking(null); this.hand.stop(); }
+  /** The visitor has enough: the training ends now, and the scores and the model of what was learned have a few seconds. Written down too, or a restart in these seconds would begin the run anew. */
+  stop() {
+    if (this.ended || this.stopping) return;
+    Object.assign(this, { stopping: true, stopBy: Date.now() + this.numbers.stopMs });
+    if (this.asking) this.asking(null);
+    try { tables().q.stopping.run({ id: this.run.id }); note(this.diary, 'run.stopping', { within: this.numbers.stopMs }); } finally { this.hand.stop(); }
+  }
 
   // ── How it ends ──
 

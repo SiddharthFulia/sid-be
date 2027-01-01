@@ -2,7 +2,7 @@
 // are those of the same training in the browser.
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { browser, bytes, close, lanes, listen, log, remains, sleep, tables, until, unpack } from './stand.mjs';
+import { PASS, browser, bytes, close, lanes, listen, log, remains, sleep, tables, until, unpack } from './stand.mjs';
 import { runModel } from '../../services/ml/shared/core/run.js';
 import { makeSet } from '../../services/ml/shared/data/server.js';
 import linear from '../../services/ml/shared/models/linear-regression/model.js';
@@ -91,21 +91,45 @@ test('a saved data set: sent, listed, changed, trained with its recipe, and dele
   await until('its rows are gone', () => remains(id) === 0);
 });
 
-test('stopped within a second, also when the model does not listen, and what was learned is kept', async () => {
-  const me = browser();
-  for (const [params, model] of [[{ steps: 100000, ms: 5 }, true], [{ steps: 1000, ms: 1000 }, false]]) {
-    const { id } = await me.slow(params), ears = me.listen(id);
-    await me.runs(id);
-    const t = performance.now();
-    assert.equal((await me.post(`/runs/${id}/stop`)).http, 200);
-    const run = await me.ends(id), took = performance.now() - t;
-    assert.deepEqual([run.status, run.code, !!run.modelId], ['stopped', null, model]);
-    assert.ok(took < 1500, `${took} ms`);
-    await ears.done;
-    assert.equal(ears.events.at(-1).type, 'run.stopped');
-    assert.ok(run.curves.step.length > 0);
-  }
+test('stopped: the page hears it at once, and what was learned comes with its scores', async () => {
+  const me = browser(), { id } = await me.slow({ steps: 100000, ms: 5 }), ears = me.listen(id);
+  await me.runs(id);
+  const t = performance.now(), told = await me.post(`/runs/${id}/stop`);
+  assert.deepEqual([told.http, told.data.run.status, told.data.run.stopping, told.data.run.why], [200, 'running', true, null]);
+  await until('it is told', () => ears.of('stopping').length);
+  assert.ok(performance.now() - t < 500);
+  const run = await me.ends(id); await ears.done;
+  assert.deepEqual([run.status, run.code, !!run.modelId, run.stopping, run.why], ['stopped', null, true, false, null]);
+  assert.ok(performance.now() - t < 2000, 'it doesn\'t wait for the five seconds when it is ready');
+  assert.deepEqual([ears.of('stopping')[0].within, ears.events.at(-1).type, ears.events.at(-1).result.stopped], [5000, 'run.stopped', 'user']);
+  assert.ok(run.curves.step.length > 0);
+});
+test('one that does not listen is ended after five seconds, and the next one was told so', async () => {
+  const me = browser(), next = browser(), { id } = await me.order({ model: 'test-bad', way: 'hang' });
+  await until('it works', async () => (await me.run(id)).curves?.loss?.length || (await me.run(id)).status === 'running' && lanes.server.working?.step === 0 && lanes.server.working.diary.seq > 2);
+  const two = await next.slow({ steps: 2, ms: 1 }), before = (await next.run(two.id)).estimateMs, t = performance.now();
+  await me.post(`/runs/${id}/stop`); await me.post(`/runs/${id}/stop`);
+  const { estimateMs } = await next.run(two.id);
+  assert.ok(estimateMs > 3000 && estimateMs <= 7000, `${before} ms before, ${estimateMs} now`);
+  await sleep(4000); assert.equal((await me.run(id)).status, 'running');
+  const run = await me.ends(id), took = performance.now() - t;
+  assert.deepEqual([run.status, run.modelId], ['stopped', null]);
+  assert.ok(took > 4900 && took < 7000, `${took} ms`);
+  assert.equal((await next.ends(two.id)).status, 'done');
   assert.equal(lanes.server.working, null);
+});
+test('deleted while it is stopping, by itself or with its account: no five seconds', async () => {
+  for (const [what, end] of [['the run', (me, id) => me.del(`/runs/${id}`)], ['the account', (me) => me.ask('DELETE', '/player/me', { password: PASS })]]) {
+    const me = browser(), next = browser(); if (what === 'the account') await me.join('stopping1');
+    const { id } = await me.order({ model: 'test-bad', way: 'hang' });
+    await until('it works', () => lanes.server.working?.run.id === id && lanes.server.working.diary.seq > 2);
+    const two = await next.slow({ steps: 2, ms: 1 });
+    await me.post(`/runs/${id}/stop`);
+    const t = performance.now(), gone = await end(me, id);
+    assert.equal(gone.http, 200, gone.text);
+    assert.equal((await next.ends(two.id)).status, 'done');
+    assert.ok(performance.now() - t < 3000, `${what}: ${performance.now() - t} ms`);
+  }
 });
 
 test('deleted while it works: the process ends, the line goes on, nothing is written any more', async () => {

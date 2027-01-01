@@ -11,7 +11,7 @@ import { MlError } from './errors.js';
 import { drawn, framesIn } from './frames.js';
 import { helper } from './helper.js';
 import { ID } from './input.js';
-import { Job } from './job.js';
+import { Job, close } from './job.js';
 import { read, send } from './large.js';
 import { Lane, addLane, lookSoon } from './line.js';
 import { modelOf, setOf } from './models.js';
@@ -20,7 +20,7 @@ import { tables } from './schema.js';
 import { plain, thin } from './thin.js';
 import { Window } from './window.js';
 
-const CALL_MS = 60_000, STOP_MS = 3000;
+const CALL_MS = 60_000;
 const PLACE = '<what was kept>';                          // where it goes into a head, see jobPack
 const gpu = new Lane('gpu', CARD);
 gpu.resends = true;
@@ -74,7 +74,7 @@ function adopt(job, workerId) {
   Object.assign(job, { workerId, heard: Date.now() });
   const most = 3 * job.left() + 90_000, until = Date.now() + most;
   job.hand = {
-    stop() { setTimeout(() => job.stopped(), STOP_MS).unref(); },                       // the PC hears it with its next word, which is at most a second away
+    stop() { setTimeout(() => job.stopped(), CARD.stopMs).unref(); },                   // the PC hears it with its next word, which is at most a second away
     pause() { job.backUntil = Date.now() + PIECES.lateMs; },
     beat(now) {
       if (now - job.heard > CARD.silentMs) lost(job);
@@ -86,6 +86,7 @@ function adopt(job, workerId) {
 }
 function lost(job) {
   logger.warn('Machine learning: the PC went away in the middle of a run');
+  if (job.stopping) { job.stopped(); return; }
   if (job.file && job.run.attempt < PIECES.attempts) job.letGo('restart'); else job.failed('GPU_LOST');
 }
 
@@ -187,6 +188,7 @@ export const stopped = endOf((job) => job.stopped());
 export function adoptRunning() {
   for (const run of tables().q.working.all({ lane: 'gpu' })) {
     if (gpu.working) break;                       // there is only ever one
+    if (run.why === 'stop') { close(run, { status: 'stopped' }); continue; }
     const window = run.kind === 'file' ? new Window({ parts: run.parts, passes: run.passes, d: run.columns, max: PIECES.windowBytes, at: [run.pass, run.part] }) : null;
     gpu.working = adopt(new Job(gpu, run, CARD, window, { adopted: true }), run.workerId);
   }

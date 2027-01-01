@@ -65,6 +65,7 @@ export const OF_SERVER = {
   again: `UPDATE ml_runs SET status = 'queued', queuedAt = @at, late = @late, attempt = @attempt, pauses = pauses + @pauses, workerId = NULL, why = NULL, until = NULL WHERE id = @id`,
   pause: `UPDATE ml_runs SET status = 'paused', why = @why, until = @until, late = 0, pauses = pauses + 1, workerId = NULL WHERE id = @id`,
   move: `UPDATE ml_runs SET lane = @lane, status = 'queued', queuedAt = @at, late = 0, attempt = 0, pass = 0, part = 0, passes = @passes, ops = @ops, bytes = @bytes, look = @look, startedAt = NULL, phase = NULL, step = 0, steps = 0, ms = 0, memory = 0, temperature = NULL, why = NULL, until = NULL WHERE id = @id`,
+  stopping: "UPDATE ml_runs SET why = 'stop' WHERE id = @id AND status = 'running'",
   finish: `UPDATE ml_runs SET status = @status, code = @code, scores = @scores, step = @step, ms = @ms, memory = max(memory, @memory), temperature = max(coalesce(temperature, @temperature), coalesce(@temperature, temperature)), bytes = @bytes, finishedAt = @at, endsAt = @endsAt, ipHash = NULL, workerId = NULL, why = NULL, until = NULL WHERE id = @id`,
   setBytes: 'UPDATE ml_runs SET bytes = @bytes WHERE id = @id',
   addModel: 'INSERT INTO ml_models (id, runId, owner, name, model, bytes, createdAt) SELECT @id, r.id, r.owner, r.name, r.model, @bytes, @at FROM ml_runs r WHERE r.id = @runId ON CONFLICT (runId) DO NOTHING',

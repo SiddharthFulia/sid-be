@@ -31,7 +31,7 @@ addLane(server);
 
 function work(job) {
   const { run } = job, left = job.left(), child = startChild();
-  let said = '', out = null, kept = false, last = false;
+  let said = '', out = null, kept = false, last = false, begun = false;
   const send = (message) => { if (child.connected) child.send(message, () => {}); };
   const kill = () => { clearTimeout(out); child.kill('SIGKILL'); };
   /** After so long it is ended the hard way, and `then` says what that means. */
@@ -39,7 +39,8 @@ function work(job) {
 
   job.hand = {
     pid: child.pid,
-    stop() { send({ type: 'stop' }); within(SERVER.stopMs, () => job.stopped()); },
+    // Before it has begun there is nothing to wait for, unless it goes on after a pause.
+    stop() { send({ type: 'stop' }); within(begun || job.goesOn ? SERVER.stopMs : 0, () => job.stopped()); },
     // What was learned since it was last kept is lost when it doesn't answer, and only that.
     pause() { if (kept) return; kept = true; send({ type: 'pause' }); within(PIECES.stillMs, () => job.letGo()); },
     kill,
@@ -56,7 +57,7 @@ function work(job) {
   });
   child.on('message', (message) => {
     if (job.ended) return;
-    if (message.type === 'ready') { if (!job.stopping && !kept) within(left + 5000, () => job.failed('TIMEOUT')); job.started(message); } else if (message.type === 'progress') job.progress(message);
+    if (message.type === 'ready') { begun = true; if (!job.stopping && !kept) within(left + 5000, () => job.failed('TIMEOUT')); job.started(message); } else if (message.type === 'progress') job.progress(message);
     else if (message.type === 'ask') job.next(message.pass, message.part).then((pack) => { if (!job.ended) send({ type: 'piece', pack: pack ?? null }); });
     else if (message.type === 'kept') { last = message.final; job.kept(message.at, Buffer.from(message.body)).then(() => { if (message.final) job.letGo(); }); } else if (message.type === 'done') job.done(message);
     else if (message.type === 'failed') { if (message.why && process.env.NODE_ENV === 'test') logger.warn(`Machine learning: ${message.why}`); job.failed(message.code, message.words); }
@@ -68,7 +69,7 @@ function work(job) {
   dataFor(run).then((data) => {
     if (job.ended) return;
     // Nothing was begun yet, so there is nothing to wait for.
-    if (job.stopping) { job.stopped(); return; }
+    if (job.stopping && !job.goesOn) { job.stopped(); return; }
     if (job.leaving) { job.letGo(); return; }
     send({ type: 'start', job: { file: pathToFileURL(fileOf(run.model)).href, params: JSON.parse(run.params), way: run.way, seed: run.seed, look: !!run.look, lookCells: LIMITS.lookCells, frameBytes: LIMITS.eventBytes / 2, stateBytes: LIMITS.stateBytes, keepBytes: LIMITS.keepBytes, memoryBytes: SERVER.memoryBytes, lifeMs: left + SERVER.startMs + 15_000, keepMs: PIECES.keepMs, budget: { ms: train, bytes: SERVER.planBytes }, data, test: process.env.NODE_ENV === 'test' } });
   }).catch((err) => { if (job.ended) return; logger.error('Machine learning: a run could not be started', err.code ?? err.message); job.failed('FAILED'); });
@@ -79,11 +80,12 @@ export async function closeServer(ms = 4000) {
   closing = true;
   const job = server.working;
   if (!job) return;
-  if (job.file && !job.leaving) {
-    job.leave('restart');
+  if (job.stopping || (job.file && !job.leaving)) {
+    job.leave('restart');                                              // nothing for one that was told to stop: it has these seconds for its scores
     for (const until = Date.now() + ms; !job.ended && Date.now() < until;) await new Promise((r) => { setTimeout(r, 20); });
   }
   // One that has just ended still writes its model down.
   for (const until = Date.now() + ms; job.ended && server.working === job && Date.now() < until;) await new Promise((r) => { setTimeout(r, 20); });
+  if (!job.ended && job.stopping) job.stopped();
   if (!job.ended) { job.ended = true; job.window?.close(); job.hand.kill(); }
 }

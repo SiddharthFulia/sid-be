@@ -75,10 +75,10 @@ test('stop: the PC hears it with its next word', async () => {
   await pc.post('/ml-stopped', { runId: id });
   assert.equal((await me.ends(id)).status, 'stopped');
   assert.ok(performance.now() - t < 1000);
-  // And when the PC says nothing at all it is over after three seconds.
+  // And when the PC says nothing at all it is over after six seconds.
   const two = await me.order(set); await fetchNext();
   await me.post(`/runs/${two.id}/stop`);
-  assert.equal((await me.ends(two.id, 4500)).status, 'stopped');
+  assert.equal((await me.ends(two.id, 8000)).status, 'stopped');
 });
 
 test('off: nobody is let in and the server is offered; a run that waits can be moved there', async () => {
