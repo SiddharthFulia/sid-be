@@ -1,0 +1,181 @@
+// One press in a room without walls: what every way to end looks like, in both kinds of presses.
+import '../ownFolder.mjs';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test, { after } from 'node:test';
+
+process.env.NODE_ENV = 'test';
+process.env.JUDGE_FENCE_MS ??= '300';
+process.env.JUDGE_MAKE_MS ??= '8000';
+const { DATA_DIR, PRESS } = await import('../../services/judge/config.js');
+const { Maker } = await import('../../services/judge/maker.js');
+const { Broken, Refused, Stopped, press } = await import('../../services/judge/press.js');
+const rooms = await import('./room.mjs');
+const code = await import('./code.mjs');
+
+const MANY = Array.from({ length: 60 }, (_, i) => i);
+const theirs = new Maker(), { ARG, SLUG } = code;
+after(() => theirs.close());
+fs.mkdirSync(DATA_DIR, { recursive: true });
+const go = async (order, signal = new AbortController().signal, maker = theirs) => {
+  const events = [], file = rooms.LANGUAGES.find((l) => l.id === (order.lang ?? 'js')).file;
+  const out = await press({ order: { lang: 'js', version: '24', slug: SLUG, kind: 'submit', file, ...order }, rooms, maker, signal, tell: (e) => events.push(e) });
+  return { ...out, events };
+};
+const statuses = ({ result }) => result.tests.map((t) => t.status);
+const trouble = (what) => fs.writeFileSync(path.join(DATA_DIR, 'trouble.json'), JSON.stringify(what));
+
+test('a good solution passes every test, in both languages, and hidden tests show nothing of themselves', async () => {
+  for (const order of [{ code: code.GOOD }, { lang: 'python', version: '3.14', code: code.GOOD_PY }]) {
+    const { result, events } = await go(order);
+    assert.equal(result.verdict, 'accepted', JSON.stringify(result).slice(0, 600));
+    assert.ok(result.total > 15 && result.passed === result.total);
+    assert.equal(events[0].type, 'compiling');
+    assert.deepEqual(events.slice(1).map((e) => e.n), result.tests.map((_, n) => n), 'each test is told once, in order');
+    assert.ok(result.tests.some((t) => t.group === 'sample') && result.tests.some((t) => t.group === 'hidden'));
+    for (const t of result.tests) {
+      assert.ok(t.ms >= 0 && t.ms < 500 && t.memory === 1 && t.limit >= 1000 && t.name, JSON.stringify(t));
+      if (t.group === 'hidden') assert.ok(!('got' in t || 'want' in t || 'gotCut' in t || 'output' in t || 'breaks' in t), 'a hidden test stays hidden');
+      else assert.deepEqual(t.got, t.want);
+    }
+  }
+});
+
+test('a wrong solution is wrong everywhere and a submit still goes on to the end', async () => {
+  const { result } = await go({ code: code.WRONG });
+  assert.equal(result.verdict, 'wrong');
+  assert.equal(result.passed, 0);
+  assert.ok(!statuses({ result }).includes('skipped'));
+  const open = await go({ code: code.WRONG, open: true });
+  assert.ok(open.result.tests.every((t) => t.got === -5 && typeof t.want === 'number'), 'opened, the hidden ones show what was asked');
+  assert.ok(open.result.tests.some((t) => t.group === 'hidden' && t.breaks));
+});
+
+test('a loop without an end: a submit stops there, a run tries every test', async () => {
+  const submit = await go({ code: code.untilMany('for (;;) {}') });
+  assert.equal(submit.result.verdict, 'time');
+  const at = statuses(submit).indexOf('slow');
+  assert.ok(at > 0 && submit.result.tests[at].ms >= 2000 && submit.result.tests[at].fault.fault === 'slow', JSON.stringify(submit.result.tests[at]));
+  assert.ok(statuses(submit).slice(at + 1).every((s) => s === 'skipped'));
+  assert.equal(submit.events.filter((e) => e.type === 'test').length, at + 1, 'skipped ones are not told one by one');
+  const run = await go({ kind: 'run', code: code.ENDLESS, only: ['Only the 0', 'Only the 1'] });
+  assert.ok(run.result.total === 2 && statuses(run).every((s) => s === 'slow'));
+});
+
+test('a program that ends by itself in the middle', async () => {
+  const { result } = await go({ kind: 'run', code: code.untilMany("process.stderr.write('I am going\\n'); process.exit(7)"), only: undefined, own: [{ [ARG]: MANY }, { [ARG]: [1] }] });
+  const [bad, good] = result.tests.slice(-2);
+  assert.equal(bad.status, 'error');
+  assert.deepEqual([bad.fault.fault, bad.fault.code], ['error', 7]);
+  assert.match(bad.fault.text, /ended by itself with the number 7/);
+  assert.equal(good.status, 'right', 'the next one has a new process');
+  assert.equal(result.verdict, 'error');
+});
+
+test('errors and endless recursion are told with their text', async () => {
+  const thrown = await go({ kind: 'run', code: code.untilMany("throw new TypeError('not with me')"), only: [], own: [{ [ARG]: MANY }] });
+  assert.equal(thrown.result.tests[0].status, 'error');
+  assert.match(thrown.result.tests[0].fault.text, /not with me/);
+  const deep = await go({ kind: 'run', code: code.DEEP });
+  assert.equal(deep.result.verdict, 'error');
+  assert.equal(deep.result.tests[0].fault.fault, 'deep');
+});
+
+test('a program that prints for ever', async () => {
+  const from = Date.now(), { result } = await go({ code: code.LOUD });
+  assert.equal(result.verdict, 'output');
+  assert.equal(result.tests[0].status, 'loud');
+  assert.ok((result.tests[0].output?.length ?? 0) < 5000);
+  assert.ok(Date.now() - from < 12_000);
+});
+
+test('what is printed comes with its own test', async () => {
+  const { result } = await go({ kind: 'run', code: code.CHATTY });
+  assert.ok(result.tests.every((t) => /^hello \d+\n?$/.test(t.output)), JSON.stringify(result.tests.map((t) => t.output)));
+  assert.equal(result.verdict, 'accepted');
+});
+
+test('an answer that is too deep to be written down is wrong, not our trouble', async () => {
+  const { result } = await go({ kind: 'run', code: code.ABYSS });
+  assert.equal(result.verdict, 'wrong', JSON.stringify(result).slice(0, 400));
+});
+
+test('a function that is not there', async () => {
+  for (const order of [{ code: 'const other = 1' }, { lang: 'python', version: '3.14', code: 'other = 1' }]) {
+    const { result } = await go(order);
+    assert.deepEqual([result.verdict, result.tests[0].fault.fault, result.tests[0].status, result.tests[1].status], ['error', 'missing', 'error', 'skipped']);
+  }
+});
+
+test('one process for all tests, or one for each: the same answers', async () => {
+  PRESS.apart.add('js');
+  try {
+    const { result } = await go({ code: code.GOOD });
+    assert.deepEqual([result.verdict, result.passed], ['accepted', result.total]);
+    const counts = await go({ kind: 'run', only: ['Only the 0', 'Only the 1'], open: true, code: `let nth = 0;\n${code.CHATTY.replace("'hello'", '++nth')}` });
+    assert.ok(counts.result.tests.every((t) => t.output.startsWith('1 ')), 'nothing of the test before is left');
+  } finally { PRESS.apart.delete('js'); }
+});
+
+test('code that does not compile', async () => {
+  for (const order of [{ code: code.TYPO }, { lang: 'python', version: '3.14', code: code.TYPO_PY }]) {
+    const { result, events } = await go(order);
+    assert.equal(result.verdict, 'compile');
+    assert.match(result.error, /SyntaxError|expected ':'/);
+    assert.ok(!/sid-judge-room/.test(result.error) && result.total > 15 && result.tests.length === 0);
+    assert.deepEqual(events.map((e) => e.type), ['compiling']);
+  }
+});
+
+test('inputs of somebody: what the task does not take is refused, and the answer to the others is known', async () => {
+  const { result } = await go({ kind: 'run', code: code.GOOD, only: [], own: [{ [ARG]: [0, 1, 3] }] });
+  assert.deepEqual([result.total, result.tests[0].got, result.tests[0].want, result.tests[0].group], [1, 2, 2, 'own']);
+  for (const own of [[{ [ARG]: 'abc' }], [{}], [{ [ARG]: [0], more: 1 }], [{ [ARG]: [0.5] }]]) await assert.rejects(go({ kind: 'run', code: code.GOOD, own }), (err) => err instanceof Refused && /^Your input 1: /.test(err.message));
+  assert.equal((await go({ code: code.GOOD })).result.verdict, 'accepted', 'the thread goes on after that');
+});
+
+test('our own work for inputs of somebody has an end, and counts as their time', async () => {
+  const own = [1, 2, 3, 4].map((n) => ({ [ARG]: Array.from({ length: n }, (_, i) => i) })), order = { kind: 'run', code: code.GOOD, only: [], own };
+  const poor = (name) => { const maker = new Maker(); process.env[name] = '0'; maker.warm(); delete process.env[name]; after(() => maker.close()); return maker; };   // a thread gets the environment of this moment
+  await assert.rejects(go(order, undefined, poor('JUDGE_OWN_ALL_MS')), (err) => err instanceof Refused && /too long to check/.test(err.message));
+  const none = await go(order, undefined, poor('JUDGE_OWN_MS'));
+  assert.deepEqual([none.result.verdict, ...statuses(none)], ['unknown', 'unknown', 'unknown', 'unknown', 'unknown']);
+  const said = [], heavy = { begin: (o, hear, fail) => theirs.begin(o, (m) => { if (m.t === 'spent') said.push(m.ms); hear(m.t === 'spent' ? { ...m, ms: 1000 } : m); }, fail), send: (m) => theirs.send(m), out: (b) => theirs.out(b), end: () => theirs.end(), drop: () => theirs.drop() };
+  const { result, cpuMs } = await go(order, undefined, heavy);
+  assert.equal(result.verdict, 'accepted');
+  assert.ok(said.length === 8 && said.every((ms) => ms >= 0), 'four to check, four to answer');
+  assert.ok(cpuMs > 8000);
+});
+
+test('a whole program with inputs of its own', async () => {
+  const echo = "let s = ''; process.stdin.on('data', (d) => { s += d }).on('end', () => { if (s === 'bad') process.exit(3); console.log(s.length, s.toUpperCase()) })";
+  const { result, events } = await go({ kind: 'program', slug: undefined, code: echo, tests: [{ input: 'abc' }, { input: '' }, { input: 'bad' }, { input: 'grüße' }], time: 1000, memory: 64 });
+  assert.deepEqual(result.tests.map((t) => t.status), ['unknown', 'unknown', 'error', 'unknown']);
+  assert.deepEqual([result.tests[0].output, result.tests[1].output, result.tests[3].output], ['3 ABC\n', '0 \n', '5 GRÜSSE\n']);
+  assert.equal(result.tests[2].fault.code, 3);
+  assert.equal(events.length, 5);
+});
+
+test('stopping ends it at once', async () => {
+  const stop = new AbortController(), from = Date.now();
+  setTimeout(() => stop.abort(), 600);
+  await assert.rejects(go({ kind: 'run', code: code.ENDLESS }, stop.signal), Stopped);
+  assert.ok(Date.now() - from < 1500, `${Date.now() - from} ms`);
+});
+
+test('trouble with the room is ours and says nothing about the program', async () => {
+  trouble({ open: 'NO_ROOM' });
+  await assert.rejects(go({ code: code.GOOD }), (err) => err instanceof Broken && err.message === 'NO_ROOM');
+  trouble({ compiles: true });
+  await assert.rejects(go({ code: code.GOOD }), (err) => err instanceof Broken && err.cpuMs >= 50 && err.detail === 'a test says so');
+  trouble({ dies: true });
+  await assert.rejects(go({ code: code.ENDLESS }), (err) => err instanceof Broken && err.cpuMs > 1);   // the clock counts when the room has no number
+  trouble({});
+  assert.equal((await go({ code: code.GOOD })).result.verdict, 'accepted');
+  assert.ok(PRESS.attempts > 1);
+});
+
+test('no room of a press is left behind', () => {
+  assert.deepEqual(fs.readdirSync(path.dirname(DATA_DIR)).filter((n) => n.startsWith('sid-judge-room')), []);
+});
