@@ -20,7 +20,11 @@ const pm2 = (...args) => call('pm2', args, { maxBuffer: 2 ** 26, env: { ...proce
 /** Every process of this machine: { pid, ppid, age, what } */
 export const processes = () => execFileSync('ps', ['-eo', 'pid=,ppid=,etimes=,args=']).toString().trim().split('\n').map((l) => { const [, pid, ppid, age, what] = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/.exec(l); return { pid: Number(pid), ppid: Number(ppid), age: Number(age), what }; });
 
+/** All of this ends processes by their numbers and empties PM2, so it is for a machine that is thrown away afterwards. */
+export const onlyThere = () => { if (process.platform !== 'linux' || process.env.GITHUB_ACTIONS !== 'true') throw new Error("This is for GitHub's machine only: it takes everything out of PM2 and ends processes."); };
+
 export async function startPm2({ run, env, outside, log }) {
+  onlyThere();
   const { apps } = createRequire(import.meta.url)(path.join(ROOT, 'ecosystem.config.cjs')), home = apps[0].cwd, names = apps.map((a) => a.name);
   for (const f of ['pids', 'signals', 'tmp']) fs.mkdirSync(path.join(run, f), { recursive: true });
   if (!fs.existsSync(path.join(home, 'server.js'))) throw new Error(`There has to be a copy of the repository in ${home}`);

@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { processes } from './pm2.mjs';
+import { onlyThere, processes } from './pm2.mjs';
 import { startStand } from './stand.mjs';
 import { Cut, Refused, secondsOf } from './work.mjs';
 
@@ -18,6 +18,7 @@ const say = (text) => console.log(`${String(Math.round((Date.now() - started) / 
 let red = 0;
 const check = (good, text) => { if (!good) red += 1; say(`${good ? 'ok     ' : 'not ok '} ${text}`); return good; };
 process.env.STRESS_PM2 ??= 'yes';
+onlyThere();
 const count = { all: 0, done: 0, lost: 0, hanging: 0, told: 0, 'line broke': 0, half: 0 };
 const S = await startStand({ port: Number(process.env.PORT ?? 4179), name: 'linux', say });
 const NAMES = ['sid-be', 'sid-be-consumer', 'sid-be-editor'];

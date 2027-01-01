@@ -8,7 +8,7 @@
 //   - signals, which Windows can't deliver, come through a file (hands.mjs)
 //
 // The settings stand in the address of this file, because some children of the server get an
-// environment of their own: ?outside=<port>&run=<folder>&app=<name>
+// environment of their own: ?outside=<port>&run=<folder>&app=<name>, and &signals=file where hands.mjs is PM2
 
 import childProcess from 'node:child_process';
 import fs from 'node:fs';
@@ -19,7 +19,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { isMainThread } from 'node:worker_threads';
 
-const { outside, run, app } = Object.fromEntries(new URL(import.meta.url).searchParams);
+const { outside, run, app, signals } = Object.fromEntries(new URL(import.meta.url).searchParams);
 const local = (host) => /^(127\.0\.0\.1|localhost|\[?::1\]?)(:\d+)?$/.test(host);
 
 // ── Everything outside ──────────────────────────────────────────
@@ -74,12 +74,13 @@ if (process.platform === 'win32') fs.statfsSync = () => ({ bavail: room(), bfree
 else fs.statfsSync = (...args) => (fs.existsSync(full) ? { ...statfs(...args), bavail: room(), bsize: 1 } : statfs(...args));
 
 // Who was started by whom, so that hands.mjs can do to all of them what PM2 does.
-const pids = path.join(run, 'pids');
+const pids = path.join(run, 'pids'), tools = new Set();
 const note = (child, what) => {
   if (!child?.pid) return child;
   const file = path.join(pids, `${child.pid}`);
   try { fs.writeFileSync(file, `${app} ${what}`); } catch { /* the test is over */ }
-  child.once('exit', () => { try { fs.rmSync(file, { force: true }); } catch { /* on its way out */ } });
+  if (what !== 'node') tools.add(child);
+  child.once('exit', () => { tools.delete(child); try { fs.rmSync(file, { force: true }); } catch { /* on its way out */ } });
   return child;
 };
 if (isMainThread) {
@@ -103,13 +104,20 @@ if (isMainThread) {
       fs.writeFileSync(path.join(run, 'before-force.done'), job.job);
     }, 25).unref();
   }
-  // Signals by file: <run>/signals/<pid> holds the name of one.
+  // Signals by file: <run>/signals/<pid> holds the name of one, and TOOLS behind it when the children get it too.
+  // Nobody ends this process from outside by its number: it reads that it is to end, and does it. The children that
+  // can't read it ends by their handles.
   const mine = path.join(run, 'signals', String(process.pid));
-  if (process.platform === 'win32') {
+  if (signals === 'file') {
+    fs.rmSync(mine, { force: true });                 // for one that had this number before
+    const endTools = () => { for (const child of tools) child.kill('SIGKILL'); };
     setInterval(() => {
-      let name; try { name = fs.readFileSync(mine, 'utf8'); fs.rmSync(mine, { force: true }); } catch { return; }
+      let word; try { word = fs.readFileSync(mine, 'utf8'); fs.rmSync(mine, { force: true }); } catch { return; }
+      const [name, more] = word.split(' ');
+      if (name === 'SIGKILL') { endTools(); process.kill(process.pid, 'SIGKILL'); }
+      if (more) { setTimeout(endTools, 3); process.once('exit', endTools); }      // an ffmpeg needs a few ms to end after its signal
       if (name && !process.emit(name, name)) process.exit(1);
-    }, 25).unref();
+    }, 10).unref();
   }
 }
 syncBuiltinESMExports();
