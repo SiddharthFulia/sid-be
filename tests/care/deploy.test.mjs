@@ -229,6 +229,34 @@ test('a program its owner has stopped is no failed deploy, also where programs s
   assert.equal(b.programs().find((p) => p.name === 'sid-be-editor').status, 'stopped');
 });
 
+test('a program that is new with a version has to run as well, and is restarted like the others', async () => {
+  const { b, push, head } = await site({ cards: true });
+  const id = head(), names = () => b.programs().map((p) => p.name);
+  const none = await b.job('restart', 'sid-be-judge');
+  assert.deepEqual([none.end, none.say], ['failed', 'PM2 knows no sid-be-judge on this server.']);
+
+  b.put('/stuck', 'sid-be-judge');
+  push({ 'ecosystem.config.cjs': 'module.exports = { apps: [{ name: "sid-be" }, { name: "sid-be-consumer" }, { name: "sid-be-editor" }, { name: "sid-be-judge" }] };\n' });
+  const back = await b.job('deploy');
+  assert.match(back.say, /^sid-be-judge does not stay up with the new version\. The version before runs again\./, JSON.stringify(back.lines));
+  assert.deepEqual([back.code, head(), names().includes('sid-be-judge')], ['WENT_BACK', id, false]);
+
+  fs.rmSync(b.at('/stuck'));
+  const next = push({ 'a.txt': 'new' });
+  const job = await b.job('deploy');
+  assert.deepEqual([job.end, head(), names().includes('sid-be-judge')], ['done', next, true], JSON.stringify(job.lines));
+  assert.equal(job.lines.filter((l) => l.step === 'sid-be-judge').at(-1).say, 'It runs.');
+  const runs = () => new Promise((r) => { b.spawn(['runs'], { stdio: 'ignore' }).on('exit', r); });
+  assert.equal(await runs(), 0);
+
+  for (const how of [[], ['force']]) assert.equal((await b.job('restart', 'sid-be-judge', ...how)).say, 'sid-be-judge runs again.');      // eslint-disable-line no-await-in-loop
+  const before = does(b, 'restart').length;
+  assert.equal((await b.job('restart', 'all')).say, 'Everything runs again.');
+  assert.deepEqual(does(b, 'restart').slice(before), ['sid-be-consumer', 'sid-be-editor', 'sid-be-judge', 'face-service', 'sid-be'].map((n) => `pm2 restart ${n}`));
+  fs.writeFileSync(b.at('/pm2.json'), JSON.stringify(b.programs().map((p) => (p.name === 'sid-be-judge' ? { ...p, status: 'errored', pid: 0 } : p))));
+  assert.equal(await runs(), 1);
+});
+
 test('deploy: neither the new one nor the one before answers', async () => {
   const { b, push, head, git } = await site();
   git('home/ubuntu/sid-be', 'echo dead >behaviour.txt && git add -A && git commit -qm "Bad already" && git push -q origin HEAD:main && git fetch -q origin');

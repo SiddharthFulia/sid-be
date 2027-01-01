@@ -63,7 +63,7 @@ if (command === 'jlist') {
   for (const [, n] of fs.readFileSync(path.join(app, name), 'utf8').matchAll(/name: "([\w-]+)"/g)) {
     const only = process.argv[process.argv.indexOf('--only') + 1].split(',');
     if (process.argv.includes('--only') && !only.includes(n)) continue;
-    if (!list.some((p) => p.name === n)) list.push({ name: n, memory: 1, cpu: 0 });
+    if (!list.some((p) => p.name === n)) list.push({ name: n, pid: 0, memory: 1, cpu: 0 });
     if (waits(list.find((p) => p.name === n))) break;
     start(list.find((p) => p.name === n));
   }

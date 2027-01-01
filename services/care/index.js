@@ -94,12 +94,12 @@ async function busyJob(busy) {
 
 /**
  * The programs write down what is at work in them before all of it is ended. Whatever goes wrong here, the restart goes on.
- * With "all", one its owner has stopped gets no list: it stays stopped, and only the program itself takes its list away.
+ * Only a program itself takes its list away, so one that was stopped or isn't on this server gets none.
  */
 async function writeDown(job, [name]) {
   try {
-    const { affected, isGone } = await import('./restart.js');
-    const names = PROGRAMS.filter((p) => p !== 'face-service' && (name === 'all' ? !isGone(p) : name === p));
+    const { affected, runsNow } = await import('./restart.js');
+    const names = PROGRAMS.filter((p) => (name === 'all' || name === p) && runsNow(p));
     if (names.length) await affected({ job, mode: 'force', names });
   } catch (err) { logger.warn(`[care] what is at work could not be written down: ${err.message}`); }
 }
