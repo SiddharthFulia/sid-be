@@ -373,7 +373,7 @@ export const CALLS = {
   'GET /api/agents': plain,
   'GET /api/agents/system/context': plain,
   'POST /api/agents/system': send({ question: 'How is the server?' }),
-  'POST /api/agents/system/stream': () => [{ json: { message: 'How is the server?' }, stream: true }, { size: 'largest', json: once('talk', () => ({ message: 'And now?', history: talk(200, 9000) })), stream: true }],
+  'POST /api/agents/system/stream': () => [{ json: { message: 'How is the server?' }, stream: 'event: done\ndata: {}\n\n' }, { size: 'largest', json: once('talk', () => ({ message: 'And now?', history: talk(200, 9000) })), stream: 'event: done\ndata: {}\n\n' }],
   'POST /api/agents/:id': () => [{ path: '/api/agents/files', json: { question: 'What is in it?' } }],
 };
 
