@@ -164,7 +164,7 @@ computer() { # what this machine is. Two of the same speed can differ by four in
   say "This computer: $(nproc) cores, processor part ${p:-unknown}, kernel $(uname -r), large pages: $(sed -n 's/.*\[\(.*\)\].*/\1/p' /sys/kernel/mm/transparent_hugepage/enabled 2>/dev/null)"
   for x in meltdown spectre_v2 spec_store_bypass; do say "  $x: $(cat "$v/$x" 2>/dev/null || echo unknown)"; done
   y=$(sed -n 's/.*"speed":{[^}]*"calls":\([0-9.]*\).*/\1/p' "$J/installed.json" 2>/dev/null || true)
-  say "  100,000 tiny system calls: $(calls) ms, and in a room ${y:+$y ms}${y:-as the setup will measure}"
+  say "  100,000 tiny system calls: $(calls) ms, and in a room: $([ -n "$y" ] && echo "$y ms" || echo "the setup will measure it")"
 }
 
 plan() {
