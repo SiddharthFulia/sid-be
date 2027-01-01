@@ -11,7 +11,7 @@ import * as code from './code.mjs';
 import { quit, sleep, startStack } from './stack.mjs';
 
 const PEOPLE = Number(process.env.JUDGE_TEST_PEOPLE) || 100, TIMES = Number(process.env.JUDGE_TEST_TIMES) || 5;
-const real = { JUDGE_TEST_ROOM: '', JUDGE_SLOTS: '', JUDGE_FREE_MB: '', JUDGE_OTHERS_BUSY: '', JUDGE_API_LAG_MS: '', JUDGE_FENCE_MS: '', JUDGE_START_MS: '', JUDGE_BEAT_MS: '' };
+const real = { JUDGE_KEEP_BUILT: '1', JUDGE_TEST_ROOM: '', JUDGE_SLOTS: '', JUDGE_FREE_MB: '', JUDGE_OTHERS_BUSY: '', JUDGE_API_LAG_MS: '', JUDGE_FENCE_MS: '', JUDGE_START_MS: '', JUDGE_BEAT_MS: '' };
 for (const key of ['XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS', 'USER', 'LOGNAME', 'JUDGE_SLOTS']) if (process.env[key]) real[key] = process.env[key];
 const PROGRAMS = { js: code.GOOD, ts: code.GOOD_TS, python: code.GOOD_PY, java: code.GOOD_JAVA, cpp: code.GOOD_CPP };
 const mark = { python: '#' };
@@ -33,7 +33,9 @@ try {
   async function one(person, body) {
     const from = Date.now(), { id, position, estimateMs } = await person.post(body), took = Date.now() - from, events = await person.watch(id), end = last(events), tests = events.filter((e) => e.type === 'test');
     if (end?.verdict !== 'accepted') { bad += 1; console.log(`  ${body.lang}: ${JSON.stringify(end).slice(0, 400)}`); }
-    return { lang: body.lang, took, position, estimateMs, begun: events.find((e) => e.type === 'compiling')?.came - from, first: tests[0]?.came - from, end: end?.came - from, compile: end?.compileMs, ms: end?.ms, memory: end?.memory, tests: tests.length };
+    // What the page showed: each figure stands until the next one comes.
+    const begun = events.find((e) => e.type === 'compiling')?.came, told = events.filter((e) => e.type === 'queued' && e.came < begun).map((e) => e.came + e.estimateMs), after = events.findLast((e) => e.type === 'queued' && e.came <= from + 1000);
+    return { later: begun > from + 1000 && after ? begun - after.came - after.estimateMs : null, grew: told.length ? Math.max(...told) - told[0] : 0, lang: body.lang, took, position, estimateMs, begun: events.find((e) => e.type === 'compiling')?.came - from, first: tests[0]?.came - from, end: end?.came - from, compile: end?.compileMs, ms: end?.ms, memory: end?.memory, tests: tests.length };
   }
 
   for (const kind of ['run', 'submit']) {
@@ -44,6 +46,17 @@ try {
       const of = (key) => middle(all.map((a) => a[key]));
       console.log(`  ${lang.padEnd(8)} ${ms(of('took'))} ${ms(of('begun'))}      ${ms(of('compile'))}     ${ms(of('first'))}    ${ms(of('end'))}   ${String(all[0].tests).padStart(4)}     ${ms(of('ms'))} ${ms(of('memory') / 2 ** 20)}`);
     }
+  }
+  console.log('\nSubmit after Run with the same program, ms from the press to the last test, and without a Run before it');
+  for (const lang of ready) {
+    const all = [[], []];
+    for (let i = 0; i < TIMES; i++) {
+      const text = fresh(lang), me = stack.person(), submit = { lang, slug: code.SLUG, kind: 'submit' };
+      await one(me, { lang, slug: code.SLUG, kind: 'run', code: text });
+      all[0].push((await one(me, { ...submit, code: text })).end);
+      all[1].push((await one(me, { ...submit, code: fresh(lang) })).end);
+    }
+    console.log(`  ${lang.padEnd(8)} ${ms(middle(all[0]))} ${ms(middle(all[1]))}`);
   }
   const again = { lang: ready[0], slug: code.SLUG, kind: 'submit', code: fresh(ready[0]) };
   await one(stack.person(), again);
@@ -60,12 +73,14 @@ try {
   const whole = Date.now() - from;
   asking = false;
   await asked;
-  const off = all.map((a) => a.begun - a.estimateMs);
+  const off = all.map((a) => a.begun - a.estimateMs), seen = all.filter((a) => a.later !== null).map((a) => a.later);
   console.log(`\n${PEOPLE} people press Submit at the same moment
   all in the line after ${at(all.map((a) => a.took), 1)} ms, the first has a result after ${at(all.map((a) => a.end), 0)} ms, half of them after ${middle(all.map((a) => a.end))} ms, the last after ${whole} ms
   ${(PEOPLE / (whole / 60_000)).toFixed(1)} presses a minute
   the middle and the last result of each language: ${ready.map((l) => { const mine = all.filter((a) => a.lang === l).map((a) => a.end); return `${l} ${middle(mine)} and ${at(mine, 1)}`; }).join(', ')}
   the time told at the press was off by ${middle(off.map(Math.abs))} ms in the middle, at most ${Math.round(at(off, 1))} ms too short and ${Math.round(-at(off, 0))} ms too long
+  the time it showed a second after the press was off by ${middle(seen.map(Math.abs))} ms in the middle, at most ${Math.round(at(seen, 1))} ms too short and ${Math.round(-at(seen, 0))} ms too long (${seen.length} still waited)
+  while somebody waited the end of it moved away by ${middle(all.map((a) => a.grew))} ms in the middle, at most ${Math.round(at(all.map((a) => a.grew), 1))}
   the rest of the site answers in ${show(quiet)}; meanwhile in ${show(busy)}
   this section meanwhile in ${show(line)}
   the most memory: the judge ${most(stack.judge)} MB, the API ${most(stack.api)} MB`);
