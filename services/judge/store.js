@@ -134,12 +134,14 @@ export function sameResult(same, now = Date.now()) {
   return row ? resultOf(row.id) : null;
 }
 
-/** Everything the order of the line needs, in one look. */
+/** Everything the order of the line needs, as it was in one moment: a press that begins between two looks would stand in both lists. */
 export function line(now = Date.now()) {
-  const { q } = tables();
-  const waiting = q.waiting.all(), running = q.running.all();
-  const served = new Map(waiting.length ? q.served.all({ from: now - 10 * 60_000 }).map((r) => [r.owner, r.at]) : []);
-  return { waiting, running, served };
+  const { db, q } = tables();
+  return db.transaction(() => {
+    const waiting = q.waiting.all(), running = q.running.all();
+    const served = new Map(waiting.length ? q.served.all({ from: now - 10 * 60_000 }).map((r) => [r.owner, r.at]) : []);
+    return { waiting, running, served };
+  }).deferred();
 }
 
 export const claim = (id, judge, at = Date.now()) => tables().q.claim.run({ id, judge, at }).changes === 1;
