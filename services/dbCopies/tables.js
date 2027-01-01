@@ -5,11 +5,15 @@
 // Seen are the names in CREATE and DROP, and the columns in ALTER TABLE and in the small
 // helpers (addColumn…, ensureColumn). A name that is put together while the server runs is not
 // seen; tests/dbCopies/tables.test.mjs starts the server and fails when there is one.
+//
+// Left out are the sources whose tables are in a file of their own. They never change sid.db, and a
+// deploy that looked for them there would find them missing every time and make a copy every time.
 
 import fs from 'fs';
 import path from 'path';
 
 const PARTS = ['services', 'controllers', 'routes', 'middlewares', 'helpers', 'consumers', 'workers', 'crons'];
+export const ELSEWHERE = ['services/judge/store.js'];           // data/judge/judge.db
 const NAME = '["\'`]?(\\w+)';
 const MADE = new RegExp(`\\bCREATE\\s+(?:TEMP(?:ORARY)?\\s+)?(?:UNIQUE\\s+)?(?:VIRTUAL\\s+)?(TABLE|INDEX|TRIGGER|VIEW)\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?(?!IF\\b)${NAME}(?=["'\`]?(?:\\s*\\(|\\s+(?:USING|ON|AS|BEFORE|AFTER|INSTEAD)\\b))`, 'gi');      // the end tells it from a sentence about CREATE TABLE
 const GONE = new RegExp(`\\bDROP\\s+(TABLE|INDEX|TRIGGER|VIEW)\\s+(?:IF\\s+EXISTS\\s+)?(?!IF\\b)${NAME}`, 'gi');
@@ -28,6 +32,7 @@ export function wantedBy(root) {
   for (const part of PARTS) {
     if (!fs.existsSync(path.join(root, part))) continue;
     for (const file of sources(path.join(root, part))) {
+      if (ELSEWHERE.includes(path.relative(root, file).replaceAll('\\', '/'))) continue;
       const text = fs.readFileSync(file, 'utf8');
       for (const [, type, name] of text.matchAll(MADE)) made.add(`${type.toLowerCase()} ${name}`);
       for (const [, type, name] of text.matchAll(GONE)) gone.add(`${type.toLowerCase()} ${name}`);

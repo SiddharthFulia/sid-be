@@ -8,7 +8,7 @@ import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import Database from 'better-sqlite3';
-import { changesFor, wantedBy } from '../../services/dbCopies/tables.js';
+import { ELSEWHERE, changesFor, wantedBy } from '../../services/dbCopies/tables.js';
 
 const mod = (file) => JSON.stringify(pathToFileURL(path.join(root, file)).href);
 const HOOK = 'scripts/copy-before-deploy.mjs';
@@ -43,6 +43,13 @@ test('every table, index and column the server makes is read out of its source, 
   db.close();
 });
 
+test('what is left out makes its tables in a file of its own, and is still where the list says', () => {
+  for (const file of ELSEWHERE) {
+    const text = fs.readFileSync(path.join(root, file), 'utf8');
+    assert.match(text, /CREATE TABLE/, file); assert.match(text, /new Database\(/, file); assert.doesNotMatch(text, /aiVideo\/db\.js|sid\.db/, file);
+  }
+});
+
 test('ways to write a change, and sentences that only sound like one', () => {
   const at = path.resolve('source'); fs.mkdirSync(path.join(at, 'services/deep'), { recursive: true });
   fs.writeFileSync(path.join(at, 'services/deep/x.js'), `
@@ -52,6 +59,7 @@ test('ways to write a change, and sentences that only sound like one', () => {
       CREATE TRIGGER IF NOT EXISTS five AFTER INSERT ON one BEGIN SELECT 1; END; CREATE VIEW six AS SELECT 1; DROP TABLE IF EXISTS old_one;\`);
     addColumn('one', 'more', 'TEXT'); ensureColumn("one", "most", 'TEXT'); db.exec('ALTER TABLE one ADD COLUMN last TEXT');`);
   fs.mkdirSync(path.join(at, 'tests')); fs.writeFileSync(path.join(at, 'tests/y.js'), "db.exec('CREATE TABLE only_in_a_test (x)')");
+  for (const file of ELSEWHERE) { fs.mkdirSync(path.dirname(path.join(at, file)), { recursive: true }); fs.writeFileSync(path.join(at, file), "db.exec('CREATE TABLE in_another_file (x)')"); }
   assert.deepEqual(wantedBy(at), { made: ['index two', 'table four', 'table one', 'table three', 'trigger five', 'view six'], gone: ['table old_one'], columns: ['one.last', 'one.more', 'one.most'] });
   const db = new Database(':memory:'); db.exec('CREATE TABLE one (id, more); CREATE TABLE old_one (x)');
   assert.deepEqual(changesFor(db, at), ['index two', 'table four', 'table three', 'trigger five', 'view six', 'no table old_one', 'column one.last', 'column one.most']);
