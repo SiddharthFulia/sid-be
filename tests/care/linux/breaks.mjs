@@ -9,7 +9,7 @@ import path from 'node:path';
 const from = process.cwd(), only = process.argv[2], to = fs.mkdtempSync(path.join(os.tmpdir(), 'breaks-'));
 const CASES = [
   ['it does not look who has a file open', 'clean', (s) => s.replace(/^not_open\(\) \{$/m, 'not_open() {\n  INODES=(); return 0')],
-  ['a look that was cut off counts as nobody', 'clean', (s) => s.replace("  WHY='Who uses it could not be looked at, so it stays.'\n  return 1\n}", '  USES=()\n  return 0\n}')],
+  ['a look that was cut off counts as nobody', 'clean', (s) => s.replace('  WHY=$UNSEEN\n  return 1\n}', '  USES=()\n  return 0\n}')],
   ['the lock is not asked', 'api', (s) => s.replace('if flock -n 9; then return 0; fi', 'return 0')],
   ['links are followed', 'clean', (s) => s.replace(/^fine\(\) \{.*$/m, (l) => `${l}\n  return 0`)],
   ['it does not go back when the API does not answer', 'deploy', (s) => s.replace("then go_back 'The new version does not answer.'; return; fi", 'then :; fi')],
@@ -19,6 +19,10 @@ const CASES = [
   ['the trash writes over something of the same name', 'home', (s) => s.replace("if [[ -e $HOME/$TITLE || -L $HOME/$TITLE ]]; then stop REFUSED 'Something of that name is in the home folder again, so it stays in the trash.'; return; fi", '').replace('if [[ -e $2 || -L $2 || ', 'if [[ ').replace('mv -T -n --', 'mv -T -f --')],
   ['a full disk does not keep it from a restart', 'deploy', (s) => s.replace(/^readonly START_NEEDS=.*$/m, 'readonly START_NEEDS=0')],
   ['the logs get no room set aside after they were emptied', 'clean', (s) => s.replace(/^pm2_room\(\) \{$/m, 'pm2_room() {\n  return 0')],
+  ['it does not look what containers have hung in', 'heldElsewhere', (s) => s.replace(/^elsewhere\(\) \{$/m, 'elsewhere() {\n  INSIDE=() ABOVE=(); return 0')],
+  ['the trash is emptied under whoever uses it', 'heldElsewhere', (s) => s.replace('if [[ -n ${HELD["$TITLE"]-} ]]; then stay=', 'if false; then stay=')],
+  ['it does not look who comes back for Ollama', 'heldElsewhere', (s) => s.replace(/^said_in_settings\(\) \{.*$/m, 'said_in_settings() {\n  return 1')],
+  ['settings that could not be read count as read', 'heldElsewhere', (s) => s.replace('if (( rc > 1 )); then WHY=$UNSEEN; return 1; fi', ':').replace('if (( rc )); then WHY=$UNSEEN; return 1; fi', ':')],
   ['what is in use may go into the trash', 'home', (s) => s.replace("  WHY=${HELD[\"$1\"]-}\n  [[ -z $WHY ]] || return 1", "  WHY=''")],
 ];
 fs.mkdirSync(to, { recursive: true });
