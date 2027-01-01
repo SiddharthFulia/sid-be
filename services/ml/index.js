@@ -7,6 +7,7 @@ import { DAY, PIECES, SERVER } from './config.js';
 import { close } from './job.js';
 import { closeServer } from './lane.js';
 import { closeLanes, lanes, look } from './line.js';
+import { stepsOf } from './plan.js';
 import { available, tables } from './schema.js';
 import { Diary, clear } from './store.js';
 import { note } from './stream.js';
@@ -23,10 +24,20 @@ function recover() {
   for (const lane of Object.values(lanes)) for (const run of lane.rows()) q.setStatus.run({ id: run.id, from: 'feeding', status: 'queued' });
   adoptRunning();
 }
+/**
+ * How fast it goes here, from the runs of the last days. Their steps are counted anew: what stands in the table is what
+ * cost() said on that day, and when a model gets better costs its old runs would teach a wrong pace. So no number of the
+ * costs has to be kept, and nobody has to think of one.
+ */
+export async function learnPace() {
+  const runs = tables().q.lately.all({ from: Date.now() - 7 * DAY }).reverse(), steps = [];
+  for (const run of runs) steps.push(await stepsOf(run).catch(() => 0));
+  runs.forEach(({ lane, model, ms }, i) => lanes[lane].pace.learn(model, steps[i], ms));
+}
 export function startMl() {
   try {
     if (!available()) return;
-    for (const { lane, model, ops, ms } of tables().q.lately.all({ from: Date.now() - 7 * DAY }).reverse()) lanes[lane]?.pace.learn(model, ops, ms);
+    learnPace().catch((err) => logger.error('Machine learning: how long the last runs took could not be read', err.code ?? err.message));
     recover();
     clear();
     // The last process may have ended before it came to that.

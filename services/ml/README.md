@@ -78,7 +78,7 @@ NewRun   { model, way?, params?, seed?, where: 'server' | 'gpu', name?, look?, p
                                                                 from: of so many rows these are a sample. Only kept and shown
          | { file: {…}, stats: {…} }                            a large file, in pieces. See below
          | null                                                 a model that needs no data
-  look     true: also views for the stage. Only when rows × features is at most 20,000, else it is ignored (run.look says what counts)
+  look     true: also views for the stage. Only when rows × features is at most 20,000 and the run fits its time and memory with them, else it is ignored (run.look says what counts)
   passes   how often a file is gone through, for models that leave it open. It is brought into the limits of the model
   request  22 random characters of [A-Za-z0-9_-]. The same order with the same `request` comes back as the run that is there already, so a
            retry after a lost answer never starts two
@@ -99,8 +99,10 @@ Model    { id, runId, name, model, way, params, data, scores, bytes, createdAt }
 Dataset  { id, name, source, rows, columns: [Column], bytes, createdAt, updatedAt }
 Column   { name, kind: 'number' | 'class', classes?: ['red', …], missing? }            as in src/ml/data/shape.js
 Status   { you: { signedIn, runsLeft, secondsLeft: { server, gpu }, bytesLeft, waiting, bytes, maxBytes, datasets, runs, models, left: null | { datasets, runs, models, bytes } },
-           server: { on, running, waiting, estimateMs },         estimateMs: how long a new run would wait now
-           gpu: { on, busy: null | 'ml' | 'other', waiting, estimateMs, temperature, warm, memoryFree, memoryTotal, models: [slug] | null, seenAt },
+           server: { on, running, waiting, estimateMs, pace },   estimateMs: how long a new run would wait now
+           pace: { startMs, stepMs, mostMs, models: { slug: { stepMs, mostMs } } }      how long a run takes there: startMs + cost().ops × stepMs. Above mostMs it is refused (`Limits`).
+                                                                       Both numbers from models[slug], when it is there: the models that two runs have shown
+           gpu: { on, busy: null | 'ml' | 'other', waiting, estimateMs, pace, temperature, warm, memoryFree, memoryTotal, models: [slug] | null, seenAt },
            limits: { the numbers of the tables below that are yours } }    you is null without key and cookie. warm: it cools down and takes nothing right now
 ```
 
@@ -273,11 +275,21 @@ A piece counts as a piece only. Runs that pause count for what may be paused, an
 |---|---|---|
 | one run | 5 min, 15 with a file | 10 min, 30 with a file |
 | memory | 200 MB planned (`cost().bytes` and the data), ended at 300 MB | 3 GB |
-| steps of arithmetic, `cost().ops` | 3 · 10¹¹ | 10¹⁴ |
+| expected to take at most, without a file | 4 min 15 s: the 5 min without the 45 s for the scores. Twice as long for a model that was not seen here twice | 100 min: ten times the 10 min, see below |
+| steps of arithmetic, `cost().ops`: only an outer wall | 10¹² | 10¹⁴ |
 | how long the line may be when somebody comes | 30 min, else `QUEUE_FULL` with `data.estimateMs` | the same |
 | waits for its first start at most | 90 min | 120 min, and 10 min while the card does something else or is off |
 | rows × features | 20,000,000 from sample sets | 200,000,000 |
 | rows of a sample set | what the set allows (`sets[].rows.server`) and the model takes (`needs.rows[1]`, what a browser can carry) | what the set allows (`sets[].rows.gpu`, up to 10,000,000); t-SNE 50,000 |
+
+**How long a run is expected to take** decides whether it is let in: `cost().ops`, counted for the four fifths of the rows that are learned from, times what one step takes here (`pace.js`). That is
+learned from the runs that are done. So that no strange run shuts a model out: the middle one of the last five runs of a model counts, one alone changes nothing, two have to agree; a run of less than 5 s can
+only make a model quicker; one that used up its time says only "at least so long"; and no model counts as more than five times as slow as the usual pace, so a fifth of what usually fits is always let in and sets
+it right. `cost()` is an upper bound, and on easy data some models end after a hundredth of it. So a model whose pace two runs have not shown yet may be expected to take twice as long: a run that is cut off still
+gives a model, a refusal gives nothing. The pictures for watching never cost anybody the run: where it fits only without them, it trains without them (`run.look` is false). The refusal (`TOO_BIG`) says it: "That would take about 12 min, and a training on the server may take 5 min. Fewer rows or rounds help: with these settings 41,000 rows fit."
+After a start the steps of the runs of the last 7 days are counted anew with the `cost()` of today. So a model with better costs needs no mark and no date, and its old runs still teach. The first
+values are measured: `node tests/ml/speed.mjs` prints steps, time and ns a step for 18 models.
+On the card a step takes from 0.004 to 3 ns (measured with 56,000 pictures), because there the number of batches decides and `cost()` doesn't tell it. So only what is expected to take ten times too long is refused.
 
 **Memory, all together at the worst.** The training 300 MB, above that it is ended. Short work on somebody's table (what a recipe makes of it, the pack for the card) is one more process, one at a
 time, ended at 200 MB: the largest table, 200,000 rows × 40 columns, needs 180. Up to six wait for it at most 20 s, then `BUSY`. The API itself had 372 MB at the most, measured with the windows of both
@@ -300,7 +312,7 @@ A trained model: 8 MB as JSON. What a pause keeps, the model and the rows for it
 | 409 | `NO_RESULT` (no model yet, or none was kept), `OTHER_FILE`, `NOT_WANTED`, `NOT_NOW` (pause, resume or move don't fit its status) | |
 | 410 | `OVER` | a piece for a run that has ended |
 | 411 | `VALIDATION` | no `Content-Length` |
-| 413 | `TOO_LARGE` (the body), `TOO_BIG` (too much for this place; `data: { rows }` = how many rows would fit, `data.where` = a place that can do it) | |
+| 413 | `TOO_LARGE` (the body), `TOO_BIG` (too much memory or time for this place; `data: { rows }` = how many rows would fit, 0 when fewer rows don't help, `data.where` = a place that can do it) | |
 | 422 | `SUM` | a damaged piece |
 | 429 | `RATE_MINUTE`, `RATE_DAY`, `TIME_USED`, `PIECES_USED`, `TOO_MANY` (waiting or paused already). With `retryAfterMs` | |
 | 503 | `GPU_OFF` (`data: { server: true \| false }`: can the server take it instead?), `QUEUE_FULL` (`retryAfterMs`: when a place gets free, about), `BUSY` (with `retryAfterMs`), `NOT_AVAILABLE` (the tables wait for a copy of the database) | |

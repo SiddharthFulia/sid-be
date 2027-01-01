@@ -6,6 +6,7 @@ import { byNumber } from '../player/store.js';
 import { take, usedNow } from '../swarm/rateLimit.js';
 import { CARD, DAY, LIMITS, MB, SERVER } from './config.js';
 import { MlError } from './errors.js';
+import { paces } from './pace.js';
 import { tables } from './schema.js';
 import { ease } from './pictures.js';
 import { kindOf, roomOf, totalCap } from './store.js';
@@ -104,6 +105,7 @@ export function allowance({ owner, ip }) {
 export function shownLimits(kind) {
   const { runsPerMinute, runsPerDay, serverSeconds, gpuSeconds, pieceBytes, atOnce, paused, bytes, datasets, runs, models, keepDays, packBytes, rows, columns, classes, nameChars, compare, lookCells, stateBytes } = LIMITS;
   const own = Object.fromEntries(Object.entries({ runsPerMinute, runsPerDay, serverSeconds, gpuSeconds, pieceBytes, atOnce, paused, bytes, datasets, runs, models, keepDays }).map(([k, v]) => [k, v[kind]]));
-  const place = ({ runMs, streamMs, sliceMs, ops, cells, queue }) => ({ runMs, streamMs, sliceMs, ops, cells, queue });
-  return { ...own, packBytes, rows, columns, classes, nameChars, compare, lookCells, stateBytes, server: { ...place(SERVER), memory: SERVER.memoryBytes, plan: SERVER.planBytes }, gpu: { ...place(CARD), memory: CARD.memoryBytes, temperature: CARD.temperature } };
+  // ops: as many steps as a model may have that was not seen here yet. What decides is the time of the model itself (`pace` of the place, plan.js).
+  const place = ({ runMs, streamMs, sliceMs, ops, cells, queue }, pace) => ({ runMs, streamMs, sliceMs, ops: Math.min(ops, Math.max(0, Math.floor((pace.most('') - pace.start) / pace.perOp))), cells, queue });
+  return { ...own, packBytes, rows, columns, classes, nameChars, compare, lookCells, stateBytes, server: { ...place(SERVER, paces.server), memory: SERVER.memoryBytes, plan: SERVER.planBytes }, gpu: { ...place(CARD, paces.gpu), memory: CARD.memoryBytes, temperature: CARD.temperature } };
 }

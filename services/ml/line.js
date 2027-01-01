@@ -11,7 +11,7 @@ import logger from '../../helpers/logger.js';
 import { onWork } from './account.js';
 import { AGED_MS, PIECES } from './config.js';
 import { Job, close } from './job.js';
-import { Arrivals, paceOf } from './pace.js';
+import { Arrivals, paces } from './pace.js';
 import { available, tables } from './schema.js';
 import { Diary } from './store.js';
 import { hangUp, note, quietFor, say } from './stream.js';
@@ -27,7 +27,7 @@ const wantsNothing = ({ pass, passes, part, parts }) => ({ want: [], pass, passe
 
 export class Lane {
   /** numbers: SERVER or CARD. work: { free(): null or why nobody can start, start(lane, run, window), called?(): a run that waits to be fetched } */
-  constructor(name, numbers) { Object.assign(this, { name, numbers, work: null, working: null, ahead: null, served: new Map(), pace: paceOf[name](), places: new Map(), blockedSince: null, called: null, resends: false }); }
+  constructor(name, numbers) { Object.assign(this, { name, numbers, work: null, working: null, ahead: null, served: new Map(), pace: paces[name], places: new Map(), blockedSince: null, called: null, resends: false }); }
 
   rows() { return tables().q.waiting.all({ lane: this.name }); }
   /** The fair order of those who wait. */

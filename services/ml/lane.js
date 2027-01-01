@@ -6,7 +6,7 @@
 import { pathToFileURL } from 'url';
 import logger from '../../helpers/logger.js';
 import { startChild, whenOver } from './child.js';
-import { LIMITS, PIECES, SERVER } from './config.js';
+import { LIMITS, PIECES, SERVER, trainMs } from './config.js';
 import { read } from './large.js';
 import { Lane, addLane } from './line.js';
 import { fileOf } from './models.js';
@@ -65,7 +65,7 @@ function work(job) {
   // Nothing was trained yet, so that is no fault of the order: once more from its place in the line, and then it is said.
   within(SERVER.startMs, () => { if (job.run.attempt < SERVER.attempts) job.letGo('busy'); else job.failed('BUSY'); });
   // What is left for the training itself. A run in pieces counts from its first turn on, so it gets the whole.
-  const train = Math.max(left * 0.5, left - SERVER.scoreMs) + (job.file ? job.before : 0);
+  const train = trainMs(left) + (job.file ? job.before : 0);
   dataFor(run).then((data) => {
     if (job.ended) return;
     // Nothing was begun yet, so there is nothing to wait for.

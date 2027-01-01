@@ -227,7 +227,7 @@ export function removeModel({ owner }, id) { modelRowOf(owner, id); inOne(() => 
 // ── What is going on ────────────────────────────────────────────
 
 export function status(who) {
-  const off = !available(), lane = (one) => ({ waiting: off ? 0 : one.rows().length, estimateMs: off ? null : one.estimateFor(who?.owner ?? ''), running: !!one.working });
+  const off = !available(), lane = (one) => ({ waiting: off ? 0 : one.rows().length, estimateMs: off ? null : one.estimateFor(who?.owner ?? ''), running: !!one.working, pace: one.pace.shown() });
   return {
     you: who && !off ? { signedIn: who.signedIn, ...allowance(who), left: who.left } : null,
     server: { on: !off, ...lane(lanes.server) }, gpu: { ...card(), ...lane(lanes.gpu), ...(off && { on: false }) },

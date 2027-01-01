@@ -77,7 +77,7 @@ const place = (name, { runMs, streamMs, sliceMs, ops, cells, queue, waitMs }) =>
   runMs:          int(`ML_${name}_RUN_MS`, runMs),
   streamMs:       int(`ML_${name}_STREAM_MS`, streamMs),                 // a run with a file, in all
   sliceMs:        int(`ML_${name}_SLICE_MS`, sliceMs),
-  ops:            int(`ML_${name}_OPS`, ops),
+  ops:            int(`ML_${name}_OPS`, ops),                            // steps of arithmetic: only an outer wall, what decides is the time (pace.js)
   cells:          int(`ML_${name}_CELLS`, cells),                        // rows × features of a sample set
   queue:          int(`ML_${name}_QUEUE`, queue),
   doorMs:         int(`ML_${name}_DOOR_MS`, 30 * MINUTE),                // nobody is let into a line that is longer than this
@@ -86,7 +86,7 @@ const place = (name, { runMs, streamMs, sliceMs, ops, cells, queue, waitMs }) =>
 
 // The server: one child process at a time (lane.js).
 export const SERVER = {
-  ...place('SERVER', { runMs: 5 * MINUTE, streamMs: 15 * MINUTE, sliceMs: 2 * MINUTE, ops: 300_000_000_000, cells: 20_000_000, queue: 20, waitMs: 90 * MINUTE }),
+  ...place('SERVER', { runMs: 5 * MINUTE, streamMs: 15 * MINUTE, sliceMs: 2 * MINUTE, ops: 1_000_000_000_000, cells: 20_000_000, queue: 20, waitMs: 90 * MINUTE }),
   planBytes:      int('ML_SERVER_PLAN_MB', 200) * MB,                    // what model.cost() and the data may need
   memoryBytes:    int('ML_SERVER_MEMORY_MB', 300) * MB,                  // the whole process is ended above this
   heapMb:         int('ML_SERVER_HEAP_MB', 220),
@@ -94,7 +94,13 @@ export const SERVER = {
   stopMs:         int('ML_STOP_MS', 5 * SECOND),                         // after a stop, for the scores and the model of what was learned. Then it is ended the hard way
   startMs:        int('ML_START_MS', 30 * SECOND),                       // to load the code and make the numbers
   scoreMs:        int('ML_SCORE_MS', 45 * SECOND),                       // kept of runMs for the scores at the end
+  // A run is refused when it is expected to take so many times as long as a training may: of a model whose pace two runs have
+  // shown here, and of any other. cost() is an upper bound, and on easy data some models end after a hundredth of it.
+  doubt:          { known: 1, fresh: int('ML_SERVER_DOUBT', 2) },
 };
+/** What is left for the training itself. */
+export const trainMs = (left) => Math.max(left * 0.5, left - SERVER.scoreMs);
+SERVER.trainMs = trainMs(SERVER.runMs);
 
 // Short work on a table for the API (helper.js). One after the other, beside the slot: both together are the most that runs here.
 export const HELPER = {
@@ -118,7 +124,11 @@ export const CARD = {
   makeMs:         60 * SECOND,
   stopMs:         int('ML_GPU_STOP_MS', 6 * SECOND),                     // the PC hears of it within a second, then as on the server
   pollMs:         int('ML_GPU_POLL_MS', 10 * SECOND),                    // a piece is waited for so long in one request
+  // A step takes from 0.004 to 3 ns there (56,000 pictures), because the number of batches decides and cost() doesn't tell
+  // it. So only what is surely too long is refused, whatever was seen before.
+  doubt:          { known: int('ML_GPU_DOUBT', 10), fresh: int('ML_GPU_DOUBT', 10) },
 };
+CARD.trainMs = CARD.runMs;                                               // the worker gives the scores their own time
 
 // A file of any size comes in pieces (window.js, feed.js).
 export const PIECES = {
