@@ -1,6 +1,7 @@
 // The Kalman filter: a place (and a speed) that nobody sees, and measurements of the place that are all a little wrong.
 // Predict, correct, row after row; then the smoother walks back. The two noise levels are set by hand or learned.
-import { say, surfaceOf, thin } from '../../core/fit.js';
+import { say, sayPair, surfaceOf, thin } from '../../core/fit.js';
+import { eye, matMul } from '../../core/linalg.js';
 import { lbfgs } from '../../core/optim.js';
 import { before, clockOf, finite, openTimes, packTimes, timeScores, timesOf, windowOf } from '../_time/clock.js';
 
@@ -102,24 +103,34 @@ function smooth(y, h, move, q, r, K, { to = 0, both = false } = {}) {
   return out;
 }
 
-/** dP/dt = FP + PFᵀ + Q − PHᵀR⁻¹HP for a measurement that never pauses, by Runge and Kutta: the variance of the place at the times 0 … T. */
+/**
+ * dP/dt = FP + PFᵀ + Q − PHᵀR⁻¹HP, for a measurement that never pauses: the variance of the place at the times 0 … T.
+ * With P = Y·X⁻¹ it becomes the linear equation (X, Y)' = M·(X, Y), M = [[−Fᵀ, HᵀR⁻¹H], [Q, F]], which is solved exactly by exp(M·dt).
+ */
 function riccati(move, q, r, start, T, parts) {
-  const f = move, out = new Float64Array(T * parts + 1);
-  const steady = move ? Math.SQRT2 * q ** 0.25 * r ** 0.75 : Math.sqrt(q * r);
-  const speed = Math.max(steady / r, start.a / r, Math.SQRT2 * (q / r) ** 0.25), fine = Math.ceil((4 * speed) / parts) || 1;
-  let P = [start.a, start.b, start.c];
-  out[0] = P[0];
-  if (!(speed < 2000)) { out.fill(steady, 1); return { a: out, steady }; }       // faster than any picture can show
-  const slope = ([a, b, c]) => [f * 2 * b - (a * a) / r + (move ? 0 : q), f * c - (a * b) / r, move ? q - (b * b) / r : 0];
-  const g = 1 / (parts * fine), go = (p, s, t) => [p[0] + t * s[0], p[1] + t * s[1], p[2] + t * s[2]];
+  const out = new Float64Array(T * parts + 1), ratio = q / r, steady = move ? Math.SQRT2 * ratio ** 0.25 * r : Math.sqrt(ratio) * r;
+  out[0] = start.a;
+  if (!(steady / r < 2000)) return { a: out.fill(steady, 1), steady };             // settled long before the first point of the picture
+  const E = exp4(Float64Array.of(0, 0, 1, 0, -move, 0, 0, 0, move ? 0 : ratio, 0, 0, move, 0, move ? ratio : 0, 0, 0), 1 / parts);
+  let a = start.a / r, b = start.b / r, c = start.c / r;                           // P in units of r
   for (let i = 1; i < out.length; i++) {
-    for (let k = 0; k < fine; k++) {
-      const s1 = slope(P), s2 = slope(go(P, s1, g / 2)), s3 = slope(go(P, s2, g / 2)), s4 = slope(go(P, s3, g));
-      P = P.map((p, j) => p + (g / 6) * (s1[j] + 2 * s2[j] + 2 * s3[j] + s4[j]));
-    }
-    out[i] = P[0];
+    const at = (k, x, y, u, v) => E[4 * k] * x + E[4 * k + 1] * y + E[4 * k + 2] * u + E[4 * k + 3] * v;      // row k times a column of (1, P)
+    const x11 = at(0, 1, 0, a, b), x12 = at(0, 0, 1, b, c), x21 = at(1, 1, 0, a, b), x22 = at(1, 0, 1, b, c), y11 = at(2, 1, 0, a, b), y12 = at(2, 0, 1, b, c), y21 = at(3, 1, 0, a, b), y22 = at(3, 0, 1, b, c);
+    const det = x11 * x22 - x12 * x21;
+    a = (y11 * x22 - y12 * x21) / det; b = (y12 * x11 - y11 * x12) / det; c = (y22 * x11 - y21 * x12) / det;
+    out[i] = a * r;
   }
   return { a: out, steady };
+}
+/** exp(M·t) for 4 × 4 numbers: halve t until the series is short, then square back. */
+function exp4(M, t) {
+  let size = 0;
+  for (const v of M) size = Math.max(size, Math.abs(v) * t);
+  const halves = Math.max(0, Math.ceil(Math.log2(size * 8 + 1e-300))), A = M.map((v) => (v * t) / 2 ** halves);
+  let E = eye(4), term = eye(4);
+  for (let k = 1; k <= 14; k++) { term = matMul(term, A, 4, 4, 4).map((v) => v / k); E = E.map((v, i) => v + term[i]); }
+  for (let k = 0; k < halves; k++) E = matMul(E, E, 4, 4, 4);
+  return E;
 }
 
 const gaps = (t, unit) => { const h = new Float64Array(t.length); for (let i = 1; i < t.length; i++) h[i] = (t[i] - t[i - 1]) / unit; return h; };
@@ -178,8 +189,8 @@ export default {
     // a series the motion follows without any error has no noise to learn
     let size = 0;
     for (let i = 0; i < n; i++) size = Math.max(size, Math.abs(y[i]));
-    const calm = !(r > 1e-22 * (size * size + 1e-300));
-    if (calm) { r = Math.max(1e-24 * size * size, 1e-200); q = params.ratio * r; }
+    const calm = !(r > 1e-28 * (size * size + 1e-300));
+    if (calm) { r = Math.max(1e-30 * size * size, 1e-200); q = params.ratio * r; }
     const done = () => settle({ clock, y, move, q, r });
     const walk = learns && !calm ? (way === 'em' ? byEm : byLikelihood)(y, h, move, q, r, params.rounds) : [];
 
@@ -203,7 +214,7 @@ export default {
     const level = () => ({ loss, gain: K.a[n - 1] / r });
     const i0 = firstRow - 1;
     if (yield {
-      phase: 'start', step, of, eq: 'motion', put: { x: say(K.x[i0]), ...(move ? { v: say(K.v[i0]) } : {}) }, values: { loss, gain: 1 },
+      phase: 'start', step, of, eq: 'motion', put: { p_t: say(K.x[i0]), ...(move ? { v_t: say(K.v[i0] / clock.unit) } : {}) }, values: { loss, gain: 1 },
       say: W.from ? `The first ${W.from} rows are already filtered. The picture shows ${W.cut}.${note}` : `${move ? `The first two measurements give the start: place ${say(K.x[i0])}, speed ${say(K.v[i0] / clock.unit)}.` : `The first measurement is the start: ${say(y[0])}.`}${note}`,
       views: { series: paint.series(K, q, r, i0), surface: paint.surface(q, r, true), 'series:variance': paint.variance(q, r), bars: paint.bars(K, r, Math.min(n - 1, firstRow), 'start') },
     }) return done();
@@ -214,14 +225,14 @@ export default {
       if (close) {
         step++;
         if (yield {
-          phase: 'predict', step, of, eq: 'predict', put: { x: say(K.px[t], 4), P: say(K.pa[t]) }, values: { loss, gain: K.a[t - 1] / r },
+          phase: 'predict', step, of, eq: 'predict', put: { '\\hat p_t^-': say(K.px[t], 4), 'P_{t,11}^-': say(K.pa[t]) }, values: { loss, gain: K.a[t - 1] / r },
           say: `Before row ${t + 1}: ${target} should be ${say(K.px[t], 4)}, give or take ${say(Z * Math.sqrt(K.pa[t]))}.`,
           views: { series: paint.series(K, q, r, t - 1), bars: paint.bars(K, r, t, 'predict') },
         }) return done();
       }
       step++;
       if (yield {
-        phase: 'correct', step, of, eq: 'correct', put: { K: say(gain), e: say(e), x: say(K.x[t], 4) }, values: { loss, gain },
+        phase: 'correct', step, of, eq: 'correct', put: { 'K_{t,1}': say(gain), e_t: say(e), '\\hat p_t': say(K.x[t], 4) }, values: { loss, gain },
         say: `Row ${t + 1} says ${say(y[t], 4)}, that is ${say(Math.abs(e))} ${e < 0 ? 'less' : 'more'}. ${say(100 * gain)} % of it is believed: ${say(K.x[t], 4)}.`,
         views: { series: paint.series(K, q, r, t), bars: paint.bars(K, r, t, 'correct') },
       }) return done();
@@ -238,9 +249,9 @@ export default {
         ({ q, r } = now); loss = pass(y, h, move, q, r, { keep: K }); last = now;
         if (now.round > 40 && now.round % 5 && !now.done) continue;
         if (yield {
-          phase: 'learn', step: step + now.round, of, eq: way === 'em' ? 'em' : 'slope', put: way === 'em' ? { q: say(q), r: say(r) } : { 'dL/dlog q': say(now.slope[0], 2), 'dL/dlog r': say(now.slope[1], 2) }, values: level(),
+          phase: 'learn', step: step + now.round, of, eq: way === 'em' ? 'em' : 'slope', put: way === 'em' ? { q: say(q), r: say(r) } : { '\\partial L/\\partial\\log q': say(now.slope[0], 2), '\\partial L/\\partial\\log r': say(now.slope[1], 2) }, values: level(),
           say: now.round > 1 && drop < 5e-7 ? `Round ${now.round}: nothing gets better any more. Measuring noise ${say(Math.sqrt(r))}, push ${say(Math.sqrt(q))} per step.`
-            : `Round ${now.round}: measuring noise from ${say(Math.sqrt(was.r))} to ${say(Math.sqrt(r))}, push from ${say(Math.sqrt(was.q))} to ${say(Math.sqrt(q))}.`,
+            : `Round ${now.round}: the measuring noise ${sayPair(Math.sqrt(was.r), Math.sqrt(r))}, the push ${sayPair(Math.sqrt(was.q), Math.sqrt(q))}.`,
           views: { series: paint.series(K, q, r, n - 1), surface: paint.surface(q, r), 'series:variance': paint.variance(q, r) },
         }) return done();
       }
@@ -253,14 +264,14 @@ export default {
       step++;
       const less = 1 - Math.sqrt(B.a[to] / (K.a[to] || 1)), gone = to < first ? 0 : to;
       if (yield {
-        phase: 'smooth', step, of, eq: 'smoother', put: { x: say(B.x[to], 4), P: say(B.a[to]) }, values: level(),
+        phase: 'smooth', step, of, eq: 'smoother', put: { '\\hat p_t^s': say(B.x[to], 4), 'P_{t,11}^s': say(B.a[to]) }, values: level(),
         say: less > 0.005 ? `Back at row ${to + 1}: later rows move ${say(K.x[to], 4)} to ${say(B.x[to], 4)}, and the band gets ${say(100 * less, 2)} % narrower.` : `Back at row ${to + 1}: what came later changes ${say(K.x[to], 4)} to ${say(B.x[to], 4)}.`,
         views: { series: paint.series(K, q, r, n - 1, B, gone) },
       }) return done();
     }
     const state = done(), far = later(state, params.ahead);
     yield {
-      phase: 'forecast', step: of, of, eq: 'ahead', put: { h: params.ahead, x: say(far.x, 4), P: say(far.a) }, values: level(),
+      phase: 'forecast', step: of, of, eq: 'ahead', put: { h: params.ahead, '\\hat p_{n+h}': say(far.x, 4), 'P_{n+h,11}': say(far.a) }, values: level(),
       say: `${params.ahead} steps after the last row the place should be ${say(far.x, 4)}, give or take ${say(Z * Math.sqrt(far.a))}.`,
       views: { series: paint.series(K, q, r, n - 1, B, 0), 'series:variance': paint.variance(q, r) },
     };
@@ -389,3 +400,5 @@ function hiddenPlace(hidden, y) {
   }
   return best;
 }
+
+export const inside = { pass, sized, smooth, riccati, room, gaps, settle, later };      // for the tests of the parts

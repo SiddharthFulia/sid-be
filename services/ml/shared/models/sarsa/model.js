@@ -32,7 +32,7 @@ export default {
   grads: 'none: the table moves towards a target that is not held still, no loss function has this step as its gradient',
   * train(input) { return yield* trainTable(input, { rule: 'next', worlds: GRIDS, other: 'Q-learning' }); },
   predict: predictMove,
-  score: (state) => scoreTable(state, state.epsilon || 0.1),
+  score: (state) => scoreTable(state),
   scoreNames: tableScores,
   save: saveTable,
   load: loadTable,

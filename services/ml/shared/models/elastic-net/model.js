@@ -1,7 +1,7 @@
 // Elastic net: least squares with both penalties, a part of Σ|w_j| and a part of Σ w_j². The first picks columns, the second lets columns that say the same share a weight.
 // Four ways: one weight after the other, proximal steps, the same with a jump ahead, and the whole path from a strong penalty to a weak one.
 import { load, predict, save } from '../_shrink/shrink.js';
-import { costOf, gradsOf, trainNet } from '../_shrink/net.js';
+import { costOf, gradsOf, netStream, trainNet } from '../_shrink/net.js';
 
 export default {
   slug: 'elastic-net',
@@ -26,4 +26,5 @@ export default {
   grads: gradsOf(null),
   * train(input) { return yield* trainNet(input, input.params.mix); },
   predict, save, load,
+  stream: netStream((params) => params.mix),
 };

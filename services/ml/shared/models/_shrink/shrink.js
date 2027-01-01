@@ -23,13 +23,15 @@ export const short = (name) => (name.length > 30 ? `${name.slice(0, 29).trimEnd(
 
 /**
  * Adds up products of columns while rows come in, in parts of any size. mean and scale only have to be near the truth: they keep the
- * sums small, table() takes out what is left. So the answer is that of all rows at once. `old` is what keep() gave.
+ * sums small, table() takes out what is left. So the answer is that of all rows at once, to the last bit: rows wait in B until a block is full,
+ * however they came in. `old` is what keep() gave.
  */
 export function sumsOf(d, { mean, scale }, old = null) {
   const c = d + 2, size = Math.max(4, Math.floor(32768 / c) & ~3), B = new Float64Array(size * c);
   const A = old ? Float64Array.from(old.A) : new Float64Array(c * c);      // upper half of Σ zzᵀ for z = (columns, y, 1)
-  let n = old?.n ?? 0, zero = old?.zero ?? null;
-  function addBlock(m) {
+  let n = old?.n ?? 0, zero = old?.zero ?? null, fill = 0;
+  if (old?.wait) { B.set(old.wait); fill = old.wait.length / c; }
+  function addBlock(m, A) {
     const full = (m + 3) & ~3;                                            // four rows at a time, empty rows fill up the last four
     if (full > m) B.fill(0, m * c, full * c);
     for (let p = 0; p < full * c; p += 4 * c) {
@@ -43,22 +45,24 @@ export function sumsOf(d, { mean, scale }, old = null) {
   return {
     get n() { return n; },
     add(X, y, rows, from = 0) {
-      if (zero === null && rows > 0) { const few = Math.min(rows, 1000); zero = 0; for (let i = 0; i < few; i++) zero += y[from + i] / few; }
+      if (zero === null && rows > 0) zero = y[from];                      // any value near the others does, the mean is taken out in table()
       for (let at = 0; at < rows;) {
-        const m = Math.min(size, rows - at);
-        for (let i = 0, o = 0; i < m; i++, o += c) {
+        const m = Math.min(size - fill, rows - at);
+        for (let i = 0, o = fill * c; i < m; i++, o += c) {
           const p = (from + at + i) * d;
           for (let j = 0; j < d; j++) B[o + j] = (X[p + j] - mean[j]) / scale[j];
           B[o + d] = y[from + at + i] - zero;
           B[o + d + 1] = 1;
         }
-        addBlock(m);
-        at += m; n += m;
+        at += m; n += m; fill += m;
+        if (fill === size) { addBlock(size, A); fill = 0; }
       }
     },
     /** The table of the rows so far. on: every column gets deviation 1. A column without spread gets zeros everywhere. */
     table(on = true) {
-      const G = new Float64Array(d * d), cy = new Float64Array(d), at = (a, b) => A[a * c + b] / n, one = d + 1;
+      let all = A;
+      if (fill) { all = Float64Array.from(A); addBlock(fill, all); }        // the rows that still wait are added to a copy
+      const G = new Float64Array(d * d), cy = new Float64Array(d), at = (a, b) => all[a * c + b] / n, one = d + 1;
       const out = { n, d, G, c: cy, yy: 0, mean: new Float64Array(d), scale: new Float64Array(d).fill(1), my: 0, sy: 1 }, unit = new Float64Array(d + 1);
       for (let j = 0; j <= d; j++) {
         const m = at(j, one), v = Math.sqrt(Math.max(0, at(j, j) - m * m)), size = j < d ? scale[j] : 1, real = (j < d ? mean[j] : zero) + size * m;
@@ -73,7 +77,7 @@ export function sumsOf(d, { mean, scale }, old = null) {
       }
       return out;
     },
-    keep: () => ({ n, zero, A, mean, scale }),
+    keep: () => ({ n, zero, A, wait: B.slice(0, fill * c), mean, scale }),
   };
 }
 
@@ -159,20 +163,20 @@ export function moveOne(P, w, q, j, l1, l2) {
 /** When a run has arrived: no weight moves more than this, and the loss is at most this far above the lowest one. */
 export const CLOSE = { move: 1e-8, gap: 1e-9 };
 export const arrived = (P, w, q, l, most) => most === 0 || (most <= CLOSE.move && gapOf(P, w, q, l) <= CLOSE.gap);
-/** Coordinate descent round by round, until nothing moves: { round, w, q, most: the greatest move, who: its column, over }. w and q live on. */
+/** Coordinate descent round by round, until nothing moves: { round, w, q, most: the greatest move, who: its column, over, there: it ends because it has arrived }. w and q live on. */
 export function* sweeps(P, { l1, l2 }, { w = new Float64Array(P.d), q = pullOf(P, w), from = 0, rounds = 5000 } = {}) {
   for (let round = from + 1; round <= rounds; round++) {
     let most = 0, who = 0;
     for (let j = 0; j < P.d; j++) { const m = moveOne(P, w, q, j, l1, l2); if (m > most) { most = m; who = j; } }
     if (round % 50 === 0) pullOf(P, w, q);                                // takes the rounding of many small changes out again
-    const over = arrived(P, w, q, { l1, l2 }, most) || round === rounds;
-    yield { round, w, q, most, who, over };
+    const there = arrived(P, w, q, { l1, l2 }, most), over = there || round === rounds;
+    yield { round, w, q, most, who, over, there };
     if (over) return;
   }
 }
 /**
  * Proximal steps: one step down the slope of the loss, then the penalty pulls every weight towards 0. fast: from a point ahead of the last move (FISTA).
- * { round, w, q, most, who, over, beta: how far ahead, lost: the steps are too long }.
+ * { round, w, q, most, who, over, there, beta: how far ahead, lost: the steps are too long }.
  */
 export function* leaps(P, { l1, l2 }, { eta, fast = false, rounds = 5000 } = {}) {
   const { d } = P, first = 0.5 * P.yy + 1e-300;
@@ -188,8 +192,8 @@ export function* leaps(P, { l1, l2 }, { eta, fast = false, rounds = 5000 } = {})
     }
     old = w; oldPull = q; w = next; q = pullOf(P, w);
     const lost = !(fitOf(P, w, q) + penaltyOf(w, l1, l2) < 1e6 * first);
-    const over = lost || arrived(P, w, q, { l1, l2 }, most) || round === rounds;
-    yield { round, w: lost ? old : w, q: lost ? oldPull : q, most, who, beta, over, lost };
+    const there = !lost && arrived(P, w, q, { l1, l2 }, most), over = lost || there || round === rounds;
+    yield { round, w: lost ? old : w, q: lost ? oldPull : q, most, who, beta, over, there, lost };
     if (over) return;
     if (fast) { const s = (1 + Math.sqrt(1 + 4 * t * t)) / 2; beta = (t - 1) / s; t = s; }
   }
@@ -267,8 +271,9 @@ export function painterOf({ P, X, y, n, d, columns, target, show, lambda, mix, g
     const size = m * (Math.abs(u) + (alone ? 0 : Math.abs(v))) + ((1 - m) / 2) * (u * u + (alone ? 0 : v * v));
     if (!(size > 1e-12)) return [[0, 0]];
     if (alone) { const t = Math.abs(u); return [[t, box.y0], [t, box.y1], [-t, box.y1], [-t, box.y0], [t, box.y0]]; }
-    return Array.from({ length: 97 }, (_, k) => {
-      const t = (k / 96) * 2 * Math.PI, cos = k % 48 === 24 ? 0 : Math.cos(t), sin = k % 48 === 0 ? 0 : Math.sin(t), p = m * (Math.abs(cos) + Math.abs(sin)), s = (1 - m) / 2;
+    const from = (Math.round(Math.atan2(-v, -u) / (Math.PI / 48)) + 96) % 96;   // it begins and ends across from the answer, where its name has room
+    return Array.from({ length: 97 }, (_, i) => {
+      const k = (from + i) % 96, t = (k / 96) * 2 * Math.PI, cos = k % 48 === 24 ? 0 : Math.cos(t), sin = k % 48 === 0 ? 0 : Math.sin(t), p = m * (Math.abs(cos) + Math.abs(sin)), s = (1 - m) / 2;
       const r = s > 1e-9 ? (2 * size) / (p + Math.sqrt(p * p + 4 * s * size)) : size / p;
       return [r * cos, r * sin];
     });
@@ -288,38 +293,42 @@ export function painterOf({ P, X, y, n, d, columns, target, show, lambda, mix, g
   const loose = path.W[path.W.length - 1];
   if (Math.hypot(...pairOf(loose)) < 4) spots.push(pairOf(loose));
   const most = Math.max(0.1, ...spots.map(([u, v]) => Math.max(Math.abs(u), Math.abs(v))));
-  const box = fitTo([...spots, [-0.35 * most, -0.35 * most], [0.35 * most, 0.35 * most]], { air: 0.1, square: true });
+  if (!alone) { const s = shapeOf(...pairOf(goal), mix, null); if (Math.max(...s.map(([u, v]) => Math.hypot(u, v))) < 2 * most) spots.push(...s); }
+  const box = fitTo([...spots, [-0.35 * most, -0.35 * most], [0.35 * most, 0.35 * most]], { air: 0.1, square: true }), more = 0.25 * (box.x1 - box.x0);
+  box.x0 -= more; box.x1 += more;                                          // the picture is wider than high
   const held = ([u, v]) => [inside(u, box.x0, box.x1), inside(v, box.y0, box.y1)];
-  const xs = [box.x0, box.x1], ys = [box.y0, box.y1], stream = flow ? flow.map((w) => held(pairOf(w))) : [];
+  const xs = [box.x0, box.x1], ys = [box.y0, box.y1], stream = flow ? flow.map((w) => held(pairOf(w))) : [], back = stream.slice().reverse();      // back: a name stands at the end of its line, and the other end is free
 
   const view = {
     /** The plane of two weights for an answer: loss as heights, the shape of the penalty, the line of equal loss that touches it. */
     plane(answer = goal, S = first, m = mix) {
-      const [u, v] = pairOf(answer), W = 56, H = 56, field = { w: W, h: H, x0: box.x0, x1: box.x1, y0: box.y0, y1: box.y1, v: new Float32Array(W * H) };
+      const [u, v] = pairOf(answer), W = 72, H = 48, field = { w: W, h: H, x0: box.x0, x1: box.x1, y0: box.y0, y1: box.y1, v: new Float32Array(W * H) };
       for (let r = 0, i = 0; r < H; r++) for (let q = 0; q < W; q++, i++) field.v[i] = S.fit(box.x0 + ((q + 0.5) / W) * (box.x1 - box.x0), box.y0 + ((r + 0.5) / H) * (box.y1 - box.y0));
-      return { title: 'The loss over two weights, and the shape of the penalty', points: { x: [], y: [] }, axes, field, rings: ringOf(S, u, v, box), shape: shapeOf(u, v, m, box).map(held), centre: S.centre };
+      return { title: 'Loss and penalty', equal: true, points: { x: [], y: [] }, axes, field, rings: ringOf(S, u, v, box), shape: shapeOf(u, v, m, box).map(held), centre: S.centre };
     },
     lines: (shape, steps) => [
       { points: shape.length > 1 ? shape : [[0, 0], [0, 0]], tone: 'a', label: shapeName },
-      ...(stream.length ? [{ points: stream, tone: 'quiet', dash: true, label: flowName }] : []),
-      { points: steps.length > 1 ? steps : [[0, 0], [0, 0]], tone: 'main', label: 'the steps' },
+      ...(stream.length ? [{ points: back, tone: 'quiet', dash: true, label: flowName }] : []),
+      { points: steps.length > 1 ? steps : [[0, 0], [0, 0]], tone: 'main' },
     ],
     marks: (centre, w) => { const now = held(pairOf(w)); return [...(centre ? [{ x: held(centre)[0], y: held(centre)[1], label: 'without penalty', tone: 'quiet' }] : []), { x: now[0], y: now[1], label: 'now', tone: 'main' }]; },
   };
   const firstPlane = view.plane();
 
-  function bars(w) { return { title: d > 16 ? `Weights on one scale, 16 of ${d} columns` : 'Weights on one scale', items: inBars.map((j) => ({ label: columns[j], value: w[j], tone: w[j] === 0 ? 'quiet' : w[j] < 0 ? 'b' : 'a' })) }; }
+  function bars(w) { return { title: d > 16 ? `Weights, 16 of ${d}` : 'Weights', items: inBars.map((j) => ({ label: columns[j], value: w[j], tone: w[j] === 0 ? 'quiet' : w[j] < 0 ? 'b' : 'a' })) }; }
   function fitted(w, whole, Q = P) {
     const s = plain(Q, w), guess = Float64Array.from(rows, (r) => { let t = s.b; for (let j = 0; j < d; j++) t += s.w[j] * X[r * d + j]; return t; });
     if (alone) {
       const x = Float64Array.from(rows, (r) => X[r]), ends = fitTo({ x, y: real }, { air: 0.04 }), line = [{ points: [[ends.x0, s.b + s.w[0] * ends.x0], [ends.x1, s.b + s.w[0] * ends.x1]], tone: 'main', label: 'the model' }];
-      return whole ? { title: 'The line through the rows', points: { x, y: real }, axes: { x: columns[0], y: target }, lines: line } : { lines: line };
+      return whole ? { title: 'The line', points: { x, y: real }, axes: { x: columns[0], y: target }, lines: line } : { lines: line };
     }
     const { x0, x1 } = fitTo({ x: real, y: real }, { air: 0.02 });
-    return whole ? { title: 'Predicted against true', points: { x: real, y: guess }, axes: { x: `${target}, true`, y: `${target}, predicted` }, lines: [{ points: [[x0, x0], [x1, x1]], tone: 'quiet', dash: true, label: 'no error' }] } : { points: { y: guess } };
+    return whole ? { title: 'Predicted and true', points: { x: real, y: guess }, axes: { x: `${target}, true`, y: `${target}, predicted` }, lines: [{ points: [[x0, x0], [x1, x1]], tone: 'quiet', dash: true, label: 'no error' }] } : { points: { y: guess } };
   }
+  const rangeFor = (x) => { const on = path.W.filter((_, i) => i < 2 || path.x[i] <= x[x.length - 1] + 0.1), e = fitTo([on.flatMap((w) => inSeries.map((j) => [0, w[j]]))], { air: 0.08 }); return [e.y0, e.y1]; };
+  // y may be shorter than x: the axis stands still and the lines grow
   const along = (x, W) => ({ x: x.slice(), lines: inSeries.map((j, k) => ({ label: columns[j], y: Float64Array.from(W, (w) => w[j]), tone: TONES[k] })) });
-  const weights = (upTo = path.x.length) => ({ title: d > 8 ? 'The 8 largest weights while λ falls' : 'The weights while λ falls', axes: { x: 'weaker penalty, −log₁₀ λ', y: 'weight' }, ...along(path.x.slice(0, upTo), path.W.slice(0, upTo)) });
+  const weights = (x = path.x, W = path.W) => ({ title: 'Weights against λ', range: rangeFor(x), axes: { x: 'weaker penalty, −log₁₀ λ', y: 'weight' }, ...along(x, W) });
   const table = d <= 16 ? inBars : inBars.slice(0, 12);
   function alike(Q = P) {
     const m = table.length + 1, v = new Float64Array(m * m), names = [...table.map((j) => columns[j]), target];
@@ -328,7 +337,7 @@ export function painterOf({ P, X, y, n, d, columns, target, show, lambda, mix, g
       if (p === m - 1 && r === m - 1) v[p * m + r] = Q.yy;
       else if (p === m - 1 || r === m - 1) { const j = table[Math.min(p, r)]; v[p * m + r] = Q.c[j] / size(j); } else v[p * m + r] = Q.G[table[p] * d + table[r]] / (size(table[p]) * size(table[r]));
     }
-    return { title: 'How alike the columns are: correlations', rows: m, cols: m, values: v, tone: 'two-sided', rowNames: names, colNames: names, numbers: m <= 8 };
+    return { title: 'Which are alike', rows: m, cols: m, values: v, tone: 'two-sided', rowNames: names, colNames: names, numbers: m <= 8 };
   }
   const arrows = (S, l, m) => flowOf((u, v) => { const [p, q] = S.pull(u, v), one = (g, w) => { const r = g - l * (1 - m) * w; return w > 0 ? r - l * m : w < 0 ? r + l * m : soft(r, l * m); }; return [one(p, u), alone ? q : one(q, v)]; }, { x: xs, y: ys });
 
@@ -343,8 +352,8 @@ export function painterOf({ P, X, y, n, d, columns, target, show, lambda, mix, g
       const { shape, centre, ...plane } = firstPlane, here = held(pairOf(w)), steps = [...walk, here];
       return {
         plane: { ...plane, lines: view.lines(shape, steps), marks: view.marks(centre, w) }, bars: bars(w), series: { ...series, ...this.at(strength) }, 'plane:fit': fitted(w, true), matrix,
-        surface: { title: 'The loss with its penalty, over the same two weights', ...surfaceOf((u, v) => first.fit(u, v) + toll(u, v, lambda, mix), { x: xs, y: ys }), at: here, path: steps, axes, ...(stream.length ? { others: [{ label: flowName, path: stream }] } : {}) },
-        flow: { title: 'Where the weights are pulled', x: xs, y: ys, axes, arrows: arrows(first, lambda, mix), at: here, paths: this.paths(steps) },
+        surface: { title: 'The whole loss', ...surfaceOf((u, v) => first.fit(u, v) + toll(u, v, lambda, mix), { x: xs, y: ys }), at: here, path: steps, axes, ...(stream.length ? { others: [{ label: flowName, path: stream }] } : {}) },
+        flow: { title: 'The pull', x: xs, y: ys, axes, arrows: arrows(first, lambda, mix), at: here, paths: this.paths(steps) },
       };
     },
     paths: (steps) => [...(stream.length ? [{ points: stream, tone: 'quiet', label: flowName, dash: true }] : []), { points: steps, tone: 'main', label: 'the steps' }],
@@ -363,5 +372,47 @@ export function painterOf({ P, X, y, n, d, columns, target, show, lambda, mix, g
     },
   };
 }
+/* ── rows that come in pieces ── */
+
+const many = (v) => String(Math.round(v)).replace(/\B(?=(\d{3})+$)/g, ',');
+/**
+ * The `stream` part of the three models. All they need of the rows is the table, and it can be added up piece by piece: one pass, and the same answer as with all rows at once.
+ *   mixOf(params)            how the penalty is shared
+ *   now(P, params, start)    the answer for the rows so far: { w, values, tell: a few words }
+ *   path(P, params)          all weights against λ for the picture
+ *   last(input, P)           the run of the chosen way on the finished table, a generator that gives the state
+ */
+export const streamOf = ({ mixOf, now, path, last }) => ({
+  passes: [1, 1],
+  exact: true,
+  rows: ({ d }) => [1, Math.max(256, Math.min(65536, Math.floor(2e8 / ((d + 2) * (d + 2)))))],
+  begin({ d, columns, target, params, way, stats, look, show, sample }) {
+    const s = { d, params, way, columns, target, w: new Float64Array(d), sums: sumsOf(d, { mean: Float64Array.from(stats.mean), scale: Float64Array.from(stats.scale) }) };
+    if (!look || !sample?.n) return s;
+    // the pictures are drawn for some rows that are known from the beginning. The weights on them are those of all rows so far
+    const few = sumsOf(d, { mean: stats.mean, scale: stats.scale });
+    few.add(sample.X, sample.y, sample.n);
+    const P = few.table(params.scale), { w: goal } = now(P, params, null);
+    s.paint = painterOf({ P, X: sample.X, y: sample.y, n: sample.n, d, columns, target, show, lambda: params.strength, mix: mixOf(params), goal, path: path(P, params) });
+    return s;
+  },
+  first: (s, { rows }) => ({ phase: 'start', values: { loss: 0.5, penalty: 0 }, say: `${many(rows)} rows come piece by piece. Every piece is added to the table and let go.`, ...(s.paint ? { views: s.paint.all(s.w) } : {}) }),
+  piece(s, { X, y, n }, { look }) {
+    s.sums.add(X, y, n);
+    if (!s.sums.n) return { phase: 'gather', values: { loss: 0.5, penalty: 0 } };
+    const P = s.sums.table(s.params.scale), { w, values, tell } = now(P, s.params, s.w);
+    s.w = w;
+    const out = { phase: 'gather', values };
+    if (look) Object.assign(out, { say: `${many(s.sums.n)} rows are in the table, it has kept its size. ${tell}, the loss is ${say(values.loss)}.`, eq: 'table', put: { n: s.sums.n } }, s.paint ? { views: { ...s.paint.now(w, P), matrix: s.paint.alike(P) } } : {});
+    return out;
+  },
+  end(s) {
+    const run = last({ n: s.sums.n, d: s.d, columns: s.columns, target: s.target, params: s.params, way: s.way, look: false }, s.sums.table(s.params.scale));
+    for (;;) { const { done, value } = run.next(false); if (done) return value; }
+  },
+  keep: ({ w, sums }) => ({ w, sums: sums.keep() }),
+  back(json, context) { const s = this.begin(context); s.w = json.w; s.sums = sumsOf(s.d, json.sums, json.sums); return s; },
+});
+
 /** How strong two columns are bound to each other, as a word and number for a sentence. */
 export const closest = (P) => { let best = [0, 0, 0]; for (let a = 0; a < P.d; a++) for (let b = a + 1; b < P.d; b++) { const s = Math.sqrt(P.G[a * P.d + a] * P.G[b * P.d + b]), v = s > 0 ? P.G[a * P.d + b] / s : 0; if (Math.abs(v) > Math.abs(best[2])) best = [a, b, v]; } return best; };

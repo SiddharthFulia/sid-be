@@ -1,19 +1,22 @@
 // An autoencoder: a net that has to give back its own input, through a middle layer that is too narrow to let everything pass.
 // Four ways: with bends, without them (then it finds the same plane as PCA), with noise on the input, and with a wide middle that is mostly silent.
 import { apply, unapply } from '../../core/data.js';
-import { flowOf, say, someRows, thin } from '../../core/fit.js';
+import { flowOf, say, sayPair, someRows, thin } from '../../core/fit.js';
 import { gram, qr, svd } from '../../core/linalg.js';
 import { makeOptimiser, schedules } from '../../core/optim.js';
 import { makeRng } from '../../core/rng.js';
 import { asFunction, makeNet } from '../../core/nn/index.js';
-import { axesOf, codesAt, directions, examplesOf, greyOf, gridOf, mapOf, openMap, packMap, percent, placesOf, reliefOf, scaleOf, short, spectrumOf, tableOf } from '../_codes/codes.js';
+import { axesOf, codesAt, directions, examplesOf, greyOf, gridOf, mapOf, openMap, packMap, percent, placesOf, reliefOf, scaleFrom, scaleOf, short, spectrumOf, tableOf } from '../_codes/codes.js';
 
 const PART = 512, DRAWN = 24;                            // rows that go through the net together, units of a layer that are drawn
 
 /* ── The net ── */
 /** sizes: from the columns to the middle; the way back has the same sizes turned around. silent: the units of the middle are never negative. */
 function build({ way, sizes, act, silent, mean, scale, total, map = null }, rng = makeRng(1)) {
-  const net = makeNet({ rng }), d = sizes[0], k = sizes.at(-1), into = net.mlp(sizes, { act, name: 'encoder' }), back = net.mlp([...sizes].reverse(), { act, name: 'decoder' });
+  const net = makeNet({ rng }), d = sizes[0], k = sizes.at(-1), into = net.mlp(sizes, { act, start: 'zero', name: 'encoder' }), back = net.mlp([...sizes].reverse(), { act, start: 'zero', name: 'decoder' });
+  // As PyTorch does it: everything even between ±1/√(inputs), the fixed numbers too. So the bends do not all meet in one point of the map.
+  const first = rng.fork('start');
+  for (const { W, b } of [...into.layers, ...back.layers]) for (const part of [W, b]) for (let i = 0; i < part.size; i++) part.data[i] = (2 * first.next() - 1) / Math.sqrt(W.shape[0]);
   return { way, sizes, act, silent, mean, scale, total, map, d, k, net, into, back };
 }
 function sizesOf(d, way, { middle, units, width, depth }) {
@@ -63,10 +66,11 @@ function draw(s, places, m) {
 }
 
 /* ── The pictures ── */
-function painter(s, Z, { y, n, d, classes, names, target, columns, params, data }) {
-  const { net, k, way, sizes } = s, few = someRows(n, 600), m = few.length, P = new Float64Array(m * d), share = new Float64Array(m);
+/** world: the directions of PCA over all rows, when they are known already. */
+function painter(s, Z, { y, n, d, classes, names, columns, data }, known) {
+  const { net, k, sizes } = s, few = someRows(n, 600), m = few.length, P = new Float64Array(m * d), share = new Float64Array(m);
   for (let i = 0; i < m; i++) P.set(Z.subarray(few[i] * d, few[i] * d + d), i * d);
-  const world = directions(P, m, d), { values, vectors, lost } = world, grey = data?.picture, most = data?.most ?? 1;
+  const sure = Math.min(n, Math.max(m, Math.floor(5e7 / (d * d)))), world = known ?? directions(Z, sure, d), { values, vectors, lost } = world, grey = data?.picture, most = data?.most ?? 1;
   const shown = examplesOf(y, n, classes), E = new Float64Array(shown.length * d), one = shown[Math.min(3, shown.length - 1)];
   shown.forEach((r, i) => E.set(Z.subarray(r * d, r * d + d), i * d));
   const name = (r) => (y && classes ? `row ${r + 1} (${short(names[y[r]])})` : `row ${r + 1}`), colour = y ? Float32Array.from(few, (r) => y[r]) : null;
@@ -128,24 +132,27 @@ function painter(s, Z, { y, n, d, classes, names, target, columns, params, data 
   };
 }
 
+/** The loss of m rows and its parts, without learning. spoiled: the same rows with noise, or null. */
+function measureOf(s, T, spoiled, m, strength) {
+  const { net, d } = s;
+  let loss = 0, lost = 0, speak = 0;
+  net.inChunks(m, PART, (a, b) => {
+    const x = net.rows(T, d, a, b), z = middleOf(s, x), plain = lostOf(s, s.back(z), x).item();
+    lost += plain * (b - a);
+    if (s.silent) { for (let i = 0; i < z.size; i++) if (z.data[i] > 0) speak++; loss += (plain + priceOf(s, z, strength).item()) * (b - a); }
+    if (spoiled) loss += lossOf(s, net.rows(spoiled, d, a, b), x).item() * (b - a);
+  });
+  return spoiled ? { loss: loss / m, clean: lost / m } : s.silent ? { loss: loss / m, lost: lost / m, speaking: speak / m } : { loss: lost / m };
+}
+
 /* ── Training with bends ── */
 function* learn(s, Z, input, finish) {
   const { n, d, params, way, rng, look } = input, { rounds, rate, decay } = params, { net } = s, size = Math.min(n, params.size), many = Math.ceil(n / size), total = rounds * many;
   const noisy = way === 'noisy', strength = way === 'sparse' ? params.price : 0, level = noisy ? params.noise : 0, go = makeOptimiser('adam', { rate, decay }, net.size), chance = rng.fork('order'), dust = rng.fork('noise');
   const order = Int32Array.from({ length: n }, (_, i) => i), some = someRows(n, 1000), T = new Float64Array(some.length * d), still = rng.fork('still'), F = noisy ? Float64Array.from(T, () => level * still.normal()) : null, before = new Float64Array(net.size), noise = new Float64Array(size * d);
   for (let i = 0; i < some.length; i++) T.set(Z.subarray(some[i] * d, some[i] * d + d), i * d);
-  const spoiled = noisy ? T.map((v, i) => v + F[i]) : T;
-  const measure = () => {
-    let loss = 0, lost = 0, speak = 0;
-    net.inChunks(some.length, PART, (a, b) => {
-      const x = net.rows(T, d, a, b), z = middleOf(s, x), plain = lostOf(s, s.back(z), x).item();
-      lost += plain * (b - a);
-      if (s.silent) { for (let i = 0; i < z.size; i++) if (z.data[i] > 0) speak++; loss += (plain + priceOf(s, z, strength).item()) * (b - a); }
-      if (noisy) loss += lossOf(s, net.rows(spoiled, d, a, b), x).item() * (b - a);
-    });
-    const c = some.length;
-    return noisy ? { loss: loss / c, clean: lost / c } : s.silent ? { loss: loss / c, lost: lost / c, speaking: speak / c } : { loss: lost / c };
-  };
+  const spoiled = noisy ? T.map((v, i) => v + F[i]) : null;
+  const measure = () => measureOf(s, T, spoiled, some.length, strength);
   let now = measure(), work = 0, step = 0;
   const first = now.loss, paint = look ? painter(s, Z, input) : null, grain = look && noisy ? Float64Array.from({ length: paint.shown.length * d }, () => level * still.normal()) : null;
   const keep = look ? thin(rounds, 90) : null, middle = Math.round(rounds / 2), k = s.k, of = rounds + 2, clean = () => now.clean ?? now.lost ?? now.loss;
@@ -179,7 +186,7 @@ function* learn(s, Z, input, finish) {
     if (!look) { if (round % Math.ceil(rounds / 100) === 0) { work = 0; if (yield { phase: 'learn', step: round, of, values: now }) return finish(s); } continue; }
     if (!close && !keep(round)) continue;
     const more = s.silent ? ` On average ${say(now.speaking)} of ${k} units speak.` : as();
-    if (yield { phase: 'learn', step: round, of, say: `Round ${round}, ${many} ${many === 1 ? 'step' : 'steps'}: the share that is lost goes from ${percent(old)} to ${percent(clean())}.${more}`, eq: 'adam', put: { eta: say(schedules.cosine(step, total, rate)) }, values: now, views: paint.now({ made: round % Math.ceil(rounds / 12) === 0, noise: grain, speaking: now.speaking }) }) return finish(s);
+    if (yield { phase: 'learn', step: round, of, say: `Round ${round}, ${many} ${many === 1 ? 'step' : 'steps'}: the share that is lost ${sayPair(old, clean(), { show: (v, digits) => `${say(100 * v, digits)} %` })}.${more}`, eq: 'adam', put: { eta: say(schedules.cosine(step, total, rate)) }, values: now, views: paint.now({ made: round % Math.ceil(rounds / 12) === 0, noise: grain, speaking: now.speaking }) }) return finish(s);
   }
   const end = finish(s);
   if (!look) yield { phase: 'done', step: of, of, values: now };
@@ -239,8 +246,8 @@ function* descend(s, Z, input, finish) {
     for (let i = 0; i < S.length; i++) S[i] += part[i] / n;
     if (!look && b < n && (yield { phase: 'start', step: 0, of, values: { loss: 1 } })) return finish(s);
   }
-  const paint = look ? painter(s, Z, input) : null, { values, vectors, lost } = spectrumOf(S, d), rate = pace / (values[0] || 1), J = () => plainLoss(S, d, k, W, D, gW, gD), turned = () => angleTo(vectors, d, k, D);
-  let loss = (2 * J()) / total, old = loss;
+  const world = spectrumOf(S, d), { values, vectors, lost } = world, paint = look ? painter(s, Z, input, world) : null, rate = pace / (values[0] || 1), J = () => plainLoss(S, d, k, W, D, gW, gD), turned = () => angleTo(vectors, d, k, D);
+  let loss = (2 * J()) / total, low = loss;
   const first = loss, best = net.theta.slice(), say1 = (v) => `${say(v)}°`, see = () => (look ? { loss, angle: turned() } : { loss });
   if (look) paint.setCurve(flowCurve({ values, vectors }, d, k, W, D, rate * steps));
   if (yield look
@@ -250,7 +257,6 @@ function* descend(s, Z, input, finish) {
   let t = 1, work = 0;
   for (; t <= steps; t++) {
     if (look && t <= 2 && (yield* closeUp(t))) return finish(s);
-    old = loss;
     for (let i = 0; i < d * k; i++) { W[i] -= rate * gW[i]; D[i] -= rate * gD[i]; }
     loss = (2 * J()) / total;
     if (!(loss < 10 * (first + 1))) {
@@ -260,7 +266,7 @@ function* descend(s, Z, input, finish) {
       yield look ? { ...frame, phase: 'done', say: 'The steps are too long: the loss jumps up instead of falling. The best weights so far are kept. Take shorter steps.', eq: 'descent', put: { eta: say(rate) }, views: paint.now({ made: true, final: true }) } : { ...frame, phase: 'done' };
       return end;
     }
-    if (loss <= old) best.set(net.theta);
+    if (loss < low) { low = loss; best.set(net.theta); }
     let slope = 0;
     for (let i = 0; i < d * k; i++) slope = Math.max(slope, Math.abs(gW[i]), Math.abs(gD[i]));
     const over = t === steps || (slope < 1e-13 * Math.sqrt(total) && loss < 0.999 * first);
@@ -271,6 +277,7 @@ function* descend(s, Z, input, finish) {
     }
     if (over) break;
   }
+  if (loss > low * (1 + 1e-9)) { net.theta.set(best); loss = (2 * J()) / total; }      // steps that are too long end beside the lowest place
   const end = finish(s);
   if (!look) { yield { phase: 'done', step: of, of, values: see() }; return end; }
   yield* check();
@@ -315,6 +322,89 @@ function flowCurve({ values, vectors }, d, k, W, D, T) {
   return curve;
 }
 
+/* ── Training in pieces: every call brings some rows, and none of them is kept ── */
+const SEEN = 600;                                        // rows of a piece that are measured before the net learns from them
+const half = (S, d) => { const out = new Float64Array((d * (d + 1)) / 2); for (let i = 0, p = 0; i < d; i++) for (let j = 0; j <= i; j++, p++) out[p] = S[i * d + j]; return out; };
+const whole = (H, d) => { const S = new Float64Array(d * d); for (let i = 0, p = 0; i < d; i++) for (let j = 0; j <= i; j++, p++) S[i * d + j] = S[j * d + i] = H[p]; return S; };
+/** The greatest variance in any direction, by multiplying with S again and again. */
+function greatest(S, d) {
+  let v = Float64Array.from({ length: d }, (_, i) => 1 + (i % 7) / 10), size = 0;
+  for (let t = 0; t < 60; t++) { const w = new Float64Array(d); for (let i = 0; i < d; i++) { let a = 0; for (let j = 0; j < d; j++) a += S[i * d + j] * v[j]; w[i] = a; } size = Math.sqrt(w.reduce((a, q) => a + q * q, 0)); if (!(size > 0)) return 1; v = w.map((q) => q / size); }
+  return size;
+}
+function learner({ d, way, params, names, columns, classes }, s) {
+  return { way, params, words: { names, columns, classes, d }, go: way === 'linear' ? null : makeOptimiser('adam', { rate: params.rate, decay: params.decay }, s.net.size), Z: new Float64Array(0), S: way === 'linear' ? new Float64Array(d * d) : null, n: 0, t: 0, now: { loss: 1 }, paint: null };
+}
+/** The pictures of a run in pieces show the fair sample of the file, and if there is none the rows of this piece. */
+function paintFor(s, l, sample, Z, n) {
+  if (!l.paint) { l.paint = painter(s, sample ? apply(sample.X, sample.n, s.d, s) : Z.slice(0, n * s.d), { ...l.words, y: sample?.y ?? null, n: sample?.n ?? n }, l.world); return { paint: l.paint, whole: true }; }
+  return { paint: l.paint, whole: false };
+}
+const pieces = {
+  passes: ({ way }) => (way === 'linear' ? [1, 5, 1] : [1, 50, 5]),
+  rows({ d, params, way }) {
+    if (way === 'linear') return [1, Math.max(64, Math.min(8192, Math.floor(1.2e8 / (d * d))))];
+    const sizes = sizesOf(d, way, params), count = countOf(sizes);
+    return [1, Math.max(Math.min(params.size, 512), Math.min(8192, Math.floor(1.2e8 / (6.5 * count + 80 * sizes.reduce((a, b) => a + b, 0) + (14 * count + 3000) / params.size))))];
+  },
+  begin(c) {
+    const { d, way, params, stats, rng } = c, s = build({ way, sizes: sizesOf(d, way, params), act: params.act, silent: way === 'sparse', ...scaleFrom(stats, params.scale, c.picture) }, rng.fork('weights'));
+    if (way === 'linear') { const k = s.k, chance = rng.fork('first'), { theta } = s.net; theta.fill(0); for (let i = 0; i < d * k; i++) { theta[i] = (params.start * chance.normal()) / Math.sqrt(d); theta[d * k + k + i] = (params.start * chance.normal()) / Math.sqrt(d); } }
+    s.map = mapOf(new Float64Array(s.k), 1, s.k);
+    return { ...s, learn: learner(c, s) };
+  },
+  first(s, { look, sample }) {
+    if (!look || !sample?.n) return null;
+    const { paint } = paintFor(s, s.learn, sample);
+    return { phase: 'start', say: `${s.net.size} weights start as small random numbers. Now the rows come in pieces.`, eq: 'objective', views: paint.now({ whole: true }) };
+  },
+  piece(s, { X, n }, c) {
+    const { net, d, k, learn: l } = s, { params, way } = l, { rng } = c;
+    if (l.Z.length < n * d) l.Z = new Float64Array(n * d);
+    const { Z } = l, strength = way === 'sparse' ? params.price : 0, level = way === 'noisy' ? params.noise : 0, few = Math.min(n, SEEN), pass = `Pass ${c.pass + 1} of ${c.passes}`, over = c.last && c.pass === c.passes - 1;
+    for (let i = 0, p = 0; i < n; i++) for (let j = 0; j < d; j++, p++) Z[p] = (X[p] - s.mean[j]) / s.scale[j];
+    let text = '', put = {};
+    if (way === 'linear') {                              // only the products of the columns count. Each call adds its rows and then goes some steps
+      const { S } = l, W = net.theta.subarray(0, d * k), D = net.theta.subarray(d * k + k, 2 * d * k + k), gW = new Float64Array(d * k), gD = new Float64Array(d * k);
+      if (n && c.pass === 0) { const part = gram(Z.subarray(0, n * d), n, d); for (let i = 0; i < S.length; i++) S[i] += part[i]; l.n += n; }
+      const A = S.map((v) => v / (l.n || 1)), rate = params.pace / greatest(A, d), goal = Math.min(Math.ceil((params.steps * (c.step + 1)) / c.steps), l.t + Math.max(1, Math.floor(1.2e8 / (6 * k * d * d))));
+      let J = plainLoss(A, d, k, W, D, gW, gD);
+      l.now = { loss: (2 * J) / s.total };
+      for (; l.t < goal; l.t++) { for (let i = 0; i < d * k; i++) { W[i] -= rate * gW[i]; D[i] -= rate * gD[i]; } J = plainLoss(A, d, k, W, D, gW, gD); }
+      if (over) l.now = { loss: (2 * J) / s.total };
+      put = { eta: say(rate) }; text = `${pass}: ${l.n} rows are added up. After ${l.t} steps the copies lose ${percent((2 * J) / s.total)}.`;
+      if (c.look && !l.world && l.n > d) l.world = spectrumOf(A, d);
+    } else if (n) {
+      const size = Math.min(n, params.size), many = Math.max(1, Math.round(n / size)), order = rng.order(n), dust = level ? rng.fork('noise') : null, rateAt = (share) => schedules.cosine(c.step + share, c.steps, params.rate);
+      l.now = measureOf(s, Z, level ? Z.slice(0, few * d).map((v) => v + level * dust.normal()) : null, few, strength);
+      for (let q = 0; q < many; q++) {
+        const a = Math.floor((n * q) / many), b = Math.floor((n * (q + 1)) / many);
+        net.start();
+        const x = net.batch(Z, d, order, a, b), seen = level ? net.input(x.data.slice(0, (b - a) * d).map((v) => v + level * dust.normal()), [b - a, d]) : x;
+        net.backward(lossOf(s, seen, x, strength));
+        l.go(net.theta, net.grad, rateAt(q / many));
+      }
+      l.t += many; put = { eta: say(rateAt(1)) };
+      text = over ? `After ${l.t} steps: before the last ${n} rows were learned, their copies lost ${percent(l.now.clean ?? l.now.lost ?? l.now.loss)}.` : `${pass}: ${many} ${many === 1 ? 'step' : 'steps'}. Before learning from them, the copies of these rows lost ${percent(l.now.clean ?? l.now.lost ?? l.now.loss)}.`;
+    }
+    if (n) s.map = mapOf(codesOf(s, Z, few), few, k);
+    const phase = over ? 'done' : 'learn';
+    if (!c.look || !(n || l.paint)) return { phase, values: l.now, ...(c.look ? { say: text || 'All rows were seen.' } : {}) };
+    const { paint, whole: all } = paintFor(s, l, null, Z, few);
+    return { phase, values: l.now, say: text || 'All rows were seen.', eq: way === 'linear' ? 'descent' : 'adam', put, views: paint.now({ whole: all, made: over || c.step % Math.ceil(c.steps / 12) === 0, speaking: l.now.speaking ?? 0 }) };
+  },
+  end: ({ learn: _, ...s }) => s,
+  keep: (s) => ({ ...pack(s), go: s.learn.go?.keep() ?? null, S: s.learn.S ? half(s.learn.S, s.d) : null, n: s.learn.n, t: s.learn.t, now: s.learn.now }),
+  back({ go, S, n, t, now, ...json }, c) {
+    const s = unpack(json), l = Object.assign(learner(c, s), { n, t, now });
+    if (go) l.go.back(go);
+    if (S) l.S = whole(S, s.d);
+    return { ...s, learn: l };
+  },
+};
+const pack = ({ way, sizes, act, silent, mean: m, scale, total, map, net }) => ({ way, sizes, act, silent, mean: Array.from(m), scale: Array.from(scale), total, map: packMap(map), theta: net.save().theta });
+function unpack(json) { const s = build({ ...json, mean: Float64Array.from(json.mean), scale: Float64Array.from(json.scale), map: openMap(json.map) }); s.net.load(json); return s; }
+
 function* train(input) {
   const { X, n, d, params, way, rng, data } = input, world = scaleOf(X, n, d, params.scale, data), sizes = sizesOf(d, way, params), Z = apply(X, n, d, world);
   const s = build({ way, sizes, act: params.act, silent: way === 'sparse', ...world }, rng.fork('weights'));
@@ -328,7 +418,7 @@ export default {
   slug: 'autoencoder',
   task: 'reduction',
   split: 'random',
-  needs: { y: 'none', rows: [2, 200000], features: [2, 500] },
+  needs: { y: 'none', rows: [2, 200000], features: [2, 1024] },
   params: [
     { id: 'middle', label: 'Width of the middle', sign: 'k', kind: 'whole', min: 1, max: 32, step: 1, def: 2, ways: ['bends', 'noisy', 'linear'], say: 'How many numbers may pass. It stays below the number of columns.' },
     { id: 'units', label: 'Units in the middle', sign: 'm', kind: 'whole', min: 2, max: 256, step: 1, def: 64, ways: ['sparse'], say: 'There may be more of them than columns, because only a few speak for each row.' },
@@ -336,7 +426,7 @@ export default {
     { id: 'depth', label: 'Hidden layers on each side', kind: 'whole', min: 1, max: 3, step: 1, def: 2, ways: ['bends', 'noisy'], say: 'How often the way to the middle, and the way back, can bend.' },
     { id: 'act', label: 'Activation', sign: '\\varphi', kind: 'choice', choices: [['relu', 'ReLU'], ['tanh', 'tanh'], ['gelu', 'GELU']], def: 'relu', ways: ['bends', 'noisy'], say: 'The bend in every hidden unit. The middle and the copy have none.' },
     { id: 'noise', label: 'Noise on the input', sign: '\\sigma', kind: 'number', min: 0, max: 2, step: 0.05, def: 0.5, ways: ['noisy'], say: 'Deviation of the noise, in deviations of a column.' },
-    { id: 'price', label: 'Price of a unit that speaks', sign: '\\lambda', kind: 'number', min: 0, max: 0.5, step: 0.005, def: 0.05, ways: ['sparse'], say: 'The higher it is, the fewer units speak for each row.' },
+    { id: 'price', label: 'Price of a unit that speaks', sign: '\\lambda', kind: 'number', min: 0, max: 0.5, step: 0.005, def: 0.1, ways: ['sparse'], say: 'The higher it is, the fewer units speak for each row.' },
     { id: 'rate', label: 'Learning rate', sign: '\\eta', kind: 'number', min: 0.0001, max: 0.1, step: 0.0001, def: 0.01, log: true, ways: ['bends', 'noisy', 'sparse'], say: 'About how far Adam moves each weight in one step. It falls along a cosine.' },
     { id: 'rounds', label: 'Rounds', sign: 'T', kind: 'whole', min: 1, max: 500, step: 1, def: 40, ways: ['bends', 'noisy', 'sparse'], say: 'How many times all rows are seen.' },
     { id: 'size', label: 'Rows in a batch', sign: '|B|', kind: 'whole', min: 1, max: 512, step: 1, def: 32, ways: ['bends', 'noisy', 'sparse'], say: 'How many random rows decide one step.' },
@@ -380,6 +470,7 @@ export default {
     pass(s, Z, n, (a, b, z, copy, x) => { for (let i = 0, j = 0; i < (b - a) * d; i++, j = j === d - 1 ? 0 : j + 1) { const e = copy[i] - x[i]; lost += e * e; all += x[i] * x[i]; raw += (e * s.scale[j]) ** 2; } });
     return { rebuild: raw / (n * d), kept: all > 0 ? 1 - lost / all : 1 };
   },
-  save: ({ way, sizes, act, silent, mean: m, scale, total, map, net }) => ({ way, sizes, act, silent, mean: Array.from(m), scale: Array.from(scale), total, map: packMap(map), theta: net.save().theta }),
-  load(json) { const s = build({ ...json, mean: Float64Array.from(json.mean), scale: Float64Array.from(json.scale), map: openMap(json.map) }); s.net.load(json); return s; },
+  save: pack,
+  load: unpack,
+  stream: pieces,
 };

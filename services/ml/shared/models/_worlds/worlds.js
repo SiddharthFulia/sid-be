@@ -67,7 +67,7 @@ export const GRIDS = [
 ];
 
 const arms = (id, title, about, pay, means, more = {}) => ({
-  id, title, about, kind: 'arms', pay, arms: means.map((m, i) => (Array.isArray(m) ? { label: m[0], mean: m[1] } : { label: `Arm ${i + 1}`, mean: m })), spread: pay === 'bell' ? 1 : 0, ...more,
+  id, title, about, kind: 'arms', pay, arms: means.map((m, i) => (Array.isArray(m) ? { label: m[0], mean: m[1] } : { label: `Machine ${i + 1}`, mean: m })), spread: pay === 'bell' ? 1 : 0, ...more,
 });
 export const ARMS = [
   arms('five-coins', 'Five machines', 'Each machine pays 1 with a chance of its own, between 15 and 70 percent.', 'coin', [0.3, 0.55, 0.15, 0.7, 0.45]),
@@ -140,7 +140,7 @@ export function readWorld(json) {
   const text = (v, most, or) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, most) : or), number = (v, low, high, or) => (Number.isFinite(v) ? Math.min(high, Math.max(low, v)) : or);
   const base = { id: text(json?.id, 40, 'own'), title: text(json?.title, 60, 'My world'), about: text(json?.about, 200, 'A world of your own.'), kind: json?.kind };
   let world = base;
-  if (json?.kind === 'arms') world = { ...base, pay: json.pay, spread: number(json.spread, 0.01, 1000, 1), arms: Array.isArray(json.arms) ? json.arms.slice(0, LIMITS.arms[1] + 1).map((a, i) => ({ label: text(a?.label, 24, `Arm ${i + 1}`), mean: number(a?.mean, -1e6, 1e6, NaN) })) : null };
+  if (json?.kind === 'arms') world = { ...base, pay: json.pay, spread: number(json.spread, 0.01, 1000, 1), arms: Array.isArray(json.arms) ? json.arms.slice(0, LIMITS.arms[1] + 1).map((a, i) => ({ label: text(a?.label, 24, `Machine ${i + 1}`), mean: number(a?.mean, -1e6, 1e6, NaN) })) : null };
   else if (json?.kind === 'grid') world = {
     ...base, w: json.w, h: json.h, kinds: Array.isArray(json.kinds) ? json.kinds.slice(0, LIMITS.w[1] * LIMITS.h[1] + 1) : null,
     rewards: Object.fromEntries(Object.entries({ step: -1, goal: -1, cliff: -100, hole: -100 }).map(([k, or]) => [k, number(json.rewards?.[k], -1000, 1000, or)])),

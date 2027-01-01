@@ -1,7 +1,7 @@
 // Gradient boosting: start with one number for all rows, measure how wrong it is, grow a small regression tree on these errors, add a
 // tenth of it, and begin again. Numbers and classes. Ways: all rows for every tree, a random part of the rows, or columns cut into bins.
 import { say } from '../../core/fit.js';
-import { boost, load, predict, proba, save } from '../_boost/boost.js';
+import { boost, costOf, load, predict, proba, save } from '../_boost/boost.js';
 import { lossOf } from '../_boost/loss.js';
 
 const RATES = [1, 0.3, 0.1, 0.03];
@@ -38,8 +38,8 @@ const scenes = {
 function how({ rate, rounds, depth, leaf, share, bins, hold, best, loss }, way) {
   const own = RATES.some((r) => Math.abs(r - rate) < 1e-9), rates = own ? RATES : [rate, ...RATES.slice(0, 3)];
   return {
-    second: false, options: { depth, leaf, gain: 1e-12 }, bins: way === 'bins' ? bins : 0, share: way === 'sample' ? share : 1, columns: 1, rate, rounds, hold, best, loss, scenes,
-    compare: { title: 'The same rounds with other rates', name: 'the rate', short: 'rate', eq: 'update', sign: '\\nu', values: rates.map((r) => ({ label: String(r), own: Math.abs(r - rate) < 1e-9, how: { rate: r } })) },
+    second: false, options: { depth, leaf }, bins: way === 'bins' ? bins : 0, share: way === 'sample' ? share : 1, columns: 1, rate, rounds, hold, best, loss, scenes,
+    compare: { title: 'Other rates', name: 'the rate', short: 'rate', eq: 'update', sign: '\\nu', values: rates.map((r) => ({ label: String(r), own: Math.abs(r - rate) < 1e-9, how: { rate: r } })) },
   };
 }
 
@@ -64,7 +64,7 @@ export default {
     { id: 'bins', label: 'Columns in bins', say: 'Cuts are tried only between bins. Much quicker on many rows.' },
   ],
   where: ['browser', 'server'],
-  cost: () => ({ ops: 1e9, bytes: 1e8 }),
+  cost: (c) => costOf(c, { rounds: c.params.rounds, depth: c.params.depth, leaves: 2 ** c.params.depth, bins: c.way === 'bins' ? c.params.bins : 0, sorts: !c.classes && c.params.loss !== 'squares', hold: c.params.hold > 0, tries: 4 }),
   /** The slopes of the loss by every score, the errors that the trees learn. */
   grads({ y, n, classes, params }) {
     const make = (id) => { const L = lossOf(id, classes), K = L.outs; return { name: `${id}, by every score`, start: Float64Array.from({ length: K * n }, (_, i) => Math.sin(3 * i + 1) + (id === 'classes' ? 0 : y[i % n])), f(F, grad) { L.slopes(y, F, n, grad, new Float64Array(K * n)); for (let i = 0; i < K * n; i++) grad[i] /= n; return L.mean(y, F, n); } }; };

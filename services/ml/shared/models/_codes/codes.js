@@ -2,7 +2,7 @@
 // and the pictures of rows, rebuilt rows and rows that were made from a place on the map.
 import { spread } from '../../core/data.js';
 import { eigSym, gram, svd } from '../../core/linalg.js';
-import { fitTo, say, someRows } from '../../core/fit.js';
+import { say, someRows } from '../../core/fit.js';
 
 export const percent = (v) => `${say(100 * v)} %`;
 export const short = (text, most = 16) => (text.length > most ? `${text.slice(0, most - 1)}…` : text);
@@ -19,6 +19,14 @@ export function scaleOf(X, n, d, how, data) {
   let total = 0;
   for (let j = 0; j < d; j++) total += square[j] / n / (scale[j] * scale[j]);
   return { mean, scale, total: total > 1e-9 ? total : 1 };
+}
+
+/** The same from what is known of a whole file: stats = { mean, scale, min, max } of its columns. */
+export function scaleFrom({ mean, scale, min, max }, how, picture = false) {
+  const d = mean.length, one = how === 'one' || (how === 'auto' && !!picture), square = Float64Array.from(scale, (v, j) => (max[j] > min[j] ? v * v : 0)), all = square.reduce((a, b) => a + b, 0) / d, by = Float64Array.from(scale, (v) => (one ? (all > 0 ? Math.sqrt(all) : 1) : v));
+  let total = 0;
+  for (let j = 0; j < d; j++) total += square[j] / (by[j] * by[j]);
+  return { mean: Float64Array.from(mean), scale: by, total: total > 1e-9 ? total : 1 };
 }
 
 /** The directions in which rows spread most, from S = mean xᵀx: { values, vectors, lost }, lost[q] = the share of the variation that q directions leave out. */
@@ -105,4 +113,3 @@ export function tableOf(X, Y, m, d, columns, names) {
   for (let i = 0; i < few; i++) for (let j = 0; j < cols; j++) { values[2 * i * cols + j] = X[i * d + j]; values[(2 * i + 1) * cols + j] = Y[i * d + j]; }
   return { title: 'Rows and their copies, in deviations from the mean', rows: 2 * few, cols, values, tone: 'two-sided', rowNames: Array.from({ length: 2 * few }, (_, r) => (r % 2 ? 'rebuilt' : names[r >> 1])), colNames: columns.slice(0, cols).map((c) => short(c)) };
 }
-export const boxOf = (places) => fitTo(places, { air: 0.06 });

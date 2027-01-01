@@ -9,6 +9,8 @@ export function middle(list, share = 0.5) {
   const s = Float64Array.from(list).sort();
   return s.length ? s[Math.min(s.length - 1, Math.max(0, Math.ceil(share * s.length - 1e-9) - 1))] : 0;
 }
+/** The median; of an even number the middle of the two in the middle. The start uses this one, the leaves the lower of the two, both as scikit-learn. */
+const median = (y) => { const s = Float64Array.from(y).sort(), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 // shares of the classes for one row from its scores
 function shares(F, n, i, K, out) {
   let top = -Infinity, sum = 0;
@@ -34,7 +36,7 @@ const squares = {
 };
 const absolute = {
   ...numbers, id: 'absolute',
-  start: (y) => Float64Array.of(middle(y)),
+  start: (y) => Float64Array.of(median(y)),
   slopes(y, F, n, g, h) { for (let i = 0; i < n; i++) { g[i] = Math.sign(F[i] - y[i]); h[i] = 1; } },
   mean(y, F, n) { let s = 0; for (let i = 0; i < n; i++) s += Math.abs(F[i] - y[i]); return s / n; },
   one: (y, F) => Math.abs(F - y),
@@ -43,7 +45,7 @@ const absolute = {
 /** Squares for small errors, straight lines for the greatest tenth. The border moves with the errors of each round; the loss that is shown keeps the first one. */
 const huber = () => ({
   ...numbers, id: 'huber', border: 1, first: null,
-  start: (y) => Float64Array.of(middle(y)),
+  start: (y) => Float64Array.of(median(y)),
   limit(y, F, n) { const e = new Float64Array(n); for (let i = 0; i < n; i++) e[i] = Math.abs(y[i] - F[i]); this.border = middle(e, 0.9); this.first ??= this.border; },
   slopes(y, F, n, g, h) { const b = this.border; for (let i = 0; i < n; i++) { const e = F[i] - y[i]; g[i] = Math.abs(e) <= b ? e : b * Math.sign(e); h[i] = 1; } },
   mean(y, F, n) { let s = 0; for (let i = 0; i < n; i++) s += this.one(y[i], F[i]); return s / n; },

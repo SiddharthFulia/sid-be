@@ -2,7 +2,7 @@
 // Q-learning takes the best move of the next cell, SARSA the move that is really made there.
 //   ways of Q-learning   one · traces (Watkins) · double (two tables) · replay (old moves are learned again)
 //   ways of SARSA        one · expected · steps (n rewards before the value) · traces
-import { say, thin } from '../../core/fit.js';
+import { say, sayPair, thin } from '../../core/fit.js';
 import { MOVES, MOVE_NAMES, chancesOf, exactValues, firstBest, greatestOf, makeGrid, backup, reachable, routeOf, worldOf, worthOf } from './worlds.js';
 
 const KEEP = 20000;                                                    // moves that are kept for learning them again
@@ -169,9 +169,11 @@ export function* trainTable({ data, params, way, rng, look }, { rule, worlds, ot
     const what = r.over ? (world.kinds[when.land] === 'goal' ? `reached the goal after ${r.steps} moves` : `ended in a hole after ${r.steps} moves`) : `was cut after ${r.steps} moves`;
     if (yield { phase: 'episode', step: k, of: episodes, say: `Episode ${k} ${what}${r.falls ? `, fell ${r.falls === 1 ? 'once' : `${r.falls} times`},` : ''} and paid ${say(r.reward, 4)}. The start is now worth ${say(greatestOf(Q, g.start))}.`, eq: 'return', put: { G: say(r.reward, 4), T: r.steps }, values: { loss: gap(), reward: mean }, views: paint.after(k, mean, trailOf) }) stop = true;
   }
-  const sure = !g.count.some((c) => c > 1), route = routeOf(g, Q), worth = worthOf(g, chancesOf(g, Q, 0)), ideal = worthOf(g, chancesOf(g, exactValues(g, gamma, 0).Q, 0));
+  const sure = !g.count.some((c) => c > 1), tries = params.explore, loose = (T) => worthOf(g, chancesOf(g, T, tries)).reward, route = routeOf(g, Q), worth = worthOf(g, chancesOf(g, Q, 0)), ideal = worthOf(g, chancesOf(g, exactValues(g, gamma, 0).Q, 0));
     const text = sure
-    ? route.ended ? `Without random moves the learned way takes ${route.steps} moves and pays ${say(worth.reward, 4)}. The best there is pays ${say(ideal.reward, 4)}.` : 'The best moves do not lead to the goal yet. More episodes or more random moves help.'
+    ? !route.ended ? 'The best moves do not lead to the goal yet. More episodes or more random moves help.' : tries
+      ? `The learned way takes ${route.steps} moves. With ${say(100 * tries)} % random moves a run pays ${say(loose(Q), 4)} on average, on the way of ${other} ${say(loose(paint.rivalQ), 4)}.`
+      : `The learned way takes ${route.steps} moves and pays ${say(worth.reward, 4)}. The best there is pays ${say(ideal.reward, 4)}.`
     : `Without random moves the walker reaches the goal in ${say(100 * worth.goal)} of 100 runs. The best behaviour there is: ${say(100 * ideal.goal)}.`;
   yield { phase: 'done', step: stop ? done : episodes, of: episodes, say: text, eq: 'bellman', put: { 'V(s)': say(greatestOf(Q, g.start)) }, values: { loss: gap(), reward: mean }, views: paint.after(done, mean, sure ? route.cells : trailOf, true) };
   return state();
@@ -181,7 +183,7 @@ function painter(g, { gamma, rule, way, params, exact, seen, worthIn, me, rival,
   const { world, w, h, n } = g, { Q } = me, kinds = world.kinds, plain = (T) => Float32Array.from({ length: n }, (_, s) => (g.count[s * 4] ? greatestOf(T, s) : 0));
   const arrows = (T) => Array.from({ length: n }, (_, s) => { const p = s * 4; return g.count[p] && seen[s] && (T[p] !== T[p + 1] || T[p] !== T[p + 2] || T[p] !== T[p + 3]) ? MOVES[firstBest(T, s)] : null; });
   const place = (s) => { const [x, y] = g.xy(s); return `column ${x + 1}, row ${y + 1}`; };
-  const bars = (T, s, a = -1) => { const b = firstBest(T, s), flat = arrows(T)[s] === null; return { title: `The four moves in ${place(s)}`, items: MOVE_NAMES.map((label, k) => ({ label, value: T[s * 4 + k], tone: k === a ? 'main' : k === b && !flat ? 'good' : 'quiet' })) }; };
+  const bars = (T, s, a = -1) => { const b = firstBest(T, s), flat = arrows(T)[s] === null; return { title: 'The four moves', items: MOVE_NAMES.map((label, k) => ({ label, value: T[s * 4 + k], tone: k === a ? 'main' : k === b && !flat ? 'good' : 'quiet' })) }; };
   // The same rule, averaged: no drawn numbers, only shares. m is how the walker is spread over the cells, one move after the other, and every pair learns
   // as much as the share of moves it gets: dQ/dt = α d(s, a) (TQ − Q). Nothing of the run goes in but the number of its moves. Long runs take several moves at once.
   const E = new Float64Array(n * 4), V = new Float64Array(n), seenBy = new Float64Array(n * 4), most = Math.min(400, Math.max(60, Math.round(15000 / n)));
@@ -210,19 +212,20 @@ function painter(g, { gamma, rule, way, params, exact, seen, worthIn, me, rival,
     }
   };
   const worst = exact.V[g.start], cut = worst < 0 ? 100 * Math.min(-1, Math.round((worst * 5) / 100)) : null, clip = (v) => (cut === null ? v : Math.max(cut, v));
-  const x = [0], mine = [], theirs = [], start = [0], solved = [0], goal = [exact.V[g.start]], pays = [];
+  const x = [0], mine = [], theirs = [], start = [0], solved = [0], goal = [exact.V[g.start], exact.V[g.start]], pays = [];
   let sumR = 0;
   const last20 = [], names = { best: 'Q-learning', next: 'SARSA' };
-  const rewards = () => ({ title: `Reward of an episode, mean of the last 20${cut === null ? '' : `, cut off below ${cut}`}`, x: pays.slice(), axes: { x: 'episode', y: 'reward' }, lines: [{ label: names[rule], y: mine.slice(), tone: 'main' }, { label: `${other}, same settings`, y: theirs.slice(), tone: 'b', dash: true }] });
-  const values = () => ({ title: 'The value of the start', x: x.slice(), axes: { x: 'episode', y: 'value' }, lines: [{ label: 'learned', y: start.slice(), tone: 'main' }, { label: way === 'one' ? 'the averaged equation' : 'the averaged equation of one step', y: solved.slice(), tone: 'b', dash: true }, { label: 'exact', y: goal.slice(), tone: 'quiet', dash: true }] });
+  const rewards = () => ({ title: 'Reward', x: pays.slice(), span: [0, params.episodes], axes: { x: 'episode', y: `mean of 20 episodes${cut === null ? '' : `, cut off below ${cut}`}` }, lines: [{ label: names[rule], y: mine.slice(), tone: 'main' }, { label: `${other}, same settings`, y: theirs.slice(), tone: 'b', dash: true }] });
+  const values = () => ({ title: 'Worth of the start', x: x.slice(), span: [0, params.episodes], axes: { x: 'episode', y: 'worth' }, lines: [{ label: 'learned', y: start.slice(), tone: 'main' }, { label: way === 'one' ? 'the averaged equation' : 'the averaged equation of one step', y: solved.slice(), tone: 'b', dash: true }, { label: 'exact', x: [0, params.episodes], y: goal, tone: 'quiet', dash: true }] });
   const sure = !g.count.some((c) => c > 1), rivalView = () => ({ values: plain(rival.Q), arrows: arrows(rival.Q), ...(sure ? { trail: routeOf(g, rival.Q).cells } : {}) });
   return {
+    rivalQ: rival.Q,
     first() {
       pays.push(0); mine.push(0); theirs.push(0);
       return {
-        cells: { w, h, kinds, values: plain(Q), arrows: arrows(Q), agent: g.xy(g.start), trail: [g.xy(g.start)] },
+        cells: { title: 'What is learned', w, h, kinds, values: plain(Q), arrows: arrows(Q), agent: g.xy(g.start), trail: [g.xy(g.start)] },
         bars: bars(Q, g.start), series: rewards(), 'series:flow': values(),
-        'cells:other': { title: `The way ${other} has learned, same world and settings`, w, h, kinds, ...rivalView(), agent: g.xy(g.start) },
+        'cells:other': { title: `Way of ${other}`, w, h, kinds, ...rivalView(), agent: g.xy(g.start) },
       };
     },
     /** The rival walks as many episodes, and nobody hears it. */
@@ -230,7 +233,7 @@ function painter(g, { gamma, rule, way, params, exact, seen, worthIn, me, rival,
     after(k, mean, trail, over = false) {
       if (x[x.length - 1] !== k) {
         flow(me.epsilon());
-        x.push(k); start.push(worthIn(Q, g.start)); solved.push(worthIn(E, g.start)); goal.push(exact.V[g.start]);
+        x.push(k); start.push(worthIn(Q, g.start)); solved.push(worthIn(E, g.start));
         pays.push(k); mine.push(clip(mean)); theirs.push(clip(sumR / Math.max(1, last20.length)));
       }
       return { cells: { values: plain(Q), arrows: arrows(Q), agent: trail[trail.length - 1], trail }, bars: bars(Q, g.start), series: rewards(), 'series:flow': values(), 'cells:other': { ...rivalView(), ...(over && sure ? { agent: routeOf(g, rival.Q).cells.at(-1) } : {}) } };
@@ -240,7 +243,7 @@ function painter(g, { gamma, rule, way, params, exact, seen, worthIn, me, rival,
       const four = [0, 1, 2, 3].map((a) => o.Q[o.s * 4 + a]), best = Math.max(...four), tries = four[o.a] < best, same = four.every((v) => v === four[0]), kind = kinds[o.land], from = place(o.s);
       const trail = o.land !== o.next ? [g.xy(o.s), g.xy(o.land), g.xy(o.next)] : [g.xy(o.s), g.xy(o.land)];
       if (!o.special) yield {
-        phase: 'choose', eq: 'policy', put: { epsilon: say(o.epsilon) }, say: same ? `At ${from} all four moves are worth the same. Chance takes ${MOVE_NAMES[o.a]}.` : tries ? `At ${from} the walker tries ${MOVE_NAMES[o.a]}, worth ${say(four[o.a])}, though another move is worth ${say(best)}.` : `At ${from} the walker takes the best move it knows: ${MOVE_NAMES[o.a]}, worth ${say(four[o.a])}.`,
+        phase: 'choose', eq: 'policy', put: { '\\varepsilon': say(o.epsilon) }, say: same ? `At ${from} all four moves are worth the same. Chance takes ${MOVE_NAMES[o.a]}.` : tries ? `At ${from} the walker tries ${MOVE_NAMES[o.a]}, worth ${say(four[o.a])}, though another move is worth ${say(best)}.` : `At ${from} the walker takes the best move it knows: ${MOVE_NAMES[o.a]}, worth ${say(four[o.a])}.`,
         views: { cells: { values: plain(o.Q), arrows: arrows(o.Q), agent: g.xy(o.s), trail: [g.xy(o.s)] }, bars: bars(o.Q, o.s, o.a) },
       };
       yield {
@@ -249,11 +252,19 @@ function painter(g, { gamma, rule, way, params, exact, seen, worthIn, me, rival,
       };
       const eq = way === 'one' ? 'update' : way, rate = say(rateOf(params, 1)), number = (v) => say(v, 4);
       if (o.waits) yield { phase: 'learn', eq, put: { n: params.steps }, say: `Nothing is learned yet: the target is made of ${params.steps} rewards, and there ${o.number === 1 ? 'is 1' : `are ${o.number}`}.`, views: { cells: { values: plain(o.after), arrows: arrows(o.after) } } };
-      else yield {
-        phase: 'learn', eq, put: { ...(params.fall ? {} : { alpha: rate }), 'Q(s,a)': number(o.old), ...(way === 'steps' ? { n: params.steps, G: number(o.target) } : { r: o.pay, gamma: params.discount }), ...(way === 'traces' ? { lambda: params.lambda } : {}) },
-        say: `The target is ${number(o.target)}, the table said ${number(o.old)}. ${way === 'traces' ? `The error goes to ${o.reach === 1 ? '1 pair' : `${o.reach} pairs`} with a trace.` : `It is moved to ${number(o.now)}.`}`,
-        views: { cells: { values: plain(o.after), arrows: arrows(o.after) }, bars: bars(o.after, Math.floor(o.q / 4), o.q % 4) },
-      };
+      else {
+        const next = o.end ? 'The episode is over' : way === 'steps' ? `${Math.min(params.steps, o.number)} rewards and the value after them are added up` : way === 'expected' ? `The mean of all next moves is ${number(o.value)}`
+          : way === 'double' ? `The other table says ${number(o.value)} for the next cell` : rule === 'next' ? `The next move will be ${MOVE_NAMES[o.a2]}, worth ${number(o.value)}` : `The best next move is worth ${number(o.value)}`;
+        const moved = way === 'traces' ? `The error goes to ${o.reach === 1 ? '1 pair' : `${o.reach} pairs`} with a trace` : `${way === 'double' ? 'The mean of both tables' : 'The entry'} ${sayPair(o.old, o.now, { show: (v, d) => say(v, d + 1) })}${way === 'replay' ? `, then ${params.replays === 1 ? '1 old move is' : `${params.replays} old moves are`} learned again` : ''}`;
+        yield {
+          phase: 'learn', eq, say: `${next}, so the target is ${number(o.target)}. ${moved}.`,
+          put: {
+            ...(params.fall && o.number > 1 ? {} : { '\\alpha': rate }), 'Q(s,a)': number(o.old), ...(way === 'steps' ? { n: params.steps, G: number(o.target) } : { r: o.pay, '\\gamma': params.discount }), ...(way === 'traces' ? { '\\lambda': params.lambda } : {}),
+            ...(way === 'one' || way === 'traces' || way === 'replay' ? { [rule === 'next' ? "Q(s',a')" : "\\max_{a'} Q(s',a')"]: number(o.value) } : {}),
+          },
+          views: { cells: { values: plain(o.after), arrows: arrows(o.after) }, bars: bars(o.after, Math.floor(o.q / 4), o.q % 4) },
+        };
+      }
     },
   };
 }

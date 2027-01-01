@@ -9,6 +9,12 @@ export const TONES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
 export const percent = (v) => `${say(100 * v)} %`;
 /** A name short enough for a sentence. */
 export const short = (name) => (name.length > 30 ? `${name.slice(0, 29).trimEnd()}…` : name);
+/** The two columns that the picture of the rows shows. In the corner of a small picture nothing ever happens: there the two points that differ most are taken. */
+export function onShow({ X, n, d, show, data }) {
+  if (!data?.picture || d < 3 || show[0] !== 0 || show[1] !== 1) return show;
+  const { mean, scale } = spread(X, n, d), wide = Array.from({ length: d }, (_, j) => { let s = 0; for (let i = 0; i < n; i++) s += (X[i * d + j] - mean[j]) ** 2; return scale[j] ? s : 0; });
+  return Array.from(wide.keys()).sort((p, q) => wide[q] - wide[p] || p - q).slice(0, 2).sort((p, q) => p - q);
+}
 
 /** Rows with their middle taken away, on request also brought to one scale: { Z, total, mean, scale }. total: the variance of all columns together. */
 export function centre(X, n, d, on) {

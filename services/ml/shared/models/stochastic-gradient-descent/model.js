@@ -2,7 +2,7 @@
 // Three ways to take the rows, and the stochastic differential equation that describes the walk, side by side with it.
 import { fieldOf, thin } from '../../core/fit.js';
 import { bendsAt, choices, eig2, inside, landscape, lowest } from '../_landscapes/landscapes.js';
-import { heights, judged, num, settle, spot, walkOf } from '../_landscapes/walk.js';
+import { heights, judged, num, pair, settle, spot, walkOf } from '../_landscapes/walk.js';
 
 /** The rate at step t (from 0): η₀ / (1 + t/τ)^p with τ = the steps of one round. */
 export const rateAt = (t, { eta, tau, power }) => (power > 0 ? eta / (1 + t / tau) ** power : eta);
@@ -25,7 +25,7 @@ export function ballOf(land, at, eta, size, steps = false) {
 }
 
 /** One step of the equation dθ = −∇L dt + √(ηΣ/m) dW over the time η, in `parts` short steps (Heun's method for the drift). */
-function drift(land, theta, eta, size, rng, parts) {
+export function drift(land, theta, eta, size, rng, parts) {
   const h = eta / parts;
   for (let k = 0; k < parts; k++) {
     const g = land.slope(theta[0], theta[1]), w = shake(land.spread(theta[0], theta[1]), rng.normal(), rng.normal()), f = Math.sqrt((h * eta) / size);
@@ -35,7 +35,7 @@ function drift(land, theta, eta, size, rng, parts) {
 }
 
 /** The rows of every step: shuffled anew each round, drawn by chance with repeats, or always in the same order. */
-function picker(way, rows, size, rng) {
+export function picker(way, rows, size, rng) {
   const order = Int32Array.from({ length: rows }, (_, i) => i), many = Math.ceil(rows / size), free = new Int32Array(size);
   return (t) => {
     if (way === 'draw' || way === 'equation') { for (let i = 0; i < size; i++) free[i] = rng.int(rows); return free; }
@@ -53,10 +53,10 @@ function crowdOf(P) {
   for (let i = 0; i < n; i++) { const u = P[2 * i] - a, v = P[2 * i + 1] - b; aa += u * u / n; ab += u * v / n; bb += v * v / n; }
   return { middle: [a, b], C: [aa, ab, bb], wide: Math.sqrt(aa + bb) };
 }
-// the ellipse that holds 86 % of a bell-shaped crowd (two deviations), as a closed line
-function ring(land, { middle, C }) {
+// the ellipse that holds 86 % of a bell-shaped crowd (two deviations), as a closed line. `from` turns where it begins, so that two names stand apart
+function ring(land, { middle, C }, from = 0) {
   const { values, vectors: [p, q] } = eig2(C), r = Math.sqrt(Math.max(0, values[0])) * 2, s = Math.sqrt(Math.max(0, values[1])) * 2;
-  return Array.from({ length: 41 }, (_, i) => { const c = r * Math.cos((i / 20) * Math.PI), d = s * Math.sin((i / 20) * Math.PI); return inside(land, [middle[0] + c * p[0] + d * q[0], middle[1] + c * p[1] + d * q[1]]); });
+  return Array.from({ length: 41 }, (_, i) => { const w = (i / 20) * Math.PI + from, c = r * Math.cos(w), d = s * Math.sin(w); return inside(land, [middle[0] + c * p[0] + d * q[0], middle[1] + c * p[1] + d * q[1]]); });
 }
 
 function* train({ params, way, rng, look }) {
@@ -111,7 +111,7 @@ function* train({ params, way, rng, look }) {
     const frame = { phase: over ? 'done' : near ? 'step' : turned ? 'round' : 'step', step, of, values: values(), views: scene.views(false) };
     if (lost) Object.assign(frame, { say: `The steps are too long for so few rows: after ${step} steps the loss is out of all bounds. The best place so far is kept.`, eq: 'step', put: { eta: num(now) } });
     else if (over) Object.assign(frame, scene.ending());
-    else if (near) Object.assign(frame, { say: `Step ${step} goes to ${spot(theta)}. The loss of all rows goes from ${num(before)} to ${num(loss)}.`, eq: equation ? 'equation' : 'step', put: { eta: num(now) } });
+    else if (near) Object.assign(frame, { say: `Step ${step} goes to ${spot(theta)}. The loss of all rows ${pair(before, loss)}.`, eq: equation ? 'equation' : 'step', put: { eta: num(now) } });
     else if (turned) Object.assign(frame, { say: `Round ${round} is over. ${scene.sentence()}`, eq: power > 0 ? 'falling' : 'ball', put: power > 0 ? { eta: num(rateAt(t, fall)), sum: num(sum), squares: num(squares) } : { eta: num(now), m: size } });
     else Object.assign(frame, { say: `Step ${step}: the loss of all rows is ${num(loss)}. The mean over ${scene.crowd} runs is ${num(scene.height())}.`, eq: equation ? 'equation' : 'step', put: { eta: num(now) } });
     if (yield frame) break;
@@ -121,11 +121,43 @@ function* train({ params, way, rng, look }) {
 
   /* ── What a watched run shows beside itself: many runs with other chance, the same work with all rows, what the equation says ── */
   function pictures() {
-    const work = of * (size + (equation ? parts * (land.data ? land.rows : 1) : 0)), crowd = Math.max(24, Math.min(160, Math.floor((land.data ? 6e6 : 4e7) / work)));
+    const work = of * (size + (equation ? parts * (land.data ? land.rows : 1) : 0)), crowd = Math.max(24, Math.min(160, Math.floor((land.data ? 4e6 : 4e7) / work)));
     const chance = rng.fork('picture'), P = Float64Array.from({ length: 2 * crowd }, (_, i) => start[i % 2]), Q = equation ? P.slice() : null;
     const pickers = Array.from({ length: crowd }, (_, i) => picker(equation ? 'draw' : way, land.rows, size, chance.fork(i))), p = new Float64Array(2), h = new Float64Array(2);
     const rest = settle(land, start), walk = walkOf(land, { curve: rest.curve }), calmly = Float64Array.from(start), calmPath = [[...start]];
-    const field = fieldOf((X, n) => Float64Array.from({ length: n }, (_, i) => land.height(land.f(X[2 * i], X[2 * i + 1]))), { x0: land.x[0], x1: land.x[1], y0: land.y[0], y1: land.y[1] }, 64, 48);
+    // The part of the landscape that is shown: all of it at first, then closer and closer around the crowd and its resting place, by halves.
+    const wide = land.x[1] - land.x[0], tall = land.y[1] - land.y[0], rests = land.goals.filter((q) => q.kind !== 'saddle').map((q) => q.at);
+    const fieldAt = ([a, b], z) => { const u = (wide * z) / 2, v = (tall * z) / 2; return fieldOf((X, n) => Float64Array.from({ length: n }, (_, i) => land.height(land.f(X[2 * i], X[2 * i + 1]))), { x0: a - u, x1: a + u, y0: b - v, y1: b + v }, 64, 48); };
+    const centre = [(land.x[0] + land.x[1]) / 2, (land.y[0] + land.y[1]) / 2], part = { z: 1, at: centre };
+    let field = fieldAt(centre, 1), moves = 0, others = 0;
+    const away = (a, b, [u, v]) => Math.hypot((u - a) / wide, (v - b) / tall);
+    // In the second half the runs have chosen their hollow. Where most of them are, there the spread is measured, and the others are counted
+    const together = (t) => {
+      others = 0;
+      if (rests.length < 2 || t < of / 2) return crowdOf(P);
+      const home = Array.from({ length: crowd }, (_, i) => rests.reduce((best, q, k) => (away(P[2 * i], P[2 * i + 1], q) < away(P[2 * i], P[2 * i + 1], rests[best]) ? k : best), 0));
+      const count = rests.map((_, k) => home.filter((v) => v === k).length), most = count.indexOf(Math.max(...count));
+      others = crowd - count[most];
+      return crowdOf(others ? Float64Array.from({ length: 2 * crowd }, (_, i) => i).filter((i) => home[i >> 1] === most).map((i) => P[i]) : P);
+    };
+    const closer = (x, y, rings) => {
+      const far = (q) => away(now.middle[0], now.middle[1], q), home = rests.reduce((a, b) => (far(b) < far(a) ? b : a));
+      let [x0, x1, y0, y1] = [home[0], home[0], home[1], home[1]];
+      const hold = (a, b) => { if (a < x0) x0 = a; if (a > x1) x1 = a; if (b < y0) y0 = b; if (b > y1) y1 = b; };
+      for (let i = 0; i < x.length; i++) hold(x[i], y[i]);
+      for (const l of rings) for (const q of l.points) hold(q[0], q[1]);
+      const need = Math.max((x1 - x0) / wide, (y1 - y0) / tall) / 0.8;
+      let { z, at } = part;
+      while (z < 1 && z < need) z *= 2;
+      while (z > 1 / 32 && z / 2 > need * 1.15) z /= 2;
+      const u = (wide * z) / 2, v = (tall * z) / 2, out = x0 < at[0] - u || x1 > at[0] + u || y0 < at[1] - v || y1 > at[1] + v;
+      if (moves > 24) z = 1;
+      if (z === part.z && (!out || z === 1)) return false;
+      moves++;
+      const keep = (c, [lo, hi], half) => Math.max(lo + half, Math.min(hi - half, c));
+      part.z = z; part.at = z === 1 ? centre : [keep((x0 + x1) / 2, land.x, u), keep((y0 + y1) / 2, land.y, v)]; field = fieldAt(part.at, z);
+      return true;
+    };
     // the middle and the covariance that the equation says: dμ/dt = −∇L(μ), dC/dt = −HC − CH + ηΣ/m
     const M = { middle: [...start], C: [0, 0, 0] };
     const moments = (now) => {
@@ -158,19 +190,19 @@ function* train({ params, way, rng, look }) {
         if (!M.off) moments(r);
         if ((t + 1) % many === 0) { const s = land.slope(calmly[0], calmly[1]); calmly[0] -= eta * s[0]; calmly[1] -= eta * s[1]; if (draw || t < 200) calmPath.push(inside(land, calmly)); }
         if (!lost) walk.add(theta, draw);
-        if (draw) { high = all(P); now = crowdOf(P); if (Q) other = crowdOf(Q); }
+        if (draw) { high = all(P); now = together(t); if (Q) other = crowdOf(Q); }
       },
       views(whole) {
         const x = new Float32Array(crowd), y = new Float32Array(crowd);
         for (let i = 0; i < crowd; i++) { const q = inside(land, [P[2 * i], P[2 * i + 1]]); x[i] = q[0]; y[i] = q[1]; }
-        const lines = [{ label: `${crowd} runs, two deviations`, points: ring(land, now), tone: 'main' }];
-        if (other) lines.push({ label: 'the same for steps on few rows', points: ring(land, other), tone: 'b' });
-        else if (!M.off) lines.push({ label: 'what the equation says', points: ring(land, M), tone: 'b', dash: true });
-        const height = (q) => Math.max(0, Math.min(room, full(q)) - land.least);
+        const lines = [{ label: `${crowd - others} runs, two deviations`, points: ring(land, now), tone: 'main' }];
+        if (other) lines.push({ label: 'the same for steps on few rows', points: ring(land, other, Math.PI), tone: 'b' });
+        else if (!M.off) lines.push({ label: 'what the equation says', points: ring(land, M, Math.PI), tone: 'b', dash: true });
+        const height = (q) => Math.max(0, Math.min(room, full(q)) - land.least), moved = closer(x, y, lines);
         return {
           surface: walk.surface(whole, [{ label: 'all rows each step', path: calmPath.slice(), tone: 'b' }]),
-          plane: { ...(whole ? { title: `${crowd} runs at the same moment`, field, axes: land.axes, marks: land.goals.filter((q) => q.kind === 'lowest').map((q) => ({ x: q.at[0], y: q.at[1], label: 'lowest', tone: 'good' })) } : {}), points: { x, y }, lines },
-          bars: { title: 'Loss above the lowest possible', items: [{ label: 'this run', value: height(theta), tone: 'main' }, { label: `mean of ${crowd} runs`, value: Math.max(0, high - land.least), tone: 'a' }, { label: 'middle of the second half', value: height(seen ? middle : theta), tone: 'c' }, { label: 'all rows, same work', value: height(calmly), tone: 'b' }] },
+          plane: { ...(whole ? { title: `${crowd} runs at once`, field, axes: land.axes, marks: land.goals.filter((q) => q.kind === 'lowest').map((q) => ({ x: q.at[0], y: q.at[1], label: 'lowest', tone: 'good' })) } : {}), ...(moved ? { field } : {}), points: { x, y }, lines },
+          bars: { title: 'Loss above lowest', items: [{ label: 'this run', value: height(theta), tone: 'main' }, { label: `mean of ${crowd} runs`, value: Math.max(0, high - land.least), tone: 'a' }, { label: 'middle of the second half', value: height(seen ? middle : theta), tone: 'c' }, { label: 'all rows, same work', value: height(calmly), tone: 'b' }] },
           'plane:slopes': api.slopes(whole ? start : theta),
         };
       },
@@ -178,9 +210,9 @@ function* train({ params, way, rng, look }) {
       slopes(at, rows = null, mean = null) {
         const n = land.rows, x = new Float32Array(n), y = new Float32Array(n), q = new Float64Array(2), d = land.slope(at[0], at[1]);
         for (let i = 0; i < n; i++) { land.part(at, q, [i]); x[i] = q[0]; y[i] = q[1]; }
-        return { title: 'The slope that each row wants', points: { x, y }, lit: rows ? [...new Set(rows)] : [], marks: [{ x: d[0], y: d[1], label: 'all rows', tone: 'b' }, ...(mean ? [{ x: mean[0], y: mean[1], label: 'this batch', tone: 'main' }] : [])], axes: { x: 'slope along a', y: 'slope along b' } };
+        return { title: 'Slope of each row', points: { x, y }, lit: rows ? [...new Set(rows)] : [], marks: [{ x: d[0], y: d[1], label: 'all rows', tone: 'b' }, ...(mean ? [{ x: mean[0], y: mean[1], label: 'this batch', tone: 'main' }] : [])], axes: { x: 'slope along a', y: 'slope along b' } };
       },
-      sentence: () => (other ? `The runs of the equation spread by ${num(now.wide)}, the runs with steps by ${num(other.wide)}.` : M.off ? `${crowd} runs spread by ${num(now.wide)}, their mean loss is ${num(high)}.` : `${crowd} runs spread by ${num(now.wide)}, the equation says ${num(Math.sqrt(Math.max(0, M.C[0] + M.C[2])))}.`),
+      sentence: () => (others ? `${others} of ${crowd} runs ${others > 1 ? 'are' : 'is'} in another hollow. The rest spread by ${num(now.wide)}.` : other ? `The runs of the equation spread by ${num(now.wide)}, the runs with steps by ${num(other.wide)}.` : M.off ? `${crowd} runs spread by ${num(now.wide)}, their mean loss is ${num(high)}.` : `${crowd} runs spread by ${num(now.wide)}, the equation says ${num(Math.sqrt(Math.max(0, M.C[0] + M.C[2])))}.`),
       ending: () => ({ say: `After ${of} steps the loss is ${num(loss)}, over ${crowd} runs ${num(high)}. The middle of the second half has ${num(full(seen ? middle : theta))}, the lowest possible is ${num(land.least)}.`, eq: power > 0 ? 'falling' : 'ball', put: { eta: num(rateAt(of - 1, fall)), m: size } }),
     };
     return api;

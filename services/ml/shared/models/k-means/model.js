@@ -116,7 +116,7 @@ function* train({ X, n, d, columns, params, way, rng, show, look }) {
         ? yield {
           phase: 'place', step, of, values, eq: way === 'random' || c === 0 ? 'objective' : 'chance',
           say: c === 0 ? `Centre 1 is put on row ${row + 1}, picked by chance.` : way === 'random' ? `Centre ${c + 1} is put on row ${row + 1}, picked by chance.` : `Centre ${c + 1} is put on row ${row + 1}, ${say(Math.sqrt(from))} away from the nearest centre. Far rows are picked more often.`,
-          put: way === 'random' || c === 0 ? { k, n, J: say(sum / n) } : { D: say(Math.sqrt(from)) },
+          put: way === 'random' || c === 0 ? { k, n, J: say(sum / n) } : { 'D(x)': say(Math.sqrt(from)) },
           views: { plane: { marks: paint.marks(C, c + 1), field: paint.area(C, c + 1) } },
         }
         : heavy ? yield { phase: 'place', step, of, values } : false;
@@ -140,8 +140,8 @@ function* train({ X, n, d, columns, params, way, rng, show, look }) {
         path.push(paint.spot(C, 0));
         if (!keep(round)) continue;
         over = yield {
-          phase: 'nudge', step, of, eq: 'nudge', put: { eta: say(1 / seen[0]) }, values: { loss, moved },
-          say: `Batch ${round}: ${m} random rows pull their centres. Centre 1 has seen ${seen[0]} rows, so the next one moves it by 1/${seen[0] + 1} of the way.`,
+          phase: 'nudge', step, of, eq: 'nudge', put: { n_j: seen[0] }, values: { loss, moved },
+          say: `Batch ${round}: ${m} random rows pull their centres. Centre 1 has seen ${rowsOf(seen[0])}, so the next one moves it by 1/${seen[0] + 1} of the way.`,
           views: { plane: { points: paint.colours(predict(pack(C), X, n)), marks: paint.marks(C), field: paint.area(C), links: paint.ways(old, C) }, flow: { at: path[path.length - 1], paths: [{ points: path.slice(), tone: 'a', label: 'centre 1' }] } },
         };
       }
@@ -156,8 +156,8 @@ function* train({ X, n, d, columns, params, way, rng, show, look }) {
           const i = someRows(n, 1200).find((r) => near[r] > 0) ?? 0;
           size.fill(0); for (let r = 0; r < n; r++) size[near[r]]++;
           over = yield {
-            phase: 'assign', step, of, eq: 'nearest', put: { i: i + 1, j: near[i] + 1, d: say(Math.sqrt(far[i])) }, values: { loss },
-            say: still ? 'No row changes its centre. Nothing can get better from here.' : `${changed} rows get another centre. Row ${i + 1} is nearest to centre ${near[i] + 1}, at a distance of ${say(Math.sqrt(far[i]))}.`,
+            phase: 'assign', step, of, eq: 'nearest', put: { i: i + 1, j: near[i] + 1, '\\lVert x_i - \\mu_j \\rVert': say(Math.sqrt(far[i])) }, values: { loss },
+            say: still ? 'No row changes its centre, so no centre would move. This try has arrived.' : `${round === 1 ? `All ${n} rows take their nearest centre` : changed === 1 ? '1 row gets another centre' : `${changed} rows get another centre`}. Row ${i + 1} is nearest to centre ${near[i] + 1}, at a distance of ${say(Math.sqrt(far[i]))}.`,
             views: { plane: { points: paint.colours(near), field: paint.area(C), links: null }, bars: paint.sizes(size) },
           };
         }
@@ -168,7 +168,7 @@ function* train({ X, n, d, columns, params, way, rng, show, look }) {
         if (watched && keep(round)) {
           over = yield {
             phase: 'move', step, of, eq: 'mean', put: { j: 1, n_j: size[0] }, values: { loss, moved },
-            say: `Every centre goes to the mean of its rows, ${say(moved)} in all. Centre 1 is now the mean of ${size[0]} rows.`,
+            say: `Every centre goes to the mean of its rows, ${say(moved)} in all. Centre 1 is now the mean of ${rowsOf(size[0])}.`,
             views: { plane: { marks: paint.marks(C), links: paint.ways(old, C) }, flow: paint.flow(Z, C, path) },
           };
         } else if (!look && heavy) over = yield { phase: 'move', step, of, values: { loss, moved } };
@@ -180,8 +180,8 @@ function* train({ X, n, d, columns, params, way, rng, show, look }) {
     if (over) break;
     if (go > 1) {
       step++;
-      const frame = { phase: 'again', step, of, values: { loss: best.loss } };
-      over = yield look ? { ...frame, eq: 'objective', put: { J: say(loss) }, say: `Try ${go} from another start ends at ${say(loss)}. ${wins ? 'That is the best so far.' : `Try ${best.go} stays the best with ${say(best.loss)}.`}`, views: { plane: { points: paint.colours(near), marks: paint.marks(C), field: paint.area(C), links: null } } } : frame;
+      const frame = { phase: 'again', step, of, values: { loss: best.loss } }, digits = [3, 4, 5].find((k) => say(loss, k) !== say(best.loss, k)); // enough to see who is better
+      over = yield look ? { ...frame, eq: 'objective', put: { J: say(loss) }, say: `Try ${go} from another start ends at ${say(loss, digits)}. ${wins ? 'That is the best so far.' : digits ? `Try ${best.go} stays the best with ${say(best.loss, digits)}.` : `Try ${best.go} ended there too and is kept.`}`, views: { plane: { points: paint.colours(near), marks: paint.marks(C), field: paint.area(C), links: null } } } : frame;
       if (over) break;
     }
   }
@@ -193,6 +193,7 @@ function* train({ X, n, d, columns, params, way, rng, show, look }) {
     : { phase: 'done', step: Math.min(of, step + 1), of, values: { loss } };
   return pack(C);
 }
+const rowsOf = (v) => `${v} ${v === 1 ? 'row' : 'rows'}`;
 // a row that is not a centre already, if there is one
 function freeRow(rng, n, C, Z, c, d) {
   for (let t = 0; t < 50; t++) {
@@ -219,7 +220,7 @@ const stream = {
     if (sample?.n) Object.assign(s, { look: sample, paint: painter({ X: sample.X, n: sample.n, d, columns, show, S, k: params.k }) });
     return s;
   },
-  first: (s, { rows }) => ({ phase: 'place', values: {}, say: `${many(rows)} rows come piece by piece. The first ones decide where the centres start.`, ...(s.paint ? { views: { plane: s.paint.first(), bars: { title: 'Rows of each centre', items: [] } } } : {}) }),
+  first: (s, { rows }) => ({ phase: 'place', values: {}, say: `${many(rows)} rows come piece by piece. The first ones decide where the centres start.`, ...(s.paint ? { views: { plane: s.paint.first() } } : {}) }),
   piece(s, { X, n }, { look, rng, last, pass }) {
     const { d, mean, scale } = s, Z = apply(X, n, d, { mean, scale });
     let placed = false;

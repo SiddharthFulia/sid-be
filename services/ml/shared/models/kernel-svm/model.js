@@ -6,6 +6,7 @@ import { standardise, take, takeRows } from '../../core/data.js';
 import { columnsOf, fitTo, flowOf, say, someRows } from '../../core/fit.js';
 import { pairUp, shareOf, slopeOf } from '../_svm/sure.js';
 
+const LOW = -1, HIGH = 3;                                  // margins beyond this are drawn at the edge
 const TINY = 1e-12, ROOM = 8e7;                            // the least curvature, and the bytes that rows of the kernel matrix may take
 const clip = (v, low, high) => (v < low ? low : v > high ? high : v);
 
@@ -21,29 +22,27 @@ function kernelOf({ kernel, gamma, degree, coef0 }, Z, n, d) {
 function fill({ kind, g, p, r }, A, square, m, d, z, from, out) {
   let own = 0;
   for (let j = 0; j < d; j++) own += z[from + j] * z[from + j];
-  for (let i = 0, q = 0; i < m; i++) {
-    let s = 0;
-    for (let j = 0; j < d; j++, q++) s += A[q] * z[from + j];
-    out[i] = kind === 'rbf' ? Math.exp(-g * Math.max(0, square[i] + own - 2 * s)) : kind === 'linear' ? s : kind === 'sigmoid' ? Math.tanh(g * s + r) : (g * s + r) ** p;
-  }
+  for (let i = 0, q = 0; i < m; i++) { let s = 0; for (let j = 0; j < d; j++, q++) s += A[q] * z[from + j]; out[i] = s; }
+  if (kind === 'rbf') for (let i = 0; i < m; i++) out[i] = Math.exp(-g * Math.max(0, square[i] + own - 2 * out[i]));
+  else if (kind === 'poly') for (let i = 0; i < m; i++) out[i] = (g * out[i] + r) ** p;
+  else if (kind === 'sigmoid') for (let i = 0; i < m; i++) out[i] = Math.tanh(g * out[i] + r);
   return out;
 }
 const squares = (A, m, d) => { const out = new Float64Array(m); for (let i = 0, q = 0; i < m; i++) for (let j = 0; j < d; j++, q++) out[i] += A[q] * A[q]; return out; };
 /** The rows of the kernel matrix, worked out when they are asked for. When the room is used up, the one that was not needed longest goes. */
-function matrixOf(kernel, A, m, d) {
-  const square = squares(A, m, d), kept = new Array(m).fill(null), used = new Float64Array(m), list = [], most = Math.max(2, Math.floor(ROOM / (8 * m)));
-  let clock = 0;
+function matrixOf(kernel, A, m, d, room) {
+  const square = squares(A, m, d), most = Math.min(m, Math.max(2, Math.floor(ROOM / (8 * m)))), all = room && room.length >= most * m ? room : new Float64Array(most * m);
+  const place = new Int32Array(m).fill(-1), who = new Int32Array(most), used = new Float64Array(most);
+  let clock = 0, full = 0;
   const row = (i) => {
-    used[i] = ++clock;
-    if (kept[i]) return kept[i];
-    let out;
-    if (list.length < most) { out = new Float64Array(m); list.push(i); } else {
-      let old = 0;
-      for (let q = 1; q < most; q++) if (used[list[q]] < used[list[old]]) old = q;
-      out = kept[list[old]]; kept[list[old]] = null; list[old] = i;
+    let p = place[i];
+    if (p < 0) {
+      if (full < most) p = full++; else { p = 0; for (let q = 1; q < most; q++) if (used[q] < used[p]) p = q; place[who[p]] = -1; }
+      place[i] = p; who[p] = i; row.made++;
+      fill(kernel, A, square, m, d, A, i * d, all.subarray(p * m, p * m + m));
     }
-    row.made++;
-    return (kept[i] = fill(kernel, A, square, m, d, A, i * d, out));
+    used[p] = ++clock;
+    return all.subarray(p * m, p * m + m);
   };
   row.made = 0; row.square = square;
   return row;
@@ -54,8 +53,8 @@ function matrixOf(kernel, A, m, d) {
  * Everything for one border. F = s − Σ α s K is what is missing to s at each row, without b. At the answer every row that may still push up
  * (α can move so that f grows) has F ≤ b, and every row that may push down has F ≥ b: then no pair can make W larger.
  */
-function problem(kernel, A, side, m, d, C, { tol, most, way, rng }) {
-  const row = matrixOf(kernel, A, m, d), diag = new Float64Array(m), one = new Float64Array(1);
+function problem(kernel, A, side, m, d, C, { tol, most, way, rng, room }) {
+  const row = matrixOf(kernel, A, m, d, room), diag = new Float64Array(m), one = new Float64Array(1);
   for (let i = 0; i < m; i++) diag[i] = fill(kernel, A.subarray(i * d, i * d + d), row.square.subarray(i, i + 1), 1, d, A, i * d, one)[0];
   return { A, side, m, d, C, tol, most, way, rng, row, diag, alpha: new Float64Array(m), F: Float64Array.from(side), i: -1, j: -1, high: 1, low: -1, step: 0 };
 }
@@ -108,6 +107,22 @@ function shift({ m, alpha, F, C, high, low }) {
   for (let t = 0; t < m; t++) if (alpha[t] > 0 && alpha[t] < C) { sum += F[t]; count++; }
   return count ? sum / count : Number.isFinite(high + low) ? (high + low) / 2 : 0;
 }
+/**
+ * Is there a pair of rows with a squared distance K_ii + K_jj − 2 K_ij below 0? Then the kernel is no product of two vectors, W bends upwards in
+ * places, and the run may end at one of several borders. Bell, line and polynomials with r ≥ 0 never do that, tanh often does.
+ */
+function bends(kernel, Z, n, d) {
+  if (kernel.kind !== 'sigmoid' && !(kernel.kind === 'poly' && kernel.r < 0)) return false;
+  const rows = someRows(n, 150), m = rows.length, A = takeRows(Z, d, rows), square = squares(A, m, d), K = Array.from({ length: m }, (_, i) => fill(kernel, A, square, m, d, A, i * d, new Float64Array(m)));
+  for (let i = 0; i < m; i++) for (let j = 0; j < i; j++) if (K[i][i] + K[j][j] - 2 * K[i][j] < -1e-9) return true;
+  return false;
+}
+/** How far the row that fits the conditions of Karush, Kuhn and Tucker least is off: margin ≥ 1 where α < C, margin ≤ 1 where α > 0. */
+function missOf({ m, side, alpha, F, C }, b) {
+  let miss = 0;
+  for (let t = 0; t < m; t++) { const x = side[t] * (F[t] - b); if (alpha[t] < C && x > miss) miss = x; if (alpha[t] > 0 && -x > miss) miss = -x; }
+  return miss;
+}
 /** Price J of the border as it is now, and W, which no price can be below. Both come out of α and F alone. */
 function worth(P) {
   const { m, side, alpha, F, C } = P, b = shift(P);
@@ -117,6 +132,15 @@ function worth(P) {
 }
 const solve = (P) => { while (P.step < P.most && pick(P)) move(P); return P; };
 
+/** Which rows are support vectors of any border: each is kept once. enter(P, rowsOf) gives their places and the numbers α s. */
+function ledger() {
+  const place = new Map(), rows = [];
+  return { rows, place, enter({ m, alpha, side }, rowsOf) {
+    const at = [], coef = [];
+    for (let t = 0; t < m; t++) if (alpha[t] > 0) { const r = rowsOf[t]; if (!place.has(r)) { place.set(r, rows.length); rows.push(r); } at.push(place.get(r)); coef.push(alpha[t] * side[t]); }
+    return { at: Int32Array.from(at), coef: Float64Array.from(coef) };
+  } };
+}
 /**
  * From the distances to all borders (n × pairs) to one score for each class: votes of the pairs, and between classes with equally many votes the
  * sum of the distances decides. The same as decision_function of scikit-learn. Two classes: 0 and f.
@@ -132,15 +156,19 @@ function tally(f, n, pairs, k) {
   return G;
 }
 /** The number a of _svm/sure.js: at most 900 rows (more with many classes) in thirds, each scored by borders made from the other two. */
-function sureness(kernel, Z, y, n, d, k, pairs, C, rng) {
+function sureness(kernel, Z, y, n, d, k, pairs, C, rng, room) {
   const size = Math.min(n, clip(300 * k, 900, 3000)), rows = size < n ? rng.some(n, size) : rng.order(n), P = pairs.length, f = new Float64Array(size * P);
   if (size < 6 || !P) return 1;
-  for (let part = 0; part < 3; part++) for (let q = 0; q < P; q++) {
-    const { a1, b1 } = pairs[q], train = rows.filter((r, i) => i % 3 !== part && (y[r] === a1 || y[r] === b1)), side = Int8Array.from(train, (r) => (y[r] === b1 ? 1 : -1)), up = side.reduce((s, v) => s + (v > 0 ? 1 : 0), 0);
-    if (!up || up === train.length) { for (let i = part; i < size; i += 3) f[i * P + q] = up ? 1 : -1; continue; }
-    const one = solve(problem(kernel, takeRows(Z, d, train), side, train.length, d, C, { tol: 1e-2, most: 20000, way: 'second' })), b = shift(one);
-    const held = Int32Array.from(train.keys()).filter((i) => one.alpha[i] > 0), m = held.length, A = takeRows(one.A, d, held), square = squares(A, m, d), K = new Float64Array(m);
-    for (let i = part; i < size; i += 3) { fill(kernel, A, square, m, d, Z, rows[i] * d, K); let v = b; for (let e = 0; e < m; e++) v += one.alpha[held[e]] * side[held[e]] * K[e]; f[i * P + q] = v; }
+  const mean = new Float64Array(d), scale = new Float64Array(d).fill(1);
+  for (let part = 0; part < 3; part++) {
+    const train = rows.filter((_, i) => i % 3 !== part), test = rows.filter((_, i) => i % 3 === part), book = ledger();
+    const made = pairs.map(({ a1, b1 }) => {
+      const mine = train.filter((r) => y[r] === a1 || y[r] === b1), side = Int8Array.from(mine, (r) => (y[r] === b1 ? 1 : -1)), up = side.reduce((s, v) => s + (v > 0 ? 1 : 0), 0);
+      if (!up || up === mine.length) return { at: [], coef: [], b: up ? 1 : -1 };
+      const one = solve(problem(kernel, takeRows(Z, d, mine), side, mine.length, d, C, { tol: 1e-2, most: 20000, way: 'second', room }));
+      return { ...book.enter(one, mine), b: shift(one) };
+    });
+    distances({ kernel, mean, scale, d, sv: takeRows(Z, d, book.rows), m: book.rows.length, pairs: made }, takeRows(Z, d, test), test.length).forEach((v, i) => { f[(Math.floor(i / P) * 3 + part) * P + (i % P)] = v; });
   }
   return slopeOf(tally(f, size, pairs, k), take(y, rows), size, k);
 }
@@ -190,7 +218,7 @@ function heightLines(v, { w, h, x0, x1, y0, y1 }, level) {
   return lines.sort((a, b) => b.length - a.length);
 }
 
-function painter({ X, y, n, d, k, columns, names, target, show, S, kernel, C }) {
+function painter({ X, y, n, d, k, columns, names, target, show, S, kernel, C, numberOf }) {
   const [a, b] = show, flat = d === 1, rows = someRows(n, 1200), pos = columnsOf(X, n, d, show), w = 52, h = 39, cells = w * h;
   const points = { x: Float64Array.from(rows, (r) => pos.x[r]), y: Float64Array.from(rows, (r) => (flat ? y[r] : pos.y[r])), c: Float64Array.from(rows, (r) => y[r]) };
   const box = { w, h, ...fitTo(points, { air: 0.06 }) }, placeOf = new Map(Array.from(rows, (r, i) => [r, i]));
@@ -205,31 +233,41 @@ function painter({ X, y, n, d, k, columns, names, target, show, S, kernel, C }) 
   }
   const square = squares(G, cells, d), out = new Float64Array(cells), wide = [0, C, C, 0, 0].map((x, i) => [x, [0, 0, C, C, 0][i]]);
   const at = (row) => ({ x: X[row * d + a], y: flat ? y[row] : X[row * d + b] });
+  // how two weights flow while all others rest: uphill on W, along the line that keeps Σ α s. F, α and K as they are now
+  const arrows = (si, sj, fi, fj, ai, aj, kii, kjj, kij) => flowOf((u, v) => { const du = si * (u - ai), dv = sj * (v - aj), q = (fi - du * kii - dv * kij - fj + du * kij + dv * kjj) / 2; return [si * q, -sj * q]; }, { x: [0, C], y: [0, C] }, 11, 9);
+  const example = ([low, top]) => {                         // for the first picture: the first row of each class, all weights 0
+    const two = [y.indexOf(top), y.indexOf(low)], A = new Float64Array(2 * d), K = [0, 1].map(() => new Float64Array(2));
+    two.forEach((r, i) => { for (let j = 0; j < d; j++) A[i * d + j] = (X[r * d + j] - S.mean[j]) / S.scale[j]; });
+    for (const i of [0, 1]) fill(kernel, A, squares(A, 2, d), 2, d, A, i * d, K[i]);
+    return { arrows: arrows(1, -1, 1, -1, 0, 0, K[0][0], K[1][1], K[0][1]) };
+  };
   return {
-    first() {
+    first(pair) {
       const list = Array.from(someRows(n, 44)).sort((p, q) => y[p] - y[q] || p - q), m = list.length, A = new Float64Array(m * d), K = new Float64Array(m * m);
       list.forEach((r, i) => { for (let j = 0; j < d; j++) A[i * d + j] = (X[r * d + j] - S.mean[j]) / S.scale[j]; });
       const q = squares(A, m, d);
       for (let i = 0; i < m; i++) K.set(fill(kernel, A, q, m, d, A, i * d, new Float64Array(m)), i * m);
       return {
         plane: { points, marks: [], lines: [], lit: [], axes: { x: columns[a], y: flat ? target : columns[b] }, field: { ...box, c: new Uint8Array(cells), p: new Float32Array(cells).fill(1 / Math.max(2, k)) } },
-        'plane:box': { title: 'The box of the two weights', points: { x: [], y: [] }, axes: { x: 'weight α of the first row', y: 'weight α of the second row' }, lines: [{ points: wide, tone: 'quiet', label: 'the box' }] },
-        matrix: { title: `The kernel between ${m} rows, sorted by class`, rows: m, cols: m, values: K, tone: kernel.kind === 'rbf' ? 'one-sided' : 'two-sided' },
-        bars: { title: 'The greatest weights α', limit: C, items: [{ label: 'no row yet', value: 0 }] },
+        'plane:box': { title: 'Box of the two weights', points: { x: [], y: [] }, axes: { x: 'weight α of the first row', y: 'weight α of the second row' }, lines: [{ points: wide, tone: 'quiet', label: 'the box' }] },
+        matrix: { title: `Kernel of ${m} rows`, rows: m, cols: m, values: K, tone: kernel.kind === 'rbf' ? 'one-sided' : 'two-sided' },
+        'plane:kkt': { title: 'Weight and margin', points: { x: [], y: [] }, axes: { x: 'weight α of a row', y: `its margin, cut at ${LOW} and ${HIGH}` }, box: [-0.06 * C, 1.06 * C, LOW - 0.15, HIGH + 0.15], lines: [{ points: [[0, HIGH], [0, 1], [C, 1], [C, LOW]], tone: 'quiet', label: 'where every row must end' }] },
+        ...(pair ? { flow: { title: 'Flow of the two weights', x: [0, C], y: [0, C], axes: { x: 'weight α of the first row', y: 'weight α of the second row' }, ...example(pair), at: [0, 0], paths: [] } } : {}),
       };
     },
     /** The pictures of one border while it is made. rowsOf: the row numbers of the problem in the table. */
     border(P, rowsOf, [low, top]) {
       const f = new Float64Array(cells), done = new Float64Array(P.m), { side, alpha } = P;
-      const who = (t) => `row ${rowsOf[t] + 1}`;
+      const who = (t) => `row ${numberOf(rowsOf[t])}`;
       return (pair = true, marked = false) => {
         for (let t = 0; t < P.m; t++) { if (alpha[t] === done[t]) continue; fill(kernel, G, square, cells, d, P.A, t * d, out); const v = (alpha[t] - done[t]) * side[t]; for (let i = 0; i < cells; i++) f[i] += v * out[i]; done[t] = alpha[t]; }
         const shiftBy = shift(P), g = Float64Array.from(f, (v) => v + shiftBy), c = Uint8Array.from(g, (v) => (v > 0 ? top : low)), p = Float32Array.from(g, (v) => 0.5 + 0.5 * Math.min(1, Math.abs(v)));
         const lines = [[1, top], [-1, low]].flatMap(([level, whose]) => heightLines(g, box, level).filter((l) => l.length > 2).slice(0, 12).map((pts, i) => ({ points: pts, tone: 'abcdefgh'[whose % 8], dash: true, ...(i ? {} : { label: `f = ${level}` }) })));
-        const lit = [], order = [];
-        for (let t = 0; t < P.m; t++) if (alpha[t] > 0) { order.push(t); const i = placeOf.get(rowsOf[t]); if (i !== undefined) lit.push(i); }
+        const lit = [];
+        for (let t = 0; t < P.m; t++) if (alpha[t] > 0) { const i = placeOf.get(rowsOf[t]); if (i !== undefined) lit.push(i); }
         const view = { plane: { field: { ...box, c, p }, lines, lit, marks: marked ? [P.i, P.j].map((t, i) => ({ ...at(rowsOf[t]), label: `${i ? 'second' : 'first'}: ${who(t)}`, tone: 'main' })) : null } };
-        view.bars = { items: order.length ? order.sort((p, q) => alpha[q] - alpha[p] || p - q).slice(0, 18).map((t) => ({ label: who(t), value: alpha[t], tone: 'abcdefgh'[(side[t] > 0 ? top : low) % 8] })) : [{ label: 'no row yet', value: 0 }] };
+        const few = someRows(P.m, 360);
+        view['plane:kkt'] = { points: { x: Float32Array.from(few, (t) => alpha[t]), y: Float32Array.from(few, (t) => clip(1 - side[t] * (P.F[t] - shiftBy), LOW, HIGH)), c: Uint8Array.from(few, (t) => (side[t] > 0 ? top : low)) } };
         if (!pair) return view;
         const { i, j, was, delta, free } = P, si = side[i], sj = side[j], edge = 0.05 * C, go = (v) => [was[0] + si * v, was[1] - sj * v];
         const far = (s, v) => (s > 0 ? C + edge - v : v + edge), most = Math.min(far(si, was[0]), far(-sj, was[1])), back = Math.min(far(-si, was[0]), far(sj, was[1]));
@@ -237,9 +275,7 @@ function painter({ X, y, n, d, k, columns, names, target, show, S, kernel, C }) 
         if (free > delta) { const [x, v] = go(Math.min(free, most)); marks.push({ x, y: v, label: free > most ? 'best, far outside' : 'best without the box', tone: 'bad' }); }
         marks.push({ x: alpha[i], y: alpha[j], label: 'after', tone: 'main' });
         view['plane:box'] = { lines: [{ points: wide, tone: 'quiet', label: 'the box' }, { points: [go(-back), go(most)], tone: 'main', dash: true, label: 'where the sum stays 0' }], marks };
-        const K = P.row(i), { diag, F } = P, fi = F[i], fj = F[j], ai = alpha[i], aj = alpha[j];
-        const slope = (u, v) => { const du = si * (u - ai), dv = sj * (v - aj), q = (fi - du * diag[i] - dv * K[j] - fj + du * K[j] + dv * diag[j]) / 2; return [si * q, -sj * q]; };
-        view.flow = { title: 'The flow of the two weights', x: [0, C], y: [0, C], axes: { x: 'weight α of the first row', y: 'weight α of the second row' }, arrows: flowOf(slope, { x: [0, C], y: [0, C] }, 11, 9), at: [alpha[i], alpha[j]], paths: [{ points: [was.slice(), [alpha[i], alpha[j]]], tone: 'main', label: 'this step' }] };
+        view.flow = { arrows: arrows(si, sj, P.F[i], P.F[j], alpha[i], alpha[j], P.diag[i], P.diag[j], P.row(i)[j]), at: [alpha[i], alpha[j]], paths: [{ points: [was.slice(), [alpha[i], alpha[j]]], tone: 'main', label: 'this step' }] };
         return view;
       };
     },
@@ -252,68 +288,71 @@ function painter({ X, y, n, d, k, columns, names, target, show, S, kernel, C }) 
 }
 
 /* ── The run ── */
-function* train({ X, y, n, d, classes: k, names, columns, target, params, way, rng, show, look }) {
+function* train({ X, y, n, d, classes: k, names, columns, target, params, way, rng, show, look, data }) {
   const { C, scale: on, tol } = params, S = { ...standardise(X, n, d, on), on }, Z = S.X, kernel = kernelOf(params, Z, n, d), count = new Float64Array(k);
   for (let i = 0; i < n; i++) count[y[i]]++;
   const present = Array.from({ length: k }, (_, c) => c).filter((c) => count[c] > 0), list = [];
   for (let p = 0; p < present.length; p++) for (let q = p + 1; q < present.length; q++) list.push([present[p], present[q]]);
-  const of = Math.max(1, list.length * params.steps), paint = look ? painter({ X, y, n, d, k, columns, names, target, show, S, kernel, C }) : null;
-  const pairs = [], held = new Map(), sv = [];
+  const numberOf = (i) => (data?.rows?.[i] ?? i) + 1;        // the number of a row in the whole set
+  const of = Math.max(1, list.length * params.steps), paint = look ? painter({ X, y, n, d, k, columns, names, target, show, S, kernel, C, numberOf }) : null;
+  const pairs = [], book = ledger();
   let total = { loss: 0, floor: 0, held: 0 }, rest = 0, step = 0, over = false;
   for (const [a, b] of list) rest += C * (count[a] + count[b]);
-  const values = (now, off) => ({ loss: total.loss + rest + now.loss, floor: total.floor + now.floor, held: held.size + now.held, ...(off === undefined ? {} : { off }) });
-  const pack = () => ({ kernel, mean: S.mean, scale: S.scale, d, k, present, m: sv.length, sv: takeRows(Z, d, sv), pairs: list.map(([a1, b1], q) => pairs[q] ?? { a1, b1, at: new Int32Array(0), coef: new Float64Array(0), b: 0 }), sure: 1 });
-  const none = { loss: 0, floor: 0, held: 0 }, start = { phase: 'start', step: 0, of, values: values(none, 2) };
+  const widest = list.reduce((m, [a, b]) => Math.max(m, count[a] + count[b]), 0), room = new Float64Array(Math.min(ROOM / 8, widest * widest));      // one block of memory for the kernel rows of all borders
+  const values = (now, off) => ({ loss: total.loss + rest + now.loss, floor: total.floor + now.floor, support: book.rows.length + now.held, off });
+  const pack = () => ({ kernel, mean: S.mean, scale: S.scale, d, k, present, m: book.rows.length, sv: takeRows(Z, d, book.rows), pairs: list.map(([a1, b1], q) => pairs[q] ?? { a1, b1, at: new Int32Array(0), coef: new Float64Array(0), b: 0 }), sure: 1 });
+  const none = { loss: 0, floor: 0, held: 0 }, start = { phase: 'start', step: 0, of, values: values(none, list.length ? 2 : 0) };
   if (look) Object.assign(start, {
     say: !list.length ? `All rows are ${names[present[0]]}. There is nothing to tell apart.` : `All ${n} weights α are 0. ${kernel.kind === 'linear' ? 'The kernel is the plain product of two rows.' : `The kernel uses γ = ${say(kernel.g)}.`}${list.length > 1 ? ` There are ${list.length} pairs of classes.` : ''}`,
-    eq: kernel.kind, put: kernel.kind === 'linear' ? { d } : { gamma: say(kernel.g), ...(kernel.kind === 'poly' ? { p: kernel.p, r: kernel.r } : kernel.kind === 'sigmoid' ? { r: kernel.r } : {}) }, views: paint.first(),
+    eq: { sigmoid: 'tanh', linear: 'product' }[kernel.kind] ?? kernel.kind, put: kernel.kind === 'linear' ? { d } : { gamma: say(kernel.g), ...(kernel.kind === 'poly' ? { p: kernel.p, r: kernel.r } : kernel.kind === 'sigmoid' ? { r: kernel.r } : {}) }, views: paint.first(list[0]),
   });
   if (yield start) return pack();
 
-  const allowed = clip(Math.floor(230 / Math.max(1, list.length)), 2, 120), grow = (params.steps / 6) ** (1 / allowed);
-  let late = false;
+  // pictures: the first steps one by one, then at growing distances
+  const close = Math.max(1, Math.floor(60 / Math.max(1, list.length))), grow = Math.max(1.02, (params.steps / close) ** (1 / clip(Math.floor(200 / Math.max(1, list.length)), 2, 130)));
+  let late = false, worst = 0;
   for (let q = 0; q < list.length && !over; q++) {
     const [a1, b1] = list[q], rows = Int32Array.from({ length: n }, (_, i) => i).filter((i) => y[i] === a1 || y[i] === b1), m = rows.length;
     const A = list.length === 1 ? Z : takeRows(Z, d, rows), side = Int8Array.from(rows, (r) => (y[r] === b1 ? 1 : -1));
-    const P = problem(kernel, A, side, m, d, C, { tol, most: params.steps, way, rng }), draw = look ? paint.border(P, rows, [a1, b1]) : null, whose = list.length > 1 ? `${names[a1]} against ${names[b1]}: ` : '';
+    const P = problem(kernel, A, side, m, d, C, { tol, most: params.steps, way, rng, room }), draw = look ? paint.border(P, rows, [a1, b1]) : null, whose = list.length > 1 ? `${names[a1]} against ${names[b1]}: ` : '';
     rest -= C * m;
-    let next = q ? 1 : 7, work = 0, now = worth(P);
+    let next = 1, work = 0, now = worth(P);
     const begin = step;
     while (P.step < P.most && pick(P)) {
       const t = P.step + 1, near = look && !q && t <= 6, due = look && (near || t >= next);
-      if (near && (yield { phase: 'pick', step: begin + P.step, of, say: `${whose}rows ${rows[P.i] + 1} and ${rows[P.j] + 1} are chosen. ${way === 'random' ? 'They are' : 'The worst pair is'} off by ${say(way === 'random' ? P.F[P.i] - P.F[P.j] : P.high - P.low)}.`.replace(/^r/, 'R'), eq: way === 'second' ? 'second' : 'pick', put: way === 'second' ? { i: rows[P.i] + 1, j: rows[P.j] + 1 } : { F_i: say(P.F[P.i]), F_j: say(P.F[P.j]) }, values: values(now, P.high - P.low), views: { plane: draw(false, true).plane } })) { over = true; break; }
+      if (near && (yield { phase: 'pick', step: begin + P.step, of, say: `${whose}rows ${numberOf(rows[P.i])} and ${numberOf(rows[P.j])} are chosen. ${way === 'random' ? 'They are' : 'The worst pair is'} off by ${say(way === 'random' ? P.F[P.i] - P.F[P.j] : P.high - P.low)}.`.replace(/^r/, 'R'), eq: way === 'second' ? 'second' : 'pick', put: way === 'second' ? { i: numberOf(rows[P.i]), j: numberOf(rows[P.j]) } : { F_i: say(P.F[P.i]), F_j: say(P.F[P.j]) }, values: values(now, P.high - P.low), views: { plane: draw(false, true).plane } })) { over = true; break; }
       const off = P.high - P.low;
       move(P);
       work += m * (way === 'second' ? 7 : 5) + (P.row.made > (P.seen ?? 0) ? 2 * m * (d + 12) : 0); P.seen = P.row.made;
       if (due) {
-        next = Math.max(t + 1, Math.ceil(t * grow)); now = worth(P);
+        next = t < close ? t + 1 : Math.max(t + 1, Math.ceil(t * grow)); now = worth(P);
         const cut = P.free > P.delta;
-        if (yield { phase: 'clip', step: begin + t, of, say: `${whose}step ${t}, rows ${rows[P.i] + 1} and ${rows[P.j] + 1}: ${cut ? `the best step is ${say(P.free)}, and the box allows ${say(P.delta)}.` : `the best step ${say(P.delta)} lies inside the box.`}`.replace(/^s/, 'S'), eq: 'clip', put: { 'F_i - F_j': say(P.off), '\\eta': say(P.eta), '\\delta': say(P.delta) }, values: values(now, off), views: draw(true, near) }) { over = true; break; }
+        if (yield { phase: 'clip', step: begin + t, of, say: `${whose}step ${t}, rows ${numberOf(rows[P.i])} and ${numberOf(rows[P.j])}: ${cut ? `the best step is ${say(P.free)}, and the box allows ${say(P.delta)}.` : `the best step ${say(P.delta)} lies inside the box.`}`.replace(/^s/, 'S'), eq: 'clip', put: { 'F_i - F_j': say(P.off), eta: say(P.eta), delta: say(P.delta) }, values: values(now, off), views: draw(true, near) }) { over = true; break; }
       } else if (!look && work > 1.5e7) { work = 0; now = worth(P); if (yield { phase: 'clip', step: begin + P.step, of, values: values(now, off) }) { over = true; break; } }
     }
     step = begin + P.step;
     now = worth(P);
-    const off = Number.isFinite(P.high - P.low) ? Math.max(0, P.high - P.low) : 0, at = [], coef = [];
+    const off = Number.isFinite(P.high - P.low) ? Math.max(0, P.high - P.low) : 0;
     if (off > tol) late = true;
-    let none1 = 0, free1 = 0, full1 = 0;
-    for (let t = 0; t < m; t++) {
-      if (P.alpha[t] > 0) { const r = rows[t]; if (!held.has(r)) { held.set(r, sv.length); sv.push(r); } at.push(held.get(r)); coef.push(P.alpha[t] * side[t]); if (P.alpha[t] >= C) full1++; else free1++; } else none1++;
-    }
+    worst = Math.max(worst, off);
+    let zero = 0, free = 0, full = 0;
+    for (const v of P.alpha) if (v <= 0) zero++; else if (v >= C) full++; else free++;
     total = { loss: total.loss + now.loss, floor: total.floor + now.floor };
-    pairs.push({ a1, b1, at: Int32Array.from(at), coef: Float64Array.from(coef), b: now.b });
+    pairs.push({ a1, b1, ...book.enter(P, rows), b: now.b });
     if (over) break;
-    const frame = { phase: 'check', step, of, values: values({ ...none, held: 0 }, off) };
-    if (look) Object.assign(frame, { say: off > tol ? `${whose}the steps are used up. The worst pair is still off by ${say(off)}.`.replace(/^t/, 'T') : `${whose}after ${P.step} steps no pair is off by more than ${say(Math.max(off, 1e-12), 2)}. Weight 0: ${none1}, between: ${free1}, at C: ${full1}.`.replace(/^a/, 'A'), eq: 'kkt', put: { b: say(now.b), C }, views: draw(false) });
+    const frame = { phase: 'check', step, of, values: values(none, off) };
+    if (look) Object.assign(frame, { say: off > tol ? `${whose}the steps are used up. The worst pair is still off by ${say(off)}.`.replace(/^t/, 'T') : `${whose}after ${P.step} steps all rows keep the conditions to within ${say(missOf(P, now.b), 2)}. α = 0: ${zero}, between: ${free}, at C: ${full}.`.replace(/^a/, 'A'), eq: 'kkt', put: { b: say(now.b), C }, views: draw(false) });
     if (yield frame) over = true;
   }
   const state = pack();
-  state.sure = sureness(kernel, Z, y, n, d, k, state.pairs, C, rng.fork('sure'));
+  state.sure = sureness(kernel, Z, y, n, d, k, state.pairs, C, rng.fork('sure'), room);
   if (over) return state;
-  const frame = { phase: 'sure', step, of, values: values(none) };
+  const note = !look ? '' : late ? ' Some pairs used up their steps.' : bends(kernel, Z, n, d) ? ' This kernel is no true product: another way to choose pairs may end at another border.' : '';
+  const frame = { phase: 'sure', step, of, values: values(none, worst) };
   if (look) Object.assign(frame, {
-    say: !list.length ? 'Every new row gets the only class there is.' : list.length > 1 ? `The ${list.length} pairs vote. ${held.size} of ${n} rows are kept as support vectors, all others are no longer needed.${late ? ' Some pairs used up their steps.' : ''}`
-      : `${held.size} of ${n} rows are kept as support vectors. A row at f = 1 is ${names[1]} with ${say(100 / (1 + Math.exp(-state.sure)))} %, one on the border with 50 %.`,
-    eq: list.length > 1 ? 'vote' : 'sure', put: list.length > 1 ? { k: present.length } : { a: say(state.sure) }, views: paint.whole({ ...state, rows: held.keys() }),
+    say: !list.length ? 'Every new row gets the only class there is.' : list.length > 1 ? `The ${list.length} pairs vote. ${book.rows.length} of ${n} rows are kept as support vectors${note ? `.${note}` : ', all others are no longer needed.'}`
+      : `${book.rows.length} of ${n} rows are kept as support vectors.${note || ` At f = 1 the class ${names[1]} has the probability ${say(100 / (1 + Math.exp(-state.sure)))} %, on the border 50 %.`}`,
+    eq: list.length > 1 ? 'vote' : 'sure', put: list.length > 1 ? { k: present.length } : { a: say(state.sure) }, views: paint.whole({ ...state, rows: book.rows }),
   });
   yield frame;
   return state;
@@ -328,8 +367,8 @@ export default {
     { id: 'kernel', label: 'Kernel', kind: 'choice', def: 'rbf', choices: [['rbf', 'Bell (RBF)'], ['poly', 'Polynomial'], ['sigmoid', 'Sigmoid'], ['linear', 'Linear']], say: 'How the likeness of two rows is measured.' },
     { id: 'gamma', label: 'Gamma, 1 is the usual value', sign: '\\gamma', kind: 'number', min: 0.01, max: 100, step: 0.01, def: 1, log: true, say: 'Small: every row reaches far, the border is smooth. Large: each row only speaks for its surroundings.' },
     { id: 'degree', label: 'Degree', sign: 'p', kind: 'whole', min: 1, max: 8, step: 1, def: 3, say: 'For the polynomial kernel: up to how many columns are multiplied with each other.' },
-    { id: 'coef0', label: 'Added number', sign: 'r', kind: 'number', min: -2, max: 5, step: 0.1, def: 1, say: 'For the polynomial and the sigmoid kernel: how much the lower powers count.' },
-    { id: 'tol', label: 'Good enough', sign: '\\varepsilon', kind: 'number', min: 1e-6, max: 0.1, step: 1e-6, def: 1e-3, log: true, say: 'Stop when no pair of rows is off by more than this.' },
+    { id: 'coef0', label: 'Added number', sign: 'r', kind: 'number', min: -2, max: 5, step: 0.1, def: 1, say: 'Polynomial: how much the lower powers count. Sigmoid: 0 or below fits it best.' },
+    { id: 'tol', label: 'Good enough', sign: '\\varepsilon', kind: 'number', min: 1e-9, max: 0.1, step: 1e-9, def: 1e-3, log: true, say: 'Stop when no pair of rows is off by more than this.' },
     { id: 'steps', label: 'Steps at most', kind: 'whole', min: 10, max: 1000000, step: 10, def: 100000, log: true, say: 'For each pair of classes. One step changes two weights.' },
     { id: 'scale', label: 'Bring columns to one scale', kind: 'switch', def: true, say: 'Every column gets mean 0 and deviation 1 first, else the one with the greatest numbers decides alone.' },
   ],
@@ -339,10 +378,10 @@ export default {
     { id: 'random', label: 'Any pair that is off', say: 'Two rows by chance among those that break the conditions.' },
   ],
   where: ['browser', 'server'],
-  cost({ n, d, params, classes = 2, look }) {
-    const pairs = Math.max(1, (classes * (classes - 1)) / 2), m = Math.min(n, Math.ceil((2.5 * n) / classes)), steps = Math.min(params.steps, 2000 + 60 * m), kept = Math.min(m, Math.ceil(ROOM / (8 * m)));
-    const rows = m <= kept ? m : 2 * steps;
-    return { ops: pairs * (7 * m * steps + 2 * rows * m * (d + 14) + 1.2e8) + (look ? 4e8 + 4 * n * 2000 * (d + 14) * (classes - 1) : 0) + 10 * n * d, bytes: 8 * m * kept + 8 * n * d * 3 + 200 * n + 8e6 + 24000 * d + Math.min(1.1e7, 8 * m * m) + (look ? 1.5e7 + 2028 * 8 * 2 * d : 0) };
+  cost({ n, d, params, way, classes = 2, look }) {
+    const pairs = Math.max(1, (classes * (classes - 1)) / 2), m = Math.min(n, Math.ceil((2.5 * n) / classes)), kept = Math.min(n, Math.ceil(ROOM / (8 * n)));
+    const steps = Math.min(params.steps, 500 + m * (1 + 4 * params.C ** 0.85) * ({ first: 2, random: 7 }[way] ?? 1)), again = way === 'random' ? 1 : clip(0.3 * params.C ** 0.3, 0.3, 1), rows = Math.max(m, m <= kept ? 0 : again * steps);      // again: share of the steps whose row is no longer kept. Measured on ten data sets, above all of them
+    return { ops: pairs * (7 * m * steps + 2 * rows * m * (d + 14)) + 2e8 + 400 * Math.min(n, 3000) * (d + 14) * (pairs + 4) + (look ? 4e8 + 4 * n * 2000 * (d + 14) * (classes - 1) : 0) + 10 * n * d, bytes: 8 * n * kept + 8 * n * d * 3 + 200 * n + 1e7 + 40000 * d + (look ? 1.5e7 + 2028 * 8 * 2 * d : 0) };
   },
   grads: ({ X, y, n, d, params, rng }) => {                 // what SMO climbs, as something to go down: ½ Σ Σ α α s s K − Σ α
     const Z = standardise(X, n, d).X, m = Math.min(n, 40), A = Z.subarray(0, m * d), kernel = kernelOf(params, Z, n, d), row = matrixOf(kernel, A, m, d), s = Array.from(take(y, Array.from({ length: m }, (_, i) => i)), (v) => (v > 0 ? 1 : -1));

@@ -1,7 +1,7 @@
 // Boosting of second order, the method behind XGBoost, LightGBM and their like: each row brings the slope and the curvature of its loss, a
 // leaf answers −G / (H + λ), and a cut is made only where this pays. Ways: every cut, histograms, or always the leaf that gains most.
 import { say, thin } from '../../core/fit.js';
-import { boost, load, predict, proba, save } from '../_boost/boost.js';
+import { boost, costOf, load, predict, proba, save } from '../_boost/boost.js';
 import { lossOf } from '../_boost/loss.js';
 
 const LAMBDAS = [0, 1, 10, 100], AXIS = { x: 'answer of the leaf', y: 'loss of its rows' };
@@ -12,20 +12,20 @@ function leafCurve({ loss, y, F, n, K, k, rows, G, H, lambda, at }) {
   for (let c = 0; c < K; c++) for (let r = 0; r < m; r++) part[c * m + r] = none[c * m + r] = F[c * n + rows[r]];
   const start = loss.mean(yy, part, m) * m, far = Math.max(1e-6, Math.abs(at) * 2.2), x = Float64Array.from({ length: 61 }, (_, i) => (at < 0 ? -far : -far / 3) + (i / 60) * (far * 4) / 3);
   const real = x.map((w) => { for (let r = 0; r < m; r++) part[k * m + r] = none[k * m + r] + w; return loss.mean(yy, part, m) * m - start + (lambda * w * w) / 2; });
-  return { title: 'One leaf: its loss and the parabola', x, lines: [{ label: 'the parabola', y: x.map((w) => G * w + ((H + lambda) * w * w) / 2), tone: 'main' }, { label: 'the loss itself', y: real, tone: 'quiet', dash: true }], at, axes: AXIS };
+  return { title: 'One leaf', x, lines: [{ label: 'the parabola', y: x.map((w) => G * w + ((H + lambda) * w * w) / 2), tone: 'main' }, { label: 'the loss itself', y: real, tone: 'quiet', dash: true }], at, axes: AXIS };
 }
 
 const scenesFor = ({ lambda, gamma }, bins) => {
   const gainView = (column, list, best) => {
     const keep = list.length > 240 ? thin(list.length - 1, 240) : () => true, some = list.filter((c, i) => keep(i) || c.at === best);
-    return { title: `Gain of every cut in ${column}`, x: Float64Array.from(some, (c) => c.at), lines: [{ label: 'gain', y: Float64Array.from(some, (c) => c.gain / 2 - gamma), tone: 'main' }], at: best, axes: { x: column, y: 'gain' } };
+    return { title: 'Gain of every cut', x: Float64Array.from(some, (c) => c.at), lines: [{ label: 'gain', y: Float64Array.from(some, (c) => c.gain / 2 - gamma), tone: 'main' }], at: best, axes: { x: column, y: 'gain' } };
   };
-  const binView = (column, sums) => ({ title: `Sum of the slopes in each bin of ${column}`, items: sums.slice(0, 200).map(([from, , G]) => ({ label: `from ${say(from)}`, value: G, tone: G < 0 ? 'b' : 'a' })) });
+  const binView = (column, sums) => ({ title: `Slopes by bin: ${column}`, items: sums.slice(0, 200).map(([from, , G]) => ({ label: `from ${say(from)}`, value: G, tone: G < 0 ? 'b' : 'a' })) });
   return {
     first: ({ columns }) => ({
       'series:gain': { title: 'Gain of every cut', x: Float64Array.of(0, 1), lines: [{ label: 'gain', y: Float64Array.of(0, 0), tone: 'main' }], axes: { x: columns[0], y: 'gain' } },
-      'series:leaf': { title: 'One leaf: its loss and the parabola', x: Float64Array.of(-1, 1), lines: [{ label: 'the parabola', y: Float64Array.of(0, 0), tone: 'main' }], axes: AXIS },
-      ...(bins ? { 'bars:bins': { title: 'Sum of the slopes in each bin', items: [{ label: 'no bins yet', value: 0 }] } } : {}),
+      'series:leaf': { title: 'One leaf', x: Float64Array.of(-1, 1), lines: [{ label: 'the parabola', y: Float64Array.of(0, 0), tone: 'main' }], axes: AXIS },
+      ...(bins ? { 'bars:bins': { title: 'Slopes by bin', items: [{ label: 'no bins yet', value: 0 }] } } : {}),
     }),
     round({ n, K, columns, names, y, F, g, h, w, loss, table, c, numbers, target, classes }) {
       const at = (i) => c * n + i, name = classes ? names[K === 1 ? 1 : c] : '', later = {};
@@ -83,7 +83,7 @@ function how({ rate, rounds, depth, leaves, lambda, gamma, child, share, columns
   const grown = { weight: child, lambda, gain: 2 * gamma + 1e-12 }, options = way === 'leafwise' ? { ...grown, leaves, order: 'best' } : { ...grown, depth };
   return {
     second: true, options, bins: way === 'exact' ? 0 : bins, share, columns, rate, rounds, hold, best, loss: 'squares', scenes: scenesFor({ lambda, gamma }, way !== 'exact'),
-    compare: { title: 'The same rounds with other λ', name: 'λ =', short: 'λ', eq: 'leaf', sign: '\\lambda', values: list.map((l) => ({ label: String(l), own: l === lambda, how: { options: { ...options, lambda: l } } })) },
+    compare: { title: 'Other λ', name: 'λ =', short: 'λ', eq: 'leaf', sign: '\\lambda', values: list.map((l) => ({ label: String(l), own: l === lambda, how: { options: { ...options, lambda: l } } })) },
   };
 }
 
@@ -111,7 +111,7 @@ export default {
     { id: 'leafwise', label: 'Best leaf first', say: 'Histograms too, but the tree always grows at the leaf that gains most.' },
   ],
   where: ['browser', 'server'],
-  cost: () => ({ ops: 1e9, bytes: 1e8 }),
+  cost: (c) => { const { rounds, depth, leaves, bins, hold } = c.params, leaf = c.way === 'leafwise'; return costOf(c, { rounds, depth: leaf ? Math.min(leaves, 12) * 0.7 + 1 : depth, leaves: leaf ? leaves : 2 ** depth, bins: c.way === 'exact' ? 0 : bins, hold: hold > 0, tries: 4 }); },
   /** The slopes by every score, the curvatures as slopes of the slopes, and the loss of one leaf by its answer. */
   grads({ y, n, classes, params }) {
     const L = lossOf(classes ? 'classes' : 'squares', classes), K = L.outs, at = Float64Array.from({ length: K * n }, (_, i) => Math.sin(3 * i + 1)), g = new Float64Array(K * n), h = new Float64Array(K * n);

@@ -1,7 +1,7 @@
 // Backpropagation: the derivative of the loss by every weight, in one pass back through the net.
 // Four ways to the same numbers: node by node, with matrices, forwards (one pass for each weight), and through layers without end.
 // Every way is checked against finite differences, then a few steps downhill use the gradient.
-import { fitTo, flowOf, say, thin } from '../../core/fit.js';
+import { fitTo, flowOf, say, sayPair, thin } from '../../core/fit.js';
 
 /* ── The small net: two inputs, H hidden units with a bend, one answer, half the squared error ── */
 // θ = [w₁₁ … w₁H, w₂₁ … w₂H, b₁ … bH, v₁ … vH, c], so W is inputs × units
@@ -129,7 +129,8 @@ function nudged(f, theta, i, eps) {
   t[i] = theta[i] - eps; const down = f(t);
   return { up, down, slope: (up - down) / (2 * eps) };
 }
-const far = ({ off, eps }) => (off < 1e-4 ? `Greatest distance ${say(off)}.` : `Distance ${say(off)}: the nudge ${say(eps)} is too ${eps > 1e-6 ? 'long' : 'short'}.`);
+const far = ({ off, eps, corner }) => (off < 1e-4 ? `Greatest distance ${say(off)}.` : corner ? `Distance ${say(off)}: a sum is right in the corner of ReLU.` : `Distance ${say(off)}: the nudge ${say(eps)} is too ${eps > 1e-6 ? 'long' : 'short'}.`);
+const walked = ({ steps, loss, last }, word = '') => (steps ? `After ${steps} ${steps === 1 ? 'step' : 'steps'}${word} the loss ${sayPair(loss, last, { verb: last < loss ? 'fell' : 'rose' })}.` : 'No step downhill was taken.');
 const apart = (a, b) => { let m = 0; for (let i = 0; i < a.length; i++) m = Math.max(m, Math.abs(a[i] - b[i])); return m; };
 
 /* ── Pictures ── */
@@ -172,7 +173,7 @@ function* check(s, f, names, tex, look, count, picture) {
     count(2);
     if (!look || !keep(i)) continue;
     if (yield {
-      phase: 'check', eq: 'differences', put: { L_plus: say(up, 5), L_minus: say(down, 5), [`\\partial L/\\partial ${tex[i]}`]: say(slope, 4) },
+      phase: 'check', eq: 'differences', put: { 'L_+': say(up, 5), 'L_-': say(down, 5), [`\\partial L/\\partial ${tex[i]}`]: say(slope, 4) },
       say: `Nudge ${names[i]} up and down by ${say(eps)}: the loss gives the slope ${say(slope, 4)}. The pass said ${say(grad[i], 4)}.`, views: picture(i),
     }) return true;
   }
@@ -186,7 +187,7 @@ function* downhill(s, f, gradAt, { rate, rounds }, look, count, picture, price =
   s.theta = theta; s.steps = 0;
   for (let round = 1; round <= rounds; round++) {
     const g = gradAt(theta), old = loss, before = Float64Array.from(theta), slope = Math.hypot(...g);
-    if (slope < 1e-7) break;                             // nothing left to do
+    if (slope < 1e-12) break;                             // nothing left to do
     for (let i = 0; i < theta.length; i++) theta[i] -= rate * g[i];
     count(price);
     loss = f(theta);
@@ -196,7 +197,7 @@ function* downhill(s, f, gradAt, { rate, rounds }, look, count, picture, price =
     s.steps = round;
     if (look ? keep(round) : round % 50 === 0) {
       if (yield look
-        ? { phase: 'step', eq: 'step', put: { eta: rate }, say: `Step ${round}: ${round === 1 ? `the gradient costs ${price} passes, then every weight moves against its slope. The` : 'the'} loss goes from ${say(old)} to ${say(loss)}.`, values: { loss, slope }, views: picture(theta, g) }
+        ? { phase: 'step', eq: 'step', put: { eta: rate }, say: `Step ${round}: ${round === 1 ? `the gradient costs ${price} passes, then every weight moves against its slope. The` : 'the'} loss ${sayPair(old, loss)}.`, values: { loss, slope }, views: picture(theta, g) }
         : { phase: 'step', values: { loss, slope } }) return true;
     }
   }
@@ -273,10 +274,11 @@ function* small({ params, way, rng, look }) {
       if (!look && (yield { phase: 'backward', values: { loss: s.loss } })) return s;
     }
 
+    s.corner = act === 'relu' && g.work.some((n) => n.kind === 'sum' && Math.abs(v[n.i]) <= 2 * eps);
     if (yield* check(s, f, names, tex, look, passes, (i) => ({ series: lossCurve(f, start, i, names[i], s.grad), matrix: table(names.slice(0, i + 1), ['by the pass', 'by nudging'], names.slice(0, i + 1).flatMap((_, q) => [s.grad[q], s.numeric[q]]), { title: 'Two ways to the same slopes', lit: [[i, 0], [i, 1]] }), graph: { lit: [g.nodes[g.leaf[i]].id, 'L'] } }))) return s;
     if (look && (yield { phase: 'price', eq: 'price', put: { P, C: W }, values: { loss: s.loss, off: s.off }, say: `${far(s)} For ${P} slopes: there and back 2 · ${W} = ${2 * W} visits, forwards ${P} · ${W} = ${P * W}, nudging ${2 * P} · ${W} = ${2 * P * W}.` })) return s;
     if (yield* downhill(s, f, gradAt, { rate, rounds }, look, passes, (theta, grad) => { const w = fill(g, theta, x, y); run(g, w); return { graph: drawGraph(g, w, new Set(g.nodes.map((n) => n.i)), new Map(g.leaf.map((n, i) => [n, grad[i]])), {}), series: lossCurve(f, theta, 0, names[0], gradAt(theta)), bars: gradBars(names, grad), matrix: table(names, ['weight', 'derivative'], names.flatMap((_, i) => [theta[i], grad[i]]), { title: 'Weights after the step', lit: null }) }; }, way === 'forward' ? P : 2)) return s;
-    yield look ? { phase: 'done', eq: 'price', put: { P }, values: { loss: s.last }, say: `${way === 'forward' ? `${P} passes forwards give the same ${P} slopes as one pass back.` : `One pass back gives all ${P} slopes.`} ${s.steps ? `After ${s.steps} steps the loss fell from ${say(s.loss)} to ${say(s.last)}.` : 'No step downhill was asked for.'}` } : { phase: 'done', values: { loss: s.last, off: s.off } };
+    yield look ? { phase: 'done', eq: 'price', put: { P }, values: { loss: s.last }, say: `${way === 'forward' ? `${P} passes forwards give the same ${P} slopes as one pass back.` : `One pass back gives all ${P} slopes.`} ${walked(s)}` } : { phase: 'done', values: { loss: s.last, off: s.off } };
     return s;
   }
 }
@@ -300,6 +302,7 @@ function* matrices({ params, rng, look }) {
     if (yield look ? { phase: 'start', eq: 'matrixnet', put: { m, H }, say: `All ${m} rows go through at once. The right answer is 1 when exactly one input is 1, else 0. A row of X is one example.`, views: { graph: graph(['X']), matrix: sheet('X, the inputs', rows, into, X), series: lossCurve(f, start, 0, names[0], null), bars: gradBars(names, null), flow: flowPicture(0.5, 0, ...GIVEN.flow, 8) } } : { phase: 'start' }) { s.loss = s.last = f(start); return s; }
     const p = matrixPass(X, y, m, start, H, act), q = p.backward();
     s.loss = s.last = p.loss;
+    s.corner = act === 'relu' && p.A.some((a) => Math.abs(a) <= 2 * eps);
     if (look) {
       const there = [
         [['X', 'W', 'b', 'A'], `A = XW + b: ${m} × 2 times 2 × ${H} gives ${m} × ${H}. The entry for row 1, 0 and unit 1 is ${say(p.A[2 * H])}.`, sheet('A, the sums', rows, units, p.A), 'matrixnet', { 'A_{31}': say(p.A[2 * H]) }],
@@ -327,10 +330,10 @@ function* matrices({ params, rng, look }) {
     s.grad = q.grad;
     if (!look && (yield { phase: 'backward', values: { loss: p.loss } })) return s;
     if (yield* check(s, f, names, texOf(H), look, passes, (i) => ({ series: lossCurve(f, start, i, names[i], s.grad), matrix: table(names.slice(0, i + 1), ['by the pass', 'by nudging'], names.slice(0, i + 1).flatMap((_, k) => [s.grad[k], s.numeric[k]]), { title: 'Two ways to the same slopes', lit: [[i, 0], [i, 1]] }) }))) return s;
-    if (look && (yield { phase: 'price', eq: 'price', put: { P }, values: { loss: s.loss, off: s.off }, say: `${far(s)} Four products there and four back gave all ${P} slopes, for ${m} rows at once.` })) return s;
+    if (look && (yield { phase: 'price', eq: 'price', put: { P }, values: { loss: s.loss, off: s.off }, say: `${far(s)} Four products there and four back give all ${P} slopes for ${m} rows.` })) return s;
     if (yield* downhill(s, f, gradAt, { rate, rounds }, look, passes, (theta, grad) => { const r = matrixPass(X, y, m, theta, H, act); return { graph: { lit: null }, matrix: sheet('Answers and right answers', rows, ['ŷ', 'y'], Array.from(r.out).flatMap((o, i) => [o, y[i]])), series: lossCurve(f, theta, 0, names[0], gradAt(theta)), bars: gradBars(names, grad) }; })) return s;
     const end = matrixPass(X, y, m, s.theta, H, act).out;
-    yield look ? { phase: 'done', eq: 'price', put: { P }, values: { loss: s.last }, say: `After ${s.steps} steps the loss fell from ${say(s.loss)} to ${say(s.last)}. The net says ${Array.from(end, (o) => say(o, 2)).join(', ')} for 0, 1, 1, 0.` } : { phase: 'done', values: { loss: s.last, off: s.off } };
+    yield look ? { phase: 'done', eq: 'price', put: { P }, values: { loss: s.last }, say: `${walked(s)} The net says ${Array.from(end, (o) => say(o, 2)).join(', ')} for 0, 1, 1, 0.` } : { phase: 'done', values: { loss: s.last, off: s.off } };
     return s;
   }
 }
@@ -348,7 +351,7 @@ function* endless({ params, rng, look }) {
     title: 'The layers one after the other', lit,
     nodes: [...Array.from(p.z, (v, k) => ({ id: `z${k}`, x: k, y: 0, tone: k === 0 ? 'c' : k === K ? 'main' : 'b', ...(few.includes(k) ? { label: `z${sub(k)}${k <= upTo ? ` = ${say(v)}` : ''}${k >= downTo ? `\n∂ ${say(p.a[k])}` : ''}` } : {}), ...(k <= upTo ? { value: v } : {}) })),
       { id: 'w', x: K * 0.35, y: -1, tone: 'a', label: `w = ${say(w)}` }, { id: 'b', x: K * 0.65, y: -1, tone: 'a', label: `b = ${say(b)}` }, { id: 'L', x: K, y: 1, tone: 'bad', label: upTo === K ? `L = ${say(p.loss)}` : 'L' }],
-    edges: [...Array.from({ length: K }, (_, k) => [`z${k}`, `z${k + 1}`, 1, 'quiet']), [`z${K}`, 'L', 1, 'quiet'], ...Array.from({ length: K }, (_, k) => [[k < K / 2 ? 'w' : 'b', `z${k + 1}`, 1, 'quiet']]).flat()],
+    edges: [...Array.from({ length: K }, (_, k) => [`z${k}`, `z${k + 1}`, 1, 'quiet']), [`z${K}`, 'L', 1, 'quiet'], ...few.slice(1).flatMap((k) => [['w', `z${k}`, 1, 'quiet'], ['b', `z${k}`, 1, 'quiet']])],
   });
   const bend = (x, xs, ys) => { let k = 0; while (k < xs.length - 2 && x > xs[k + 1]) k++; return ys[k] + ((ys[k + 1] - ys[k]) * (x - xs[k])) / (xs[k + 1] - xs[k]); };
   const grid = Float64Array.from({ length: 97 }, (_, q) => (T * q) / 96), times = Float64Array.from(p.z, (_, k) => k * h);
@@ -373,7 +376,7 @@ function* endless({ params, rng, look }) {
     }
     if (!look && (yield { phase: 'limit', values: { gap: s.limit.at(-1)[1] } })) return s;
     if (yield* downhill(s, f, gradAt, { rate, rounds }, look, passes, (t, grad) => ({ bars: gradBars(['w', 'b'], grad), matrix: table(['w', 'b'], ['weight', 'derivative'], [t[0], grad[0], t[1], grad[1]], { title: 'Weights after the step', lit: null }), flow: flowPicture(z0, y, t[0], t[1], K, 0) }))) return s;
-    yield look ? { phase: 'done', eq: 'adjoint', put: { K }, values: { loss: s.last }, say: `The pass back is the adjoint equation in ${K} steps. ${s.steps ? `After ${s.steps} steps downhill the loss fell from ${say(s.loss)} to ${say(s.last)}.` : ''}`.trim() } : { phase: 'done', values: { loss: s.last, off: s.off } };
+    yield look ? { phase: 'done', eq: 'adjoint', put: { K }, values: { loss: s.last }, say: `The pass back is the adjoint equation in ${K} steps. ${walked(s, ' downhill')}` } : { phase: 'done', values: { loss: s.last, off: s.off } };
     return s;
   }
 }

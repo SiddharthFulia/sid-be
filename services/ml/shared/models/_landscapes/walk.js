@@ -1,5 +1,5 @@
 // What the lessons about training share: where a walk starts, where its flow comes to rest, and the pictures of a walk.
-import { say } from '../../core/fit.js';
+import { say, sayPair } from '../../core/fit.js';
 import { arrows, bendsAt, eig2, flowAt, inside, landscape, lowest, picture } from './landscapes.js';
 
 /** The choices for a setting `start`, and the place it means. random draws from rng, so another seed starts somewhere else. */
@@ -61,6 +61,8 @@ export const judged = ({ ground, stretch, theta }) => {
   return { loss: land.f(theta[0], theta[1]), slope: Math.hypot(u, v), distance: Math.hypot(theta[0] - goal[0], theta[1] - goal[1]) };
 };
 
-/** Numbers for sentences. spot(θ): a place, to four places behind the point. num(v): any size, without long tails of zeros. */
-export const num = (v) => { const t = say(v); return /\.\d{6,}/.test(t) ? v.toExponential(2).replace(/\.?0+e/, 'e').replace('e+', 'e') : t; };
+/** Numbers for sentences. spot(θ): a place, to four places behind the point. num(v): any size, without long tails of zeros. pair(a, b): “goes from a to b”. */
+export const num = (v, digits = 3) => { const t = say(v, digits); return /\.\d{6,}/.test(t) ? v.toExponential(digits - 1).replace(/\.?0+e/, 'e').replace('e+', 'e') : t; };
 export const spot = (theta) => `(${Array.from(theta, (v) => (Math.abs(v) < 0.1 ? String(Number(v.toFixed(4)) || 0) : say(v))).join(', ')})`;
+export const pair = (a, b) => sayPair(a, b, { show: num });
+export const between = (p, q) => (spot(p) === spot(q) ? `at ${spot(q)}` : `from ${spot(p)} to ${spot(q)}`);

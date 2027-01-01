@@ -4,8 +4,9 @@
 // Two classes need one border, more classes one each: this class against all others. θ holds (w, b) of every border, one after the other.
 import { standardise, take, takeRows } from '../../core/data.js';
 import { pairUp, shareOf, slopeOf } from '../_svm/sure.js';
-import { columnsOf, fitTo, flowOf, say, someRows, surfaceOf, thin } from '../../core/fit.js';
+import { columnsOf, fitTo, flowOf, say, sayPair, someRows, surfaceOf, thin } from '../../core/fit.js';
 
+const WORK = 1e7;                                        // so many numbers are looked at between two frames that nobody watches
 const ON = 1e-3;                                          // so near to 1 a margin counts as being at 1
 const sideOf = (label, c, k) => ((k === 1 ? label === 1 : label === c) ? 1 : -1);
 const clip = (v, low, high) => (v < low ? low : v > high ? high : v);
@@ -40,9 +41,10 @@ function dualOf(Z, y, n, d, c, k, C) {
   for (let i = 0, p = 0; i < n; i++) { side[i] = sideOf(y[i], c, k); let q = 1; for (let j = 0; j < d; j++, p++) q += Z[p] * Z[p]; square[i] = q; }
   return { Z, n, d, C, side, square, alpha: new Float64Array(n), theta: new Float64Array(d + 1) };
 }
-/** Rows order[from … to−1], one after the other: the best α of a row while all others stand still, cut to 0 … C. `ease`: see flowPath. */
+/** Rows order[from … to−1], one after the other: the best α of a row while all others stand still, cut to 0 … C. Gives the longest way an α went. `ease`: see flowPath. */
 function sweep(D, order, from, to, ease = 1) {
   const { Z, d, C, side, square, alpha, theta } = D;
+  let far = 0;
   for (let q = from; q < to; q++) {
     const i = order[q], p = i * d, s = side[i], old = alpha[i];
     let f = theta[d];
@@ -50,10 +52,23 @@ function sweep(D, order, from, to, ease = 1) {
     const now = clip(old - (s * f - 1) / (ease * square[i]), 0, C);
     if (now === old) continue;
     const step = ease * (now - old) * s;
+    far = Math.max(far, Math.abs(now - old));
     alpha[i] = now;
     for (let j = 0; j < d; j++) theta[j] += step * Z[p + j];
     theta[d] += step;
   }
+  return far;
+}
+/**
+ * Extra turns for the rows with α strictly between 0 and C. They are few and they decide where the border lies, so a turn of them alone costs
+ * little and brings much. It ends when they stand still, or after looking at three times all rows (fewer in large tables).
+ */
+function settle(D, ease = 1) {
+  const { n, d, C, alpha } = D, free = [], most = Math.min(3 * n, Math.ceil(WORK / (2 * (d + 4))));
+  for (let i = 0; i < n; i++) if (alpha[i] > 0 && alpha[i] < C) free.push(i);
+  let looked = 0;
+  while (free.length && looked + free.length <= most) { looked += free.length; if (sweep(D, free, 0, free.length, ease) < 1e-9 * C) break; }
+  return { looked, free: free.length };
 }
 /** The value of the dual: no weights at all can cost less than this. */
 function floorOf({ alpha, theta }) {
@@ -64,11 +79,10 @@ function floorOf({ alpha, theta }) {
 }
 /** One border solved quietly: { theta, alpha, floor, price }. At most `work` numbers are looked at. */
 function solve(Z, y, n, d, c, k, C, rng, { tol = 1e-4, work = 3e7, rounds = 1000 } = {}) {
-  const D = dualOf(Z, y, n, d, c, k, C), most = Math.min(rounds, Math.max(5, Math.floor(work / (2 * n * (d + 4)))));
+  const D = dualOf(Z, y, n, d, c, k, C), most = Math.min(rounds, Math.max(5, Math.floor(work / (4 * n * (d + 4)))));
   let floor = 0, price = 1e300;
   for (let r = 0; r < most && price - floor > tol * price; r++) {
-    sweep(D, rng.order(n), 0, n);
-    if (r % 4 && r < most - 1) continue;
+    sweep(D, rng.order(n), 0, n); settle(D);
     floor = floorOf(D); price = 0;
     for (let j = 0; j <= d; j++) price += 0.5 * D.theta[j] * D.theta[j];
     for (let i = 0, p = 0; i < n; i++, p += d) { let f = D.theta[d]; for (let j = 0; j < d; j++) f += D.theta[j] * Z[p + j]; price += C * Math.max(0, 1 - D.side[i] * f); }
@@ -131,6 +145,11 @@ function painter({ X, Z, y, n, d, k, columns, names, target, show, S, seen }) {
   if (flat) { box.y0 = -0.6; box.y1 = Math.max(1, k - 1) + 0.6; }
   const mid = k === 1 || S.on ? mean : standardise(X, n, d).mean;
   const at = (row) => ({ x: X[row * d + a], y: flat ? y[row] : X[row * d + b] });
+  // the bars keep one order: first the columns in which the two sides differ most, at most 16
+  const pull = new Float64Array(k * (d + 1)), zero = new Float64Array(k * (d + 1)), bars = [];
+  lossAt(Z, y, n, d, k, 1, zero, pull);
+  for (let c = 0; c < k; c++) for (let j = 0; j < d; j++) bars.push([k === 1 ? columns[j] : `${names[c]}: ${columns[j]}`, c * (d + 1) + j]);
+  if (bars.length > 16) bars.sort((u, v) => Math.abs(pull[v[1]]) - Math.abs(pull[u[1]])).length = 16;
   return {
     at,
     plane(state, theta, whole = false) {
@@ -152,9 +171,7 @@ function painter({ X, Z, y, n, d, k, columns, names, target, show, S, seen }) {
       return whole ? { ...view, marks: [], points, axes: { x: columns[a], y: flat ? target : columns[b] } } : view;
     },
     bars(theta) {
-      const list = [];
-      for (let c = 0; c < k; c++) for (let j = 0; j < d; j++) list.push([k === 1 ? columns[j] : `${names[c]}: ${columns[j]}`, theta[c * (d + 1) + j]]);
-      return { title: S.on ? 'Weight of each column, scaled' : 'Weight of each column', items: list.sort((u, v) => Math.abs(v[1]) - Math.abs(u[1])).slice(0, 16).map(([label, value]) => ({ label, value, tone: value < 0 ? 'b' : 'a' })) };
+      return { title: S.on ? 'Weights, scaled' : 'Weights', items: bars.map(([label, o]) => ({ label, value: theta[o], tone: theta[o] < 0 ? 'b' : 'a' })) };
     },
     margins(theta) {
       const count = new Float64Array(BINS.length);
@@ -176,7 +193,7 @@ function flowPath(D, rng, end, steps, rounds) {
     const next = first * (end / first) ** (q / steps), h = next - t, ease = h / (1 + h);
     for (let j = 0; j <= d; j++) theta[j] = old[j] / (1 + h);
     for (let i = 0; i < n; i++) if (alpha[i]) { const v = ease * alpha[i] * D.side[i]; for (let j = 0; j < d; j++) theta[j] += v * D.Z[i * d + j]; theta[d] += v; }
-    for (let r = 0; r < rounds; r++) sweep(D, rng.order(n), 0, n, ease);
+    for (let r = 0; r < rounds; r++) { sweep(D, rng.order(n), 0, n, ease); settle(D, ease); }
     old.set(theta); path.push(theta.slice()); t = next;
   }
   return path;
@@ -185,7 +202,7 @@ function flowPath(D, rng, end, steps, rounds) {
 function landscape(Z, y, n, d, k, C, { columns, names, show, on, rng }) {
   const rows = someRows(n, clip(Math.floor(2e6 / (d + 4)), 60, 1000)), m = rows.length, A = takeRows(Z, d, rows), t = take(y, rows), much = (C * n) / m;
   const best = solve(A, t, m, d, 0, k, much, rng, { tol: 1e-5, work: 3e7 }).theta, D = dualOf(A, t, m, d, 0, k, much);
-  const curve = flowPath(D, rng, 9, 48, clip(Math.floor(4e7 / (48 * 2 * m * (d + 4))), 2, 40));
+  const curve = flowPath(D, rng, 9, 48, clip(Math.floor(2e7 / (48 * 2 * m * (d + 4))), 2, 12));
   const a = d > 1 ? show[0] : 0, b = d > 1 && show[1] !== show[0] ? show[1] : d, rest = new Float64Array(m);
   for (let i = 0; i < m; i++) { rest[i] = (a === d || b === d ? 0 : best[d]); for (let j = 0; j < d; j++) if (j !== a && j !== b) rest[i] += best[j] * A[i * d + j]; rest[i] *= D.side[i]; }
   let fixed = 0;
@@ -204,7 +221,7 @@ function landscape(Z, y, n, d, k, C, { columns, names, show, on, rng }) {
 }
 
 /* ── The run ── */
-function* train({ X, y, n, d, classes, names, columns, target, params, way, rng, show, look }) {
+function* train({ X, y, n, d, classes, names, columns, target, params, way, rng, show, look, data }) {
   const { C, rounds, scale: on } = params, k = classes > 2 ? classes : 1, c1 = d + 1, S = { ...standardise(X, n, d, on), on }, Z = S.X;
   const seen = new Uint8Array(classes);
   for (let i = 0; i < n; i++) seen[y[i]] = 1;
@@ -212,21 +229,22 @@ function* train({ X, y, n, d, classes, names, columns, target, params, way, rng,
   const world = look ? landscape(Z, y, n, d, k, C, { columns, names, show, on, rng: rng.fork('picture') }) : null;
   const tell = { held: 0 }, width = (theta) => { let q = 0; for (let j = 0; j < d; j++) q += theta[j] * theta[j]; return 2 / Math.sqrt(q); };
   let theta = new Float64Array(k * c1), price = lossAt(Z, y, n, d, k, C, theta, null, tell), over = false;
+  const numberOf = (i) => (data?.rows?.[i] ?? i) + 1;         // the number of a row in the whole set
   const first = price, state = () => plain(theta, S, d, k, seen);
   const views = (whole = false) => { world.add(theta); return { plane: paint.plane(state(), theta, whole), 'bars:margins': paint.margins(theta), 'bars:weights': paint.bars(theta), surface: world.surface(whole), flow: world.flow(whole) }; };
-  const values = (more) => { const v = { loss: price, held: tell.held, ...more }, q = k === 1 ? width(theta) : Infinity; if (q < 1e6) v.width = q; return v; };
-  const walk = { pegasos, subgradient, dual }[way], of = walk === subgradient ? rounds : walk === dual ? rounds * n * k : rounds * Math.ceil(n / Math.min(n, params.size));
+  const values = (more) => { const v = { loss: price, support: tell.held, ...more }, q = k === 1 ? width(theta) : Infinity; if (q < 1e6) v.width = q; return v; };
+  const walk = { pegasos, subgradient, dual }[way], of = walk === subgradient ? rounds : walk === dual ? 4 * rounds * n * k : rounds * Math.ceil(n / Math.min(n, params.size));
   const start = { phase: 'start', step: 0, of, values: values() };
   if (look) Object.assign(start, { say: `All weights are 0, so every row lies inside the margin. ${n} rows cost ${say(C)} each${k > 1 ? `, once for each of ${k} borders` : ''}.`, eq: 'objective', put: { J: say(price), C, n }, views: views(true) });
   let end = null;
   if (yield start) over = true;
   // `bring` is how a way hands over its weights: it measures them and keeps them
   const bring = (now) => { theta.set(now); price = lossAt(Z, y, n, d, k, C, theta, null, tell); return values(); };
-  if (!over) end = yield* walk({ Z, y, n, d, k, c1, C, params, rng, look, names, columns, show, paint, views, bring, of });
+  if (!over) end = yield* walk({ Z, y, n, d, k, c1, C, params, rng, look, names, columns, show, paint, views, bring, of, numberOf });
   const step = Math.min(of, end?.step ?? 0);
   if (!over && !end?.stopped) {
     const frame = { phase: 'check', step, of, values: values(end.values) };
-    if (look) Object.assign(frame, { say: end.say ?? `${tell.held} of ${n} rows lie on the margin, inside it or on the wrong side. They alone hold the border.`, eq: end.eq ?? 'width', put: end.put ?? { w: say(2 / width(theta)), n: tell.held } });
+    if (look) Object.assign(frame, { say: end.say ?? `${tell.held} of ${n} rows lie on the margin, inside it or on the wrong side. They alone hold the border.`, eq: end.eq ?? (k === 1 ? 'width' : 'objective'), put: end.put ?? (k === 1 ? { '\\lVert w \\rVert': say(2 / width(theta)) } : { J: say(price), C, n }) });
     if (yield frame) over = true;
   }
   const out = state();
@@ -235,7 +253,7 @@ function* train({ X, y, n, d, classes, names, columns, target, params, way, rng,
   const frame = { phase: 'sure', step, of, values: values(end.values) };
   if (look) {
     const at = (f) => say(100 / (1 + Math.exp(-out.sure * f)));
-    Object.assign(frame, { say: k > 1 ? `The price fell from ${say(first)} to ${say(price)}. A row whose best class leads by 1 gets ${at(1)} % against the second one.` : `The price fell from ${say(first)} to ${say(price)}. A row at f = 1 is ${names[1]} with ${at(1)} %, one on the border with 50 %.`, eq: 'sure', put: { a: say(out.sure) }, views: views() });
+    Object.assign(frame, { say: k > 1 ? `The price ${sayPair(first, price)}. A row whose best class leads by 1 gets ${at(1)} % against the second one.` : `The price ${sayPair(first, price)}. At f = 1 the class ${names[1]} has the probability ${at(1)} %, on the border 50 %.`, eq: 'sure', put: { a: say(out.sure) }, views: views() });
   }
   yield frame;
   return out;
@@ -243,10 +261,9 @@ function* train({ X, y, n, d, classes, names, columns, target, params, way, rng,
 
 // which updates of a run get a picture: the first six one by one, then at even distances of their logarithm, at most `most`
 const pace = (of, most = 130) => { const f = Math.max(1.001, (of / 6) ** (1 / most)); let next = 7; return (t) => { if (t <= 6) return true; if (t < next) return false; next = Math.max(t + 1, Math.ceil(t * f)); return true; }; };
-const WORK = 1e7;                                        // so many numbers are looked at between two frames that nobody watches
 
 /** Pegasos: step t has the length 1/(λt), λ = 1/(nC). Shrinking by 1 − 1/t, a push from every drawn row inside the margin, a ball for the weights. */
-function* pegasos({ Z, y, n, d, k, c1, C, params, rng, look, names, paint, views, bring, of }) {
+function* pegasos({ Z, y, n, d, k, c1, C, params, rng, look, names, paint, views, bring, of, numberOf }) {
   const size = Math.min(n, params.size), many = Math.ceil(n / size), theta = new Float64Array(k * c1), mean = params.mean ? new Float64Array(k * c1) : null, push = new Float64Array(k * c1), ball = Math.sqrt(n * C);
   const shown = look ? pace(of) : null, fresh = (round) => round <= 5 || round % Math.ceil(params.rounds / 40) === 0;
   let t = 0, work = 0, now = null;
@@ -273,7 +290,7 @@ function* pegasos({ Z, y, n, d, k, c1, C, params, rng, look, names, paint, views
       const near = look && t <= 6, row = order[from];
       if (near) {
         const whose = k > 1 ? ` for ${names[0]}` : '';
-        const frame = { phase: 'measure', step: t - 1, of, say: m === 1 ? `Row ${row + 1} is drawn. Its margin${whose} is ${say(one)}, so it lies ${one < 1 ? 'inside and pushes' : 'outside and does not push'}.` : `${m} rows are drawn. ${inside} margins are below 1, these rows push.`, eq: 'hinge', put: m === 1 ? { m: say(one) } : { n: inside }, values: now ?? bring(theta), views: { plane: { marks: Array.from(order.subarray(from, Math.min(to, from + 6)), (r) => ({ ...paint.at(r), label: `row ${r + 1}`, tone: 'main' })) } } };
+        const frame = { phase: 'measure', step: t - 1, of, say: m === 1 ? `Row ${numberOf(row)} is drawn. Its margin${whose} is ${say(one)}, so it lies ${one < 1 ? 'inside and pushes' : 'outside and does not push'}.` : `${m} rows are drawn. ${inside} margins are below 1, these rows push.`, eq: 'hinge', put: m === 1 ? { m_i: say(one) } : { 'm_i < 1': `${inside} times` }, values: now ?? bring(theta), views: { plane: { marks: Array.from(order.subarray(from, Math.min(to, from + 6)), (r) => ({ ...paint.at(r), label: `row ${numberOf(r)}`, tone: 'main' })) } } };
         if (yield frame) return { stopped: true };
       }
       const keep = 1 - 1 / t, a = (n * C) / (t * m);
@@ -302,7 +319,7 @@ function* proof({ Z, y, n, d, k, C, rng, look, now, step }) {
   const out = { step, values: now.raw === undefined ? {} : { raw: now.raw } };
   if (!look || n * d * k > 2e5) return out;
   let floor = 0;
-  for (let c = 0; c < k; c++) floor += solve(Z, y, n, d, c, k, C, rng, { tol: 1e-5, work: 2e7 / k }).floor;
+  for (let c = 0; c < k; c++) floor += solve(Z, y, n, d, c, k, C, rng.fork(`proof ${c}`), { tol: 1e-5, work: 2e7 / k }).floor;
   const over = 100 * (now.loss / floor - 1);
   return { ...out, eq: 'gap', put: { J: say(now.loss, 5), D: say(floor, 5) }, say: `The dual proves that no weights cost less than ${say(floor, 4)}. This run ended at ${say(now.loss, 4)}, ${over < 0.01 ? 'the same to 0.01 %' : `${say(over, 2)} % above`}.` };
 }
@@ -315,7 +332,7 @@ function* subgradient({ Z, y, n, d, k, c1, C, params, rng, look, columns, show, 
     const eta = Math.min(1 / lambda, fall ? rate / (1 + lambda * rate * round) : rate), near = look && round <= 4;
     if (near) {
       const j = show[0];
-      if (yield { phase: 'measure', step: round - 1, of, say: `${tell.held} of ${n} rows are inside and push. Together they move the weight of ${columns[j]} ${grad[j] <= 0 ? 'up' : 'down'}: the subgradient is ${say(grad[j])}.`, eq: 'slope', put: { 'dJ/dw': say(grad[j]), 'dJ/db': say(grad[d]) }, values: now }) return { stopped: true };
+      if (yield { phase: 'measure', step: round - 1, of, say: `${tell.held} of ${n} rows are inside and push. Together they move the weight of ${columns[j]} ${grad[j] <= 0 ? 'up' : 'down'}: the subgradient is ${say(grad[j])}.`, eq: 'slope', put: { '\\partial J / \\partial w_j': say(grad[j]), '\\partial J / \\partial b': say(grad[d]) }, values: now }) return { stopped: true };
     }
     for (let j = 0; j < theta.length; j++) theta[j] -= eta * lambda * grad[j];
     price = lossAt(Z, y, n, d, k, C, theta, grad, tell);
@@ -327,15 +344,15 @@ function* subgradient({ Z, y, n, d, k, c1, C, params, rng, look, columns, show, 
     if (moved) { now = bring(best); moved = false; }
     now = { ...now, raw: price };
     const frame = { phase: 'step', step: round, of, values: now };
-    if (look) Object.assign(frame, { say: `Round ${round}: a step of length ${say(eta)} leads to the price ${say(price)}. ${price > low ? `The best so far is ${say(low)}.` : 'That is the best so far.'}`, eq: 'step', put: { eta: say(eta), w: say(theta[show[0]]) }, views: views() });
+    if (look) Object.assign(frame, { say: `Round ${round}: a step of length ${say(eta)} leads to the price ${say(price)}. ${price > low ? `The best so far is ${say(low)}.` : 'That is the best so far.'}`, eq: 'step', put: { eta: say(eta), w_j: say(theta[show[0]]) }, views: views() });
     if (yield frame) return { stopped: true };
   }
   return yield* proof({ Z, y, n, d, k, C, rng, look, now, step: of });
 }
 
 /** Coordinate ascent on the dual: one row after the other gets the α that is best for it. Price and floor meet at the answer. */
-function* dual({ Z, y, n, d, k, c1, C, params, rng, look, names, paint, views, bring, of }) {
-  const parts = Array.from({ length: k }, (_, c) => dualOf(Z, y, n, d, c, k, C)), all = new Float64Array(k * c1), shown = look ? pace(of) : null, cells = n * (d + 4) * k;
+function* dual({ Z, y, n, d, k, c1, C, params, rng, look, names, paint, views, bring, of, numberOf }) {
+  const parts = Array.from({ length: k }, (_, c) => dualOf(Z, y, n, d, c, k, C)), all = new Float64Array(k * c1), shown = look ? pace(of) : null, turns = look ? pace(params.rounds, 50) : null, cells = n * (d + 4) * k;
   const bound = () => parts.reduce((a, D) => a + floorOf(D), 0), join = () => { parts.forEach((D, c) => all.set(D.theta, c * c1)); return all; };
   let t = 0, work = 0, now = bring(all), floor = 0, round = 0, done = false;
   const measure = () => { now = bring(join()); floor = bound(); now.floor = floor; now.gap = Math.max(0, now.loss - floor); };
@@ -355,7 +372,7 @@ function* dual({ Z, y, n, d, k, c1, C, params, rng, look, names, paint, views, b
           for (let j = 0; j < d; j++) m += D.theta[j] * Z[i * d + j];
           m *= D.side[i];
           const who = k > 1 ? ` for ${names[c]}` : '';
-          if (yield { phase: 'measure', step: t, of, say: `Row ${i + 1} has the margin ${say(m)}${who}. ${m < 1 ? 'That is below 1, so its weight should grow.' : before > 0 ? 'That is more than 1, so its weight should fall.' : 'That is enough, its weight stays 0.'}`, eq: 'hinge', put: { m: say(m) }, values: now, views: { plane: { marks: [{ ...paint.at(i), label: `row ${i + 1}`, tone: 'main' }] } } }) return { stopped: true };
+          if (yield { phase: 'measure', step: t, of, say: `Row ${numberOf(i)} has the margin ${say(m)}${who}. ${m < 1 ? 'That is below 1, so its weight should grow.' : before > 0 ? 'That is more than 1, so its weight should fall.' : 'That is enough, its weight stays 0.'}`, eq: 'hinge', put: { m_i: say(m) }, values: now, views: { plane: { marks: [{ ...paint.at(i), label: `row ${numberOf(i)}`, tone: 'main' }] } } }) return { stopped: true };
         }
         sweep(D, order, q, stop);
         t += stop - q; work += 2 * (stop - q) * (d + 4); q = stop;
@@ -363,11 +380,21 @@ function* dual({ Z, y, n, d, k, c1, C, params, rng, look, names, paint, views, b
           measure();
           const free = before - (m - 1) / D.square[i], after = D.alpha[i];
           const frame = { phase: near ? 'clip' : 'round', step: t, of, values: now, views: views() };
-          if (near) Object.assign(frame, { say: `The best weight for row ${i + 1} alone is ${say(free)}. ${free > C ? `More than C is not allowed, so it gets ${say(C)}.` : free < 0 ? 'Less than 0 is not allowed, so it gets 0.' : 'That lies between 0 and C, so it gets it.'}`, eq: 'clip', put: { alpha: say(after), m: say(m), C } });
-          else Object.assign(frame, { say: `Round ${round}, row ${t} in all: the price is ${say(now.loss, 4)}, and no weights can cost less than ${say(floor, 4)}.`, eq: 'gap', put: { J: say(now.loss, 4), D: say(floor, 4) } });
+          if (near) Object.assign(frame, { say: `The best weight for row ${numberOf(i)} alone is ${say(free)}. ${free > C ? `More than C is not allowed, so it gets ${say(C)}.` : free < 0 ? 'Less than 0 is not allowed, so it gets 0.' : 'That lies between 0 and C, so it gets it.'}`, eq: 'clip', put: { alpha_i: say(after), m_i: say(m), C } });
+          else Object.assign(frame, { say: `Round ${round}, ${t} rows looked at: the price is ${say(now.loss, 4)}, and no weights can cost less than ${say(floor, 4)}.`, eq: 'gap', put: { J: say(now.loss, 4), D: say(floor, 4) } });
           if (yield frame) return { stopped: true };
         } else if (work >= WORK && (q < n || c < k - 1)) { work = 0; if (yield { phase: 'round', step: t, of, values: now }) { bring(join()); return { stopped: true }; } }
       }
+    }
+    let extra = 0, free = 0;
+    for (const D of parts) {
+      const s = settle(D);
+      extra += s.looked; free += s.free; t += s.looked; work += 2 * s.looked * (d + 4);
+      if (!look && work >= WORK) { work = 0; if (yield { phase: 'free', step: t, of, values: now }) { bring(join()); return { stopped: true }; } }
+    }
+    if (look && turns(round)) {
+      measure();
+      if (yield { phase: 'free', step: t, of, values: now, views: views(), eq: 'gap', put: { J: say(now.loss, 4), D: say(floor, 4) }, say: !extra ? `Round ${round}: no row lies strictly between 0 and C, so none gets extra turns.` : `Round ${round}: ${free === 1 ? 'one row lies' : `${free} rows lie`} strictly between 0 and C. ${extra} extra turns for ${free === 1 ? 'it' : 'them'} alone bring the price to ${say(now.loss, 4)}.` }) return { stopped: true };
     }
     if (cells < 2e6 || round % 5 === 0 || round === params.rounds) { measure(); work += 2 * cells; done = now.gap <= params.tol * now.loss; }
     if (!look && (done || cells > 20000 || round % 50 === 0 || round === params.rounds)) { work = 0; if (yield { phase: 'round', step: t, of, values: now }) return { stopped: true }; }
@@ -380,22 +407,23 @@ function* dual({ Z, y, n, d, k, c1, C, params, rng, look, names, paint, views, b
   return { ...out, eq: 'gap', put: { J: say(now.loss, 5), D: say(floor, 5) }, say: done ? `Done after ${round} rounds: at most ${say(share, 2)} % above the best price. Weights α at 0: ${none}, between: ${free}, at C: ${full}.` : `The rounds are over. The price is still up to ${say(share, 2)} % above the best one. More rounds or a smaller C help.` };
 }
 
-/* ── Rows in pieces: Pegasos does not care where its rows come from ── */
+/* ── Rows in pieces: always by Pegasos, which does not care where its rows come from. The other two ways need all rows at once ── */
 const stream = {
-  passes: [1, 20], exact: false,
-  begin({ d, classes, params, rng, stats, bytes }) {
+  passes: [1, 20, 2], exact: false, rows: ({ d, classes }) => [1, clip(Math.floor(1e7 / ((d + 6) * (classes > 2 ? classes : 1))), 256, 65536)],
+  begin({ d, classes, params, way, stats }) {
     const k = classes > 2 ? classes : 1, c1 = d + 1, n = Math.max(1, stats.n), on = params.scale;
-    return { d, k, c1, n, C: params.C, rng, mean: on ? Float64Array.from(stats.mean) : new Float64Array(d), scale: on ? Float64Array.from(stats.scale, (v) => (v > 0 ? v : 1)) : new Float64Array(d).fill(1), seen: new Uint8Array(classes), theta: new Float64Array(k * c1), avg: new Float64Array(k * c1), t: 0, size: Math.max(8, params.size), pass: -1, kept: [], sides: [], met: 0, loss: 0, count: 0, bytes };
+    return { d, k, c1, n, C: params.C, way, mean: on ? Float64Array.from(stats.mean) : new Float64Array(d), scale: on ? Float64Array.from(stats.scale, (v) => (v > 0 ? v : 1)) : new Float64Array(d).fill(1), seen: new Uint8Array(classes), theta: new Float64Array(k * c1), avg: new Float64Array(k * c1), t: 0, size: Math.max(8, params.size), pass: -1, kept: [], sides: [], met: 0, loss: 0, count: 0 };
   },
-  piece(s, { X, y, n }, { pass }) {
-    const { d, k, c1, C, theta, avg, mean, scale, seen, size } = s, ball = Math.sqrt(s.n * C), z = new Float64Array(d), push = new Float64Array(k * c1), order = s.rng.order(n);
+  piece(s, { X, y, n }, { pass, rng, look }) {
+    if (!n) return { phase: s.way === 'dual' ? 'measure' : 'step', values: {} };
+    const { d, k, c1, C, theta, avg, mean, scale, seen, size } = s, ball = Math.sqrt(s.n * C), z = new Float64Array(d), push = new Float64Array(k * c1), order = rng.order(n);
     if (pass !== s.pass) { s.pass = pass; s.kept = []; s.sides = []; s.met = 0; s.loss = 0; s.count = 0; }
     let hinge = 0, wrong = 0;
     for (let from = 0; from < n; from += size) {
       const to = Math.min(n, from + size), m = to - from;
       s.t++; push.fill(0);
       for (let q = from; q < to; q++) {
-        const r = order[q], p = r * d, place = s.met++ < 3000 ? s.sides.length : s.rng.int(s.met);       // a fair sample of the scores before a row was learned
+        const r = order[q], p = r * d, place = s.met++ < 3000 ? s.sides.length : rng.int(s.met);       // a fair sample of the scores before a row was learned
         let best = -Infinity, said = 0;
         seen[y[r]] = 1;
         for (let j = 0; j < d; j++) z[j] = (X[p + j] - mean[j]) / scale[j];
@@ -420,15 +448,17 @@ const stream = {
     let size2 = 0;
     for (const v of avg) size2 += v * v;
     const loss = 0.5 * size2 + C * s.n * (s.loss / s.count);
-    return { phase: 'step', values: { loss, wrong: wrong / n }, say: `${n} more rows, ${s.t} steps so far. ${say((100 * wrong) / n)} % of them were wrong before they were learned.`, eq: 'pegasos', put: { t: s.t, n: s.n } };
+    const frame = { phase: s.way === 'dual' ? 'measure' : 'step', values: { loss, wrong: wrong / n } };
+    if (look) Object.assign(frame, { say: `${s.way === 'pegasos' ? '' : 'In pieces the rows are always learned by Pegasos. '}After ${s.t} steps ${say((100 * wrong) / n)} % of the next ${n} rows were wrong before they were learned.`, eq: 'pegasos', put: { t: s.t, n: s.n } });
+    return frame;
   },
   end(s) {
     const out = plain(s.avg, s, s.d, s.k, s.seen), m = s.sides.length, G = Float64Array.from(s.kept);
     if (m) out.sure = s.k === 1 ? slopeOf(pairUp(G), s.sides, m, 2) : slopeOf(G, s.sides, m, s.k);
     return out;
   },
-  keep: ({ rng, mean, scale, seen, theta, avg, ...rest }) => ({ ...rest, mean: [...mean], scale: [...scale], seen: [...seen], theta: [...theta], avg: [...avg] }),
-  back: (j, { rng }) => ({ ...j, rng, mean: Float64Array.from(j.mean), scale: Float64Array.from(j.scale), seen: Uint8Array.from(j.seen), theta: Float64Array.from(j.theta), avg: Float64Array.from(j.avg) }),
+  keep: (s) => ({ ...s, kept: [...s.kept], sides: [...s.sides] }),
+  back: (j) => ({ ...j }),
 };
 
 export default {
@@ -442,7 +472,7 @@ export default {
     { id: 'mean', label: 'Take the mean of the steps', kind: 'switch', def: true, ways: ['pegasos'], say: 'The answer is a mean of all weights on the way, and late ones count more.' },
     { id: 'rate', label: 'First step length', sign: '\\eta_0', kind: 'number', min: 0.01, max: 10, step: 0.01, def: 1, log: true, ways: ['subgradient'], say: 'How far the first step goes against the subgradient.' },
     { id: 'fall', label: 'Let the steps shrink', kind: 'switch', def: true, ways: ['subgradient'], say: 'Steps of one length never come to rest at a kink, shrinking ones do.' },
-    { id: 'tol', label: 'Good enough', sign: '\\varepsilon', kind: 'number', min: 1e-6, max: 0.1, step: 1e-6, def: 1e-3, log: true, ways: ['dual'], say: 'Stop when the price is proven to be at most this share above the best one.' },
+    { id: 'tol', label: 'Good enough', sign: '\\varepsilon', kind: 'number', min: 1e-9, max: 0.1, step: 1e-9, def: 1e-3, log: true, ways: ['dual'], say: 'Stop when the price is proven to be at most this share above the best one.' },
     { id: 'scale', label: 'Bring columns to one scale', kind: 'switch', def: true, say: 'Every column gets mean 0 and deviation 1 first, so the margin treats them alike.' },
   ],
   ways: [
@@ -453,7 +483,7 @@ export default {
   where: ['browser', 'server'],
   cost({ n, d, params, way, classes = 2, look }) {
     const k = classes > 2 ? classes : 1, cell = n * (d + 6) * k, rounds = params.rounds, pictures = look ? 140 * (5 * cell + 4e4 * k + 1200 * d * k) + 3e8 : 0;
-    const walk = { dual: 5 * cell, pegasos: 4 * cell + 8 * (n / params.size) * k * (d + 4), subgradient: 3 * cell }[way ?? 'dual'];
+    const walk = { dual: 9 * cell, pegasos: 6 * cell + 14 * (n / params.size) * k * (d + 4), subgradient: 3 * cell }[way ?? 'dual'];
     return { ops: rounds * walk + pictures + 3e8 + 8 * n * d, bytes: 8 * n * d + (way === 'dual' || !way ? 21 * n * k : 8 * n) + 64 * k * d + 1.2e7 + Math.min(4e7, 24000 * d) + (look ? 1.2e7 : 0) };
   },
   grads: ({ X, y, n, d, classes, rng }) => {

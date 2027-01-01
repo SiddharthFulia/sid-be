@@ -146,12 +146,12 @@ const predict = (state, X, n) => {
 };
 
 /* ── How good is a k? Every asked row is left out once, and the others answer for it ── */
-/** One list of shares for each k of ks: lists[a] is asked × wide. The neighbours are looked for once, for the greatest k. */
-function leftOut(state, asked, ks, rows = null) {
+/** One list of shares for each k of ks: lists[a] is asked × wide. The neighbours are looked for once, for the greatest k. own: a row may ask itself, too. */
+function leftOut(state, asked, ks, rows = null, own = false) {
   const { Z, w, classes } = state, wide = classes || 1, most = ks[ks.length - 1], look = seeker(state, most, rows), one = new Float64Array(wide);
   const lists = ks.map(() => new Float64Array(asked.length * wide));
   for (let i = 0; i < asked.length; i++) {
-    const have = look.ask(Z, asked[i] * w, asked[i]);
+    const have = look.ask(Z, asked[i] * w, own ? -1 : asked[i]);
     ks.forEach((k, a) => { vote(look.near, look.far, Math.min(k, have), state, one); lists[a].set(one, i * wide); });
   }
   return { lists, looked: look.looked() / Math.max(1, asked.length) };
@@ -311,18 +311,18 @@ function* watched(input, state, pack) {
   let step = 0, loss = blind(y, n, classes), distances = 0;
 
   /* rows are kept, more and more of them */
-  const stored = new Uint8Array(n), curve = { x: [], y: [] };
+  const stored = new Uint8Array(n), curve = [];
   for (const [s, m] of sizes.entries()) {
     for (let i = s ? sizes[s - 1] : 0; i < m; i++) stored[order[i]] = 1;
     const rows = order.slice(0, m), part = m === n ? whole : { ...state, ...some(state, rows) }, pictured = m === n ? last : paint.field(part);
     if (n > 1) { const { lists } = m === n ? leftOut(whole, asked, [Math.min(k, n - 1)]) : leftOut(state, asked, [Math.min(k, m)], rows); loss = errorOf(lists[0], asked, state); }
-    distances = m; curve.x.push(m); curve.y.push(loss);
+    distances = m; curve.push(loss);
     const frame = {
-      phase: 'store', step: step++, of, eq: 'error', put: { n: m, e: say(loss) }, values: { loss, distances },
+      phase: 'store', step: step++, of, eq: 'error', put: { n: m, E: say(loss) }, values: { loss, distances },
       say: m < n ? `${m} rows are kept, nothing else is learned. With them ${errorSays(loss)}.` : `All ${n} rows are kept. Asked about rows that are left out one by one, ${errorSays(loss)}.`,
-      views: { plane: { ...(s ? {} : { axes: paint.axes }), ...planeOf(pictured), points: paint.points(stored, !s) }, 'series:rows': { title: 'Error against the number of rows kept', x: curve.x.slice(), lines: [{ label: classes ? 'share of wrong answers' : 'mean squared error', y: curve.y.slice(), tone: 'main' }], axes: { x: 'rows kept', y: classes ? 'wrong' : 'error' } } },
+      views: { plane: { ...(s ? {} : { axes: paint.axes }), ...planeOf(pictured), points: paint.points(stored, !s) }, 'series:rows': { title: 'Error by rows kept', x: sizes.slice(), lines: [{ label: classes ? 'share of wrong answers' : 'mean squared error', y: sizes.map((_, i) => curve[i] ?? NaN), tone: 'main' }], axes: { x: 'rows kept', y: classes ? 'wrong' : 'error' } } },
     };
-    if (!s) Object.assign(frame.views, { bars: votes(near, far, 0), 'series:k': overK(0), 'series:parts': inParts(0), ...(byTree ? { tree: { title: 'The k-d tree', nodes: [{ id: 0, label: `${n} rows`, n }] } } : {}) });
+    if (!s) Object.assign(frame.views, { bars: votes(near, far, 0), 'series:k': overK(0), 'series:parts': inParts(0), ...(byTree ? { tree: { title: 'The k-d tree', nodes: [{ id: 0, label: 'all rows', n }] } } : {}) });
     if (yield frame) { state.tree = byTree ? full : null; return pack(); }
   }
 
@@ -343,12 +343,12 @@ function* watched(input, state, pack) {
     for (const e of downs) {
       path.push(e.next);
       const j = full.dim[e.node], v = kind === 3 ? e.value : back(j, e.value), c = kind === 3 ? full.cut[e.node] : back(j, full.cut[e.node]);
-      if (yield { phase: 'down', step: step++, of, eq: 'cut', put: { c: say(c), q: say(v) }, say: `The question has ${columns[j] ?? 'no length'} ${near4(v)}, the cut is at ${near4(c)}. It goes to the ${v < c ? 'left' : 'right'}, where ${full.to[e.next] - full.from[e.next]} rows are.`, values: { loss }, views: { plane: { lines, marks: mark() }, tree: { nodes: picture.nodes, lit: [e.next], path: path.slice() } } }) return pack();
+      if (yield { phase: 'down', step: step++, of, eq: 'cut', put: { c: say(c), q_j: say(v) }, say: `The question has ${columns[j] ?? 'no length'} ${near4(v)}, the cut is at ${near4(c)}. It goes to the ${v < c ? 'left' : 'right'}, where ${full.to[e.next] - full.from[e.next]} rows are.`, values: { loss }, views: { plane: { lines, marks: mark() }, tree: { nodes: picture.nodes, lit: [e.next], path: path.slice() } } }) return pack();
     }
     const rowsOf = (i) => { for (let r = full.from[i]; r < full.to[i]; r++) seenRows.push(full.order[r]); };
     rowsOf(leaf.node);
     const first = seekIn(seenRows);
-    if (yield { phase: 'down', step: step++, of, eq: 'distance', put: { d: say(real(first.far[first.have - 1], kind)) }, say: `${seenRows.length} rows are in this leaf. Their distances are measured. Number ${first.have} of the nearest is ${say(real(first.far[first.have - 1], kind))} away.`, values: { loss, distances: seenRows.length }, views: { plane: { marks: mark(), lit: paint.shown(seenRows), ...withLines(paint.reach(zq, reached(first)), lines) }, tree: { nodes: picture.nodes, lit: [leaf.node], path: path.slice() } } }) return pack();
+    if (yield { phase: 'down', step: step++, of, eq: 'distance', put: { k: first.have, r_k: say(real(first.far[first.have - 1], kind)) }, say: `${seenRows.length} rows are in this leaf. Their distances are measured. Number ${first.have} of the nearest is ${say(real(first.far[first.have - 1], kind))} away.`, values: { loss, distances: seenRows.length }, views: { plane: { marks: mark(), lit: paint.shown(seenRows), ...withLines(paint.reach(zq, reached(first)), lines) }, tree: { nodes: picture.nodes, lit: [leaf.node], path: path.slice() } } }) return pack();
     /* back up: which of the other sides can hold a nearer row? */
     const visited = new Set(path);
     let skipped = 0, b = 0;
@@ -359,7 +359,7 @@ function* watched(input, state, pack) {
       b++;
       const now = seekIn(seenRows), low = real(e.low, kind), worst = real(e.worst, kind), few = e.have < k;
       const text = few ? `Only ${e.have} neighbours are found yet, so the other side with ${size} rows is opened too.` : shut ? `The other side is at least ${say(low)} away, neighbour ${k} only ${say(worst)}. Its ${size} rows are left out.` : `The other side is ${say(low)} away, nearer than neighbour ${k} with ${say(worst)}. Its ${size} rows are looked at.`;
-      if (yield { phase: 'back', step: step++, of, eq: 'bound', put: { low: say(low), r: say(worst) }, say: text, values: { loss, distances: seenRows.length }, views: { plane: { marks: mark(), lit: paint.shown(seenRows), ...withLines(paint.reach(zq, reached(now)), lines) }, tree: { lit: [e.node], path: [...visited].filter((i) => picture.nodes.some((v) => v.id === i)) } } }) return pack();
+      if (yield { phase: 'back', step: step++, of, eq: 'bound', put: { 'Delta(q, B)': say(low), r_k: say(worst) }, say: text, values: { loss, distances: seenRows.length }, views: { plane: { marks: mark(), lit: paint.shown(seenRows), ...withLines(paint.reach(zq, reached(now)), lines) }, tree: { lit: [e.node], path: [...visited].filter((i) => picture.nodes.some((v) => v.id === i)) } } }) return pack();
       if (t === turns.length - 1) break;
     }
     if (!backs.length) yield { phase: 'back', step: step++, of, say: 'There is no other side, so the walk ends here.', values: { loss, distances: seenRows.length } };
@@ -367,7 +367,7 @@ function* watched(input, state, pack) {
   } else {
     for (let g = 1; g <= groups; g++) {
       const m = Math.round((g * n) / groups), now = seekIn(null, m), r = real(now.far[now.have - 1], kind);
-      if (yield { phase: 'measure', step: step++, of, eq: 'distance', put: { i: m, d: say(r) }, say: `The distances to rows 1 to ${m} are measured. Of these, number ${now.have} of the nearest is ${say(r)} away.`, values: { loss, distances: m }, views: { plane: { marks: mark(), lit: paint.shown(now.near.slice(0, now.have)), ...withLines(paint.reach(zq, reached(now)), []) } } }) return pack();
+      if (yield { phase: 'measure', step: step++, of, eq: 'distance', put: { m, r_k: say(r) }, say: `The distances to rows 1 to ${m} are measured. Of these, number ${now.have} of the nearest is ${say(r)} away.`, values: { loss, distances: m }, views: { plane: { marks: mark(), lit: paint.shown(now.near.slice(0, now.have)), ...withLines(paint.reach(zq, reached(now)), []) } } }) return pack();
     }
     distances = n;
   }
@@ -379,22 +379,22 @@ function* watched(input, state, pack) {
   const links = near.length <= 40 ? Array.from(near, (r) => { const [a, b] = paint.at(r); return [spot[0], spot[1] ?? height, a, b, classes ? tone(y[r]) : 'main']; }) : null;
   const words = classes ? Array.from(one, (s, c) => [s, c]).filter(([s]) => s > 0).sort((a, b) => b[0] - a[0] || a[1] - b[1]).slice(0, 3).map(([s, c]) => `${paint.word(c)} ${say(100 * s)} %`).join(', ') : '';
   const share = byTree ? ` ${used} of ${n} distances were needed.` : '';
-  if (yield { phase: 'vote', step: step++, of, eq: classes ? 'vote' : 'mean', put: classes ? { k: have, p: say(one[winner]) } : { k: have, y: say(one[0]) }, say: classes ? `The ${have} nearest say: ${words}.${share}` : `The ${state.closer ? 'weighted mean' : 'mean'} of ${target} over the ${have} nearest is ${say(one[0])}.${share}`, values: { loss, distances }, views: { plane: { marks: mark(height), lit: paint.shown(near), links, ...withLines(paint.reach(zq, reached({ have, far })), []) }, bars: votes(near, far, have), ...(byTree ? { tree: { lit: null } } : {}) } }) return pack();
+  if (yield { phase: 'vote', step: step++, of, eq: classes ? 'vote' : 'mean', put: classes ? { k: have, 'hat p_c': say(one[winner]) } : { k: have, 'hat y': say(one[0]) }, say: classes ? `The ${have} nearest say: ${words}.${share}` : `The ${state.closer ? 'weighted mean' : 'mean'} of ${target} over the ${have} nearest is ${say(one[0])}.${share}`, values: { loss, distances }, views: { plane: { marks: mark(height), lit: paint.shown(near), links, ...withLines(paint.reach(zq, reached({ have, far })), []) }, bars: votes(near, far, have), ...(byTree ? { tree: { lit: null } } : {}) } }) return pack();
 
   /* every k is tried on the same rows */
   let chosen = state.k;
   if (ks.length) {
-    const { lists } = leftOut(whole, asked, ks), miss = lists.map((l) => errorOf(l, asked, state)), own = ks.map((v) => ownError(v)), parts = halves.length > 1 && asked.length > 1 ? partsOf(state, asked, halves, rng.fork('halves')) : [];
+    const { lists } = leftOut(whole, asked, ks), miss = lists.map((l) => errorOf(l, asked, state)), own = leftOut(whole, asked, ks, null, true).lists.map((l) => errorOf(l, asked, state)), parts = halves.length > 1 && asked.length > 1 ? partsOf(state, asked, halves, rng.fork('halves')) : [];
     let low = 0;
     for (let a = 1; a < ks.length; a++) if (miss[a] <= miss[low]) low = a;
     for (let a = 0; a < ks.length; a++) {
       const p = parts[a], more = p ? ` With other rows the answer would change by ${say(Math.sqrt(p.chance))}.` : '';
-      if (yield { phase: 'choose', step: step++, of, eq: 'parts', put: { k: ks[a], e: say(miss[a]) }, say: `With k = ${ks[a]}, ${errorSays(miss[a])}.${more}`, values: { loss }, views: { ...(a ? {} : { plane: { links: null, lit: [], marks: [], rings: null, lines: answerLine(last) } }), 'series:k': overK(a + 1, miss, own), 'series:parts': inParts(Math.min(a + 1, parts.length), parts) } }) return pack();
+      if (yield { phase: 'choose', step: step++, of, eq: 'parts', put: { k: ks[a], 'E(k)': say(miss[a]) }, say: `With k = ${ks[a]}, ${errorSays(miss[a])}.${more}`, values: { loss }, views: { ...(a ? {} : { plane: { links: null, lit: [], marks: [], rings: null, lines: answerLine(last) } }), 'series:k': overK(a + 1, miss, own), 'series:parts': inParts(Math.min(a + 1, parts.length), parts) } }) return pack();
     }
     if (params.pick) { chosen = ks[low]; loss = miss[low]; }
     state.k = chosen;
     const after = chosen === k ? last : paint.field({ ...whole, k: chosen, last: null });
-    yield { phase: 'done', step: step++, of, eq: 'error', put: { n, e: say(loss) }, say: params.pick ? `k = ${chosen} has the smallest error and is kept: ${errorSays(loss)}.` : ks[low] === chosen || miss[low] === miss[ks.indexOf(chosen)] ? `k = ${chosen} is as good as the best one: ${errorSays(loss)}.` : `With k = ${chosen}, ${errorSays(loss)}. The smallest error, ${say(classes ? 100 * miss[low] : miss[low])}${classes ? ' %' : ''}, belongs to k = ${ks[low]}.`, values: { loss, distances }, views: { plane: planeOf(after), 'series:k': { at: chosen } } };
+    yield { phase: 'done', step: step++, of, eq: 'error', put: { n, E: say(loss) }, say: params.pick ? `k = ${chosen} has the smallest error and is kept: ${errorSays(loss)}.` : ks[low] === chosen || miss[low] === miss[ks.indexOf(chosen)] ? `k = ${chosen} is as good as the best one: ${errorSays(loss)}.` : `With k = ${chosen}, ${errorSays(loss)}. The smallest error, ${say(classes ? 100 * miss[low] : miss[low])}${classes ? ' %' : ''}, belongs to k = ${ks[low]}.`, values: { loss, distances }, views: { plane: planeOf(after), 'series:k': { at: chosen } } };
   } else {
     yield { phase: 'choose', step: step++, of, say: 'With a single row there is nothing to compare: it answers every question.', values: { loss } };
     yield { phase: 'done', step: step++, of: Math.max(of, step), say: 'One row is kept, and it gives every answer.', values: { loss, distances } };
@@ -408,17 +408,15 @@ function* watched(input, state, pack) {
   /** The k nearest among some rows only, or among the first m. */
   function seekIn(list, m = 0) { const s = seeker({ ...state, tree: null }, k, list ?? Int32Array.from({ length: m }, (_, i) => i)), h = s.ask(asks, 0); return { near: s.near, far: s.far, have: h }; }
   function votes(list, dist, m) {
-    if (classes) { const s = new Float64Array(classes); if (m) vote(list, dist, m, state, s); return { title: 'The vote for the question', limit: 1, items: Array.from({ length: Math.min(classes, 24) }, (_, c) => ({ label: paint.word(c), value: s[c], tone: tone(c) })) }; }
+    if (classes) { const s = new Float64Array(classes); if (m) vote(list, dist, m, state, s); return { title: 'The vote', limit: 1, items: Array.from({ length: Math.min(classes, 24) }, (_, c) => ({ label: paint.word(c), value: s[c], tone: tone(c) })) }; }
     const s = new Float64Array(1); if (m) vote(list, dist, m, state, s);
     return { title: `${target} of the nearest rows`, items: [...Array.from({ length: Math.min(k, n, 12) }, (_, i) => ({ label: `neighbour ${i + 1}`, value: m ? y[list[i]] : 0, tone: 'a' })), { label: 'their mean', value: s[0], tone: 'main' }] };
   }
-  /** Rows that may ask themselves, too: the error that says nothing. */
-  function ownError(v) { const s = seeker(whole, v), o = new Float64Array(asked.length * wide), t = new Float64Array(wide); for (let i = 0; i < asked.length; i++) { const h = s.ask(Z, asked[i] * w); vote(s.near, s.far, h, state, t); o.set(t, i * wide); } return errorOf(o, asked, state); }
   function overK(m, miss = [], own = []) {
-    return { title: 'Error for every k', x: ks.length ? ks : [1], lines: [{ label: 'rows left out', y: miss.slice(0, m), tone: 'main' }, { label: 'rows that may ask themselves', y: own.slice(0, m), tone: 'quiet', dash: true }], axes: { x: 'k', y: classes ? 'wrong' : 'error' }, at: Math.min(state.k, ks.length ? ks[ks.length - 1] : 1) };
+    return { title: 'Error by k', x: ks.length ? ks : [1], lines: [{ label: 'rows left out', y: miss.slice(0, m), tone: 'main' }, { label: 'rows that may ask themselves', y: own.slice(0, m), tone: 'quiet', dash: true }], axes: { x: 'k', y: classes ? 'wrong' : 'error' }, at: Math.min(state.k, ks.length ? ks[ks.length - 1] : 1) };
   }
   function inParts(m, parts = []) {
-    return { title: 'The squared error in two parts', x: halves.length ? halves : [1], lines: [{ label: 'all of it', y: parts.slice(0, m).map((p) => p.all), tone: 'main' }, { label: 'variance: changes with the rows', y: parts.slice(0, m).map((p) => p.chance), tone: 'b' }, { label: 'bias and noise: the rest', y: parts.slice(0, m).map((p) => p.rest), tone: 'a' }], axes: { x: 'k', y: 'squared error' } };
+    return { title: 'Two parts of error', x: halves.length ? halves : [1], lines: [{ label: 'all of it', y: parts.slice(0, m).map((p) => p.all), tone: 'main' }, { label: 'variance: changes with the rows', y: parts.slice(0, m).map((p) => p.chance), tone: 'b' }, { label: 'bias and noise: the rest', y: parts.slice(0, m).map((p) => p.rest), tone: 'a' }], axes: { x: 'k', y: 'squared error' } };
   }
 }
 const near4 = (v) => say(v, Math.abs(v) < 1 ? 3 : 4);

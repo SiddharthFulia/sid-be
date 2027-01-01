@@ -18,12 +18,13 @@
 //            cuts 'best' | 'random' (one random cut for each column, needs rng) · lambda 0, alpha 0 (newton: the L2 and L1 penalty on a leaf) · rng
 //   gain     what the cut takes from the sum over the rows: Σw·impurity before − after (bits for entropy, squared error, absolute error);
 //            newton: T(GL)²/(HL+λ) + T(GR)²/(HR+λ) − T(G)²/(H+λ), without the factor ½. Equal gains: the first column and the lowest cut win
-//   g.waiting() → [{ id, gain }] with order 'best': the leaves that may be cut next
+//   g.waiting() → [{ id, gain }] with order 'best': the leaves that may be cut next · g.next() → the node that the next step looks at, or −1
+//   g.count(id) rows in a node · g.misses(id) rows of a node that are not of its largest class · g.size nodes so far
 //   tree     { d, size, width, feature (−1: leaf), cut, left, right, parent, depth, n (rows), weight, impurity (mean of the node), gain, value (size × width) }
 //            a row goes left when x[feature] <= cut. Children are made in pairs: right = left + 1. Node 0 is the root. value may be overwritten
 //   leavesOf(tree, X, n) → Int32Array    the leaf of every row · answersOf(tree, X, n) → Float64Array (n × width) · addAnswers(tree, X, n, out, factor)
 //   importanceOf(tree) → Float64Array(d) shares of the gain that came from each column
-//   pruningPath(tree) → steps of cost-complexity pruning · prune(tree, alpha) → a smaller tree · packTree(tree), openTree(json)
+//   pruningPath(tree) → steps of cost-complexity pruning · prune(tree, alpha) → a smaller tree · packTree(tree, { full, short }), openTree(json)
 
 /* ── the table: sorted order or bins ── */
 
@@ -402,6 +403,11 @@ export function grower(table, target, { depth: deepest = Infinity, leaves = Infi
       d, size: F.length, width, feature: Int32Array.from(F), cut: Float64Array.from(C), left: Int32Array.from(L), right: Int32Array.from(R), parent: Int32Array.from(P), depth: Int32Array.from(D),
       n: Int32Array.from(N), weight: Float64Array.from(W), impurity: Float64Array.from(I), gain: Float64Array.from(A), value: Float64Array.from(V),
     }),
+    /** the node that is cut next (or found to be a leaf), −1 at the end; the rows in a node */
+    next() { if (ends >= leaves) return -1; if (how === 'best') { let p = -1; for (const id of open) if (p < 0 || found[id].gain > found[p].gain || (found[id].gain === found[p].gain && id < p)) p = id; return p; } return how === 'level' ? open[head] ?? -1 : open[open.length - 1] ?? -1; },
+    count: (id) => to[id] - from[id],
+    /** rows of a node that are not of its largest class */
+    misses(id) { let b = 0; for (let c = 0; c < K; c++) if (V[id * K + c] > b) b = V[id * K + c]; return Math.round(N[id] * (1 - b)); },
     /** order 'best': the leaves that wait to be cut, with the gain of their best cut */
     waiting: () => (how === 'best' ? open.map((id) => ({ id, gain: found[id].gain })) : []),
     /** every column on trial in a node: try(id, (column, from, to, gain) => …). Only for a node that is not cut yet, from and to as values. */
@@ -546,12 +552,15 @@ export function prune(tree, alpha, path = pruningPath(tree)) { return without(tr
 // long lists of numbers as base64: a third of the length, and the same bits come back
 const toText = (a) => { const b = new Uint8Array(a.buffer, a.byteOffset, a.byteLength); let t = ''; for (let i = 0; i < b.length; i += 32768) t += String.fromCharCode.apply(null, b.subarray(i, i + 32768)); return btoa(t); };
 const toBytes = (t) => { const s = atob(t), b = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i); return b.buffer; };
-/** A tree as plain JSON and back. Trees of more than 4,000 nodes are kept short: without n, weight, impurity and gain, values of leaves only, in base64. */
-export function packTree(tree) {
+/**
+ * A tree as plain JSON and back. full: with n, weight, impurity and gain. short: base64, only what an answer needs, values of leaves only
+ * (about 10 bytes for each node and 11 for each number in a leaf). Trees of more than 4,000 nodes are always short.
+ */
+export function packTree(tree, { full = true, short = tree.size > 4000 } = {}) {
   const { d, width, size, feature, cut, left, value } = tree;
-  if (size <= 4000) {
+  if (!short) {
     const out = { d, width, feature: Array.from(feature), cut: Array.from(cut), left: Array.from(left), value: Array.from(value) };
-    for (const k of ['n', 'weight', 'impurity', 'gain']) out[k] = Array.from(tree[k]);
+    if (full) for (const k of ['n', 'weight', 'impurity', 'gain']) out[k] = Array.from(tree[k]);
     return out;
   }
   const inner = [], ends = [];

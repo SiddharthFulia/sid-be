@@ -205,12 +205,12 @@ export const bendsAt = (land, a, b) => eig2(land.bend(a, b)).values;
 export const safeRate = (land, [a, b] = lowest(land).at) => { const big = bendsAt(land, a, b)[0]; return big > 0 ? 2 / big : Infinity; };
 /** The lowest place, or the one of the lowest that is nearest to `at`. */
 export const lowest = (land, at = land.start) => land.goals.filter((g) => g.value - land.least < 1e-12).sort((p, q) => Math.hypot(p.at[0] - at[0], p.at[1] - at[1]) - Math.hypot(q.at[0] - at[0], q.at[1] - at[1]))[0];
-/** A place pushed back into the picture, for paths that leave it. */
-export const inside = (land, [a, b]) => [Math.min(land.x[1], Math.max(land.x[0], a)), Math.min(land.y[1], Math.max(land.y[0], b))];
+/** A place for a picture: pushed back into it when a path leaves it, and rounded to four places behind the point. */
+export const inside = (land, [a, b]) => [Math.round(1e4 * Math.min(land.x[1], Math.max(land.x[0], a))) / 1e4, Math.round(1e4 * Math.min(land.y[1], Math.max(land.y[0], b))) / 1e4];
 
 /** The `surface` view without at and path: { title, x, y, w, h, z, axes }. z is land.height of the loss. */
 export function picture(land, w = 61, h = 49) {
-  return { title: land.log ? `${land.label}: height on a logarithmic scale` : land.label, ...surfaceOf((a, b) => land.height(land.f(a, b)), land, w, h), axes: land.axes };
+  return { title: land.log ? `${land.label}, log height` : land.label, ...surfaceOf((a, b) => land.height(land.f(a, b)), land, w, h), axes: land.axes };
 }
 /** The arrows −∇f for the `flow` view. Where the slopes differ by powers of ten the long arrows are drawn shorter (power 0.3 of their length). */
 export function arrows(land, w = 17, h = 13) {

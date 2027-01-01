@@ -2,10 +2,10 @@
 // Three ways: solve the table of likenesses at once, walk downhill among functions, or put bumps on a few centres only.
 import { apply, standardise } from '../../core/data.js';
 import { eigSym } from '../../core/linalg.js';
-import { fieldOf, fitTo, flowOf, say, someRows, surfaceOf, thin } from '../../core/fit.js';
+import { fieldOf, fitTo, flowOf, say, sayPair, someRows, surfaceOf, thin } from '../../core/fit.js';
 import { between, dotAt, down, enter, inLengths, kernelOf, tableOf, up } from '../_kernels/kernels.js';
 
-const MOST = 3000;                                                  // so many rows the full table may have: n² numbers, n³/6 steps
+const MOST = 2000;                                                  // so many rows the full table may have: n² numbers, n³/6 steps
 const SEEN = 400;                                                   // up to here the table is taken apart into its directions for the pictures
 
 /** Rows as the kernel reads them: on one scale and divided by the length. √d is in it, so that a length means the same in few and many columns. */
@@ -30,7 +30,7 @@ function lossAt(K, y, n, lambda, alpha, grad) {
 function painter({ X, y, n, d, columns, target, show }, base) {
   const rows = someRows(n, 1200), flat = d === 1, [u, v] = show, x = Float64Array.from(rows, (r) => X[r * d + u]), h = Float64Array.from(rows, (r) => (flat ? y[r] : X[r * d + v]));
   const box = fitTo({ x, y: h }, { air: flat ? 0.05 : 0.04 }), G = flat ? Float64Array.from({ length: 141 }, (_, i) => box.x0 + (i / 140) * (box.x1 - box.x0)) : null;
-  const few = n <= SEEN, sorted = Array.from(someRows(n, 2000)).sort((a, b) => X[a * d + u] - X[b * d + u]), shown = Array.from(someRows(sorted.length, 24), (i) => sorted[i]);
+  const place = new Map(Array.from(rows, (r, i) => [r, i])), few = n <= SEEN, sorted = Array.from(someRows(n, 2000)).sort((a, b) => X[a * d + u] - X[b * d + u]), shown = Array.from(someRows(sorted.length, 24), (i) => sorted[i]);
   return {
     few, box,
     axes: { x: columns[u], y: flat ? target : columns[v] },
@@ -41,15 +41,16 @@ function painter({ X, y, n, d, columns, target, show }, base) {
       return { field: fieldOf((Q, m) => predict(state, Q, m), box, n > 1000 ? 28 : 40, n > 1000 ? 21 : 30, { d, show, base: base.mean }) };
     },
     at: (r) => [X[r * d + u], flat ? y[r] : X[r * d + v]],
+    lit: (r) => (place.has(r) ? [place.get(r)] : []),
     table(k, A) {
       const m = shown.length, V = new Float64Array(m * m);
       for (let i = 0; i < m; i++) for (let j = 0; j < m; j++) V[i * m + j] = k(A, shown[i] * d, A, shown[j] * d, d);
-      return { title: `How alike ${m} of the rows are, sorted by ${columns[u]}`, rows: m, cols: m, values: V, tone: base.kernel === 'poly' ? 'two-sided' : 'one-sided' };
+      return { title: 'Likeness of rows', axes: { x: `${m} rows, by ${columns[u]}`, y: 'the same rows' }, rows: m, cols: m, values: V, tone: base.kernel === 'poly' ? 'two-sided' : 'one-sided' };
     },
     row: (r) => { const i = shown.indexOf(r); return i < 0 ? null : Array.from({ length: shown.length }, (_, j) => [i, j]); },
     bars(alpha, name) {
       const list = Array.from(alpha, (_, i) => i).sort((a, b) => Math.abs(alpha[b]) - Math.abs(alpha[a]) || a - b).slice(0, 14);
-      return { title: 'The greatest weights α', items: list.map((i) => ({ label: name(i), value: alpha[i], tone: alpha[i] < 0 ? 'b' : 'a' })) };
+      return { title: 'Greatest weights', items: list.map((i) => ({ label: name(i), value: alpha[i], tone: alpha[i] < 0 ? 'b' : 'a' })) };
     },
   };
 }
@@ -71,10 +72,10 @@ function directions(K, y, n, lambda, step, rounds) {
   return {
     s, low, second: b,
     add(alpha) { path.push([inside(coordinate(alpha, 0), x), inside(coordinate(alpha, b), yy)]); },
-    surface: (whole) => ({ ...(whole ? { title: 'J along two directions, all others at their best', ...surfaceOf((p, q) => (low + 0.5 * ((s[0] + lambda) * (p - goal[0]) ** 2 + (s[b] + lambda) * (q - goal[b]) ** 2)) / n, { x, y: yy }, 33, 33), axes, others: [{ label: 'gradient flow', path: curve }] } : {}), at: path[path.length - 1], path: path.slice() }),
-    flow: (whole) => ({ ...(whole ? { title: 'The flow among functions, along two directions', x, y: yy, axes, arrows: flowOf((p, q) => [-(s[0] + lambda) * (p - goal[0]), -(s[b] + lambda) * (q - goal[b])], { x, y: yy }) } : {}), at: path[path.length - 1], paths: [{ points: curve, tone: 'quiet', label: 'gradient flow', dash: true }, { points: path.slice(), tone: 'main', label: 'the steps' }] }),
+    surface: (whole) => ({ ...(whole ? { title: 'J on two directions', ...surfaceOf((p, q) => (low + 0.5 * ((s[0] + lambda) * (p - goal[0]) ** 2 + (s[b] + lambda) * (q - goal[b]) ** 2)) / n, { x, y: yy }, 33, 33), axes, others: [{ label: 'gradient flow', path: curve }] } : {}), at: path[path.length - 1], path: path.slice() }),
+    flow: (whole) => ({ ...(whole ? { title: 'Flow of the curve', x, y: yy, axes, arrows: flowOf((p, q) => [-(s[0] + lambda) * (p - goal[0]), -(s[b] + lambda) * (q - goal[b])], { x, y: yy }) } : {}), at: path[path.length - 1], paths: [{ points: curve, tone: 'quiet', label: 'gradient flow', dash: true }, { points: path.slice(), tone: 'main', label: 'the steps' }] }),
     /** How much of each direction of y is in the answer: by the formula, and after t rounds. */
-    share: (t = null) => ({ title: 'How much of each direction of y is kept', x: Float64Array.from({ length: m }, (_, j) => j + 1), axes: { x: 'direction, strongest first', y: 'share' }, lines: [{ label: 'exact answer, s / (s + λ)', y: Float64Array.from({ length: m }, (_, j) => s[j] / (s[j] + lambda)), tone: 'a', dash: t !== null }, ...(t === null ? [] : [{ label: `after ${t} rounds`, y: Float64Array.from({ length: m }, (_, j) => (s[j] / (s[j] + lambda)) * (1 - (1 - step * (s[j] + lambda)) ** t)).map((q) => Math.max(-2, Math.min(3, q))), tone: 'main' }])] }),
+    share: (t = null) => ({ title: 'What is kept of y', x: Float64Array.from({ length: m }, (_, j) => j + 1), axes: { x: 'direction, strongest first', y: 'share' }, lines: [{ label: 'exact answer, s / (s + λ)', y: Float64Array.from({ length: m }, (_, j) => s[j] / (s[j] + lambda)), tone: 'a', dash: t !== null }, ...(t === null ? [] : [{ label: `after ${t} rounds`, y: Float64Array.from({ length: m }, (_, j) => (s[j] / (s[j] + lambda)) * (1 - (1 - step * (s[j] + lambda)) ** t)).map((q) => Math.max(-2, Math.min(3, q))), tone: 'main' }])] }),
   };
 }
 
@@ -122,16 +123,16 @@ function* solve({ X, t, n, d, A, k, params, look, spread, pack, paint, start, co
     const pivot = enter(T, m, n, lambda);
     half[m] = (t[m] - dotAt(T, m * n, half, 0, m)) / pivot;
     m++; work += m * m * 0.5;
-    if (look ? !keep(m) : work < 1.5e8) continue;
+    if (look ? !keep(m) : work < 8e7) continue;
     work = 0;
     if (!look) { stop = yield { phase: 'enter', step: m, of, values: { loss: spread } }; continue; }
     const alpha = upTo(m), now = judge(alpha), left = (pivot * pivot - lambda) / own[m - 1];
-    stop = yield { phase: 'enter', step: m, of, eq: 'pivot', put: { i: m, 'L_{ii}': say(pivot) }, values: { loss: now.loss, error: now.error }, say: m === 1 ? 'Row 1 enters the triangle: one bump stands on it.' : `Row ${m} enters. The rows before it explain ${left > 0.999 ? 'almost nothing' : `${say(100 * Math.min(1, 1 - left))} %`} of what it is like. J / n over all rows is ${say(now.loss)}.`, views: { plane: { ...paint.colours((r) => r < m), marks: [{ x: paint.at(m - 1)[0], y: paint.at(m - 1)[1], label: `row ${m}`, tone: 'b' }], ...paint.answer(pack(first(X, A, d, m), alpha)) }, matrix: { lit: paint.row(m - 1) }, bars: paint.bars(alpha, (i) => `row ${i + 1}`) } };
+    stop = yield { phase: 'enter', step: m, of, eq: 'pivot', put: { i: m, 'L_{ii}': say(pivot) }, values: { loss: now.loss, error: now.error }, say: m === 1 ? 'Row 1 enters the triangle: one bump stands on it.' : `Row ${m} enters. The rows before it explain ${left > 0.999 ? 'almost nothing' : `${say(100 * Math.min(1, 1 - left))} %`} of what it is like. J / n over all rows is ${say(now.loss)}.`, views: { plane: { ...paint.colours((r) => r < m), lit: paint.lit(m - 1), ...paint.answer(pack(first(X, A, d, m), alpha)) }, matrix: { lit: paint.row(m - 1) }, bars: paint.bars(alpha, (i) => `row ${i + 1}`) } };
   }
   const alpha = upTo(m), now = judge(alpha);
   if (stop) return pack(first(X, A, d, m), alpha);
   yield look
-    ? { phase: 'done', step: of, of, eq: 'solution', put: { lambda, n }, values: { loss: now.loss, error: now.error }, say: `All ${n} weights are known. The mean squared error fell from ${say(2 * spread)} to ${say(now.error)}, and the squared size of the function is ${say(now.size)}.`, views: { plane: { marks: [] }, matrix: { lit: null } } }
+    ? { phase: 'done', step: of, of, eq: 'solution', put: { lambda, n }, values: { loss: now.loss, error: now.error }, say: `All ${n} weights are known. The mean squared error fell from ${say(2 * spread)} to ${say(now.error)}, and the squared size of the function is ${say(now.size)}.`, views: { plane: { lit: [] }, matrix: { lit: null } } }
     : { phase: 'done', step: of, of, values: { loss: now.loss, error: now.error } };
   return pack({ X, A }, alpha);
 }
@@ -146,7 +147,7 @@ function* descend({ X, t, n, d, A, k, params, look, spread, pack, paint, start }
     const now = Math.sqrt(dotAt(w, 0, w, 0, n)), calm = Math.abs(now - top) <= 1e-10 * now;
     top = now || 1; v = now > 0 ? w.map((e) => e / now) : v;
     if (calm) break;
-    if ((work += n * n) > 1.5e8 && !look) { work = 0; stop = yield { phase: 'start', step: 0, of: rounds, values: { loss: spread } }; }
+    if ((work += n * n) > 8e7 && !look) { work = 0; stop = yield { phase: 'start', step: 0, of: rounds, values: { loss: spread } }; }
   }
   const step = rate / (top + lambda), world = look && paint.few ? directions(K, t, n, lambda, step, rounds) : null, f = new Float64Array(n), old = new Float64Array(n);
   const measure = () => { let miss = 0, size = 0, far = 0; for (let i = 0; i < n; i++) { f[i] = dotAt(K, i * n, alpha, 0, n); const e = t[i] - f[i]; miss += e * e; size += alpha[i] * f[i]; if (Math.abs(e) > Math.abs(t[far] - f[far])) far = i; } return { loss: (0.5 * miss + 0.5 * lambda * size) / n, error: miss / n, far }; };
@@ -170,12 +171,12 @@ function* descend({ X, t, n, d, A, k, params, look, spread, pack, paint, start }
     const lost = !(now.loss < 1e6 * (spread + 1e-300)) && now.loss > before, calm = moved <= 1e-13 * (1 + Math.sqrt(2 * spread)), over = lost || calm || round === rounds;
     if (lost) { alpha = kept.slice(); now = { ...now, loss: best, error: best }; } else if (now.loss <= best) { best = now.loss; kept.set(alpha); }
     if (lost && look) now = measure();
-    if (!look) { if (over || (work += n * n) > 1.5e8 || round % 50 === 0) { work = 0; stop = yield { phase: over ? 'done' : 'descend', step: round, of: rounds, values: { loss: now.loss, error: now.error } }; } if (over) break; continue; }
+    if (!look) { if (over || (work += n * n) > 8e7 || round % 50 === 0) { work = 0; stop = yield { phase: over ? 'done' : 'descend', step: round, of: rounds, values: { loss: now.loss, error: now.error } }; } if (over) break; continue; }
     if (!keep(round) && !over) continue;
     const frame = { phase: over ? 'done' : 'descend', step: round, of: rounds, values: { loss: now.loss, error: now.error }, views: views(round, false) };
     if (lost) Object.assign(frame, { eq: 'step', put: { eta: say(step) }, say: `The steps are too long: the error grows with every round. The best function so far is kept.` });
     else if (over) Object.assign(frame, { eq: 'objective', put: { 'J / n': say(now.loss) }, say: `After ${round} rounds J / n is ${say(now.loss)}.${world ? ` The exact answer has ${say(world.low / n)}.` : ''}` });
-    else Object.assign(frame, { eq: 'step', put: { eta: say(step), 'y_i - f(x_i)': say(miss), 'alpha_i': say(alpha[far]) }, say: `Round ${round}: row ${far + 1} missed by ${say(miss)}, the most of all. Its weight goes from ${say(old[far])} to ${say(alpha[far])}. J / n is ${say(now.loss)}.` });
+    else Object.assign(frame, { eq: 'step', put: { eta: say(step), 'y_i - f(x_i)': say(miss), 'alpha_i': say(alpha[far]) }, say: `Round ${round}: row ${far + 1} missed by ${say(miss)}, the most of all. Its weight ${sayPair(old[far], alpha[far])}. J / n is ${say(now.loss)}.` });
     stop = yield frame;
     if (over) break;
   }
@@ -185,11 +186,11 @@ function* descend({ X, t, n, d, A, k, params, look, spread, pack, paint, start }
 /* centres: the row that is explained worst becomes the next centre; then all rows pass by once */
 function* centres({ X, t, n, d, A, k, params, rng, look, spread, pack, paint, start, all }) {
   const { lambda } = params, asked = Math.min(n, 2000), rows = asked < n ? rng.fork('candidates').some(n, asked).sort() : Int32Array.from({ length: n }, (_, i) => i), most = Math.min(params.centres, asked);
-  const parts = look ? Math.min(12, n) : Math.max(1, Math.ceil((n * (most + 8) * (most + 4 * d)) / 1.5e8)), of = most + parts + 1;
+  const parts = look ? Math.min(12, n) : Math.max(1, Math.ceil((n * (most + 8) * (most + 4 * d)) / 8e7)), of = most + parts + 1;
   const left = Float64Array.from(rows, (r) => k(A, r * d, A, r * d, d)), whole = left.reduce((a, v) => Math.max(a, v), 0), G = new Float64Array(asked * most), picked = [], curve = [];
   const sum = () => left.reduce((a, v) => a + Math.max(0, v), 0) / asked, total = sum();
   let stop = yield look
-    ? { phase: 'start', step: 0, of, say: start(), eq: 'model', put: { n, m: most }, values: { loss: spread, error: 2 * spread, unexplained: 1 }, views: { plane: { points: paint.points(() => false), axes: paint.axes, ...paint.answer(pack(first(X, A, d, 0), new Float64Array(0))) }, matrix: paint.table(k, A), bars: paint.bars(new Float64Array(Math.min(n, 14)), (i) => `row ${i + 1}`), 'series:left': { title: 'What the centres leave unexplained', x: [0], lines: [{ label: 'mean over the rows', y: [1], tone: 'main' }], axes: { x: 'centres', y: 'share' } } } }
+    ? { phase: 'start', step: 0, of, say: start(), eq: 'model', put: { n }, values: { loss: spread, error: 2 * spread, unexplained: 1 }, views: { plane: { points: paint.points(() => false), axes: paint.axes, ...paint.answer(pack(first(X, A, d, 0), new Float64Array(0))) }, matrix: paint.table(k, A), bars: paint.bars(new Float64Array(Math.min(n, 14)), (i) => `row ${i + 1}`), 'series:left': { title: 'Not explained yet', x: [0], lines: [{ label: 'mean over the rows', y: [1], tone: 'main' }], axes: { x: 'centres', y: 'share' } } } }
     : { phase: 'start', step: 0, of, values: { loss: spread, unexplained: 1 } };
   curve.push(1);
   const keep = thin(most, 50);
@@ -204,9 +205,9 @@ function* centres({ X, t, n, d, A, k, params, rng, look, spread, pack, paint, st
     left[who] = 0; picked.push(who);
     const share = sum() / total;
     curve.push(share);
-    if (!look) { if ((work += asked * (c + 4 * d)) > 1.5e8) { work = 0; stop = yield { phase: 'pick', step: c + 1, of, values: { loss: spread, unexplained: share } }; } continue; }
+    if (!look) { if ((work += asked * (c + 4 * d)) > 8e7) { work = 0; stop = yield { phase: 'pick', step: c + 1, of, values: { loss: spread, unexplained: share } }; } continue; }
     if (!keep(c + 1)) continue;
-    stop = yield { phase: 'pick', step: c + 1, of, eq: 'left', put: { c: c + 1, r: say(rest / whole) }, values: { loss: spread, unexplained: share }, say: c === 0 ? `Row ${rows[who] + 1} becomes the first centre.` : `Row ${rows[who] + 1} is explained worst: ${say((100 * rest) / whole)} % of it is missing. It becomes centre ${c + 1}.`, views: { plane: { marks: picked.slice(-24).map((p, i, l) => ({ x: paint.at(rows[p])[0], y: paint.at(rows[p])[1], ...(i === l.length - 1 ? { label: `centre ${picked.length}` } : {}), tone: i === l.length - 1 ? 'b' : 'c' })) }, matrix: { lit: paint.row(rows[who]) }, 'series:left': { x: curve.map((_, i) => i), lines: [{ label: 'mean over the rows', y: curve.slice(), tone: 'main' }] } } };
+    stop = yield { phase: 'pick', step: c + 1, of, eq: 'left', put: { c: c + 1, r: say(rest / whole) }, values: { loss: spread, unexplained: share }, say: c === 0 ? `Row ${rows[who] + 1} becomes the first centre.` : `Row ${rows[who] + 1} is explained worst: ${say((100 * rest) / whole)} % of it is missing. It becomes centre ${c + 1}.`, views: { plane: { lit: paint.lit(rows[who]), marks: picked.slice(0, 60).map((p) => ({ x: paint.at(rows[p])[0], y: paint.at(rows[p])[1], tone: 'c' })) }, matrix: { lit: paint.row(rows[who]) }, 'series:left': { x: curve.map((_, i) => i), lines: [{ label: 'mean over the rows', y: curve.slice(), tone: 'main' }] } } };
   }
   const m = Math.max(1, picked.length), C = { X: new Float64Array(m * d), A: new Float64Array(m * d) }, L = new Float64Array(m * m);
   if (!picked.length) { picked.push(0); L[0] = Math.sqrt(whole) || 1; }
@@ -235,7 +236,7 @@ function* centres({ X, t, n, d, A, k, params, rng, look, spread, pack, paint, st
     }
     finish(); step++;
     if (!look) { stop = yield { phase: 'gather', step, of, values: { loss, error, unexplained: curve[curve.length - 1] } }; continue; }
-    stop = yield { phase: 'gather', step, of, eq: 'few', put: { m, n: seen, 'J / n': say(loss) }, values: { loss, error, unexplained: curve[curve.length - 1] }, say: `Rows ${from + 1} to ${seen} are added to a table of ${m} × ${m} numbers. It keeps its size. J / n over the rows so far is ${say(loss)}.`, views: { plane: { ...paint.colours((r) => r < seen), ...paint.answer(pack(C, alpha)) }, bars: paint.bars(alpha, (i) => `centre ${i + 1}`) } };
+    stop = yield { phase: 'gather', step, of, eq: 'few', put: { m, n: seen }, values: { loss, error, unexplained: curve[curve.length - 1] }, say: `Rows ${from + 1} to ${seen} are added to a table of ${m} × ${m} numbers. It keeps its size. J / n over the rows so far is ${say(loss)}.`, views: { plane: { lit: [], ...paint.colours((r) => r < seen), ...paint.answer(pack(C, alpha)) }, bars: paint.bars(alpha, (i) => `centre ${i + 1}`) } };
   }
   if (stop) return pack(C, alpha);
   yield look
@@ -250,12 +251,12 @@ export default {
   needs: { y: 'number', rows: [2, 200000], features: [1, 500] },
   params: [
     { id: 'kernel', label: 'Kernel', sign: 'k', kind: 'choice', choices: [['rbf', 'Gauss bell'], ['matern52', 'Matérn 5/2'], ['matern32', 'Matérn 3/2'], ['matern12', 'Matérn 1/2'], ['poly', 'Polynomial']], def: 'rbf', say: 'The shape of a bump. The bell is the smoothest, Matérn 1/2 has a sharp tip.' },
-    { id: 'length', label: 'Length', sign: '\\ell', kind: 'number', min: 0.02, max: 20, step: 0.01, def: 0.3, log: true, say: 'How wide a bump is, in deviations of a column. The polynomial does not use it.' },
+    { id: 'length', label: 'Length', sign: '\\ell', kind: 'number', min: 0.02, max: 20, step: 0.01, def: 0.5, log: true, say: 'How wide a bump is, in deviations of a column. The polynomial does not use it.' },
     { id: 'lambda', label: 'Keep it small', sign: '\\lambda', kind: 'number', min: 0.000001, max: 1000, step: 0.000001, def: 0.3, log: true, say: 'The price for a large function. More of it gives a calmer curve.' },
     { id: 'degree', label: 'Degree', sign: 'p', kind: 'whole', min: 1, max: 6, step: 1, def: 3, say: 'Only for the polynomial: its highest power. 1 is ridge regression with straight lines.' },
     { id: 'rate', label: 'Step', sign: '\\eta', kind: 'number', min: 0.02, max: 2.2, step: 0.01, def: 1, ways: ['descent'], say: '1 brings the strongest direction home in one round. Above 2 the steps run away.' },
     { id: 'rounds', label: 'Rounds', sign: 'T', kind: 'whole', min: 1, max: 3000, step: 1, def: 300, ways: ['descent'], say: 'To stop early keeps the function small, like a greater λ does.' },
-    { id: 'centres', label: 'Centres', sign: 'm', kind: 'whole', min: 1, max: 400, step: 1, def: 30, ways: ['centres'], say: 'On how many rows a bump may stand.' },
+    { id: 'centres', label: 'Centres', sign: 'm', kind: 'whole', min: 1, max: 400, step: 1, def: 100, ways: ['centres'], say: 'On how many rows a bump may stand.' },
   ],
   ways: [
     { id: 'solve', label: 'Solve at once', say: 'One bump on every row, all weights from one system of equations.' },
@@ -279,7 +280,7 @@ export default {
   train,
   predict,
   score: ({ used }) => ({ used }),
-  scoreNames: { used: { label: 'Rows it learned from', better: 'up', form: 'number' } },
+  scoreNames: { used: { label: 'Rows in the table', better: 'up', form: 'number' } },
   save: ({ X, alpha, middle, kernel, degree, length, mean, scale, used }) => ({ rows: Array.from(X), alpha: Array.from(alpha), middle, kernel, degree, length, mean: Array.from(mean), scale: Array.from(scale), used }),
   load: ({ rows, alpha, middle, kernel, degree, length, mean, scale, used }) => {
     const state = { X: Float64Array.from(rows), m: alpha.length, alpha: Float64Array.from(alpha), middle, kernel, degree, length, mean: Float64Array.from(mean), scale: Float64Array.from(scale), d: mean.length, used };

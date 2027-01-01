@@ -306,7 +306,7 @@ function painter({ X, n, d, columns, show, S, Z }) {
       };
       const wide = [box.x0, box.x1], high = [box.y0, box.y1], paths = [{ points: path.slice(), tone: 'main', label: 'the rounds of EM' }];
       if (smooth) paths.unshift({ points: smooth, tone: 'quiet', label: 'the smooth flow', dash: true });
-      return { title: 'Where group 1 is pulled to', x: wide, y: high, axes, arrows: flowOf(slope, { x: wide, y: high }, 15, 11), at: path[path.length - 1], paths };
+      return { title: 'The pull on group 1', x: wide, y: high, axes, arrows: flowOf(slope, { x: wide, y: high }, 15, 11), at: path[path.length - 1], paths };
     },
     /** dθ/dt = M(θ) − θ for all numbers of the mixture at once, by Runge-Kutta: the way of the centre of group 1. null where it would take too long. */
     smooth(g, T = 24, steps = 48) {
@@ -349,16 +349,16 @@ const percent = (v) => `${v > 0.995 && v < 1 ? say(Math.floor(v * 1000) / 10) : 
 
 function* train({ X, n, d, columns, params, way, rng, show, look }) {
   const { shape, rounds, tol, floor, size, fall, choose } = params, pieces = way === 'pieces', s = spread(X, n, d);
-  const S = { mean: s.mean, scale: params.scale ? s.scale : new Float64Array(d).fill(1) }, Z = apply(X, n, d, S);
+  const S = { mean: s.mean, scale: params.scale ? s.scale : new Float64Array(d).fill(1) }, Z = apply(X, n, d, S), unit = S.scale.map((v, j) => v / s.scale[j]);
   let k = Math.min(params.k, n), units = 0, step = 0, over = false;
   for (let j = 0; j < d; j++) units += Math.log(S.scale[j]);      // log densities are told in the units of the table
   const most = Math.min(choose ? k : 8, n), tries = pieces ? 1 : params.starts, passes = pieces ? Math.min(rounds, 50) : rounds, of = 3 + passes + most + tries;
   const all = whole(Z, n, d, shape, floor), first = expect(Z, 0, n, all, ready(all)) / n - units, heavy = n * d * k > 30000;
   const paint = look ? painter({ X, n, d, columns, show, S, Z }) : null, pack = (g) => ({ ...copy(g), mean: S.mean, scale: S.scale });
-  const bic = { x: Array.from({ length: most }, (_, i) => i + 1), y: [] }, chart = (at) => ({ title: 'BIC for each number of groups', axes: { x: 'groups', y: 'BIC, less is better' }, x: bic.x, lines: [{ label: 'BIC', y: bic.y.slice(), tone: 'main' }], at });
+  const bic = { x: Array.from({ length: most }, (_, i) => i + 1), y: [] }, chart = (at) => ({ title: 'How many groups?', axes: { x: 'groups', y: 'BIC, less is better' }, x: bic.x, lines: [{ label: 'BIC', y: bic.y.slice(), tone: 'main' }], at });
 
   const open = { phase: 'start', step: 0, of, values: { loss: -first } };
-  if (look) Object.assign(open, { say: `One bell curve over all ${n} rows gives a mean log likelihood of ${say(first, 4)}.`, eq: 'objective', put: { k: 1, n, l: say(first, 4) }, views: { plane: { ...paint.first(), ...paint.shapes(all), field: paint.ground(all) }, bars: paint.bars(all), 'series:bic': chart(null), flow: paint.flow(all, [paint.spot(all, 0)], null) } });
+  if (look) Object.assign(open, { say: `One bell curve over all ${n} rows gives a mean log likelihood of ${say(first, 4)}.`, eq: 'objective', put: { K: 1, n, '\\ell': say(first, 4) }, views: { plane: { ...paint.first(), ...paint.shapes(all), field: paint.ground(all) }, bars: paint.bars(all), 'series:bic': chart(null), flow: paint.flow(all, [paint.spot(all, 0)], null) } });
   if (yield open) return pack(all);
 
   /* how many groups: one EM run for each number, at most 2,000 rows when it is only for the picture */
@@ -380,7 +380,7 @@ function* train({ X, n, d, columns, params, way, rng, show, look }) {
       step++;
       const frame = { phase: 'count', step, of, values: { loss: -(known?.like ?? like) + units } };
       if (look) Object.assign(frame, {
-        eq: 'bic', put: { k: c, p: free(c, d, shape), n: m, BIC: say(bic.y[c - 1], 5) }, views: { 'series:bic': chart(best) },
+        eq: 'bic', put: { K: c, p: free(c, d, shape), n: m, '\\mathrm{BIC}': say(bic.y[c - 1], 5) }, views: { 'series:bic': chart(best) },
         say: `${c} ${c > 1 ? 'groups have' : 'group has'} ${free(c, d, shape)} free numbers and a BIC of ${say(bic.y[c - 1], 5)}${rows ? ` on ${m} of the rows` : ''}. ${best === c ? 'The least so far.' : `Least is ${say(bic.y[best - 1], 5)} with ${best}.`}`,
       });
       over = (yield frame) || over;
@@ -412,7 +412,7 @@ function* train({ X, n, d, columns, params, way, rng, show, look }) {
       if (way === 'random' || pieces) expect(Z, 0, n, g, ready(g), null, { who });
       path = [paint.spot(g, 0)]; smooth = paint.smooth(g);
       const now = expect(Z, 0, n, g, ready(g)) / n - units;
-      over = yield { phase: 'start', step, of, eq: 'model', put: { k, n }, say: text, values: { loss: -now }, views: { plane: { ...paint.shapes(g), field: paint.ground(g), points: paint.colours(who) }, bars: paint.bars(g), flow: paint.flow(g, path, smooth) } };
+      over = yield { phase: 'start', step, of, eq: 'model', put: { K: k }, say: text, values: { loss: -now }, views: { plane: { ...paint.shapes(g), field: paint.ground(g), points: paint.colours(who) }, bars: paint.bars(g), flow: paint.flow(g, path, smooth) } };
     }
 
     /* piece by piece */
@@ -432,8 +432,8 @@ function* train({ X, n, d, columns, params, way, rng, show, look }) {
           if (!keep(t + 1)) continue;
           const c = farthest(old, g), total = expect(Z, 0, n, g, ready(g), null, { who }) / n - units;
           over = yield {
-            phase: 'piece', step, of, eq: 'piece', put: { t, rho: say(rate), m: rows.length }, values: { loss: -total },
-            say: `Piece ${b + 1} of pass ${pass}: ${rows.length} rows count ${percent(rate)}, all earlier ones ${percent(1 - rate)}. Group ${c + 1} moves most, by ${say(moveOf(old, g, c, S), 2)}.`,
+            phase: 'piece', step, of, eq: 'piece', put: { t, '\\rho_t': say(rate), m: rows.length }, values: { loss: -total },
+            say: t % 3 === 2 ? `Over all rows the mean log likelihood is ${say(total, 4)} after ${t + 1} pieces. Group ${c + 1} moved most in the last one.` : `Piece ${b + 1} of pass ${pass}: ${rows.length} rows count ${percent(rate)}, all earlier ones ${percent(1 - rate)}. Group ${c + 1} moves most, by ${say(moveOf(old, g, c, unit), 2)} deviations.`,
             views: { plane: { ...paint.shapes(g), field: paint.ground(g), points: paint.colours(who) }, bars: paint.bars(g), flow: paint.flow(g, path, smooth) },
           };
         }
@@ -445,8 +445,9 @@ function* train({ X, n, d, columns, params, way, rng, show, look }) {
 
     /* E step, M step, round after round */
     const part = look ? n : partOf(n, g), keep = look ? thin(rounds, 70) : () => true;
+    let told = 0;
     for (let round = 1; !over; round++) {
-      const sum = tally(g), w = ready(g), now = { rows: null, who, R };
+      const sum = tally(g), w = ready(g), now = { rows: null, who, R }, before = watched ? who.slice() : null;
       let total = 0;
       for (let from = 0; from < n && !over; from += part) {
         total += expect(Z, from, Math.min(n, from + part), g, w, sum, now);
@@ -457,12 +458,13 @@ function* train({ X, n, d, columns, params, way, rng, show, look }) {
       like = total / n;
       if (go === 1 && round <= rounds) step++;
       if (watched && (keep(round) || still)) {
-        const t = R ? leastSure(R, k, paint.rows) : null, at = t && paint.rows.indexOf(t.row);
+        told++;
+        const t = R ? leastSure(R, k, paint.rows) : null, at = t && paint.rows.indexOf(t.row), sides = t && k > 1 && told % 2 === 1, shown = paint.count < n ? 'shown ' : '';
         over = yield {
           phase: 'expect', step, of, values: { loss: units - like, bound: units - like },
-          ...(still ? { eq: 'objective', put: { k, n, l: say(like - units, 4) }, say: Math.abs(rise) < tol ? `Round ${round} raises the mean log likelihood by less than ${say(tol)}. It stays at ${say(like - units, 4)}.` : `All ${rounds} rounds are used. The mean log likelihood is ${say(like - units, 4)}.` }
-            : { eq: 'share', put: t ? { i: t.row + 1, k: t.a + 1, r: say(t.ra) } : { k }, say: k === 1 ? 'There is one group, so every row belongs to it wholly.' : t ? `Row ${t.row + 1} is the least sure: ${percent(t.ra)} group ${t.a + 1}, ${percent(t.rb)} group ${t.b + 1}. ${t.sure} of ${paint.count} rows ${t.sure === 1 ? 'is' : 'are'} at least 95 % sure.` : `All ${n} rows get a share of every group. The mean log likelihood is ${say(like - units, 4)}.` }),
-          views: { plane: { points: paint.colours(who), lit: t && k > 1 ? [at] : null } },
+          ...(still ? { eq: 'objective', put: { K: k, n, '\\ell': say(like - units, 4) }, say: Math.abs(rise) < tol ? `Round ${round} raises the mean log likelihood by less than ${say(tol)}. It stays at ${say(like - units, 4)}.` : `All ${rounds} rounds are used. The mean log likelihood is ${say(like - units, 4)}.` }
+            : { eq: 'share', put: sides ? { K: k } : t ? { i: t.row + 1, k: t.a + 1, 'r_{ik}': say(t.ra) } : { K: k }, say: k === 1 ? 'There is one group, so every row belongs to it wholly.' : sides ? `${changed(before, who)} main group in round ${round}. ${t.sure} of ${paint.count} ${shown}rows ${t.sure === 1 ? 'is' : 'are'} at least 95 % sure.` : t ? `Row ${t.row + 1} is the least sure: ${percent(t.ra)} group ${t.a + 1}, ${percent(t.rb)} group ${t.b + 1}. ${t.sure} of ${paint.count} ${shown}rows ${t.sure === 1 ? 'is' : 'are'} at least 95 % sure.` : `All ${n} rows get a share of every group. The mean log likelihood is ${say(like - units, 4)}.` }),
+          views: { plane: { points: paint.colours(who), lit: t && k > 1 && !sides ? [at] : null } },
         };
       }
       if (still || over) break;
@@ -471,21 +473,22 @@ function* train({ X, n, d, columns, params, way, rng, show, look }) {
       if (!watched) { if (!look && heavy && part >= n) over = yield { phase: 'maximise', step, of, values: { loss: units - like } }; continue; }
       path.push(paint.spot(g, 0));
       if (!keep(round)) continue;
-      const c = farthest(old, g), after = R ? boundAt(Z, n, g, R) : null, turn = turned(paint.ellipse(old, c), paint.ellipse(g, c)), odd = round % 2;
+      const c = farthest(old, g), after = R ? boundAt(Z, n, g, R) : null, turn = turned(paint.ellipse(old, c), paint.ellipse(g, c)), odd = told % 2, gain = after ? after.like - like : 1;
       over = yield {
-        phase: 'maximise', step, of, eq: odd ? 'centre' : 'spread', put: { k: c + 1, N: say(sum.n[c], 4) }, values: after ? { loss: units - after.like, bound: units - after.bound } : { loss: units - like },
-        say: after && !odd ? `The bound rises to ${say(after.bound - units, 4)}, the true value to ${say(after.like - units, 4)}. Group ${c + 1} now holds ${say(sum.n[c], 4)} rows.`
-          : `Group ${c + 1} holds ${say(sum.n[c], 4)} rows. Its centre moves by ${say(moveOf(old, g, c, S), 2)}${shape === 'full' && d > 1 ? `, its ring turns by ${say(turn, 2)} degrees` : ''}.`,
+        phase: 'maximise', step, of, eq: odd ? 'centre' : 'spread', put: { k: c + 1, N_k: say(sum.n[c], 4) }, values: after ? { loss: units - after.like, bound: units - after.bound } : { loss: units - like },
+        say: odd && gain > 0 && gain < 1e-3 ? `This round gains only ${say(gain, 2)}. The centre of group ${c + 1} still creeps by ${say(moveOf(old, g, c, unit), 2)} deviations, so EM goes on.`
+          : after && odd && gain > 0.002 ? `The bound rises to ${say(after.bound - units, 4)}, the true value to ${say(after.like - units, 4)}. Group ${c + 1} now holds ${say(sum.n[c], 4)} rows.`
+          : `Group ${c + 1} holds ${say(sum.n[c], 4)} rows. Its centre moves by ${say(moveOf(old, g, c, unit), 2)} deviations${shape === 'full' && d > 1 ? `, its ring turns by ${say(turn, 2)} degrees` : ''}.`,
         views: { plane: { ...paint.shapes(g), field: paint.ground(g), lit: null }, bars: paint.bars(g), flow: paint.flow(g, path, smooth) },
       };
     }
     if (over && like === -Infinity) like = expect(Z, 0, n, g, ready(g)) / n;
-    const wins = !best || like > best.like + 1e-12;
+    const same = best && Math.abs(like - best.like) <= Math.max(1e-9, 10 * tol), wins = !best || (!same && like > best.like);
     if (wins) best = { g: copy(g), like, who, go };
     if (go > 1) {
       step++;
       const frame = { phase: 'again', step, of, values: { loss: units - best.like } };
-      if (look) Object.assign(frame, { eq: 'objective', put: { k, n, l: say(like - units, 4) }, say: `Start ${go} ends at ${say(like - units, 4)}. ${wins ? 'That is the best so far.' : `Start ${best.go} stays the best with ${say(best.like - units, 4)}.`}`, views: { plane: { ...paint.shapes(g), field: paint.ground(g), points: paint.colours(who), lit: null } } });
+      if (look) Object.assign(frame, { eq: 'objective', put: { K: k, n, '\\ell': say(like - units, 4) }, say: `Start ${go} ends at ${say(like - units, 4)}. ${same ? 'That is the same top once more.' : wins ? 'That is the best so far.' : `Start ${best.go} stays the best with ${say(best.like - units, 4)}.`}`, views: { plane: { ...paint.shapes(g), field: paint.ground(g), points: paint.colours(who), lit: null } } });
       if (!over) over = yield frame;
     }
   }
@@ -495,16 +498,17 @@ function* train({ X, n, d, columns, params, way, rng, show, look }) {
   const value = bicOf(like - units, n, k, d, shape), least = bic.y.indexOf(Math.min(...bic.y)) + 1;
   const last = { phase: 'done', step: Math.min(of, step + 1), of, values: { loss: units - like } };
   if (look) Object.assign(last, {
-    eq: 'model', put: { k, n }, views: { plane: { ...paint.shapes(g), field: paint.ground(g), points: paint.colours(who), lit: null }, bars: paint.bars(g) },
-    say: `${tries > 1 ? `Start ${go} is kept` : 'The groups are kept'}: mean log likelihood ${say(like - units, 4)}, BIC ${say(value, 5)}.${bic.y.length === most && !choose ? least === k ? ' No other number of groups has less.' : ` With ${least} ${least > 1 ? 'groups' : 'group'} BIC would be less.` : ''}`,
+    eq: 'model', put: { K: k }, views: { plane: { ...paint.shapes(g), field: paint.ground(g), points: paint.colours(who), lit: null }, bars: paint.bars(g) },
+    say: `${tries > 1 ? `Start ${go} is kept` : 'The groups are kept'}: mean log likelihood ${say(like - units, 4)}, BIC ${say(value, 5)}.${bic.y.length === most && !choose ? least === k ? ` No other number up to ${most} has less.` : ` With ${least} ${least > 1 ? 'groups' : 'group'} BIC would be less.` : ''}`,
   });
   yield last;
   return pack(g);
 }
 const listed = (rows) => { const t = Array.from(rows); return t.length === 1 ? String(t[0]) : t.length > 6 ? `${t.slice(0, 5).join(', ')} and more` : `${t.slice(0, -1).join(', ')} and ${t.at(-1)}`; };
-// how far a centre went, in the units of the table, and which one went farthest
-const moveOf = (a, b, c, S) => { let s = 0; for (let j = 0; j < a.d; j++) s += ((b.centres[c * a.d + j] - a.centres[c * a.d + j]) * S.scale[j]) ** 2; return Math.sqrt(s); };
+// how far a centre went, each column measured in its own deviations, and which one went farthest
+const moveOf = (a, b, c, unit) => { let s = 0; for (let j = 0; j < a.d; j++) s += ((b.centres[c * a.d + j] - a.centres[c * a.d + j]) * unit[j]) ** 2; return Math.sqrt(s); };
 const farthest = (a, b) => { let best = 0, most = -1; for (let c = 0; c < a.k; c++) { let s = 0; for (let j = 0; j < a.d; j++) s += (b.centres[c * a.d + j] - a.centres[c * a.d + j]) ** 2; if (s > most) { most = s; best = c; } } return best; };
+const changed = (a, b) => { let c = 0; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) c++; return c === 0 ? 'No row changes its' : c === 1 ? 'One row changes its' : `${c} rows change their`; };
 const turned = (a, b) => { let t = Math.abs(a.angle - b.angle) % Math.PI; if (t > Math.PI / 2) t = Math.PI - t; return (t * 180) / Math.PI; };
 
 /* ── What a trained mixture answers ── */
@@ -540,6 +544,74 @@ function minusLike(Z, n, k, d, theta, grad) {
 
 const plainOf = (g) => ({ shape: g.shape, floor: g.floor, shares: Array.from(g.shares), centres: Array.from(g.centres), covs: Array.from({ length: g.k }, (_, c) => Array.from(g.covs.subarray((c * g.covs.length) / g.k, ((c + 1) * g.covs.length) / g.k))) });
 const mixtureOf = ({ shape, floor, shares, centres, covs }) => ({ k: shares.length, d: centres.length / shares.length, shape, floor, shares: Float64Array.from(shares), centres: Float64Array.from(centres), covs: Float64Array.from(covs.flat()) });
+
+/* ── A file of any size ──
+   kmeans, random     the first rows give the start, then each pass is one round of EM over all rows: E in every piece, M after the last one
+   pieces             the curves move after every `size` rows, as in the usual run */
+const many = (v) => String(Math.round(v)).replace(/\B(?=(\d{3})+$)/g, ',');
+const stream = {
+  passes: ({ way }) => (way === 'pieces' ? [1, 20, 2] : [1, 20, 6]),
+  exact: false,
+  rows: ({ d, params }) => [1, Math.max(256, Math.min(16384, 4 * partOf(0, { k: params.k, d, shape: params.shape })))],
+  begin({ d, columns, params, way, stats, show, sample }) {
+    const S = { mean: Float64Array.from(stats.mean), scale: params.scale ? Float64Array.from(stats.scale) : new Float64Array(d).fill(1) };
+    let units = 0;
+    for (let j = 0; j < d; j++) units += Math.log(S.scale[j]);
+    const s = { way, d, params, ...S, units, g: null, sum: null, total: 0, n: 0, t: 0, like: null };
+    if (sample?.n) { const Z = apply(sample.X, sample.n, d, S); Object.assign(s, { look: Z, who: new Int32Array(sample.n), paint: painter({ X: sample.X, n: sample.n, d, columns, show, S, Z }) }); }
+    return s;
+  },
+  first: (s, { rows }) => ({ phase: 'start', values: {}, say: `${many(rows)} rows come piece by piece. The first ones decide where the groups start.`, ...(s.paint ? { views: { plane: s.paint.first() } } : {}) }),
+  piece(s, { X, n }, { look, rng, last, pass, rows }) {
+    const { d, mean, scale, params, units } = s, Z = apply(X, n, d, { mean, scale });
+    let text = null, phase;
+    if (!s.g) {
+      if (!n) return { phase: 'start', values: {} };
+      const m = Math.min(n, 5000), some = rng.fork('start').some(n, m), P = new Float64Array(m * d);
+      for (let i = 0; i < m; i++) P.set(Z.subarray(some[i] * d, some[i] * d + d), i * d);
+      const walk = train({ X: P, n: m, d, params: { ...params, scale: false, starts: Math.min(3, params.starts), rounds: Math.min(100, params.rounds) }, way: s.way === 'random' ? 'random' : 'kmeans', rng, look: false });
+      let now = walk.next();
+      while (!now.done) now = walk.next();
+      const { mean: a, scale: b, ...g } = now.value;
+      // the means of these rows are not quite 0: back to the scale of all rows
+      for (let c = 0; c < g.k; c++) for (let j = 0; j < d; j++) g.centres[c * d + j] = g.centres[c * d + j] * b[j] + a[j];
+      s.g = g; phase = 'start'; text = `EM on ${many(m)} rows gives ${g.k} ${g.k > 1 ? 'groups' : 'group'} to start from.`;
+      if (s.way === 'pieces') { s.at = meansOf(g); s.t = Math.floor(m / params.size); } else s.sum = tally(g);
+    }
+    const { g } = s, old = look && s.paint ? copy(g) : null;
+    let sum = 0;
+    if (s.way === 'pieces') {
+      const size = Math.max(1, Math.min(n, params.size)), order = rng.order(n);
+      let rate = 1;
+      for (let at = 0; at < n; at += size, s.t++) { const part = order.subarray(at, Math.min(n, at + size)); rate = rateAt(s.t, params.fall); sum += learn(Z, part, part.length, g, s.at, rate) * part.length; }
+      phase ??= 'piece';
+      text ??= `${many(rows + n)} rows are learned. The newest ${Math.min(n, params.size)} count ${percent(rate)}, all earlier ones the rest.`;
+    } else {
+      sum = expect(Z, 0, n, g, ready(g), s.sum);
+      s.total += sum; s.n += n;
+      phase ??= 'expect';
+      if (last) {
+        s.like = s.total / s.n - units;
+        maximise(g, s.sum);
+        s.sum = tally(g); s.total = 0;
+        text = `Round ${pass + 1} saw ${many(s.n)} rows with a mean log likelihood of ${say(s.like, 4)}. Now all centres and rings move at once.`;
+        s.n = 0; phase = 'maximise';
+      } else text ??= `${many(s.n)} rows of round ${pass + 1} gave their shares. The mean log likelihood is ${say(s.total / s.n - units, 4)} so far.`;
+    }
+    const frame = { phase, values: n ? { loss: units - sum / n } : s.like === null ? {} : { loss: -s.like } };
+    if (!look) return frame;
+    frame.say = text;
+    if (s.paint && (phase !== 'expect')) {
+      expect(s.look, 0, s.who.length, g, ready(g), null, { who: s.who });
+      const c = farthest(old, g), name = { start: 'model', piece: 'piece', maximise: 'centre' }[phase];
+      Object.assign(frame, { eq: name, put: phase === 'maximise' ? { k: c + 1 } : phase === 'piece' ? { t: s.t, m: Math.min(n, params.size) } : { K: g.k }, views: { plane: { ...s.paint.shapes(g), field: s.paint.ground(g), points: s.paint.colours(s.who) }, bars: s.paint.bars(g) } });
+    }
+    return frame;
+  },
+  end: ({ g, mean, scale }) => ({ ...inLine(copy(g)), mean, scale }),
+  keep: ({ look, who, paint, ...s }) => s,
+  back: (kept, context) => ({ ...stream.begin(context), ...kept }),
+};
 
 export default {
   slug: 'gaussian-mixture',
@@ -599,4 +671,5 @@ export default {
   // `means` in the units of the table, for reading. The covariances are those of the scaled columns.
   save: (g) => ({ ...plainOf(g), mean: Array.from(g.mean), scale: Array.from(g.scale), means: Array.from({ length: g.k }, (_, c) => Array.from({ length: g.d }, (_, j) => g.centres[c * g.d + j] * g.scale[j] + g.mean[j])) }),
   load: (json) => ({ ...mixtureOf(json), mean: Float64Array.from(json.mean), scale: Float64Array.from(json.scale) }),
+  stream,
 };

@@ -1,8 +1,8 @@
 // Ridge regression: least squares with a penalty on the squares of the weights. Columns that say the same share their weight instead of fighting over it.
 // Four ways: one system of equations, the directions of the table one by one, gradient descent, and descent without any penalty that is stopped early.
 import { backward, cholesky, dot, eigSym, forward } from '../../core/linalg.js';
-import { say, thin } from '../../core/fit.js';
-import { closest, fitOf, gatherRows, load, painterOf, partsOf, penaltyOf, plain, predict, pullOf, save, short, sumsOf } from '../_shrink/shrink.js';
+import { say, sayPair, thin } from '../../core/fit.js';
+import { closest, fitOf, gatherRows, load, painterOf, partsOf, penaltyOf, plain, predict, pullOf, save, short, streamOf, sumsOf } from '../_shrink/shrink.js';
 import { gradsOf } from '../_shrink/net.js';
 
 /** G + λI, positive definite as soon as λ is above 0. */
@@ -34,8 +34,8 @@ function* train(input, table = null) {
     // the flow is known exactly: along each direction the way to the goal shrinks like exp(−(s + λ)t)
     const flow = Array.from({ length: 81 }, (_, k) => along(E, P.c, (s) => { const a = s + plus, t = end * (k / 80) ** 3; return a * t < 1e-8 ? t : -Math.expm1(-a * t) / a; }));
     paint = painterOf({ P, X, y, n, d, columns, target, show, lambda, mix: 0, goal, path: { x: lambdas.map((l) => -Math.log10(l)), W, lambdas }, flow, flowName: way === 'stopped' ? 'the flow without penalty' : 'the gradient flow' });
-    const inPlay = Math.min(d, 16), full = Array.from({ length: inPlay }, (_, k) => dot(E.vectors.subarray(k * d, k * d + d), P.c));
-    kept = (w) => ({ title: d > 16 ? `Share kept of the first 16 of ${d} directions` : 'Share kept of each direction', limit: 1, items: full.map((c, k) => { const s = E.values[k], own = dot(E.vectors.subarray(k * d, k * d + d), w); return { label: `direction ${k + 1}, spread ${say(Math.max(0, s), 2)}`, value: none(s) || Math.abs(c) < 1e-12 ? 0 : Math.max(0, Math.min(1, (own * s) / c)), tone: 'c' }; }) });
+    const inPlay = Math.min(d, 16), D = E, full = Array.from({ length: inPlay }, (_, k) => dot(E.vectors.subarray(k * d, k * d + d), P.c));
+    kept = (w) => ({ title: d > 16 ? `Shares kept, 16 of ${d}` : 'Shares kept', limit: 1, items: full.map((c, k) => { const s = D.values[k], own = dot(D.vectors.subarray(k * d, k * d + d), w); return { label: `direction ${k + 1}, spread ${say(Math.max(0, s), 2)}`, value: none(s) || Math.abs(c) < 1e-12 ? 0 : Math.max(0, Math.min(1, (own * s) / c)), tone: 'c' }; }) });
     const views = { ...paint.all(zero), 'bars:kept': kept(zero) };
     if (yield { phase: 'start', step: 0, of, say: `${target} and its ${d === 1 ? 'column' : `${d} columns`} get mean 0 and deviation 1. Without weights the loss is ${say(0.5 * P.yy)}.`, eq: 'objective', put: { J: say(0.5 * P.yy), lambda }, values: numbers(P, zero), views }) return plain(P, zero);
   } else if (!table && (yield { phase: 'start', step: 0, of, values: { loss: 0.5, penalty: 0 } })) { const s = sumsOf(d, { mean: zero, scale: zero.map(() => 1) }); s.add(X, y, Math.min(n, 1000)); return plain(s.table(true), zero); }
@@ -46,6 +46,8 @@ function* train(input, table = null) {
   });
   const { c } = P, exact = () => { const L = cholesky(lifted(P, lambda), d); return L ? backward(L, forward(L, c, d), d) : along(E ?? eigSym(P.G, d), c, (s) => 1 / (s + lambda)); };
   if (over) return plain(P, exact());
+  if (look) goal = exact();
+  E = null;                                                                // from here on watched and unwatched runs count with the same bits
   if (way === 'cholesky') return yield* solved();
   if (way === 'svd') return yield* directions();
   return yield* downhill();
@@ -57,24 +59,24 @@ function* train(input, table = null) {
   function* solved() {
     if (!look) { const w = exact(); yield { phase: 'done', step: of, of, values: numbers(P, w) }; return plain(P, w); }
     const H = lifted(P, lambda), L = cholesky(H, d), m = Math.min(d, 13), names = columns.slice(0, m), keep = thin(d, 40);
-    const matrix = (upTo, lit) => { const v = new Float64Array(m * m); for (let a = 0; a < m; a++) for (let b = 0; b < m; b++) v[a * m + b] = a < upTo ? (b <= a ? L[a * d + b] : 0) : H[a * d + b]; return { title: upTo ? 'The triangle L so far, below it the rest of the table' : 'The table with λ on its diagonal', rows: m, cols: m, values: v, rowNames: names, colNames: names, numbers: m <= 8, lit }; };
+    const matrix = (upTo, lit) => { const v = new Float64Array(m * m); for (let a = 0; a < m; a++) for (let b = 0; b < m; b++) v[a * m + b] = a < upTo ? (b <= a ? L[a * d + b] : 0) : H[a * d + b]; return { title: upTo ? 'The triangle' : 'The lifted table', rows: m, cols: m, values: v, rowNames: names, colNames: names, numbers: m <= 8, lit }; };
     if (yield { phase: 'lift', step: read + 1, of, say: `λ = ${say(lambda)} is added on the diagonal: ${say(P.G[0])} becomes ${say(H[0])}. Now the table can always be solved.`, eq: 'solve', put: { lambda }, values: numbers(P, zero), views: { matrix: matrix(0, Array.from({ length: m }, (_, j) => [j, j])) } }) return plain(P, goal);
     const w = new Float64Array(d);
     if (L) {
       for (let i = 0; i < d; i++) if (i === d - 1 || keep(i)) {
-        if (yield { phase: 'triangle', step: read + 2 + i, of, say: i === 0 ? `Row 1 of the triangle is the root of ${say(H[0])}: ${say(L[0])}.` : `Row ${i + 1}: what ${name(i)} has in common with the rows above is taken out. The root of what is left is ${say(L[i * d + i])}.`, eq: 'triangle', put: { i: i + 1, L: say(L[i * d + i]) }, values: numbers(P, zero), views: { matrix: matrix(i + 1, i < m ? Array.from({ length: i + 1 }, (_, j) => [i, j]) : null) } }) return plain(P, goal);
+        if (yield { phase: 'triangle', step: read + 2 + i, of, say: i === 0 ? `Row 1 of the triangle is the root of ${say(H[0])}: ${say(L[0])}.` : `Row ${i + 1}: what ${name(i)} has in common with the rows above is taken out. The root of what is left is ${say(L[i * d + i])}.`, eq: 'triangle', put: { i: i + 1, L_ii: say(L[i * d + i]) }, values: numbers(P, zero), views: { matrix: matrix(i + 1, i < m ? Array.from({ length: i + 1 }, (_, j) => [i, j]) : null) } }) return plain(P, goal);
       }
       const z = forward(L, c, d), answer = backward(L, z, d);
-      if (yield { phase: 'solve', step: read + d + 2, of, say: `From above: the triangle turns the pulls of ${target} into ${d} number${d === 1 ? '' : 's'}, the first is ${say(z[0])}.`, eq: 'back', put: { z: say(z[0]) }, values: numbers(P, zero), views: { matrix: { lit: null } } }) return plain(P, goal);
+      if (yield { phase: 'solve', step: read + d + 2, of, say: `From above: the triangle turns the pulls of ${target} into ${d} number${d === 1 ? '' : 's'}, the first is ${say(z[0])}.`, eq: 'back', put: { i: 1, z_i: say(z[0]) }, values: numbers(P, zero), views: { matrix: { lit: null } } }) return plain(P, goal);
       for (let i = d - 1; i >= 0; i--) {
         w[i] = answer[i];
         paint.add(w);
         if (i && !keep(d - 1 - i)) continue;
-        if (yield { phase: 'solve', step: read + 2 * d + 2 - i, of, say: `From below: row ${i + 1} has one unknown left, the weight of ${name(i)} is ${say(w[i])}.`, eq: 'back', put: { i: i + 1, w: say(w[i]) }, values: numbers(P, w), views: { ...pictures(w), matrix: { lit: i < m ? [[i, i]] : null } } }) return plain(P, goal);
+        if (yield { phase: 'solve', step: read + 2 * d + 2 - i, of, say: `From below: row ${i + 1} has one unknown left, the weight of ${name(i)} is ${say(w[i])}.`, eq: 'back', put: { i: i + 1, w_i: say(w[i]) }, values: numbers(P, w), views: { ...pictures(w), matrix: { lit: i < m ? [[i, i]] : null } } }) return plain(P, goal);
       }
     }
     const now = numbers(P, goal);
-    yield { phase: 'done', step: of, of, say: `All weights are known, the loss is ${say(now.loss)}. Of ${d} direction${d === 1 ? '' : 's'} the penalty leaves ${say(free())} free.`, eq: 'freedom', put: { df: say(free()) }, values: now, views: { ...pictures(goal), matrix: { lit: null } } };
+    yield { phase: 'done', step: of, of, say: `All weights are known, the loss is ${say(now.loss)}. Of ${d} direction${d === 1 ? '' : 's'} the penalty leaves ${say(free())} free.`, eq: 'freedom', put: { '\\mathrm{df}': say(free()) }, values: now, views: { ...pictures(goal), matrix: { lit: null } } };
     return plain(P, goal);
   }
 
@@ -86,15 +88,15 @@ function* train(input, table = null) {
     const { values, vectors } = E, m = Math.min(d, 13), all = values.reduce((a, b) => a + Math.max(0, b), 0) || 1, keep = thin(d, 60);
     const V = new Float64Array(m * m);
     for (let k = 0; k < m; k++) V.set(vectors.subarray(k * d, k * d + m), k * m);
-    if (yield { phase: 'directions', step: read + 1, of, say: d === 1 ? 'One column is one direction.' : `${d} directions at right angles. The first holds ${say((100 * Math.max(0, values[0])) / all)} % of the spread of the rows, the last ${say((100 * Math.max(0, values[d - 1])) / all)} %.`, eq: 'directions', put: { s: say(values[0]) }, values: numbers(P, zero), views: { matrix: { title: 'The directions, one in each row', rows: m, cols: m, values: V, rowNames: Array.from({ length: m }, (_, k) => `direction ${k + 1}`), colNames: columns.slice(0, m), numbers: m <= 8, lit: null } } }) return plain(P, zero);
+    if (yield { phase: 'directions', step: read + 1, of, say: d === 1 ? 'One column is one direction.' : `${d} directions at right angles. The first holds ${say((100 * Math.max(0, values[0])) / all)} % of the spread of the rows, the last ${say((100 * Math.max(0, values[d - 1])) / all)} %.`, eq: 'directions', put: { k: 1, s_k: say(values[0]) }, values: numbers(P, zero), views: { matrix: { title: 'The directions', rows: m, cols: m, values: V, rowNames: Array.from({ length: m }, (_, k) => `direction ${k + 1}`), colNames: columns.slice(0, m), numbers: m <= 8, lit: null } } }) return plain(P, zero);
     for (let k = 0; k < d; k++) {
       const w = along(E, c, (s) => 1 / (s + lambda), k + 1), s = Math.max(0, values[k]), share = s / (s + lambda);
       paint.add(w);
       if (k < d - 1 && !keep(k)) continue;
-      if (yield { phase: 'shrink', step: read + 2 + k, of, say: none(s) ? `Direction ${k + 1} has no spread. The rows say nothing about it, so nothing of it is kept.` : `Direction ${k + 1} has the spread ${say(s)}: ${say(s)} / (${say(s)} + ${say(lambda)}) = ${say(share)} of its share is kept.`, eq: 'shrink', put: { s: say(s), lambda, f: say(share) }, values: numbers(P, w), views: { ...pictures(w), matrix: { lit: k < m ? Array.from({ length: m }, (_, j) => [k, j]) : null } } }) return plain(P, w);
+      if (yield { phase: 'shrink', step: read + 2 + k, of, say: none(s) ? `Direction ${k + 1} has no spread. The rows say nothing about it, so nothing of it is kept.` : `Direction ${k + 1} has the spread ${say(s)}: ${say(s)} / (${say(s)} + ${say(lambda)}) = ${say(share)} of its share is kept.`, eq: 'shrink', put: { k: k + 1, s_k: say(s), lambda, f_k: say(share) }, values: numbers(P, w), views: { ...pictures(w), matrix: { lit: k < m ? Array.from({ length: m }, (_, j) => [k, j]) : null } } }) return plain(P, w);
     }
     const now = numbers(P, answer);
-    yield { phase: 'done', step: of, of, say: `All directions are in, the loss is ${say(now.loss)}. The kept shares add up to ${say(free())} of ${d}.`, eq: 'freedom', put: { df: say(free()) }, values: now, views: { ...pictures(answer), matrix: { lit: null } } };
+    yield { phase: 'done', step: of, of, say: `All directions are in, the loss is ${say(now.loss)}. The kept shares add up to ${say(free())} of ${d}.`, eq: 'freedom', put: { '\\mathrm{df}': say(free()) }, values: now, views: { ...pictures(answer), matrix: { lit: null } } };
     return plain(P, answer);
   }
 
@@ -115,7 +117,7 @@ function* train(input, table = null) {
       w = next;
       pullAt(w, q);
       const now = numbers(P, w), lost = !(now.loss < 1e6 * first), over = lost || round === last || !(slopeOf(q) > small), step = read + round;
-      if (!lost && (now.loss <= best || early)) { best = now.loss; good = w; }
+      if (!lost && (early || now.loss <= best)) { best = now.loss; good = w; }
       if (!look) { if (over || round % heavy === 0) if (yield { phase: over ? 'done' : 'step', step, of, values: lost ? numbers(P, good) : now }) break; if (over) break; continue; }
       if (!lost) paint.add(w);
       if (over) {
@@ -127,11 +129,21 @@ function* train(input, table = null) {
         break;
       }
       if (round > 3 && !keep(round)) continue;
-      if (yield { phase: 'step', step, of, say: early ? `Time ${say(round * eta)} of ${say(want)}: the slope for ${name(j)} is ${say(slope)}, its weight goes from ${say(old)} to ${say(w[j])}.` : Math.abs(eta * slope) < 1e-4 ? `Round ${round}: the steepest slope left is ${say(Math.abs(slope))}, for ${name(j)}. Its weight is ${say(w[j])}.` : `Round ${round}: the slope for ${name(j)} is ${say(slope)}, so its weight goes from ${say(old)} to ${say(w[j])}.`, eq: early ? 'early' : 'step', put: early ? { t: say(round * eta), eta: say(eta) } : { eta: say(eta), g: say(slope), w: say(w[j]) }, values: now, views: pictures(w) }) break;
+      if (yield { phase: 'step', step, of, say: early ? `Time ${say(round * eta)} of ${say(want)}: the slope for ${name(j)} is ${say(slope)}, its weight ${sayPair(old, w[j])}.` : `Round ${round}: the steepest slope is ${say(slope)}, for ${name(j)}. Its weight ${sayPair(old, w[j])}.`, eq: early ? 'early' : 'step', put: early ? { t: say(round * eta), eta: say(eta) } : { j: j + 1, eta: say(eta), g_j: say(slope), w_j: say(w[j]) }, values: now, views: pictures(w) }) break;
     }
     return plain(P, good);
   }
 }
+
+const stream = streamOf({
+  mixOf: () => 0,
+  now(P, { strength }) {
+    const L = cholesky(lifted(P, strength), P.d), w = L ? backward(L, forward(L, P.c, P.d), P.d) : along(eigSym(P.G, P.d), P.c, (s) => 1 / (s + strength)), penalty = penaltyOf(w, 0, strength);
+    return { w, values: { loss: fitOf(P, w, pullOf(P, w)) + penalty, penalty }, tell: 'Solved for these rows' };
+  },
+  path(P) { const E = eigSym(P.G, P.d), lambdas = Array.from({ length: 49 }, (_, k) => 100 * 1e-6 ** (k / 48)); return { x: lambdas.map((l) => -Math.log10(l)), W: lambdas.map((l) => along(E, P.c, (s) => 1 / (s + l))), lambdas }; },
+  last: (input, P) => train(input, P),
+});
 
 export default {
   slug: 'ridge-regression',
@@ -157,4 +169,5 @@ export default {
   grads: gradsOf(0),
   * train(input) { return yield* train(input); },
   predict, save, load,
+  stream,
 };

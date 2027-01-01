@@ -2,7 +2,7 @@
 // Gradient boosting and boosting of second order are the same walk. They differ in what the tree sees (the error alone, or error and
 // curvature), in how it chooses its cuts, and in what a leaf answers. Here is the walk, the two model.js say what is special.
 import { split, take, takeRows } from '../../core/data.js';
-import { say, thin } from '../../core/fit.js';
+import { say, sayPair, thin } from '../../core/fit.js';
 import { addAnswers, grower, leavesOf, packTree, openTree, tableOf } from '../_trees/grow.js';
 import { lossOf } from './loss.js';
 import { flowFor } from './flow.js';
@@ -25,12 +25,21 @@ export const proba = (state, X, n) => (state.classes ? lossFor(state).proba(scor
 export const save = ({ loss, classes, outs, start, rounds, best }) => ({ loss, classes, outs, start: Array.from(start), best, rounds: rounds.map((trees) => trees.map((t) => packTree(t, { full: false }))) });
 export const load = (json) => ({ ...json, start: Float64Array.from(json.start), rounds: json.rounds.map((trees) => trees.map(openTree)) });
 
+/** Honest nanoseconds and bytes of a run. `nodes`: most leaves of a tree, `tries`: how many settings are compared at the end of a run that is watched. */
+export function costOf({ n, d, classes, look }, { rounds, depth, leaves, bins, sorts, hold, tries }) {
+  const K = classes > 2 ? classes : 1, trees = rounds * K, few = Math.min(n, leaves), again = look && tries && n * d * trees * tries <= 4e6 ? 1 + tries : 1;
+  const table = n * d * (bins ? 120 : 30 + 9 * Math.log2(n + 2)), tree = n * d * depth * (bins ? 15 : 42) + n * (90 + 12 * depth + (sorts ? 40 * Math.log2(n + 2) : 0)) + few * d * (bins ? 10 * Math.min(bins, n) + 300 : 200) + 6e4;
+  const paint = look ? 2e7 + trees * 3072 * 40 + Math.min(rounds, 80) * 1.2e6 : 0;
+  return { ops: 2e7 + 1.5 * (table + tree * trees * again + paint), bytes: 4e6 + Math.min(4e7, trees * n * 110) + n * d * (hold ? 8 : 0) + n * d * (bins ? 4 : 24) + n * K * 60 + n * 60 + trees * (4000 + few * 2 * 110) + (look ? 1.2e7 : 0) };
+}
+
 /** One tree on the slopes of one score. Gives the tree with the answers of its leaves (rate not yet in them) and the leaf of every row. */
-export function smallTree({ table, X, n, loss, y, F, g, h, w, how, rng, watch = null }) {
+// On large tables it gives a sign of life after every cut (beat), so that a run can be stopped inside a tree.
+export function* smallTree({ table, X, n, loss, y, F, g, h, w, how, rng, watch = null, beat = null }) {
   const { options, second } = how, target = second ? { kind: 'newton', g, h, w } : { kind: 'squared', y: g.map((v) => -v), w };
   const grow = grower(table, target, { ...options, rng });
   watch?.(grow);
-  while (grow.step());
+  while (grow.step()) if (beat && (yield beat())) break;
   const tree = grow.tree(), leaf = leavesOf(tree, X, n);
   if (!second && loss.id !== 'squares') {
     // the tree found the groups; what each group answers comes from the loss itself
@@ -65,16 +74,16 @@ export function* boost({ X: whole, y: truth, n: rowsAll, d, classes, names, colu
   const curve = { train: [values.loss], held: nh ? [values.held] : null }, heavy = n * d * K > 20000, extra = look && how.compare && n * d * K * of * how.compare.values.length <= 4e6 ? how.compare : null, steps = of + (extra ? extra.values.length : 0) + 1;
 
   let paint = null, flow = null, kept = null, keep = null, xs = null;
-  const lines = () => ({ title: 'Loss after each round', x: xs, lines: [{ label: 'training rows', y: Float64Array.from(curve.train), tone: 'a' }, ...(nh ? [{ label: 'held-out rows', y: Float64Array.from(curve.held), tone: 'b' }] : [])], at: top, axes: { x: 'rounds', y: lossName(loss.id) } });
+  const lines = () => ({ title: 'Loss by round', x: xs, lines: [{ label: 'training rows', y: Float64Array.from(curve.train), tone: 'a' }, ...(nh ? [{ label: 'held-out rows', y: Float64Array.from(curve.held), tone: 'b' }] : [])], at: top, axes: { x: 'rounds', y: lossName(loss.id) } });
   if (look) {
     paint = painter({ X, y, n, d, classes, columns, target, show, outs: K });
     paint.begin(start); kept = Float64Array.from(paint.sum); keep = thin(of, 74); xs = Float64Array.from({ length: of + 1 }, (_, i) => i);
     flow = flowFor({ X, y, n, d, loss, start, newton: second, T: rate * of, target, names, numbers });
     loss.slopes(y, F, n, g, h);
     const first = {
-      plane: { points: paint.points(), axes: paint.flat && classes ? { ...paint.axes, y: 'class' } : paint.axes, ...paint.sumView(loss) }, series: lines(), flow: flow.view(true),
+      plane: { title: 'The sum so far', points: paint.points(), axes: paint.flat && classes ? { ...paint.axes, y: 'class' } : paint.axes, ...paint.sumView(loss) }, series: lines(), flow: flow.view(true),
       'plane:tree': paint.treeView(null, g.subarray(0, n).map((v) => -v), { title: titleOf(loss, names, 0) }),
-      tree: { title: 'The new tree', nodes: [{ id: 0, label: 'no tree yet', n, value: 0 }] },
+      tree: { title: 'New tree', nodes: [{ id: 0, label: 'no tree yet', n, value: 0 }] },
       ...how.scenes.first({ n, d, columns, K, names, y, F, start, loss }),
       ...(extra ? { 'series:compare': compareView(extra, xs, [], nh, loss) } : {}),
     };
@@ -95,9 +104,10 @@ export function* boost({ X: whole, y: truth, n: rowsAll, d, classes, names, colu
       over = yield { phase: scene.slopes.phase, step: round - 1, of: steps, say: scene.slopes.say, eq: scene.slopes.eq, put: scene.slopes.put, values, views };
       if (over) break;
     }
+    const beat = !look && n * d > 4e5 ? () => ({ phase: 'step', step: round - 1, of: steps, values }) : null;
     for (let k = 0; k < K; k++) {
       const only = used < d ? Int32Array.from(chance.some(d, used)).sort() : null, at = (a) => a.subarray(k * n, (k + 1) * n);
-      const { tree, leaf } = smallTree({ table, X, n, loss, y, F, g: at(g), h: at(h), w, how: only ? { ...how, options: { ...how.options, only } } : how, rng: chance, watch: seen && k === c ? scene.watch : null });
+      const { tree, leaf } = yield* smallTree({ beat, table, X, n, loss, y, F, g: at(g), h: at(h), w, how: only ? { ...how, options: { ...how.options, only } } : how, rng: chance, watch: seen && k === c ? scene.watch : null });
       for (let t = 0; t < tree.size; t++) tree.value[t] *= rate;
       trees.push(tree);
       if (seen && k === c) scene.grown?.(tree, leaf);
@@ -119,7 +129,7 @@ export function* boost({ X: whole, y: truth, n: rowsAll, d, classes, names, colu
     if (over) break;
     over = yield {
       phase: 'step', step: round, of: steps, eq: 'update', put: { nu: rate, m: round }, values,
-      say: `Round ${round}: ${part(rate)} of ${K > 1 ? `${K} trees, one for each class,` : 'the tree'} ${K > 1 ? 'are' : 'is'} added. The loss goes from ${say(before)} to ${say(values.loss)}${nh ? `, on held-out rows it is ${say(values.held)}` : ''}.`,
+      say: `Round ${round}: ${part(rate)} of ${K > 1 ? `${K} trees, one for each class,` : 'the tree'} ${K > 1 ? 'are' : 'is'} added. The loss ${sayPair(before, values.loss)}${nh ? `, on held-out rows it is ${say(values.held)}` : ''}.`,
       views: { plane: paint.sumView(loss), series: lines(), flow: flow.view(false, F), ...(close ? {} : { ...grown, ...scene.slopes.views, ...scene.later }) },
     };
   }
@@ -145,7 +155,7 @@ export function* boost({ X: whole, y: truth, n: rowsAll, d, classes, names, colu
   if (look) {
     if (drop) paint.sum.set(kept);
     Object.assign(end, {
-      say: drop ? `The held-out loss was lowest after ${many(top, 'round')}, at ${say(best)}. The ${many(all - top, 'round')} after it ${all - top === 1 ? 'is' : 'are'} dropped.` : nh ? `All ${many(all, 'round')} are kept. The held-out loss was lowest after ${many(top, 'round')}, at ${say(best)}.` : `All ${many(all, 'round')} are kept. No rows were held out, so only the training loss is known: ${say(values.loss)}.`,
+      say: drop ? `The held-out loss was lowest after ${many(top, 'round')}, at ${say(best)}. ${all - top === 1 ? 'The round after it is' : `The ${all - top} rounds after it are`} dropped.` : nh ? `All ${many(all, 'round')} are kept. The held-out loss was lowest after ${many(top, 'round')}, at ${say(best)}.` : `All ${many(all, 'round')} are kept. No rows were held out, so only the training loss is known: ${say(values.loss)}.`,
       eq: 'best', put: { 'M^*': drop || nh ? top : all }, views: { plane: paint.sumView(loss), series: lines() },
     });
   }
@@ -154,11 +164,12 @@ export function* boost({ X: whole, y: truth, n: rowsAll, d, classes, names, colu
 }
 
 const lossName = (id) => ({ squares: 'half the squared error', absolute: 'absolute error', huber: 'Huber loss', classes: 'log loss' })[id];
-const titleOf = (loss, names, k) => (loss.id === 'classes' ? `What is missing for ${names[loss.outs === 1 ? 1 : k]}, and the new tree` : 'The errors, and the new tree');
+const titleOf = (loss, names, k) => (loss.id === 'classes' ? `Missing for ${names[loss.outs === 1 ? 1 : k]}` : 'Errors and new tree');
 const TONES = ['a', 'b', 'c', 'e', 'f', 'g'];
 function compareView(extra, xs, tries, nh, loss) {
   return { title: extra.title, x: xs, lines: tries.length ? tries.map((t, i) => ({ label: `${extra.short} ${t.label}`, y: Float64Array.from(t.y), tone: t.own ? 'main' : TONES[i % 6] })) : [{ label: `${extra.short} to come`, y: Float64Array.of(), tone: 'quiet' }], axes: { x: 'rounds', y: `${lossName(loss.id)}${nh ? ', held out' : ''}` } };
 }
+const oneTree = (input) => smallTree(input).next().value.tree;
 // the loss after each round of a training that nobody watches
 function courseOf({ X, y, n, d, Xh, yh, nh, table, loss, start, of, rng, how }) {
   const K = loss.outs, F = new Float64Array(K * n), Fh = new Float64Array(K * nh), g = new Float64Array(K * n), h = new Float64Array(K * n), out = [], took = Math.max(1, Math.round(how.share * n)), used = Math.max(1, Math.round(how.columns * d));
@@ -170,7 +181,7 @@ function courseOf({ X, y, n, d, Xh, yh, nh, table, loss, start, of, rng, how }) 
     let w = null;
     if (took < n) { w = new Float64Array(n); for (const i of rng.some(n, took)) w[i] = 1; }
     const trees = [];
-    for (let k = 0; k < K; k++) { const only = used < d ? Int32Array.from(rng.some(d, used)).sort() : null, at = (a) => a.subarray(k * n, (k + 1) * n); trees.push(smallTree({ table, X, n, loss, y, F, g: at(g), h: at(h), w, how: only ? { ...how, options: { ...how.options, only } } : how, rng }).tree); }
+    for (let k = 0; k < K; k++) { const only = used < d ? Int32Array.from(rng.some(d, used)).sort() : null, at = (a) => a.subarray(k * n, (k + 1) * n); trees.push(oneTree({ table, X, n, loss, y, F, g: at(g), h: at(h), w, how: only ? { ...how, options: { ...how.options, only } } : how, rng })); }
     for (let k = 0; k < K; k++) { addAnswers(trees[k], X, n, F.subarray(k * n, (k + 1) * n), how.rate); if (nh) addAnswers(trees[k], Xh, nh, Fh.subarray(k * nh, (k + 1) * nh), how.rate); }
     out.push(nh ? loss.mean(yh, Fh, nh) : loss.mean(y, F, n));
   }

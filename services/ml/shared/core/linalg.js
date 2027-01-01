@@ -448,9 +448,11 @@ export function inverse(A, n) {
   }
   return out;
 }
-/** log |det A|, through Cholesky where it can be. −Infinity when A is singular. */
+/** log |det A| of any square A: through Cholesky when A is symmetric and positive, else LU. −Infinity when A is singular. */
 export function logDet(A, n) {
-  const L = cholesky(A, n);
+  let even = true;                                         // cholesky reads one triangle only, so it has to be asked first
+  for (let i = 1; i < n && even; i++) for (let j = 0; j < i; j++) if (A[i * n + j] !== A[j * n + i]) { even = false; break; }
+  const L = even ? cholesky(A, n) : null;
   let s = 0;
   if (L) { for (let i = 0; i < n; i++) s += Math.log(L[i * n + i]); return 2 * s; }
   const W = Float64Array.from(A);

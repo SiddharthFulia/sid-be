@@ -60,10 +60,10 @@ function painter({ X, n, d, columns, show, S }) {
   const spot = (r) => [X[r * d + u], flat ? 0 : X[r * d + v]], thick = 0.08 * (box.y1 - box.y0);
   return {
     rows,
-    first: () => ({ title: d > 2 ? `Distances count all ${d} columns, two are drawn` : 'Points and groups', points: { x, y, c: new Int16Array(rows.length).fill(-1) }, axes, ...(d <= 2 ? { field: { w, h, ...box, c: ground.slice() } } : {}) }),
+    first: () => ({ title: d > 2 ? `Two of ${d} columns` : 'Points and groups', points: { x, y, c: new Int16Array(rows.length).fill(-1) }, axes, ...(d <= 2 ? { field: { w, h, ...box, c: ground.slice() } } : {}) }),
     colours: (label) => Int16Array.from(rows, (r) => label[r]),
-    /** 3 for a core point, 1.4 for a border point, 1 for all others. */
-    sizes: (core, label) => Float32Array.from(rows, (r) => (core[r] ? 3 : label && label[r] >= 0 ? 1.4 : 1)),
+    /** The more neighbours, the larger the point. Those not counted yet are smallest. */
+    sizes: (near) => Float32Array.from(rows, (r) => near[r]),
     ring: (r, eps) => { const [a, b] = spot(r); return [{ x: a, y: b, rx: eps * S.scale[u], ry: flat ? thick : eps * S.scale[v], angle: 0, tone: 'main' }]; },
     mark: (r) => { const [a, b] = spot(r); return [{ x: a, y: b, label: `point ${r + 1}`, tone: 'main' }]; },
     lit: (list) => list.map((r) => place[r]).filter((i) => i >= 0),
@@ -98,7 +98,6 @@ function painter({ X, n, d, columns, show, S }) {
     },
   };
 }
-const nth = (k) => `${k}${k % 100 > 10 && k % 100 < 14 ? 'th' : ['th', 'st', 'nd', 'rd'][k % 10] ?? 'th'}`;
 const points = (k) => `${k} ${k === 1 ? 'point' : 'points'}`;
 
 /* ── The search ── */
@@ -118,7 +117,7 @@ function* train({ X, n, d, columns, params, way, show, look }) {
   /* how far is it to the neighbour that makes a core point? */
   let curve = null, bend = 0;
   if (look || pick) {
-    const m = Math.min(n, look && n * n * d < 2e7 ? n : Math.max(50, Math.min(1000, Math.floor(6e7 / (n * d))))), rows = someRows(n, m);
+    const m = Math.min(n, Math.max(50, Math.min(1500, Math.floor(6e7 / (n * d))))), rows = someRows(n, m);
     curve = reachOf(Z, n, d, rows, least);
     bend = curve[bendOf(curve)];
     if (pick && bend > 0) eps = bend;
@@ -126,7 +125,7 @@ function* train({ X, n, d, columns, params, way, show, look }) {
   const chart = () => {
     const m = curve.length, keep = someRows(m, 300), under = curve.filter((v) => v <= eps).length / m;
     return {
-      title: `Distance to the ${nth(Math.min(least, n))} neighbour, sorted`, axes: { x: 'share of the points, %', y: 'distance' }, x: Array.from(keep, (i) => (m > 1 ? (100 * i) / (m - 1) : 0)),
+      title: 'Curve of distances', axes: { x: 'share of the points, %', y: `distance that holds ${Math.min(least, n)} points` }, x: Array.from(keep, (i) => (m > 1 ? (100 * i) / (m - 1) : 0)),
       lines: [{ label: 'distance', y: Array.from(keep, (i) => curve[i]), tone: 'a' }, { label: 'eps', y: Array.from(keep, () => eps), tone: 'main', dash: true }], at: 100 * under,
     };
   };
@@ -134,9 +133,9 @@ function* train({ X, n, d, columns, params, way, show, look }) {
   if (look) {
     const under = curve.filter((v) => v <= eps).length / curve.length;
     Object.assign(open, {
-      eq: 'reach', put: { m: least, eps: say(eps) }, views: { plane: paint.first(), 'series:reach': chart(), bars: paint.bars(size, n) },
-      say: pick && bend > 0 ? `The sorted distances bend at ${say(eps)}. That becomes eps, and ${Math.round(under * 100)} % of the points will be core points.`
-        : `For ${Math.round(under * 100)} % of the points the ${nth(Math.min(least, n))} neighbour is within eps = ${say(eps)}. The curve bends at ${say(bend)}.`,
+      eq: 'reach', put: { m: least, '\\varepsilon': say(eps) }, views: { plane: paint.first(), 'series:reach': chart(), bars: paint.bars(size, n) },
+      say: pick && bend > 0 ? `The sorted distances bend at ${say(bend)}. That becomes eps, and ${Math.round(under * 100)} % of the points have ${least} points that near.`
+        : `${Math.round(under * 100)} % of the points have ${least} points within eps = ${say(eps)}, themselves counted. The curve bends at ${say(bend)}.`,
     });
   }
   if (yield open) return pack();
@@ -149,7 +148,7 @@ function* train({ X, n, d, columns, params, way, show, look }) {
     if (look) {
       const wide = Math.max(...Array.from({ length: G.cells }, (_, c) => start[c + 1] - start[c]));
       Object.assign(frame, {
-        eq: 'cell', put: { eps: say(eps) }, views: { plane: { links: paint.net(G) } },
+        eq: 'cell', put: { '\\varepsilon': say(eps) }, views: { plane: { links: paint.net(G) } },
         say: G.cols.length ? `${G.cells} ${G.cols.length > 2 ? 'boxes' : G.cols.length > 1 ? 'squares' : 'strips'} of side ${say(eps)} hold all ${n} points, at most ${wide} each. Neighbours are in the same one or one that touches it.` : `All ${n} points fit into one square of side ${say(eps)}.`,
       });
     }
@@ -157,7 +156,7 @@ function* train({ X, n, d, columns, params, way, show, look }) {
   }
 
   /* count the neighbours of every point, itself included */
-  const exact = look && n <= 5000, pace = Math.max(1, Math.ceil(n / 22)), near = [];
+  const exact = look && n <= 5000, many = new Int32Array(look ? n : 0), pace = Math.max(1, Math.ceil(n / 22)), near = [];
   let found = 0, tests = 0;
   for (let r = 0; r < n && !over; r++) {
     const told = look && (r % pace === (pace >> 1) || r === n - 1), home = cellOf[r];
@@ -170,13 +169,14 @@ function* train({ X, n, d, columns, params, way, show, look }) {
     // the own cell first: there enough neighbours are found soonest
     if (!walk(start[home], start[home + 1])) for (let c = 0, many = G.near(P, r * d, at); c < many; c++) { const a = at[2 * c], b = at[2 * c + 1]; if (a <= home && home <= b ? walk(start[a], start[home]) || walk(start[home + 1], start[b + 1]) : walk(start[a], start[b + 1])) break; }
     if (count >= least) { core[order[r]] = 1; found++; }
+    if (look) many[order[r]] = count;
     step++;
     if (told) {
       const i = order[r];
       over = yield {
-        phase: 'count', step, of, eq: 'core', put: { i: i + 1, N: count, m: least }, values: values(n),
+        phase: 'count', step, of, eq: 'core', put: { i: i + 1, '|N_\\varepsilon(x_i)|': count, m: least }, values: values(n),
         say: `Point ${i + 1} has ${points(count)} within ${say(eps)}, itself counted. ${count >= least ? 'It is a core point' : `That is less than ${least}, no core point`}. So far ${found} of ${r + 1} are.`,
-        views: { plane: { rings: paint.ring(i, eps), marks: paint.mark(i), lit: paint.lit(near), points: { size: paint.sizes(core) }, links: null } },
+        views: { plane: { rings: paint.ring(i, eps), marks: paint.mark(i), lit: paint.lit(near), points: { size: paint.sizes(many) }, links: null } },
       };
     } else if (!look && tests > 2e7 / Math.min(4, d)) { tests = 0; over = yield { phase: 'count', step, of, values: values(n) }; }
   }
@@ -196,8 +196,8 @@ function* train({ X, n, d, columns, params, way, show, look }) {
     if (look) {
       paint.claim(first, eps, g); fresh = [first]; since = 0;
       if (g < 60) over = yield {
-        phase: 'grow', step, of, eq: 'chain', put: { g: g + 1 }, values: values(left), say: `Point ${first + 1} is a core point without a group. Group ${g + 1} begins here.`,
-        views: { plane: { rings: paint.ring(first, eps), marks: paint.mark(first), lit: paint.lit(fresh), links: null, points: { c: paint.colours(label), size: paint.sizes(core, label) }, ...paint.field() }, bars: paint.bars(size, left) },
+        phase: 'grow', step, of, eq: 'chain', put: { '\\varepsilon': say(eps) }, values: values(left), say: `Point ${first + 1} is a core point without a group. Group ${g + 1} begins here.`,
+        views: { plane: { rings: paint.ring(first, eps), marks: paint.mark(first), lit: paint.lit(fresh), links: null, points: { c: paint.colours(label) }, ...paint.field() }, bars: paint.bars(size, left) },
       };
       fresh = [];
     }
@@ -221,9 +221,9 @@ function* train({ X, n, d, columns, params, way, show, look }) {
         if (latest && (since >= every || head === tail) && size.length <= 60) {
           const i = latest.r;
           over = yield {
-            phase: 'grow', step, of, eq: 'chain', put: { g: g + 1, n: size[g] }, values: values(left),
+            phase: 'grow', step, of, eq: 'chain', put: { '\\varepsilon': say(eps) }, values: values(left),
             say: `Group ${g + 1} reaches ${latest.joined.length} more from core point ${i + 1}. It has ${points(size[g])} now, and ${left} are left.`,
-            views: { plane: { rings: paint.ring(i, eps), marks: paint.mark(i), lit: paint.lit(fresh), links: paint.links(i, latest.joined, g), points: { c: paint.colours(label), size: paint.sizes(core, label) }, ...paint.field() }, bars: paint.bars(size, left) },
+            views: { plane: { rings: paint.ring(i, eps), marks: paint.mark(i), lit: paint.lit(fresh), links: paint.links(i, latest.joined, g), points: { c: paint.colours(label) }, ...paint.field() }, bars: paint.bars(size, left) },
           };
           fresh = []; since = 0; latest = null;
         }
@@ -236,8 +236,8 @@ function* train({ X, n, d, columns, params, way, show, look }) {
     for (let i = 0; i < n; i++) if (label[i] >= 0 && !core[i]) border++;
     const poor = size.length < 2 || left > n / 2, hint = poor && !pick && bend > 0 && Math.abs(bend / eps - 1) > 0.1 ? ` The curve bends at ${say(bend)}: try that.` : '';
     Object.assign(last, {
-      eq: 'noise', put: { noise: left, n }, say: `${size.length} ${size.length === 1 ? 'group' : 'groups'}: ${points(found)} inside, ${border} on the border, ${left} near no core point. Those are noise.${hint}`,
-      views: { plane: { rings: null, marks: null, lit: null, links: null, points: { c: paint.colours(label), size: paint.sizes(core, label) }, ...paint.field() }, bars: paint.bars(size, left) },
+      eq: 'noise', put: { '\\varepsilon': say(eps) }, say: `${size.length} ${size.length === 1 ? 'group' : 'groups'}: ${points(found)} inside, ${border} on the border, ${left} near no core point. Those are noise.${hint}`,
+      views: { plane: { rings: null, marks: null, lit: null, links: null, points: { c: paint.colours(label), size: null }, ...paint.field() }, bars: paint.bars(size, left) },
     });
   }
   yield last;
@@ -251,7 +251,7 @@ export default {
   params: [
     { id: 'eps', label: 'Distance eps', sign: '\\varepsilon', kind: 'number', min: 0.01, max: 20, step: 0.01, def: 0.3, log: true, say: 'How near two points must be to count as neighbours.' },
     { id: 'least', label: 'Least neighbours', sign: 'm', kind: 'whole', min: 1, max: 60, step: 1, def: 5, say: 'A point with so many points within eps, itself counted, is a core point.' },
-    { id: 'pick', label: 'Take eps from the curve', kind: 'switch', def: false, say: 'The distances to the nearest neighbours are sorted, and eps is where that curve bends.' },
+    { id: 'pick', label: 'Take eps from the curve', kind: 'switch', def: true, say: 'The distances to the nearest neighbours are sorted, and eps is where that curve bends.' },
     { id: 'scale', label: 'Bring columns to one scale', kind: 'switch', def: true, say: 'Every column gets deviation 1 first. Without it eps is in the units of the table.' },
   ],
   ways: [
@@ -261,8 +261,9 @@ export default {
   where: ['browser', 'server'],
   cost({ n, d, params, way, look }) {
     const one = 2 + 0.9 * Math.min(d, 8), curve = look || params.pick ? Math.max(Math.min(n * n, 1e7), 6e7) * 1.5 : 0;
-    const pairsOf = way === 'brute' ? n * Math.min(n, 1e9) : n * Math.min(n, 1500);
-    return { ops: pairsOf * one * 1.5 + n * (700 + 40 * d) + curve + (look ? 3e8 + 100 * 1200 * 50 : 0) + 1e5, bytes: 8 * n * d * 3 + 60 * n + 2e6 + (look ? 1.2e7 + 40 * n : 0) };
+    // which part of all rows lies in the cells around a point: three cells of side eps in each of up to three columns
+    const part = way === 'brute' ? 1 : Math.min(1, params.scale ? (3 * params.eps) / 4 : 0.5) ** Math.min(3, d);
+    return { ops: n * Math.min(n, 60 + part * n) * one * (way === 'brute' ? 2.6 : 1.5) + n * (2500 + 60 * d) + curve + (look ? 3e8 + 100 * 1200 * 50 : 0) + 1e5, bytes: 8 * n * d * 3 + 60 * n + 2e6 + (look ? 1.2e7 + 40 * n : 0) };
   },
   grads: 'none: points are counted and joined, nothing is made smaller and there is no slope to follow',
   train,

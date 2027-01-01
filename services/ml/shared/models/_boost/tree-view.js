@@ -14,5 +14,5 @@ export function treeView(tree, columns, { title, label = null, value = null, sha
     if (tone) node.tone = tone(t);
     nodes.push(node);
   }
-  return { title, nodes };
+  return { title, lit: null, nodes };
 }

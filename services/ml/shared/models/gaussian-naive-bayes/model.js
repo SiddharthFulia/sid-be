@@ -1,7 +1,7 @@
 // Gaussian naive Bayes: one bell curve for each column and each class. A new row goes to the class under whose curves it fits best,
 // weighted by how frequent the class is. Nothing is searched for: counts, means and spreads are the whole training.
 import { spread, standardise } from '../../core/data.js';
-import { columnsOf, fieldOf, fitTo, flowOf, say, someRows, thin } from '../../core/fit.js';
+import { columnsOf, fieldOf, fitTo, flowOf, say, sayPair, someRows, thin } from '../../core/fit.js';
 
 const LOG_TAU = Math.log(2 * Math.PI), TONES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
 /** A value of a column with as many digits as the spread of the column makes sensible. */
@@ -199,7 +199,7 @@ function* rowByRow(input) {
     if (!keep(m)) continue;
     state = settle(t, params);
     const values = enough() ? { loss: lossOf(full, state), accuracy: paint.right(state) } : {}, x = X[r * d + i], seen = shown(state);
-    const line = t.count[c] === 1 ? `Row ${m} is the first of ${short(names[c])}: its ${short(columns[i])}, ${fine(x, wide)}, is the mean for now.` : `Row ${m}, ${short(names[c])}: ${short(columns[i])} is ${fine(x, wide)}. The mean moves from ${fine(before, wide, 1)} to ${fine(t.mean[q], wide, 1)}.`;
+    const line = t.count[c] === 1 ? `Row ${m} is the first of ${short(names[c])}: its ${short(columns[i])}, ${fine(x, wide)}, is the mean for now.` : `Row ${m}, ${short(names[c])}: ${short(columns[i])} is ${fine(x, wide)}. The mean ${sayPair(before, t.mean[q], { verb: 'moves', show: (v, k) => fine(v, wide, k - 2) })}.`;
     const frame = { phase: 'row', step: m, of, say: line, eq: 'running', put: { m: t.count[c], x_m: fine(x, wide), '\\mu^{(m)}': fine(t.mean[q], wide, 1) }, values,
       views: { plane: { points: { size: size.slice() }, rings: paint.rings(seen), lit: place.has(r) ? [place.get(r)] : null }, series: paint.curves(seen, i, x, last), bars: paint.bars(state.prior, `Share of each class after ${m} rows`), flow: world.view() } };
     one = m; last = i;

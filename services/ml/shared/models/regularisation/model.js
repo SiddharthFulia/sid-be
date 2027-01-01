@@ -187,7 +187,7 @@ function painter({ way, list, P, c, truth, sigma, samples }) {
     series(one, now) {
       if (one) { done.bias.push(one.bias); done.variance.push(one.variance); done.total.push(one.total); done.fresh.push(one.fresh); if (one.twin !== undefined) done.twin.push(one.twin); }
       return {
-        title: 'The error on new rows, taken apart', x: at, axes: { x: AXIS[way], y: 'mean squared error' }, at: now,
+        title: 'Error on new rows', x: at, axes: { x: AXIS[way], y: 'mean squared error' }, at: now,
         lines: [
           { label: 'bias²', y: done.bias.slice(), tone: 'a' }, { label: 'variance', y: done.variance.slice(), tone: 'b' },
           { label: 'bias² + variance + noise', y: done.total.slice(), tone: 'main' }, { label: 'counted on new rows', y: done.fresh.slice(), tone: 'quiet', dash: true },
@@ -198,7 +198,7 @@ function painter({ way, list, P, c, truth, sigma, samples }) {
     bars(thetas) {
       const B = thetas.length / c;
       return {
-        title: 'Weight of each column: mean and spread',
+        title: 'Weights',
         items: Array.from({ length: c - 1 }, (_, k) => {
           const j = k + 1;
           let m = 0, v = 0;
@@ -254,7 +254,7 @@ function current({ way, A, y, n, c, two: [a, b], real, paths }) {
     }, { x, y: yy }, 15, 11);
     paths.push(spot(theta));
     return {
-      title: 'The pull on two weights, sample 1', x, y: yy, arrows, at: spot(theta), axes: { x: `weight of column ${a}`, y: `weight of column ${b}` },
+      title: 'Two weights', x, y: yy, arrows, at: spot(theta), axes: { x: `weight of column ${a}`, y: `weight of column ${b}` },
       paths: [{ points: paths.slice(), tone: 'quiet', label: 'answers so far', dash: true }, { points: walk, tone: 'main', label: 'the flow from 0' }],
     };
   };
@@ -323,20 +323,20 @@ function* train({ params, way, rng, look, data }) {
       step++;
       ended = yield {
         phase: 'train', step, of, values, eq: law, put: way === 'size' ? { p: set.q, n: set.n } : way === 'data' ? { n: set.n } : way === 'noise' ? { s: say(set.s) } : { lambda: say(set.lam) },
-        say: `${set.name}: ${samples} samples give ${samples} curves. At the right end they swing by ±${say(one.swing[PLACES - 1])}, in the middle by ±${say(one.swing[PLACES / 2])}.${way === 'l1' ? ` ${say(zero / samples, 2)} of ${top} weights are 0.` : ''}`,
+        say: `${set.name}: ${samples} samples give ${samples} curves. At the right end they swing by ±${say(one.swing[PLACES - 1])}, in the middle by ±${say(one.swing[PLACES / 2])}.${way === 'l1' ? ` On average ${say(zero / samples, 2)} of ${top} weights are 0.` : ''}`,
         views: view({ plane: { ...paint.points(now.x, now.Y.subarray(0, set.n)), lines: paint.fits(one, false) }, bars: paint.bars(one.thetas), series: { at: set.at }, flow: flow(set, one, now) }),
       };
       if (ended) break;
     }
     step++;
     ended = yield look
-      ? { phase: 'measure', step, of, values, eq: 'split', put: { B2: say(one.bias), V: say(one.variance), S2: say(sigma * sigma) }, say: `${set.name}: bias² ${say(one.bias)}, variance ${say(one.variance)}, noise ${say(sigma * sigma)}. Together the error on new rows is ${say(one.total)}.`, views: { plane: { lines: paint.fits(one, true) }, series: paint.series(one, set.at) } }
+      ? { phase: 'measure', step, of, values, eq: 'split', put: { 'B^2': say(one.bias), V: say(one.variance), 'sigma^2': say(sigma * sigma) }, say: `${set.name}: bias² ${say(one.bias)}, variance ${say(one.variance)}, noise ${say(sigma * sigma)}. Together the error on new rows is ${say(one.total)}.`, views: { plane: { lines: paint.fits(one, true) }, series: paint.series(one, set.at) } }
       : { phase: 'measure', step, of, values };
   }
   const last = table[table.length - 1], start = table[0];
   if (!ended) {
     yield look
-      ? { phase: 'choose', step: of, of, values: { loss: best.train, held: best.total, bias: best.bias, variance: best.variance }, eq: 'split', put: { B2: say(best.bias), V: say(best.variance), S2: say(sigma * sigma) },
+      ? { phase: 'choose', step: of, of, values: { loss: best.train, held: best.total, bias: best.bias, variance: best.variance }, eq: 'split', put: { 'B^2': say(best.bias), V: say(best.variance), 'sigma^2': say(sigma * sigma) },
         say: `Lowest error on new rows: ${say(best.total)}, at ${best.set.name.replace(/^[NL](?=o)/, (s) => s.toLowerCase())}. The first setting had ${say(start.total)}, the last ${say(last.total)}.`,
         views: view({ plane: { ...paint.points(places(best.set.n), best.set.n === now.x.length ? now.Y.subarray(0, best.set.n) : draw(best.set.n).Y.subarray(0, best.set.n)), lines: paint.fits(best, true) }, bars: paint.bars(best.thetas), series: { at: best.set.at } }) }
       : { phase: 'choose', step: of, of, values: { loss: best.train, held: best.total, bias: best.bias, variance: best.variance } };
@@ -380,7 +380,7 @@ export default {
   where: ['browser', 'server'],
   cost({ params: { top, rows, samples, tries, copies }, way, look }) {
     const c = top + 1, m = way === 'size' ? c : tries, n = way === 'data' ? Math.ceil(rows * 32) : rows, B = samples;
-    const fit = way === 'l1' ? B * (60 * c * c + 2 * c * (c ** 3 / 3 + 800) + n * c) : way === 'noise' ? copies * rows * c * (c / 2 + 12) + 40 * c ** 3 + B * n * c : 40 * c ** 3 + 4 * n * c * c + B * n * c;
+    const fit = way === 'l1' ? B * (60 * c * c + 2 * c * (c ** 3 / 3 + 800) + n * c) : way === 'noise' ? copies * rows * c * (c + 24) + 80 * c ** 3 + 2 * B * n * c + 4 * B * PLACES * (c + 12) : 40 * c ** 3 + 4 * n * c * c + B * n * c;
     return { ops: m * (fit + 4 * B * PLACES * (c + 12) + 3 * n * B * c + PLACES * n * c * 2 + 12 * B * n + (look ? 4e5 : 0)) + 2e6, bytes: 8 * (3 * B * n + 4 * B * PLACES + 4 * n * c + 2000 * c) + 2e6 + (look ? m * (CURVES + 2) * PLACES * 2 * 60 : 0) };
   },
   grads: ({ rng }) => {

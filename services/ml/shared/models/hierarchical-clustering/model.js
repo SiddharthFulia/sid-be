@@ -10,7 +10,13 @@ const HOW = {
   average: (a, b, c, u, v) => (u * a + v * b) / (u + v),
   ward: (a, b, c, u, v, w) => ((u + w) * a + (v + w) * b - w * c) / (u + v + w),     // these are squared distances
 };
-const NAMES = { single: 'nearest rows', complete: 'farthest rows', average: 'mean distance', ward: 'Ward' };
+/** The same rules as numbers for the formula of Lance and Williams: α of A, α of B, β, γ. Only for the sentences; HOW loses no digits. */
+const PARTS = {
+  single: () => [0.5, 0.5, 0, -0.5],
+  complete: () => [0.5, 0.5, 0, 0.5],
+  average: (u, v) => [u / (u + v), v / (u + v), 0, 0],
+  ward: (u, v, w) => [(u + w) / (u + v + w), (v + w) / (u + v + w), -w / (u + v + w), 0],
+};
 
 // the distance of rows i < j stands at base[i] + j, so every pair is kept once
 const basesOf = (n) => Float64Array.from({ length: n }, (_, i) => i * n - (i * (i + 1)) / 2 - i - 1);
@@ -183,19 +189,19 @@ function predict({ Z, labels, n: rows, d, mean, scale }, X, n) {
 }
 
 /* ── the pictures ── */
-const TONES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'], FEET = 150;
-function painter({ X, n, d, columns, show, kind, S, tree, order, k }) {
+const TONES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'], DRAWN = 130;      // how many joins of the tree are drawn, the highest ones
+function painter({ X, n, d, columns, show, kind, S, tree, order }) {
   const rows = someRows(n, 1200), all = columnsOf(X, n, d, show), flat = d === 1, [u, v] = show, m = tree.a.length, { from, many } = order;
   const x = Float64Array.from(rows, (r) => all.x[r]), y = flat ? new Float64Array(rows.length) : Float64Array.from(rows, (r) => all.y[r]), box = fitTo({ x, y });
-  const spot = (r) => [all.x[r], flat ? 0 : all.y[r]], top = (tree.h[m - 1] || 1) * 1.08;
+  const spot = (r) => [all.x[r], flat ? 0 : all.y[r]], most = tree.h[m - 1] || 1, room = (high) => [0, n + 1, 0, Math.max(high, most * 1e-3) * 1.1];
   // place of every node in the drawing of the tree, and how high its branch begins
   const px = new Float64Array(n + m), py = new Float64Array(n + m);
   for (let i = 0; i < n; i++) px[i] = from[i] + 1;
   for (let i = 0; i < m; i++) { px[n + i] = (px[tree.a[i]] + px[tree.b[i]]) / 2; py[n + i] = tree.h[i]; }
-  const first = Math.max(0, m - FEET), feet = n <= 400, place = (r) => from[r] + 1;
+  const first = Math.max(0, m - DRAWN), feet = n <= 400, place = (r) => from[r] + 1;
   const bracket = (i, tone) => { const a = tree.a[i], b = tree.b[i], h = tree.h[i]; return [[px[a], py[a], px[a], h, tone], [px[a], h, px[b], h, tone], [px[b], h, px[b], py[b], tone]]; };
   return {
-    box, first,
+    box,
     points: () => ({ points: { x, y, c: new Int32Array(rows.length).fill(-1) }, axes: { x: columns[u], y: flat ? 'all on one line' : columns[v] } }),
     colours: (c) => ({ c: Int32Array.from(rows, (r) => c[r]) }),
     /** The line that is measured: between the nearest or farthest rows, or between the means. */
@@ -208,14 +214,21 @@ function painter({ X, n, d, columns, show, kind, S, tree, order, k }) {
       for (const p of one) for (const q of two) { let s = 0; for (let j = 0; j < d; j++) { const e = S.X[p * d + j] - S.X[q * d + j]; s += e * e; } if (kind === 'single' ? s < best : s > best) { best = s; pair = [p, q]; } }
       return [...spot(pair[0]), ...spot(pair[1])];
     },
-    bare: () => ({ title: n <= FEET + 1 ? 'The tree of joins' : `The tree of joins, the last ${Math.min(m, FEET)}`, points: feet ? { x: Float64Array.from({ length: n }, (_, r) => place(r)), y: new Float64Array(n), c: new Int32Array(n).fill(-1) } : { x: [], y: [] }, box: [0, n + 1, 0, top], axes: { x: 'the rows, in the order of the tree', y: 'height of the join' }, links: [] }),
-    bracket,
+    bare: () => ({ title: n <= DRAWN + 1 ? 'The tree of joins' : `The tree of joins, the highest ${DRAWN}`, points: feet ? { x: Float64Array.from({ length: n }, (_, r) => place(r)), y: new Float64Array(n), c: new Int32Array(n).fill(-1) } : { x: [], y: [] }, box: room(0), axes: { x: 'the rows, in the order of the tree', y: 'height of the join' }, links: [] }),
+    /** The tree so far: `list` holds the numbers of the joins, the last one is new. The picture grows with it. */
+    grown(list) {
+      const last = list[list.length - 1], some = list.length > DRAWN ? Array.from(list).sort((a, b) => a - b).slice(-DRAWN) : list, links = [];
+      let high = 0;
+      for (const i of some) { if (tree.h[i] > high) high = tree.h[i]; if (i !== last) links.push(...bracket(i, 'quiet')); }
+      if (some.includes(last)) links.push(...bracket(last, 'main'));
+      return { links, box: room(high) };
+    },
     /** The whole tree, every group in its own tone below the cut. */
     cut(c, { labels, nodes }, line) {
       const tone = new Array(n + m).fill('quiet'), links = [];
       nodes.forEach((node, g) => { const stack = [node]; while (stack.length) { const q = stack.pop(); tone[q] = TONES[g % 8]; if (q >= n) stack.push(tree.a[q - n], tree.b[q - n]); } });
       for (let i = first; i < m; i++) links.push(...bracket(i, tone[n + i]));
-      return { points: feet ? { c: Int32Array.from(labels) } : undefined, links, lines: [{ points: [[0, line], [n + 1, line]], tone: 'main', dash: true, label: `cut for ${c} ${c === 1 ? 'group' : 'groups'}` }] };
+      return { points: feet ? { c: Int32Array.from(labels) } : undefined, links, box: room(most), lines: [{ points: [[0, line], [n + 1, line]], tone: 'main', dash: true, label: `cut for ${c} ${c === 1 ? 'group' : 'groups'}` }] };
     },
     area: (state) => fieldOf((G, q) => predict(state, G, q), box, 72, 54, { d, show, base: S.mean, classes: true }),
     bars(heights, left, cut = Infinity) {
@@ -249,7 +262,7 @@ function* train({ X, n, d, columns, params, way, show, look }) {
     const quiet = [];
     for (const { x, y, h } of walkers(false)) quiet.push({ x, y, h: real(h) });
     tree = treeOf(n, quiet); order = orderOf(tree);
-    paint = painter({ X, n, d, columns, show, kind, S, tree, order, k: wanted });
+    paint = painter({ X, n, d, columns, show, kind, S, tree, order });
     sets = Array.from({ length: n }, (_, i) => [i]); colour = new Int32Array(n).fill(-1); used = new Uint8Array(n); shown = { links: [], tree: [] }; high = []; left = [];
   }
   const finish = () => {
@@ -317,18 +330,21 @@ function* train({ X, n, d, columns, params, way, show, look }) {
     shown.links.push([...line, 'quiet']);
     high.push(height); left.push(n - m);
     if (!watched) continue;
+    // high numbers come down to free low ones, so that few groups have clear colours
+    const groups = sets.filter((s) => s && colour[s[0]] >= 0), few = Math.max(8, groups.length);
+    for (const s of groups) if (colour[s[0]] >= few) { let free = 0; while (used[free]) free++; used[colour[s[0]]] = 0; used[free] = 1; for (const q of s) colour[q] = free; }
     const early = m <= 3, pair = [[...line, 'main']], web = shown.links.slice(0, -1);
     if (early) {
       if ((back = over = yield {
-        phase: 'find', step: step - 1, of, eq: 'pair', put: { h: say(height) }, values: { loss: joins.length > 1 ? error - ((u * v) / (u + v)) * near / n : 0, height: m > 1 ? joins[m - 2].h : 0 },
+        phase: 'find', step: step - 1, of, eq: way === 'chain' ? 'chain' : 'pair', put: { d: say(height) }, values: { loss: joins.length > 1 ? error - ((u * v) / (u + v)) * near / n : 0, height: m > 1 ? joins[m - 2].h : 0 },
         say: way === 'chain' ? `${cap(labelled[0])} and ${labelled[1]} are each other's nearest, ${say(height)} apart. The chain ends here.` : `Of all pairs the closest is ${labelled[0]} and ${labelled[1]}, ${say(height)} apart.`,
         views: { plane: { links: [...web, ...pair], lit: litOf(x0(less, both)) } },
       })) continue;
     }
     back = over = yield {
-      phase: 'join', step, of, eq: 'update', put: table?.put ?? { 'd_{AB}': say(height), n_A: u, n_B: v }, values: { loss: error, height },
+      phase: 'join', step, of, eq: 'update', put: table?.put ?? { 'd_{AB}': say(height) }, values: { loss: error, height },
       say: `${cap(labelled[0])} and ${labelled[1]} become one group at height ${say(height)}. ${n - m === 1 ? 'One group is left.' : `${n - m} groups are left.`}`,
-      views: { plane: { points: paint.colours(colour), links: [...web, ...pair], lit: null }, 'plane:tree': { links: treeLinks(m) }, bars: paint.bars(high, left), ...(table ? { matrix: table.view } : {}) },
+      views: { plane: { points: paint.colours(colour), links: [...web, ...pair], lit: null }, 'plane:tree': treeNow(m), bars: paint.bars(high, left), ...(table ? { matrix: table.view } : {}) },
     };
   }
   function x0(a, b) { return [a[0], b[0]]; }
@@ -340,21 +356,18 @@ function* train({ X, n, d, columns, params, way, show, look }) {
     const at = (p, q) => D[p < q ? base[p] + q : base[q] + p];
     for (let k = 0; k < n; k++) if (size[k] && k !== x && k !== y) { const v = Math.min(at(x, k), at(y, k)); if (others.length < 6 || v < others[others.length - 1].v) { others.push({ k, v }); others.sort((p, q) => p.v - q.v); if (others.length > 6) others.pop(); } }
     if (!others.length) return null;
-    const c = others.length, values = new Float64Array(3 * c), name = (s) => (size[s] === 1 ? `row ${s + 1}` : `${size[s]} rows`);
+    const c = others.length, values = new Float64Array(3 * c), [p, q, beta, gamma] = PARTS[kind](size[x], size[y], size[others[0].k]), name = (s) => (size[s] === 1 ? `row ${s + 1}` : `${size[s]} rows`);
     others.forEach(({ k }, i) => { const a = at(x, k), b = at(y, k); values[i] = real(a); values[c + i] = real(b); values[2 * c + i] = real(how(a, b, h, size[x], size[y], size[k])); });
     return {
-      put: { 'd_{AC}': say(values[0]), 'd_{BC}': say(values[c]), 'd_{AB}': say(real(h)), n_A: size[x], n_B: size[y], n_C: size[others[0].k], 'd_{(AB)C}': say(values[2 * c]) },
+      put: { 'd_{AC}': say(values[0]), 'd_{BC}': say(values[c]), 'd_{AB}': say(real(h)), '\\alpha_A': say(p), '\\alpha_B': say(q), '\\beta': say(beta), '\\gamma': say(gamma), 'd_{(AB)C}': say(values[2 * c]) },
       view: { title: 'Distances to the nearest other groups, before and after', rows: 3, cols: c, values, rowNames: [`A: ${name(x)}`, `B: ${name(y)}`, 'A and B joined'], colNames: others.map(({ k }) => name(k)), tone: 'one-sided', numbers: true, lit: others.map((_, i) => [2, i]) },
     };
   }
-  function treeLinks(m) {
+  function treeNow(m) {
     // the joins so far, found in the finished tree by their rows
     if (!shown.node) { shown.node = new Map(); for (let i = 0; i < tree.a.length; i++) shown.node.set(`${order.from[n + i]},${order.many[n + i]}`, i); shown.done = 0; }
-    for (; shown.done < m; shown.done++) { const { y } = joins[shown.done]; shown.tree.push(nodeOf(shown.done, y)); }
-    const last = shown.tree[m - 1], out = [];
-    for (const i of shown.tree) if (i >= paint.first && i !== last) out.push(...paint.bracket(i, 'quiet'));
-    if (last >= paint.first) out.push(...paint.bracket(last, 'main'));
-    return out;
+    for (; shown.done < m; shown.done++) shown.tree.push(nodeOf(shown.done));
+    return paint.grown(shown.tree);
   }
   function nodeOf(m) {
     if (!shown.up) { shown.up = Int32Array.from({ length: n }, (_, i) => i); shown.low = Int32Array.from({ length: n }, (_, i) => order.from[i]); shown.size = new Int32Array(n).fill(1); }
@@ -420,9 +433,9 @@ export default {
     { id: 'chain', label: 'Nearest-neighbour chain', say: 'From group to nearest group until two are nearest to each other. Never more than some n² steps.' },
   ],
   where: ['browser', 'server'],
-  cost({ n, d, way, look }) {
+  cost({ n, d, look }) {
     const pairs = (n * (n - 1)) / 2, pictures = look ? 21 * 72 * 54 * n * (d + 2) + 120 * n * 40 + pairs * 3 * (d + 2) : 0;
-    return { ops: (pairs * (1.6 * d + 6) + n * n * (way === 'chain' ? 16 : 14)) * (look ? 2 : 1) + Math.min(n, 2000) ** 2 * (1.2 * d + 8) + n * d * 40 + pictures + 2e5, bytes: 8 * pairs + 24 * n * d + 260 * n + 2e6 + (look ? 2e7 + 400 * n : 0) };
+    return { ops: (pairs * (2.2 * d + 8) + n * n * 32) * (look ? 2 : 1) + Math.min(n, 2000) ** 2 * (1.2 * d + 8) + n * d * 40 + pictures + 2e5, bytes: 8 * pairs + 24 * n * d + 260 * n + 2e6 + (look ? 2e7 + 400 * n : 0) };
   },
   grads: 'none: nothing here goes downhill. Each join is the best one of a list that is looked through.',
   train,

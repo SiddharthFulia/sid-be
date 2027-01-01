@@ -1,6 +1,6 @@
 // AdaGrad, RMSProp, Adam and AdamW: four ways to give every weight a step length of its own. All four and plain descent walk over
 // the same landscape of two weights at the same time; the chosen one is shown from the inside.
-import { flowOf, say, thin } from '../../core/fit.js';
+import { flowOf, say, sayPair, thin } from '../../core/fit.js';
 import { choices, follow, IDS, inside, landscape, lowest, picture, safeRate } from '../_landscapes/landscapes.js';
 
 const NAMES = { adagrad: 'AdaGrad', rmsprop: 'RMSProp', adam: 'Adam', adamw: 'AdamW', plain: 'plain descent' };
@@ -62,18 +62,20 @@ function equation(way, land, start, { rate, beta1, beta2, rho, decay, correct },
   return path.map((z) => [z[0], z[1]]);
 }
 
+/** Without weight decay Adam and AdamW take the same steps, so only the chosen one of the two walks. */
+const racers = (way, decay) => RACE.filter((id) => decay > 0 || id !== (way === 'adamw' ? 'adam' : 'adamw'));
 const both = (v) => `${say(v[0])} and ${say(v[1])}`;
 const landOf = ({ land, stretch }) => landscape(land, { stretch });
 
 function* train({ params, way, rng, look }) {
-  const { rate, rounds, rows } = params, land = landOf(params), crowd = look ? RACE : [way], many = Math.min(Number(rows) || land.rows, land.rows);
+  const { rate, rounds, rows } = params, land = landOf(params), crowd = look ? racers(way, params.decay) : [way], many = Math.min(Number(rows) || land.rows, land.rows);
   const walkers = crowd.map((id) => walker(id, land.start)), hero = walkers[crowd.indexOf(way)], calm = { ...params, rate: 0.5 * safeRate(land) };
   const keep = look ? thin(rounds, 120) : () => true, grad = new Float64Array(2), state = () => ({ land: params.land, stretch: params.stretch, theta: Float64Array.from(hero.theta), path: path.slice() });
   const path = [...land.start], above = (v) => Math.log10(Math.max(1e-12, v - land.least));
   const paint = look ? painter(land, way, params, walkers, rounds, keep) : null, names = [land.axes.x, land.axes.y].map((n) => (n.length > 24 ? (n === land.axes.x ? 'the first weight' : 'the second weight') : n));
   let loss = land.f(...land.start), slope = Math.hypot(...land.slope(...land.start));
   if (yield look
-    ? { phase: 'start', step: 0, of: rounds, say: `All five begin at ${both(land.start)}. The loss there is ${say(loss)}, the lowest loss is ${say(land.least)}.`, eq: 'goal', put: { L: say(loss) }, values: { loss, slope, moved: 0 }, views: paint.first() }
+    ? { phase: 'start', step: 0, of: rounds, say: `All ${crowd.length === 5 ? 'five' : 'four'} begin at ${both(land.start)}. The loss there is ${say(loss)}, the lowest loss is ${say(land.least)}.`, eq: 'goal', put: { L: say(loss) }, values: { loss, slope, moved: 0 }, views: paint.first() }
     : { phase: 'start', step: 0, of: rounds, values: { loss, slope, moved: 0 } }) return state();
   const all = rng.order(land.rows);
   let at = all.length;
@@ -98,7 +100,7 @@ function* train({ params, way, rng, look }) {
       if (yield { phase: 'slope', ...at, say: `Step ${k}: the slope is ${say(hero.g[0])} along ${names[0]} and ${say(hero.g[1])} along ${names[1]}.`, eq: 'goal', put: { '\\partial L/\\partial\\theta_1': say(hero.g[0]), '\\partial L/\\partial\\theta_2': say(hero.g[1]) }, values: rest }) return back(old);
       if (yield {
         phase: 'memory', ...at, values: rest, eq: sum ? 'adagrad' : adam ? 'first' : 'rmsprop', put: adam ? { m: both(hero.m), s: both(hero.s) } : { s: both(hero.s) },
-        say: sum ? `The squares of all slopes so far add up to ${both(hero.s)}.` : adam ? `The average slope m is now ${both(hero.m)}, the average square s is ${both(hero.s)}.` : `The average square s goes from ${both(before.s)} to ${both(hero.s)}.`,
+        say: sum ? `The squares of all slopes so far add up to ${both(hero.s)}.` : adam ? `The average slope m is now ${both(hero.m)}, the average square s is ${both(hero.s)}.` : `The average square s ${sayPair(before.s, hero.s, { show: (v, digits) => v.map((x) => say(x, digits)).join(' and ') })}.`,
       }) return back(old);
       if (adam && (yield {
         phase: 'correct', ...at, values: rest, eq: 'correct', put: { k, '1-\\beta_1^k': say(hero.c1), '1-\\beta_2^k': say(hero.c2) },
@@ -118,7 +120,7 @@ function* train({ params, way, rng, look }) {
   function back(old) { hero.theta.set(old); path.length -= 2; return state(); }
 }
 
-/** The pictures: the ground with all five paths, the differential equation of the chosen way, the two own rates, and the race. */
+/** The pictures: the ground with all paths, the differential equation of the chosen way, the two own rates, and the race. */
 function painter(land, way, params, walkers, rounds, keep) {
   const steps = Array.from({ length: rounds + 1 }, (_, k) => k).filter((k) => k <= 3 || keep(k) || k === rounds), hero = walkers.find((w) => w.way === way);
   const trail = walkers.map((w) => [inside(land, w.theta)]), height = (w) => Math.log10(Math.max(1e-12, land.f(...w.theta) - land.least)), rises = walkers.map((w) => [height(w)]);
@@ -147,7 +149,7 @@ function painter(land, way, params, walkers, rounds, keep) {
     first() {
       const v = views();
       return {
-        surface: { ...picture(land), ...v.surface }, flow: { title: 'The slopes as this way sees them now', x: land.x, y: land.y, axes: land.axes, ...v.flow },
+        surface: { ...picture(land), title: land.log ? `${land.label}, log height` : land.label, ...v.surface }, flow: { title: 'The slopes as this way sees them now', x: land.x, y: land.y, axes: land.axes, ...v.flow },
         bars: { title: 'The learning rate each weight has now', ...v.bars }, 'series:race': { title: 'Height above the lowest place, as a power of ten', x: steps, axes: { x: 'step', y: 'power of ten' }, ...v['series:race'] },
       };
     },
@@ -183,6 +185,7 @@ export default {
   /** The loss at any place: X has the two weights in each row. */
   predict: ({ land, stretch }, X, n) => { const ground = landscape(land, { stretch }); return Float64Array.from({ length: n }, (_, i) => ground.f(X[2 * i], X[2 * i + 1])); },
   score: ({ land, stretch, theta }) => ({ above: landscape(land, { stretch }).f(...theta) - landscape(land, { stretch }).least }),
+  scoreNames: { above: { label: 'Height above the lowest place', better: 'down', form: 'number' } },
   save: ({ land, stretch, theta, path }) => ({ land, stretch, theta: Array.from(theta), path: Array.from(path) }),
   load: ({ land, stretch, theta, path }) => ({ land, stretch, theta: Float64Array.from(theta), path: Array.from(path) }),
 };

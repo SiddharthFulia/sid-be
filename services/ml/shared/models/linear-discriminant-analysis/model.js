@@ -361,10 +361,11 @@ function* train({ X, y, n, d, classes: k, names, columns, target, params, way, r
     }
   } else {
     const grad = new Float64Array(d), u = new Float64Array(d), kept = new Float64Array(d), truth = look && total > 0 ? eigen(B, k, d, Math.min(r + 1, k, d)) : null, seen = look ? thin(rounds, Math.max(8, Math.floor(180 / Math.max(1, Math.min(r, 24))))) : null;
-    for (let i = 0; i < r && total > 0 && !over; i++) {
+    for (let i = 0; i < r && !over; i++) {
+      const gone = ratios.reduce((a, v) => a + v, 0), part = 1 - gone, left = total * part;      // what the directions before have left over
+      if (!(total > 0) || part < 1e-9) break;
       const clean = () => { for (let o = 0; o < 2; o++) for (const f of found) axpy(-dot(f, u), f, u); const len = Math.sqrt(dot(u, u)); if (!(len > 1e-9)) return false; for (let j = 0; j < d; j++) u[j] /= len; return true; };
       for (let tries = 0; tries < 5; tries++) { for (let j = 0; j < d; j++) u[j] = rng.normal(); if (clean()) break; }
-      const gone = ratios.reduce((a, v) => a + v, 0), left = Math.max(1e-300, total * (1 - gone)), part = left / total;      // what the directions before have left over
       const measure = () => { const v = missed(B, left, u, grad, k, d); for (const f of found) axpy(-dot(f, grad), f, grad); return v; };
       let miss = measure(), low = miss;
       kept.set(u);
@@ -470,6 +471,116 @@ function grads({ X, y, n, d, classes: k, rng }) {
   return [{ name: 'the share of the class differences a direction misses', start: Float64Array.from({ length: d }, () => rng.normal()), f: (u, grad) => missed(B, total, u, grad, k, d) }];
 }
 
+/* ── In pieces: rows that never lie in memory together ──
+   Everything is made of counts, means and sums of products. Each piece brings its own, and two of them are joined without loss: the products around the joint mean
+   are those around both means and one more for the distance of the means. The shrinkage of Ledoit and Wolf needs the means first, so it takes two passes */
+const many = (v) => String(Math.round(v)).replace(/\B(?=(\d{3})+$)/g, ',');
+const stream = {
+  passes: ({ params }) => (params.auto ? [2, 2] : [1, 1]),
+  exact: ({ way }) => way !== 'ascent',                    // the climb begins with a random direction, and it may end before it is there
+  rows: ({ d }) => [1, Math.max(256, Math.min(8192, Math.floor(1e8 / (d * d + 20))))],
+  begin({ d, classes: k, names, columns, target, params, way, stats, look, show, sample, rng }) {
+    const scale = params.scale ? Float64Array.from(stats.scale) : new Float64Array(d).fill(1), apart = way === 'quadratic' || params.auto, r = Math.min(k - 1, d, params.kept === 'all' ? Infinity : Number(params.kept));
+    const s = { d, k, way, params, names, mean: Float64Array.from(stats.mean), scale, size: new Float64Array(k), means: new Float64Array(k * d), sums: Array.from({ length: apart ? k : 1 }, () => new Float64Array(d * d)) };
+    if (params.auto) Object.assign(s, { wide: new Float64Array(k * d), four: new Float64Array(k) });
+    if (way === 'ascent') s.starts = Float64Array.from({ length: Math.max(1, r) * d }, () => rng.normal());
+    if (look && sample?.n) {
+      const size = new Float64Array(k), begin = new Int32Array(k + 1), order = new Int32Array(sample.n);
+      for (let i = 0; i < sample.n; i++) size[sample.y[i]]++;
+      for (let c = 0; c < k; c++) begin[c + 1] = begin[c] + size[c];
+      const next = begin.slice(0, k);
+      for (let i = 0; i < sample.n; i++) order[next[sample.y[i]]++] = i;
+      s.paint = painter({ X: sample.X, y: sample.y, n: sample.n, d, k, names, columns, target, show, mean: s.mean, scale, order, begin, size });
+      s.show = show; s.columns = columns;
+    }
+    return s;
+  },
+  first: (s, { rows }) => ({ phase: 'start', values: {}, say: `${many(rows)} rows come piece by piece. What is kept are counts, means and sums, never the rows.`, ...(s.paint ? { views: { plane: s.paint.plane({ marks: null }, true), matrix: s.paint.table(null, 'Spread inside the classes'), series: s.paint.bells(() => 0, () => 1, new Float64Array(s.k).fill(1 / s.k), s.columns[s.show[0]]) } } : {}) }),
+  piece(s, { X, y, n }, { look, pass, last }) {
+    const { d, k, mean, scale, means, sums, size } = s, { auto } = s.params, Z = new Float64Array(n * d), now = new Float64Array(k), own = new Float64Array(k * d), dev = new Float64Array(d), second = auto && pass === 1;
+    for (let i = 0, p = 0; i < n; i++) { const c = y[i]; now[c]++; for (let j = 0; j < d; j++, p++) own[c * d + j] += Z[p] = (X[p] - mean[j]) / scale[j]; }
+    const product = (S, v, f) => { for (let a = 0; a < d; a++) { const u = f * v[a], t = a * d; if (u !== 0) for (let b = 0; b <= a; b++) S[t + b] += u * v[b]; } };
+    for (let c = 0; c < k; c++) for (let j = c * d; j < c * d + d; j++) own[j] /= now[c] || 1;
+    for (let i = 0; i < n; i++) {
+      const c = y[i], at = c * d;
+      for (let j = 0; j < d; j++) dev[j] = Z[i * d + j] - (second ? means : own)[at + j];
+      if (auto && !second) for (let j = 0; j < d; j++) s.wide[at + j] += dev[j] * dev[j];
+      else product(sums[sums.length > 1 ? c : 0], dev, 1);
+      if (second) { let q = 0; for (let j = 0; j < d; j++) { const g = s.wide[at + j] / size[c]; q += g > 1e-24 ? (dev[j] * dev[j]) / g : 0; } s.four[c] += q * q; }
+    }
+    if (!second) for (let c = 0; c < k; c++) {
+      if (!now[c]) continue;
+      const at = c * d, all = size[c] + now[c], f = (size[c] * now[c]) / all;
+      for (let j = 0; j < d; j++) dev[j] = own[at + j] - means[at + j];
+      if (auto) for (let j = 0; j < d; j++) s.wide[at + j] += f * dev[j] * dev[j]; else product(sums[sums.length > 1 ? c : 0], dev, f);
+      for (let j = 0; j < d; j++) means[at + j] += (dev[j] * now[c]) / all;
+      size[c] = all;
+    }
+    const out = { phase: auto && !second ? 'means' : 'spread' }, rows = size.reduce((a, v) => a + v, 0), early = auto && (!second || !last);
+    if (early || (!look && sums.length * d ** 3 > 2e7)) return look ? { ...out, say: `Pass ${pass + 1}: ${second ? 'the products around the means are added up.' : `the means hold ${many(rows)} rows now.`}`, eq: second ? 'own' : 'mean', ...(s.paint ? { views: { plane: s.paint.plane({ marks: s.paint.marks(means) }) } } : {}) } : out;
+    const { state, loss, show } = settle(s);
+    out.values = { loss };
+    if (!look) return out;
+    Object.assign(out, { say: `The sums hold ${many(rows)} rows now, and the rule is the best one for all of them.`, eq: s.way === 'quadratic' ? 'own' : 'pooled', put: { n: many(rows) } });
+    if (s.paint) { const i = s.show[0], of = (c) => show[show.length > 1 ? c : 0], share = size.map((m) => m / rows); out.views = { plane: s.paint.plane({ marks: s.paint.marks(means), rings: s.paint.rings(means, (c) => of(c) ?? show[0]), field: s.paint.field(state) }), matrix: s.paint.table(show.find(Boolean), s.way === 'quadratic' ? `Spread inside ${s.names[show.findIndex(Boolean)]}` : 'Spread inside the classes'), series: s.paint.bells((c) => means[c * d + i], (c) => Math.sqrt((of(c) ?? show.find(Boolean))[i * d + i]), share, s.columns[i]) }; }
+    return out;
+  },
+  end: (s) => settle(s).state,
+  keep: ({ paint, params, names, columns, show, mean, scale, ...s }) => s,
+  back: (kept, context) => ({ ...stream.begin(context), ...kept }),
+};
+/** From the sums to the rule, with the same steps as in train(). show: the tables the rule goes by. */
+function settle({ d, k, way, params, mean, scale, size, means, sums, four, starts }) {
+  const own = way === 'quadratic', { auto, common, kept } = params, filled = Array.from(size.keys()).filter((c) => size[c] > 0), n = size.reduce((a, v) => a + v, 0), share = size.map((m) => m / n), shrink = auto ? 0 : params.shrink, unit = params.scale ? 1 : scaleUnit(sums, size, d, n);
+  const real = sums.length > 1 ? sums.map((S, c) => (size[c] ? mirror(S.slice(), d, size[c]) : null)) : [mirror(sums[0].slice(), d, n)], tables = real.map((S) => S && S.slice());
+  if (auto) filled.forEach((c) => ledoitWolf(tables[c], d, four[c], size[c]));
+  let pool = tables[0];
+  if (tables.length > 1) { pool = new Float64Array(d * d); for (const c of filled) for (let p = 0; p < pool.length; p++) pool[p] += share[c] * tables[c][p]; }
+  if (own) for (const c of filled) { if (common) for (let p = 0; p < pool.length; p++) tables[c][p] = (1 - common) * tables[c][p] + common * pool[p]; if (shrink) towardsRound(tables[c], d, shrink); }
+  if (shrink) towardsRound(pool, d, shrink);
+  const { L } = triangle(pool, d, unit), B = rounded(means, share, L, k, d), total = dot(B, B), r = Math.min(filled.length - 1, d, kept === 'all' ? Infinity : Number(kept)), state = { k, d, mean, scale, W: new Float64Array(k * d), b: new Float64Array(k).fill(NEVER), V: [], values: [] };
+  // the mean of the squared distance to the middle, measured in a table with the triangle T, when the rows have the table R
+  const inside = (T, R) => { let s = 0; const H = new Float64Array(d * d); for (let j = 0; j < d; j++) H.set(forward(T, R.subarray(j * d, j * d + d), d), j * d); for (let j = 0; j < d; j++) s += forward(T, Float64Array.from({ length: d }, (_, q) => H[q * d + j]), d)[j]; return s; };
+  let loss = d * 0.9189385332046727;
+  for (const c of filled) loss -= share[c] * Math.log(share[c]);
+  if (way === 'fisher' || way === 'ascent') {
+    const best = !(total > 0) ? { U: [], values: [] } : way === 'fisher' ? eigen(B, k, d, r) : uphill(B, total, starts, r, k, d, params);
+    Object.assign(state, { V: toColumns(best.U, L, d), values: best.values.map((v) => v / total) });
+    Object.assign(state, ruleAlong(state.V, means, share, k, d));
+    loss = Math.max(0, 1 - state.values.reduce((a, v) => a + v, 0));
+  } else {
+    const best = total > 0 && Math.min(k, d) <= 60 ? eigen(B, k, d, r) : { U: [], values: [] };
+    Object.assign(state, { V: toColumns(best.U, L, d), values: best.values.map((v) => v / total) });
+    if (own) Object.assign(state, { tri: Array.from({ length: k }, () => new Float64Array(0)), means: Float64Array.from(means), W: null });
+    else { const R = new Float64Array(d * d); if (real.length > 1) { for (const c of filled) for (let p = 0; p < R.length; p++) R[p] += share[c] * real[c][p]; } else R.set(real[0]); loss += 0.5 * logDetOf(L, d) + 0.5 * inside(L, R); }
+    for (const c of filled) {
+      const m = means.subarray(c * d, c * d + d);
+      if (own) {
+        const T = triangle(tables[c], d, unit).L, packed = new Float64Array((d * (d + 1)) / 2);
+        for (let j = 0, p = 0; j < d; j++) for (let l = 0; l <= j; l++, p++) packed[p] = T[j * d + l];
+        state.tri[c] = packed; state.b[c] = Math.log(share[c]) - 0.5 * logDetOf(T, d);
+        loss += 0.5 * share[c] * (logDetOf(T, d) + inside(T, real[c]));
+      } else { const a = forward(L, m, d); state.W.set(backward(L, a, d), c * d); state.b[c] = Math.log(share[c]) - 0.5 * dot(a, a); }
+    }
+  }
+  return { state, loss, show: own ? tables : [pool] };
+}
+/** The usual variance of a column, when the columns are taken as they are. */
+function scaleUnit(sums, size, d, n) { let s = 0; for (const S of sums) for (let j = 0; j < d; j++) s += S[j * d + j] / (n * d); return s > 0 ? s : 1; }
+/** The same climb as in train(), without pictures. starts: a random direction for each one that is looked for. */
+function uphill(B, total, starts, r, k, d, { rate, rounds }) {
+  const U = [], values = [], grad = new Float64Array(d);
+  let gone = 0;
+  for (let i = 0; i < r && 1 - gone >= 1e-9; i++) {
+    const left = total * (1 - gone), u = starts.slice(i * d, i * d + d), clean = () => { for (let o = 0; o < 2; o++) for (const f of U) axpy(-dot(f, u), f, u); const len = Math.sqrt(dot(u, u)); for (let j = 0; j < d; j++) u[j] /= len || 1; return len > 1e-9; }, measure = () => { const v = missed(B, left, u, grad, k, d); for (const f of U) axpy(-dot(f, grad), f, grad); return v; };
+    if (!clean()) break;
+    let low = measure(), kept = u.slice();
+    for (let round = 1; round <= rounds && dot(grad, grad) > 1e-18; round++) { axpy(-rate, grad, u); if (!clean()) break; const miss = measure(); if (miss < low) { low = miss; kept = u.slice(); } }
+    U.push(kept); values.push((1 - low) * left); gone += (1 - low) * (1 - gone);
+  }
+  return { U, values };
+}
+
 export default {
   slug: 'linear-discriminant-analysis',
   task: 'classification',
@@ -504,4 +615,5 @@ export default {
   proba,
   save: ({ k, d, mean, scale, W, b, tri, means, V, values }) => ({ k, d, mean: Array.from(mean), scale: Array.from(scale), b: Array.from(b), directions: V.map((v) => Array.from(v)), shares: Array.from(values), ...(tri ? { means: Array.from(means), tri: tri.map((t) => Array.from(t)) } : { W: Array.from(W) }) }),
   load: ({ k, d, mean, scale, b, directions, shares, W, means, tri }) => ({ k, d, mean: Float64Array.from(mean), scale: Float64Array.from(scale), b: Float64Array.from(b), V: directions.map((v) => Float64Array.from(v)), values: shares, ...(tri ? { means: Float64Array.from(means), tri: tri.map((t) => Float64Array.from(t)), W: null } : { W: Float64Array.from(W) }) }),
+  stream,
 };

@@ -34,11 +34,11 @@ function ready({ k, d, binary, prior, chance }) {
   }
   return { k, d, binary, prior, chance, base, weight };
 }
-/** Smoothing: every word gets `alpha` imagined occurrences, so that no chance is 0. there: the classes that count when all get the same share. */
+/** Smoothing: every word gets `alpha` imagined occurrences, so that no chance is 0. there: the classes that count when all get the same share; before the first message all do. */
 function settle(t, { alpha, prior: how }, there = t.messages) {
   const { k, d, binary, messages, words, size } = t, all = messages.reduce((a, b) => a + b, 0), some = there.reduce((a, m) => a + (m > 0), 0), more = alpha * (binary ? 2 : d), chance = new Float64Array(k * d);
   for (let c = 0; c < k; c++) for (let j = 0, q = c * d; j < d; j++, q++) chance[q] = (words[q] + alpha) / (size[c] + more);
-  return ready({ k, d, binary, prior: Float64Array.from(there, (m, c) => (m > 0 ? (how === 'equal' || !all ? 1 / some : messages[c] / all) : 0)), chance });
+  return ready({ k, d, binary, prior: Float64Array.from(there, (m, c) => (!some ? 1 / k : m > 0 ? (how === 'equal' || !all ? 1 / some : messages[c] / all) : 0)), chance });
 }
 /** What the counting makes as small as it can be: −1/n (Σ log P(message, its class) + α Σ log of all chances). From the piles alone. */
 function lossOf(t, { prior, chance }, alpha) {

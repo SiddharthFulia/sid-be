@@ -66,7 +66,7 @@ export function flowFor({ X, y, n, d, loss, start, newton, T, target, names, num
       const paths = [{ points: thinned(seen(curve)), tone: 'b', label: newton ? 'Newton flow' : 'gradient flow', dash: true }];
       if (plain) paths.push({ points: thinned(seen(plain)), tone: 'quiet', label: 'gradient flow', dash: true });
       paths.push({ points: path.slice(), tone: 'main', label: 'the trees' });
-      return { ...(whole ? { title: 'Two rows, and where their scores flow', x, y: yr, axes: two ? { x: `${what}, a row of ${names[y[a]]}`, y: `${what}, a row of ${names[y[b]]}` } : { x: `${what} of row ${numbers[a] + 1}`, y: `${what} of row ${numbers[b] + 1}` } } : {}), ...(arrows ? { arrows } : {}), at: path[path.length - 1], paths };
+      return { ...(whole ? { title: 'Scores of two rows', x, y: yr, axes: two ? { x: `${what}, a row of ${names[y[a]]}`, y: `${what}, a row of ${names[y[b]]}` } : { x: `${what} of row ${numbers[a] + 1}`, y: `${what} of row ${numbers[b] + 1}` } } : {}), ...(arrows ? { arrows } : {}), at: path[path.length - 1], paths };
     },
   };
 }

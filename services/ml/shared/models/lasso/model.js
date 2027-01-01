@@ -1,7 +1,7 @@
 // Lasso: least squares with a penalty on the size of every weight, Σ|w_j|. The corner of |w| at 0 makes weights exactly 0, so the model picks its columns.
 // Four ways: one weight after the other, proximal steps, the same with a jump ahead, and the whole path from a strong penalty to a weak one.
 import { load, predict, save } from '../_shrink/shrink.js';
-import { costOf, gradsOf, trainNet } from '../_shrink/net.js';
+import { costOf, gradsOf, netStream, trainNet } from '../_shrink/net.js';
 
 export default {
   slug: 'lasso',
@@ -25,4 +25,5 @@ export default {
   grads: gradsOf(1),
   * train(input) { return yield* trainNet(input, 1); },
   predict, save, load,
+  stream: netStream(() => 1),
 };

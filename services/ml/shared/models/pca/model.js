@@ -3,7 +3,7 @@
 import { axpy, dot, eigSym, gather, gram, matVec, norm } from '../../core/linalg.js';
 import { apply } from '../../core/data.js';
 import { say, someRows, thin } from '../../core/fit.js';
-import { TONES, centre, circleFlow, momentsOf, percent, pickRows, project, short, straighten } from '../_directions/directions.js';
+import { TONES, centre, circleFlow, momentsOf, onShow, percent, pickRows, project, short, straighten } from '../_directions/directions.js';
 
 /* ── The numbers ── */
 
@@ -142,7 +142,7 @@ function painter({ X, y, n, d, columns, classes, names, show, data }, { Z, total
 /* ── The training ── */
 function* train(input) {
   const { X, n, d, columns, params, way, rng, look } = input, k = Math.min(params.k, d), S = centre(X, n, d, params.scale), { Z, total } = S;
-  const paint = look ? painter(input, S, k) : null, road = ROADS[way](input, S, k, paint), views = k + 1, of = road.of + views;
+  const paint = look ? painter({ ...input, show: onShow(input) }, S, k) : null, road = ROADS[way](input, S, k, paint), views = k + 1, of = road.of + views;
   const pack = (W, variance) => ({ W, variance, total, k, d, mean: S.mean, scale: S.scale });
   const w0 = rng.fork('start'), first = new Float64Array(k * d);
   for (let i = 0; i < first.length; i++) first[i] = w0.normal();
@@ -150,7 +150,7 @@ function* train(input) {
   const values = { loss: total, kept: total ? 0 : 1 };
   let over = yield look
     ? {
-      phase: 'centre', step: 0, of, values, eq: 'centre', put: { n, V: say(total) },
+      phase: 'centre', step: 0, of, values, eq: 'centre', put: { n, d },
       say: total ? `The middle of ${n} rows is taken away. All ${d} ${d === 1 ? 'column has' : 'columns together have'} a variance of ${say(total)}.` : 'All rows are equal, so no direction is better than any other.',
       views: {
         plane: { ...paint.plane(first, [], 0, true), rings: null }, 'plane:map': paint.map(null, 0, true), bars: paint.columnBars(),
@@ -205,7 +205,7 @@ function* covariance({ n, d, columns, look }, { Z, total }, paint, of) {
       let a = 0, b = 0;
       for (let i = 0; i < Math.min(d, 64); i++) for (let j = i + 1; j < Math.min(d, 64); j++) if (a === b || Math.abs(now[i * d + j]) > Math.abs(now[a * d + b])) { a = i; b = j; }
       Object.assign(frame, {
-        eq: 'covariance', put: { n: seen, [`C(${a + 1},${b + 1})`]: say(now[a * d + b]) }, say: `After ${seen} of ${n} rows: ${a === b ? `the variance of ${columns[a]}` : `the covariance of ${columns[a]} and ${columns[b]}`} is ${say(now[a * d + b])}.`.slice(0, 160),
+        eq: 'covariance', put: { n: seen, [`C_{${a + 1},${b + 1}}`]: say(now[a * d + b]) }, say: `After ${seen} of ${n} rows: ${a === b ? `the variance of ${columns[a]}` : `the covariance of ${columns[a]} and ${columns[b]}`} is ${say(now[a * d + b])}.`.slice(0, 160),
         views: { matrix: { ...paint.matrix(now, 'Covariance of the columns'), lit: [[a, b], [b, a]] } },
       });
     }
@@ -250,7 +250,7 @@ function* turnRows(R, { n, d, k, total, look }, paint, of, step = 0) {
         turns++;
         if (close && lean > 1e-4) {
           values = shares(now().variance, k, total);
-          over = yield { phase: 'turn', step: ++step, of, eq: 'turn', put: { p: p + 1, q: r + 1, 'cos φ': say(lean) }, values: { ...values, lean }, say: `Rows ${p + 1} and ${r + 1} stood at ${say((180 / Math.PI) * Math.acos(Math.min(1, lean)))}°. A turn by ${say((180 / Math.PI) * Math.abs(Math.atan(t)))}° brings them to a right angle.`, views: views([p, r]) };
+          over = yield { phase: 'turn', step: ++step, of, eq: 'turn', put: { '\\cos\\varphi': say(lean) }, values: { ...values, lean }, say: `Rows ${p + 1} and ${r + 1} stood at ${say((180 / Math.PI) * Math.acos(Math.min(1, lean)))}°. A turn by ${say((180 / Math.PI) * Math.abs(Math.atan(t)))}° brings them to a right angle.`, views: views([p, r]) };
         }
       }
       if (!look && work > 3e7) { work = 0; over = yield { phase: 'turn', step: step + 1, of, values: { ...values, lean: most } }; }
@@ -258,7 +258,7 @@ function* turnRows(R, { n, d, k, total, look }, paint, of, step = 0) {
     if (over || (close && most > 1e-4)) continue;
     values = shares(now().variance, k, total); step++;
     over = yield look
-      ? { phase: 'turn', step, of, eq: 'turn', put: { 'cos φ': say(most) }, values: { ...values, lean: most }, say: turns ? `Sweep ${sweep}: ${turns} ${turns === 1 ? 'pair' : 'pairs'} of rows turned. The greatest cosine between two rows was ${say(most)}.` : `Sweep ${sweep}: all rows stand at right angles. They are the directions, and their lengths give the variance.`, views: views(null) }
+      ? { phase: 'turn', step, of, eq: 'turn', put: { '\\cos\\varphi': say(most) }, values: { ...values, lean: most }, say: turns ? `Sweep ${sweep}: ${turns} ${turns === 1 ? 'pair' : 'pairs'} of rows turned. The greatest cosine between two rows was ${say(most)}.` : `Sweep ${sweep}: all rows stand at right angles. They are the directions, and their lengths give the variance.`, views: views(null) }
       : { phase: 'turn', step, of, values: { ...values, lean: most } };
   }
   return { ...now(), step, over };
@@ -285,7 +285,7 @@ function* search(C, first, { d, k, total, steps, look }, paint, of, step = 0) {
       work = 0;
       const values = { ...shares(variance, c + 1, total), turned: moved };
       over = yield look ? {
-        phase: 'step', step, of, eq: 'power', put: { t: go, '|Cw|': say(length) }, values,
+        phase: 'step', step, of, eq: 'power', put: { t: go, '\\lVert C w \\rVert': say(length) }, values,
         say: moved < 1e-13 ? `Direction ${c + 1} stands still after ${go} rounds. The covariance stretches it by ${say(length)}.` : `Direction ${c + 1}, round ${go}: times C, then back to length 1. It was stretched by ${say(length)} and moved by ${say(moved)}.`,
         views: { plane: { ...paint.plane(W, variance, c + 1), rings: paint.ring() }, 'plane:map': paint.map(W, Math.min(k, 2)), 'matrix:weights': paint.weights(W), ...(c ? {} : { flow: paint.flow(w) }) },
       } : { phase: 'step', step, of, values };
@@ -297,7 +297,7 @@ function* search(C, first, { d, k, total, steps, look }, paint, of, step = 0) {
     if (!look || over) continue;
     const { loss } = shares(variance, c + 1, total);
     over = yield {
-      phase: 'deflate', step, of, eq: 'deflate', put: { j: c + 1, 'λⱼ': say(variance[c]) }, values: { ...shares(variance, c + 1, total), turned: 0 },
+      phase: 'deflate', step, of, eq: 'deflate', put: { c: c + 1, lambda_c: say(variance[c]) }, values: { ...shares(variance, c + 1, total), turned: 0 },
       say: `Direction ${c + 1} holds ${percent(total ? variance[c] / total : 0)} of the variance. It is taken out of the covariance, ${say(loss)} is left.`,
       views: { matrix: paint.matrix(C, `Covariance without ${c ? `directions 1 to ${c + 1}` : 'direction 1'}`), bars: paint.bars(variance, c + 1) },
     };
@@ -330,7 +330,7 @@ const ROADS = {
       const W = E.vectors.slice(0, k * d), variance = E.values.slice(0, k).map((v) => Math.max(0, v));
       if (!look || over) return { W, variance, step, over };
       const quit = yield {
-        phase: 'solve', step: step + 1, of, eq: 'eigen', put: { 'λ₁': say(variance[0]) }, values: shares(variance, k, S.total),
+        phase: 'solve', step: step + 1, of, eq: 'eigen', put: { lambda_1: say(variance[0]) }, values: shares(variance, k, S.total),
         say: `The covariance only stretches its eigenvectors. Direction 1 is stretched by ${say(variance[0])}${d > 1 ? `, direction 2 by ${say(Math.max(0, E.values[1]))}` : ''}.`,
         views: { plane: { ...paint.plane(W, variance, k), rings: paint.ring() }, 'plane:map': paint.map(W, k), 'matrix:weights': paint.weights(W), bars: paint.bars(E.values, k), flow: paint.flow(W.subarray(0, d)) },
       };
@@ -389,7 +389,7 @@ const ROADS = {
             if (!shown(t)) continue;
             const V = straighten(Float64Array.from(W), k, d, false), now = paint.lost(V), w = W.subarray(0, d);
             over = yield {
-              phase: 'rows', step: t, of, eq: 'oja', put: { 'η': say(rate), y: say(y[0]) }, values: { loss: now.lost, kept: total ? Math.max(0, 1 - now.lost / total) : 1, length: norm(w) },
+              phase: 'rows', step: t, of, eq: 'oja', put: { eta_t: say(rate), y_1: say(y[0]) }, values: { loss: now.lost, kept: total ? Math.max(0, 1 - now.lost / total) : 1, length: norm(w) },
               say: `Row ${order[i] + 1} lies ${say(y[0])} along direction 1 and pulls it. Now ${say(paint.angle(w))}° from the true one, length ${say(norm(w))}.`,
               views: { plane: { ...paint.plane(V, now.along, k), rings: paint.ring(), lit: n <= 1000 ? [order[i]] : null }, 'plane:map': paint.map(W, Math.min(2, k)), 'matrix:weights': paint.weights(W), bars: paint.bars(now.along, k), flow: paint.flow(w) },
             };

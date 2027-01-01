@@ -104,7 +104,7 @@ function predict(state, X, n) {
 /* ── Words and pictures ── */
 const UP = '⁰¹²³⁴⁵⁶⁷⁸⁹', LOW = '₀₁₂₃₄₅₆₇₈₉';
 const digits = (k, set) => [...String(k)].map((c) => set[c]).join('');
-const short = (name) => (name.length > 26 ? `${name.slice(0, 25).trimEnd()}…` : name);
+const cutTo = (name, most) => (name.length > most ? `${name.slice(0, most - 1).trimEnd()}…` : name), short = (name) => cutTo(name, 24);
 function nameOf({ basis, terms: { lists } }, t, columns) {
   const list = lists[t], parts = [];
   if (!list.length) return '1';
@@ -297,7 +297,7 @@ function* train(input) {
       const view = alike(q ? gram(squareOf(q.triangle(), m), m, m) : G, m, paint.labels), [a, b, same] = closest(view);
       over = yield {
         phase: 'rows', step: ++step, of, eq: q ? 'qr' : 'normal', put: { n: at, m }, values: { loss: first }, views: { matrix: view },
-        say: `${from + 1 === at ? `Row ${at} is` : `Rows ${from + 1} to ${at} are`} ${q ? 'turned into the triangle' : 'added to the sums'}. Most alike so far are ${paint.labels[a]} and ${paint.labels[b]}, at ${say(same, 4)}.`,
+        say: `${from + 1 === at ? `Row ${at} is` : `Rows ${from + 1} to ${at} are`} ${q ? 'in the triangle' : 'in the sums'}. Most alike so far: ${cutTo(paint.labels[a], 46)} and ${cutTo(paint.labels[b], 46)}, ${say(same, 3)}.`,
       };
     }
     if (!walk) close();
@@ -437,9 +437,10 @@ const some = (path) => (path.length <= 200 ? path.slice() : thin(path, 200));
 // Between two pieces there is only the triangle, or the sums G, g and ȳ². Nothing else of the rows is kept.
 const stream = {
   passes: [1, 1], exact: true,
+  rows: ({ d, params }) => { const m = countOf(d, greatestDegree(d, params.degree, MOST)) + 1; return [1, Math.max(64, Math.min(65536, Math.floor(6e7 / (m * m + 60))))]; },
   begin({ d, params, way, stats, rows, columns, target, show }) {
     const shape = shapeOf({ basis: params.basis, d, degree: params.degree, n: rows, low: stats.min, high: stats.max }), { m } = shape.terms, q = way === 'qr';
-    return { shape, way, params, ridge: params.hold ? params.ridge : 0, n: 0, squares: 0, sum: 0, loss: (stats.target?.scale ?? 1) ** 2, fresh: null, w: null, T: q ? new Float64Array((m + 1) ** 2) : null, G: q ? null : new Float64Array(m * m), g: q ? null : new Float64Array(m), look: { columns, target, show, low: stats.min, high: stats.max } };
+    return { shape, way, params, ridge: params.hold ? params.ridge : 0, n: 0, squares: 0, sum: 0, loss: (stats.target?.scale ?? 1) ** 2, w: null, T: q ? new Float64Array((m + 1) ** 2) : null, G: q ? null : new Float64Array(m * m), g: q ? null : new Float64Array(m), look: { columns, target, show, low: stats.min, high: stats.max } };
   },
   first: ({ shape, way, loss }, { rows }) => ({ phase: 'start', values: { loss }, eq: 'objective', put: { J: say(loss), n: rows }, say: `About ${rows} rows come in pieces. Of all of them only ${way === 'qr' ? 'a triangle' : 'a table of sums'} with ${shape.terms.m} columns is kept.` }),
   piece(s, { X, y, n }, { look, last }) {
@@ -462,9 +463,9 @@ const stream = {
     if (q) s.T = q.triangle();
     const before = s.w ? fresh : null;
     s.n += n;
-    if (s.n && (last || m <= 60)) { s.w = answerOf(s, !last); s.loss = Math.max(0, lossFrom(s)); }
-    if (before !== null && n) s.fresh = before;
-    const frame = { phase: 'rows', values: { loss: s.loss, ...(s.fresh === null ? {} : { fresh: s.fresh }) } };
+    if (s.n && (last || m <= 60)) s.w = answerOf(s, !last);
+    if (before !== null && n) s.loss = before; else if (s.w && n) s.loss = Math.max(0, lossFrom(s));       // the error on new rows, before they are taken in
+    const frame = { phase: 'rows', values: { loss: s.loss } };
     if (!look || !n) return frame;
     const few = Math.min(n, 800);
     s.paint ??= painter({ X: X.slice(0, few * shape.d), y: y.slice(0, few), n: few, d: shape.d, columns: L.columns, target: L.target, show: L.show }, shape, L.low, L.high);
