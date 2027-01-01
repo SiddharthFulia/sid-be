@@ -29,7 +29,9 @@ export async function startStack({ env: more = {}, judge = true, broker = true }
   const env = {
     PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, TMPDIR: process.env.TMPDIR, HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE,
     PORT: String(port), NODE_ENV: 'test', CRONS: 'off', ROOMS: 'off', DOTENV_CONFIG_PATH: path.join(cwd, 'none.env'), RABBITMQ_URL: broker ? `amqp://127.0.0.1:${stack.broker.port}` : '', VAULT_JWT_SECRET: 'test-secret', GPU_WORKER_TOKEN: 'x',
-    JUDGE_TEST_ROOM: path.join(here, 'room.mjs'), JUDGE_FREE_MB: '0', JUDGE_OTHERS_BUSY: '100000', JUDGE_API_LAG_MS: '100000', JUDGE_FENCE_MS: '300', JUDGE_START_MS: '12000', JUDGE_BEAT_MS: '1500', ...more,
+    JUDGE_TEST_ROOM: path.join(here, 'room.mjs'), JUDGE_SLOTS: '2', JUDGE_FREE_MB: '0', JUDGE_OTHERS_BUSY: '100000', JUDGE_API_LAG_MS: '100000', JUDGE_FENCE_MS: '300', JUDGE_START_MS: '12000', JUDGE_BEAT_MS: '1500',
+    // Windows gives a process that steps back nothing at all while the computer is full.
+    ...(process.platform === 'win32' && { JUDGE_NICE: '0' }), ...more,
   };
   const start = (file, extra = {}) => {
     const child = spawn(process.execPath, ['--import', preload, path.join(root, file)], { cwd, env: { ...env, ...extra }, stdio: ['ignore', 'pipe', 'pipe', 'ipc'], windowsHide: true });
@@ -67,7 +69,8 @@ export async function startStack({ env: more = {}, judge = true, broker = true }
       return { ...await res.json(), http: res.status, headers: res.headers };
     };
     /** Everything the stream says, until it ends or stopAt(event) is true. Each event also gets `came`, the time it arrived. */
-    const watch = async (id, { after = 0, stopAt } = {}) => {
+    const watch = (id, options) => { const p = listen(id, options); p.catch(() => {}); return p; };   // whoever awaits it hears of it
+    const listen = async (id, { after = 0, stopAt } = {}) => {
       const res = await fetch(`${stack.base}/runs/${id}/events?after=${after}`, { headers, signal: AbortSignal.timeout(150_000) }), events = [];
       if (res.status !== 200) return Object.assign(events, { http: res.status, body: await res.json() });
       const decoder = new TextDecoder();
