@@ -33,6 +33,7 @@
 import { createHash } from 'node:crypto';
 import { success, error } from '../../helpers/res_helper.js';
 import { sendBytes } from '../../helpers/asBytes.js';
+import { atMost } from '../../helpers/atMost.js';
 import { gone } from '../../helpers/side.js';
 import logger from '../../helpers/logger.js';
 import { db } from '../../services/aiVideo/db.js';
@@ -478,7 +479,10 @@ out body;`;
 //     capacity while the flaky one is streaming corrupted bytes.
 //   • 400 with "runtime error: Query timed out" body — the query
 //     itself is too big for the mirror's per-slot budget. Retry.
-//
+
+// A large city is some tens of megabytes. An answer that doesn't end is given up, and the next mirror asked.
+const MOST_BYTES = 256 * 1024 * 1024;
+
 // `keep` reads the answer, in a thread (services/cityGraphs/overpass.js),
 // and fails when it was cut off on the way.
 async function overpassPost(qlBody, keep) {
@@ -507,10 +511,10 @@ async function overpassPost(qlBody, keep) {
         clearTimeout(timer);
       }
       if (!res.ok) {
-        const text = await res.text().catch(() => '');
+        const text = new TextDecoder().decode(await atMost(res, 1024 * 1024).catch(() => new Uint8Array()));
         throw new Error(`HTTP ${res.status}${text ? `: ${text.slice(0, 120)}` : ''}`);
       }
-      const kept = await keep(new Uint8Array(await res.arrayBuffer()));
+      const kept = await keep(await atMost(res, MOST_BYTES));
       if (attempt > 0) {
         // Note which mirror actually served us so we can spot rotation trends.
         logger.warn(`overpass: succeeded on mirror #${attempt + 1} after ${attempt} failure(s)`);
