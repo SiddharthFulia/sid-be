@@ -3,6 +3,7 @@
 import '../ownFolder.mjs';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 
 export const GB = 1024 ** 3, MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
@@ -80,7 +81,7 @@ export function browser(more = {}) {
   me.ask = async (method, url, body, { headers = {}, origin = PAGE, raw } = {}) => {
     const all = { origin, 'x-real-ip': me.from, ...(method === 'GET' ? {} : { 'content-type': 'application/json', 'x-player': '1' }), ...(me.cookie ? { cookie: `sid_player=${me.cookie}` } : {}), 'x-client-key': me.key, ...headers };
     for (const name of Object.keys(all)) if (all[name] === null) delete all[name];
-    const res = await fetch(base + url, { method, headers: all, body: raw ?? (body === undefined ? undefined : JSON.stringify(body)) });
+    const res = await fetch(base + url, { method, headers: all, body: raw ?? (body === undefined ? undefined : JSON.stringify(body)) }).catch((err) => { throw new Error(`${method} ${url}: ${err.cause?.code ?? err.cause?.message ?? err.message}`); });
     const [, token, age] = /^sid_player=([^;]*); Max-Age=(\d+)/.exec(res.headers.get('set-cookie') ?? '') ?? [];
     if (age !== undefined) me.cookie = age === '0' ? null : token;
     const text = await res.text(); let json = null; try { json = JSON.parse(text); } catch { /* not JSON */ }
@@ -97,5 +98,19 @@ export function browser(more = {}) {
   return me;
 }
 export const RUN = { kind: 'submit', lang: 'python', verdict: 'accepted', passed: 9, total: 9, ms: 12, memory: 3_000_000, failed: null, error: null, code: 'def solve(rows):\n    return sorted(rows)\n' };
+/**
+ * These requests in one moment: first everybody is connected, then all of them speak. ([me, method, url, body] each.)
+ * fetch connects while it speaks, and Windows turns connections away when 500 come at once.
+ */
+export async function atOnce(list) {
+  const { port } = server.address(), socks = [];
+  for (let i = 0; i < list.length; i += 50) socks.push(...await Promise.all(list.slice(i, i + 50).map(() => new Promise((ok, no) => { const s = net.connect(port, '127.0.0.1', () => ok(s)); s.once('error', no); }))));
+  return Promise.all(list.map(([me, method, url, body = {}], i) => new Promise((ok, no) => {
+    const s = socks[i], text = JSON.stringify(body), parts = [];
+    s.on('data', (d) => parts.push(d)); s.on('error', no);
+    s.on('end', () => { const all = Buffer.concat(parts).toString(), cut = all.indexOf('\r\n\r\n'); try { ok({ http: Number(all.slice(9, 12)), ...JSON.parse(all.slice(cut + 4)) }); } catch { no(new Error(`not JSON: ${all.slice(0, 300)}`)); } });
+    s.write([`${method} /api/algo${url} HTTP/1.1`, 'Host: 127.0.0.1', `Origin: ${PAGE}`, `X-Real-Ip: ${me.from}`, 'X-Player: 1', `X-Client-Key: ${me.key}`, ...(me.cookie ? [`Cookie: sid_player=${me.cookie}`] : []), 'Content-Type: application/json', `Content-Length: ${Buffer.byteLength(text)}`, 'Connection: close', '', text].join('\r\n'));
+  })));
+}
 /** A run of our own judge, as services/judge hands it over. */
 export const judged = (me, slug, more = {}) => ({ runId: crypto.randomUUID(), owner: me.owner, ip: me.ip ?? `ip-${me.from}`, slug, kind: 'submit', lang: 'python', version: '3.12', code: RUN.code, result: { verdict: 'accepted', passed: 9, total: 9, ms: 40, memory: 9_000_000, tests: [] }, ...more });
