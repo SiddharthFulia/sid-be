@@ -67,10 +67,10 @@ print(made >= 0)` } })
 
 test('a program with an odd name in it: a result like any other, never "the room broke"', { skip: skip || (there.languages?.java ? false : 'Java is not installed') }, async () => {
   const main = (more, call) => `${more}\npublic class Main { public static void main(String[] a) { System.out.println(${call}); } }`
-  const long = Array.from({ length: 4 }, (_, i) => String.fromCharCode(97 + i).repeat(90)).join('.')
+  const long = (n) => Array.from({ length: n }, (_, i) => String.fromCharCode(97 + i).repeat(90)).join('.')
   for (const [name, code] of [
     ['a letter of another language', main('class Größe { static int it() { return 1; } }', 'Größe.it()')],
-    ['a very long package', `package ${long};\npublic class Main { public static void main(String[] a) { System.out.println(1); } }`],
+    ...[3, 4, 6].map((n) => [`a package with ${n * 91} letters`, `package ${long(n)};\npublic class Main { public static void main(String[] a) { System.out.println(1); } }`]),
     ['2100 classes', main(Array.from({ length: 2100 }, (_, i) => `class C${i} {}`).join('\n'), '1')],
   ]) {
     const { made, how } = await run({ lang: 'java', code }); console.log(`  ${name}: compiled ${made.ok} (${made.end}), ran ${how?.end ?? 'not'} ${made.detail ?? how?.detail ?? ''}`)

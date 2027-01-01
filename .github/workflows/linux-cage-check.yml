@@ -15,13 +15,16 @@ jobs:
   sudo:
     name: With sudo, second look
     runs-on: ubuntu-22.04-arm
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22.22.2
       - run: bash scripts/judge-setup.sh install small
+      - name: Root, compilers, namespaces, and a room right after another one
+        if: always()
+        run: JUDGE_TEST_BREAK=1 timeout 400 node --test --test-concurrency=1 tests/judge/check/again.test.mjs
       - name: With the eyes of a visitor
         if: always()
         run: timeout 300 node --test --test-concurrency=1 tests/judge/check/visitor.test.mjs
@@ -41,7 +44,7 @@ jobs:
   plain:
     name: Without sudo, second look
     runs-on: ubuntu-22.04-arm
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -54,6 +57,9 @@ jobs:
           sudo cp -r "$PWD" /home/plain/repo && sudo chown -R plain: /home/plain/repo
           printf '#!/bin/bash\ncd /home/plain/repo && exec sudo -u plain env HOME=/home/plain JUDGE_TEST_MUST=1 PATH="%s" "$@"\n' "$PATH" > "$HOME/as" && chmod +x "$HOME/as"
       - run: '"$HOME/as" bash scripts/judge-setup.sh install small'
+      - name: Root, compilers, namespaces, and a room right after another one
+        if: always()
+        run: '"$HOME/as" env JUDGE_TEST_BREAK=1 timeout 400 node --test --test-concurrency=1 tests/judge/check/again.test.mjs'
       - name: With the eyes of a visitor
         if: always()
         run: '"$HOME/as" timeout 300 node --test --test-concurrency=1 tests/judge/check/visitor.test.mjs'

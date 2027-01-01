@@ -46,7 +46,7 @@ test('without gVisor: no network, no file of the server, nothing to write, the r
   const words = ['walls', own, String(PORT), ...secrets, process.cwd(), home, '/etc/passwd', '/home', '/root', '/run', '/var', '/usr', '/sys']
   // Outside the room the same probe has to reach all of it, else the refusals below show nothing.
   build(); const free = pairs(execFileSync(probe, words, { encoding: 'utf8' })); console.log('  outside: ' + free.map((x) => x.join('=').trim()).join(' · '))
-  for (const name of ['server', 'abstract']) assert.equal(free.find(([k]) => k === name)[1], 'open', name)
+  for (const [name, want] of [['server', 'open'], ['abstract', 'open'], ['keyring', 'answered']]) assert.equal(free.find(([k]) => k === name)[1], want, name)
   assert.ok(!free.some(([k, v]) => k === 'file' && v === 'not there'))
   await new Promise((yes) => setTimeout(yes, 200)); assert.equal(knocked, 2); knocked = 0
   const said = await instead(...words)
