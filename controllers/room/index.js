@@ -17,13 +17,12 @@ import multer from 'multer';
 import { success, error } from '../../helpers/res_helper.js';
 import { roomStorage, withRoom } from '../../middlewares/uploads.js';
 import logger from '../../helpers/logger.js';
-import { analyzeRoom } from '../../services/aiVideo/roomPipeline.js';
+import { startAnalyze } from '../../services/aiVideo/roomAnalyze.js';
 import {
   createRoomJob, getRoomJob, getRoomJobParsed,
-  markAnalyzed, markRenderStart, markFailed, updateProgress, deleteRoomJob,
+  markRenderStart, updateProgress, deleteRoomJob,
 } from '../../services/aiVideo/roomStore.js';
 import { listRecentLogs, appendLog as appendJobLog } from '../../services/aiVideo/logStore.js';
-import { uploadVideoBuffer } from '../../services/aiVideo/cloudinaryStore.js';
 import { publishRoomJob } from '../../services/aiVideo/messageQueue.js';
 import { noteMaker, seesAll } from '../../services/auth/madeBy.js';
 import { openRow } from '../../helpers/withoutPaths.js';
@@ -77,63 +76,11 @@ export const postAnalyzeRoom = async (req, res) => {
     return error(res, 'Could not start the room job — please try again.', 500);
   }
 
-  // Background pipeline. setImmediate (vs. raw promise) defers to the
-  // next event-loop tick so the HTTP response definitely lands first.
-  setImmediate(() => runAnalyzeInBackground({ jobId, localPath, req }));
+  // The answer goes out at once, the page asks /status/:jobId how far it is.
+  startAnalyze(jobId, localPath, req.file.originalname || 'room.mp4');
 
   return success(res, { jobId, status: 'analyzing', queued: true });
 };
-
-// Off-request handler. Owns its own try/finally so a crash in any
-// stage gets caught and translated to a failed row.
-async function runAnalyzeInBackground({ jobId, localPath, req }) {
-  let cloudinaryUrl = null, cloudinaryPublicId = null;
-  try {
-    // Best-effort Cloudinary upload of the source — needed by the
-    // worker render step (it streams from sourceVideoUrl). If
-    // Cloudinary is down we still finish analyze but the FE will
-    // block the render button server-side with a 412.
-    try {
-      appendJobLog(jobId, 'room', 'Uploading source video to Cloudinary…');
-      updateProgress(jobId, 'Uploading source video to Cloudinary…');
-      const buf = fs.readFileSync(localPath);
-      const up = await uploadVideoBuffer(buf, jobId, {
-        kind: 'room-source',
-        originalName: req.file?.originalname || 'room.mp4',
-      });
-      cloudinaryUrl      = up?.secure_url || up?.url || null;
-      cloudinaryPublicId = up?.public_id || null;
-      if (cloudinaryUrl) {
-        // Patch the row with the URL the worker will use.
-        const { db } = await import('../../services/aiVideo/db.js');
-        db.prepare('UPDATE room_jobs SET sourceVideoUrl=?, sourcePublicId=? WHERE jobId=?')
-          .run(cloudinaryUrl, cloudinaryPublicId, jobId);
-      }
-    } catch (cdErr) {
-      appendJobLog(jobId, 'room', `Cloudinary upload skipped: ${cdErr.message}`);
-      logger.warn(`[room/analyze] cloudinary skipped: ${cdErr.message}`);
-    }
-
-    // Pipeline with intermediate progress lines.
-    const { analysis, keyframeCount, elapsedMs } = await analyzeRoom(localPath, { jobId });
-    markAnalyzed(jobId, { analysisJson: analysis, keyframeUrls: [] });
-    appendJobLog(jobId, 'room', `Analysis ready · ${keyframeCount} keyframes · ${elapsedMs}ms`);
-    updateProgress(jobId, 'Ready · pick items to render');
-    logger.info(`[room/analyze] ${jobId} done in ${elapsedMs}ms`);
-  } catch (err) {
-    logger.error(`[room/analyze] ${jobId} failed: ${err.message}`);
-    // The words of ffmpeg stay in the log above, the visitor reads these.
-    const words = /^ffmpeg (exit|produced)/.test(err.message)
-      ? 'That video could not be read. Try another one, an MP4 works best.'
-      : 'Your room could not be read just now. Try again in a minute.';
-    try {
-      appendJobLog(jobId, 'room', words);
-      markFailed(jobId, words);
-    } catch (_) {}
-  } finally {
-    try { fs.unlinkSync(localPath); } catch (_) {}
-  }
-}
 
 // ── POST /api/room/render ──────────────────────────────────────
 // Picks up an existing analyzed job and dispatches the heavy
