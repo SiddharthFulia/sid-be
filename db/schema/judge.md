@@ -8,13 +8,17 @@ both open. It is not in the nightly copies: everything in it is gone after an ho
 |---|---|---|
 | `runs` | press | `owner` is `a:<account>` or `k:<hash of the key of a browser>`, `ip` a hash too. `status`: `queued` `running` `done` `failed`. `attempt`: how often it was begun and cut off. `turn`: how often it was begun at all, its events are numbered with it. `same`: hash of the program and its tests, the next one who asks the same gets this result. `told`: 1 when its time is counted, 2 when the history has it too |
 | `orders` | press that isn't over, or that the history doesn't have yet | the program and its inputs. Goes as soon as nobody needs it |
-| `results` | press that is over | what the page gets, for an hour |
+| `results` | result | `body`: what the page gets, as the finished bytes, 112 KB at most. `brief`: the little of it that goes into the history. `runs.made` says whose result a press has, so the same program again adds no second row. For an hour |
 | `pace` | language and kind | how long such a press took until now, for waiting times |
 | `judge` | always one | when the judge was here last, its slots, its languages, and why nothing runs |
 
 Only the judge moves a press from `queued` to `running`, with one UPDATE that says what the row has to be (`claim`). Only who
 has it can end it, so a judge that was thought dead can't write over the one that came after it. A trigger takes `orders` and
-`results` along when the row of a press goes.
+`results` along when the row of a press goes, a result only with the last press that has it.
+
+The file has an upper size (`JUDGE_FILE_MB`, 200). The judge tidies it in steps of some ms (`tidy`): what is older than an hour,
+above three quarters of that size the oldest results too, and then the free room goes back to the disk. Above the whole size
+nothing new is taken. The API never writes the log beside the file into it, because it would have to wait for the disk.
 
 Indexes: `(status, queuedAt)` for the line, `(owner, status)` and `(ip, status)` for how many somebody has at once, and small
 ones over the few rows that have something left to do (partial, `WHERE told < 2`, `WHERE again = 1`).
