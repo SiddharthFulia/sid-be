@@ -2,6 +2,7 @@
 const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + i)
 export default {
   level: 'easy',
+  sections: ['numbers', 'bits'],
   call: {
     name: 'findMissing',
     takes: { nums: { type: 'int[]', label: 'Numbers', min: 0, max: 100000, least: 1, upTo: 100000, most: 9 } },

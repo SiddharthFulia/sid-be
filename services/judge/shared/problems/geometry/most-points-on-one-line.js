@@ -3,6 +3,7 @@ const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a +
 const name = (p) => `(${p[0]}, ${p[1]})`
 export default {
   level: 'hard',
+  sections: ['hashing'],
   call: {
     name: 'longestWall',
     takes: { posts: { type: 'int[][]', label: 'Places of the posts', min: -30000000, max: 30000000, least: 1, upTo: 1000, wide: 2, most: 8 } },

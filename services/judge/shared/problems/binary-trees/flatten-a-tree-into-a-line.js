@@ -2,6 +2,7 @@
 const leftHands = (n) => [1, ...Array.from({ length: n - 1 }, (_, i) => (i ? [null, i + 2] : [2])).flat()]
 export default {
   level: 'medium',
+  sections: ['linked-lists'],
   call: {
     name: 'singleFile',
     takes: { root: { type: 'tree', label: 'Hikers, level by level', min: 1, max: 1000, upTo: 30000, most: 8 } },

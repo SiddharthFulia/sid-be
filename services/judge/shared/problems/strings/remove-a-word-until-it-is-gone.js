@@ -2,6 +2,7 @@
 const letters = (n) => (n === 1 ? '1 letter' : `${n} letters`)
 export default {
   level: 'medium',
+  sections: ['stacks-and-queues'],
   call: {
     name: 'removeWord',
     takes: {

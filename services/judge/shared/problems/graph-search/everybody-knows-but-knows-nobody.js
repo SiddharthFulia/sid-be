@@ -3,6 +3,7 @@ const upTo = (n) => Array.from({ length: n }, (_, i) => i)
 const list = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}` : String(xs[0]))
 export default {
   level: 'easy',
+  sections: ['advanced-graphs'],
   call: {
     name: 'findCaptain',
     takes: { knows: { type: 'string[]', label: 'Who knows whom, row by row', least: 1, upTo: 500, most: 7 } },

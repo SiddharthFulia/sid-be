@@ -1,6 +1,7 @@
 // Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
 export default {
   level: 'easy',
+  sections: ['hashing', 'linked-lists'],
   call: {
     kind: 'class',
     name: 'NumberMap',

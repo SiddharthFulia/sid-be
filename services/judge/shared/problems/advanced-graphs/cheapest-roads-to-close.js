@@ -13,7 +13,7 @@ function rightOne(got, want, { n, roads, start, goal }) {
   return all(got) === all(want) && isCut(n, roads, start, goal, got)
 }
 export default {
-  level: 'hard',
+  level: 'very hard',
   call: {
     name: 'roadsToClose',
     takes: {

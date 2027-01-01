@@ -56,6 +56,7 @@ function large(r, holes) {
 }
 export default {
   level: 'hard',
+  sections: ['matrices'],
   call: {
     name: 'fillPuzzle',
     takes: { board: { type: 'string[]', label: 'Rows of the board', least: 4, upTo: 9, most: 4 } },

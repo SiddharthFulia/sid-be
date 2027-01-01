@@ -2,6 +2,7 @@
 const upTo = (n) => Array.from({ length: Math.max(0, n) }, (_, i) => i)
 export default {
   level: 'medium',
+  sections: ['matrices'],
   call: {
     name: 'largestTent',
     takes: { ground: { type: 'int[][]', label: 'Ground, 1 is dry', min: 0, max: 1, least: 1, upTo: 300, most: 5 } },

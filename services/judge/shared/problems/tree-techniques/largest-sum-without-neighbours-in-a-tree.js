@@ -9,6 +9,7 @@ function school(teacher) {
 }
 export default {
   level: 'medium',
+  sections: ['binary-trees', 'dp-advanced'],
   call: {
     name: 'bestEvening',
     takes: {

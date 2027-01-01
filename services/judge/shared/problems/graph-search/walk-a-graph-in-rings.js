@@ -6,6 +6,7 @@ const lists = (n, pairs) => {
 }
 export default {
   level: 'easy',
+  sections: ['stacks-and-queues', 'shortest-paths'],
   call: {
     name: 'hutsByDay',
     takes: {

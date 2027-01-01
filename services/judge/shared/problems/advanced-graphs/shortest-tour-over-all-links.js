@@ -22,7 +22,8 @@ function townOf(n, int, singles) {
   return { n, streets }
 }
 export default {
-  level: 'hard',
+  level: 'very hard',
+  sections: ['shortest-paths'],
   call: {
     name: 'sweepingMinutes',
     takes: {

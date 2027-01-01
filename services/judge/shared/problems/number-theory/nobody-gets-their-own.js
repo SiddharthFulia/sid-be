@@ -2,6 +2,7 @@
 const guests = (n) => `${n} ${n === 1 ? 'guest' : 'guests'}`
 export default {
   level: 'medium',
+  sections: ['dp-advanced'],
   call: {
     name: 'nobodyHasOwn',
     takes: { guests: { type: 'int', label: 'Guests', min: 1, max: 10000, most: 5 } },

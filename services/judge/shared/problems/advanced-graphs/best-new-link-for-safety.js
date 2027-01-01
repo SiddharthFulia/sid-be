@@ -23,6 +23,7 @@ function deepWalk(n, tunnels) {
 const leftAfter = (n, tunnels, pair) => deepWalk(n, [...tunnels, pair]).critical.filter(Boolean).length
 export default {
   level: 'hard',
+  sections: ['tree-techniques'],
   call: {
     name: 'bestTunnel',
     takes: {

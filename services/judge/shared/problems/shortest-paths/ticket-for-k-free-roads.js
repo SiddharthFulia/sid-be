@@ -2,6 +2,7 @@
 const upTo = (n) => Array.from({ length: n }, (_, i) => i)
 export default {
   level: 'hard',
+  sections: ['heaps'],
   call: {
     name: 'quickestTrip',
     takes: {

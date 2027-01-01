@@ -4,6 +4,7 @@ const spoken = (xs, last = 'and') => (xs.length < 2 ? xs.join() : `${xs.slice(0,
 const people = (n) => (n === 1 ? '1 person' : `${n} people`)
 export default {
   level: 'hard',
+  sections: ['bits'],
   call: {
     name: 'smallestTeam',
     takes: {

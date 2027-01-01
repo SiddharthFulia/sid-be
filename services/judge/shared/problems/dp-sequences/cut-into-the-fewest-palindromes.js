@@ -1,6 +1,7 @@
 // Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
 export default {
   level: 'hard',
+  sections: ['dp-grids'],
   call: {
     name: 'fewestPieces',
     takes: { garland: { type: 'string', label: 'Garland', least: 1, upTo: 1500, most: 9, letters: 'a-z', lettersSay: 'only small letters from a to z' } },

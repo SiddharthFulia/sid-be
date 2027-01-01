@@ -11,6 +11,7 @@ const distances = (n, doors) => {
 const allDoors = (n) => ({ n, doors: upTo(n).flatMap((a) => upTo(a).map((b) => [a, b])) })
 export default {
   level: 'hard',
+  sections: ['shortest-paths', 'dp-advanced'],
   call: {
     name: 'fewestDoors',
     takes: {

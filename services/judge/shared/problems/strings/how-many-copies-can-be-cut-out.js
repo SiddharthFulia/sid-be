@@ -2,6 +2,7 @@
 const letters = (n) => (n === 1 ? '1 letter' : `${n} letters`)
 export default {
   level: 'easy',
+  sections: ['greedy'],
   call: {
     name: 'mostCopies',
     takes: {

@@ -3,6 +3,7 @@ const upTo = (n) => Array.from({ length: Math.max(0, n) }, (_, i) => i)
 const sumOf = (xs) => xs.reduce((s, x) => s + x, 0)
 export default {
   level: 'medium',
+  sections: ['bits'],
   call: {
     name: 'canBalance',
     takes: { weights: { type: 'int[]', label: 'Kilos of each thing', min: 1, max: 100, least: 1, upTo: 200, most: 6 } },

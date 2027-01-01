@@ -4,6 +4,7 @@ const over = (beam, place) => beam.start + beam.climb * place
 const level = (beam, place) => (over(beam, place) < 0 ? 'under the floor' : `at ${over(beam, place)}`)
 export default {
   level: 'hard',
+  sections: ['geometry'],
   call: {
     kind: 'class',
     name: 'LightShow',

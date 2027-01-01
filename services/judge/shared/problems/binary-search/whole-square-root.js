@@ -1,6 +1,7 @@
 // Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
 export default {
   level: 'easy',
+  sections: ['numbers'],
   call: {
     name: 'wholeRoot',
     takes: { n: { type: 'long', label: 'Number of tiles', min: 0, max: 100000000000000, most: 99 } },

@@ -1,6 +1,7 @@
 // Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
 export default {
   level: 'easy',
+  sections: ['number-theory'],
   call: {
     name: 'primesUpTo',
     takes: { n: { type: 'int', label: 'Last number', min: 0, max: 1000000, most: 60 } },

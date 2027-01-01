@@ -10,6 +10,7 @@ function mixed(r, k) {
 }
 export default {
   level: 'medium',
+  sections: ['matrices'],
   call: {
     name: 'keepsTheRules',
     takes: { board: { type: 'int[][]', label: 'Rows of the board', min: 0, max: 100, least: 4, upTo: 100, most: 4 } },

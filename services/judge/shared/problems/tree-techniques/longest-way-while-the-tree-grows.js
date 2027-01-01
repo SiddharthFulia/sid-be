@@ -1,7 +1,7 @@
 // Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
 const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + i)
 export default {
-  level: 'hard',
+  level: 'very hard',
   call: {
     name: 'longestRides',
     takes: { joinsAt: { type: 'int[]', label: 'Joins station', min: -1, max: 19998, least: 1, upTo: 20000, most: 9 } },

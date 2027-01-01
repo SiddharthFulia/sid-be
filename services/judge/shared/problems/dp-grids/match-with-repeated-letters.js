@@ -4,6 +4,7 @@ const takes = (part, bead) => bead !== undefined && (part[0] === '.' || part[0] 
 const large = (s) => `${s[0] === 't' ? 'T' : s[0]}${s.slice(1)}`
 export default {
   level: 'hard',
+  sections: ['strings'],
   call: {
     name: 'chainFits',
     takes: {

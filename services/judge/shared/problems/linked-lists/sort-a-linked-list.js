@@ -2,6 +2,7 @@
 const from = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + i)
 export default {
   level: 'medium',
+  sections: ['sorting'],
   call: {
     name: 'sortList',
     takes: { head: { type: 'list', label: 'Linked list', min: -100000, max: 100000, least: 0, upTo: 50000, most: 7 } },

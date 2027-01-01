@@ -2,6 +2,7 @@
 const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + i)
 export default {
   level: 'medium',
+  sections: ['heaps'],
   call: {
     name: 'roomsNeeded',
     takes: { meetings: { type: 'int[][]', label: 'Meetings', min: 0, max: 1000000, least: 0, upTo: 100000, most: 8 } },

@@ -4,6 +4,7 @@ const name = (p) => `(${p[0]}, ${p[1]})`
 const from = (c, p) => [p[0] - c[0], p[1] - c[1]]
 export default {
   level: 'medium',
+  sections: ['sorting'],
   call: {
     name: 'radarOrder',
     takes: {

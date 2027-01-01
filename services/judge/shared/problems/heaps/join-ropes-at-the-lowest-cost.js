@@ -2,6 +2,7 @@
 const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + i)
 export default {
   level: 'easy',
+  sections: ['greedy'],
   call: {
     name: 'joinCost',
     takes: { lengths: { type: 'int[]', label: 'Ropes', min: 1, max: 1000000000, least: 1, upTo: 100000, most: 7 } },
