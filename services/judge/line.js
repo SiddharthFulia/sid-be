@@ -228,9 +228,9 @@ export function status(who) {
   return { ready: !!at?.ok, languages: at?.languages ?? [], queue: { waiting, running, slots: at?.slots ?? 0 }, limits: limitsFor(who) };
 }
 
-/** Somebody deletes their account, or what this browser has here. What their programs needed stays counted. */
-export function forgetOwner(owner) {
-  const all = store.dropAll(owner);
+/** Somebody deletes their account, what this browser has here, or one run of their history (saved). What the programs needed stays counted. */
+export function forgetOwner(owner, saved = null) {
+  const all = store.dropAll(owner, { saved });
   for (const { id, ip, cpuMs } of all) {
     live.delete(id);
     told.delete(id);
