@@ -20,21 +20,22 @@ const more = (map, key) => { const n = map.get(key) ?? 0; map.set(key, n + 1); r
  * served: owner → when the last turn began. spent: address → ms it had the place. last: the address that had the newest turn.
  */
 export function order(rows, { running = [], served = new Map(), spent = new Map(), last = null, now = Date.now() } = {}) {
-  const had = (run) => Math.floor((spent.get(run.ip) ?? 0) / HAD.round), owners = new Map(), addresses = new Map();
+  const owners = new Map(), addresses = new Map();
   for (const r of running) { more(owners, r.owner); more(addresses, r.ip); }
   const list = [...rows].sort((a, b) => a.queuedAt - b.queuedAt || (a.id < b.id ? -1 : 1)).map((run) => {
     const round = Math.max(more(owners, run.owner), Math.floor(more(addresses, run.ip) / ADDRESS_ROUND));
     const aged = Math.floor((now - run.queuedAt) / AGED_MS);
-    return { run, round: Math.max(0, round - aged) + had(run), at: (round || aged ? run.queuedAt : Math.max(run.queuedAt, served.get(run.owner) ?? 0)) + (run.guess ?? 0) * QUICK };
-  }).sort((a, b) => a.round - b.round || a.at - b.at || a.run.queuedAt - b.run.queuedAt || (a.run.id < b.run.id ? -1 : 1)).map((m) => m.run);
+    const had = Math.floor((spent.get(run.ip) ?? 0) / HAD.round);
+    return { run, ip: run.ip, had, round: Math.max(0, round - aged) + had, at: (round || aged ? run.queuedAt : Math.max(run.queuedAt, served.get(run.owner) ?? 0)) + (run.guess ?? 0) * QUICK };
+  }).sort((a, b) => a.round - b.round || a.at - b.at || a.run.queuedAt - b.run.queuedAt || (a.run.id < b.run.id ? -1 : 1));
   const next = running.filter((r) => !r.startedAt), before = next.length ? next : running;
   for (let i = 0, just = new Set(before.length ? before.map((r) => r.ip) : [last]); i < list.length; just = new Set([list[i].ip]), i++) {
     if (!just.has(list[i].ip)) continue;
-    const other = list.findIndex((r, n) => n > i && !just.has(r.ip) && had(r) <= had(list[i]));
-    if (other < 0) continue;
-    list.splice(i, 0, ...list.splice(other, 1));
+    let other = i + 1;
+    while (other < list.length && (list[other].had > list[i].had || just.has(list[other].ip))) other += 1;
+    if (other < list.length) list.splice(i, 0, ...list.splice(other, 1));
   }
-  return list;
+  return list.map((m) => m.run);
 }
 
 /**

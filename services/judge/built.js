@@ -14,8 +14,8 @@ export class Built {
 
   #drop(key) { const at = this.#kept.get(key); if (at) { this.#kept.delete(key); this.#size -= at.bytes.length; } }
   #good({ id, at }, now) { return now - at < this.#ms && this.#alive(id); }
-  /** What is too old, or of somebody who has deleted what they had here. */
-  tidy(now = Date.now()) { for (const [key, at] of this.#kept) if (!this.#good(at, now)) this.#drop(key); }
+  /** What is too old, or of somebody who has deleted what they had here. only: what this run made. */
+  tidy(only = null, now = Date.now()) { for (const [key, at] of this.#kept) if ((!only || at.id === only) && !this.#good(at, now)) this.#drop(key); }
   get size() { return this.#size; }
 
   /** The same for one press: get, keep and drop by the files of its program. null when nothing can be kept for it. */
