@@ -72,6 +72,24 @@ test('nobody else is there: a slow line keeps its slot', async () => {
   same([(await me.ends(id, 60_000)).status, (await me.run(id)).pauses], ['done', 0]);
 });
 
+test('two slow lines and nobody else: the slot goes over only for a full window, not for each piece', async () => {
+  await oneSlot();
+  const lane = lanes.server, people = [browser(), browser()], file = madeFile({ rows: 60_000 }), ids = [], turns = [], { begin } = lane;
+  lane.begin = (run, how) => { const window = lane.aheadOf(run.id)?.window; turns.push({ id: run.id, slow: lane.slow.has(run.id), full: !!window?.full(), here: window?.here.size ?? 0, alone: !lane.rows().some((r) => r.id !== run.id) }); return begin.call(lane, run, how); };
+  try {
+    for (const p of people) ids.push((await p.order(order(file, { ms: 1 }))).id);
+    people.forEach((p, i) => feed(p, ids[i], file, { slow: 400, atOnce: 1 }));
+    for (const [i, p] of people.entries()) same([(await p.ends(ids[i], 120_000)).status, (await p.run(ids[i])).code], ['done', null]);
+  } finally { delete lane.begin; }
+  const again = turns.filter((t) => t.slow), why = JSON.stringify(turns);
+  assert.ok(again.length >= 1, `neither was slow: ${why}`);
+  // Whoever is the last one left needs no full window: nobody else could use the slot.
+  assert.ok(again.every((t) => t.full || t.alone), why);
+  // Both have 24 pieces. A new process for every one of them would be 48 turns.
+  assert.ok(turns.length <= 10, why);
+  for (const [i, p] of people.entries()) await sameModel(p, ids[i], file);
+});
+
 test('three in the line send ahead, the fourth is not asked yet, and whoever is ready first begins first', async () => {
   await oneSlot();
   const busy = browser(), long = (await busy.slow({ ms: 20, steps: 5000 })).id, file = madeFile({ rows: 30_000 }), people = [1, 2, 3, 4].map(() => browser()), ids = [];
