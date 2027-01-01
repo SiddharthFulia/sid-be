@@ -97,13 +97,43 @@ const pc = [
     what: 'Says that a training on the graphics card did not work out, and why.' },
 ].map((e) => ({ kind: 'gpuWorker/ml', who: 'worker', ...e }));
 
-const owner = { at: 'GET /api/admin/ml', kind: 'admin/ml', page: '/settings', who: 'vault', query: ['days:number=30'],
-  what: 'Counts the trainings of the last days by model and place, with their times, memory and temperature, and says how full the room for them is. Nothing of a single visitor.' };
+const LIST = 'up to 100 on one page', owner = [
+  { at: 'GET /api/admin/ml', query: ['days:number=30'],
+    what: 'Counts the trainings of the last days by model and place, with their times, memory and temperature, and says how full the room for them is. Nothing of a single visitor.' },
+  { at: 'GET /api/admin/ml/live', limit: '20 pages at once, an hour each',
+    what: 'Keeps a line open and says once a second who is training with what on the server and on the graphics card, who waits, how warm the card is and what went wrong last.' },
+  { at: 'GET /api/admin/ml/runs', limit: LIST, query: ['status', 'where', 'model', 'person', 'order=new', 'after', 'limit:number=30'],
+    what: 'Lists the trainings of all visitors for the owner: name, model, size, time, state and whose it is, without data, settings or results.' },
+  { at: 'GET /api/admin/ml/datasets', limit: LIST, query: ['person', 'order=new', 'after', 'limit:number=30'],
+    what: 'Lists the saved tables of all visitors for the owner: name, size, time and whose it is, without a row or the name of a column.' },
+  { at: 'GET /api/admin/ml/models', limit: LIST, query: ['model', 'person', 'order=new', 'after', 'limit:number=30'],
+    what: 'Lists the trained models of all visitors for the owner: name, kind, size, time and whose it is, without what was learned.' },
+  { at: 'GET /api/admin/ml/people', limit: LIST, query: ['who', 'order=big', 'after', 'limit:number=30'],
+    what: 'Lists who has trained something and how much room that takes: accounts by their name, everybody else as a guest.' },
+  { at: 'GET /api/admin/ml/log', limit: 'the last 12',
+    what: 'Lists what the owner stopped, deleted or closed in the machine learning section: when, what kind and how many, without names.' },
+  { at: 'POST /api/admin/ml/search', limit: LIST, body: ['kind!=runs', 'q', 'ids:array', 'status', 'where', 'model', 'person', 'who', 'order', 'after', 'limit:number'],
+    what: 'Finds trainings, saved tables, trained models or people by the beginning of a name, which travels in the body so that no name gets into a log.' },
+  { at: 'POST /api/admin/ml/delete', limit: '200 at once', body: ['kind!=runs', 'ids!:array'],
+    what: 'Deletes many trainings, saved tables, trained models or everything of many people at once, and says what went with them.' },
+  { at: 'POST /api/admin/ml/places/:where', example: '/api/admin/ml/places/gpu', body: ['on!:boolean', 'why'],
+    what: 'Closes the server or the graphics card for new trainings, or opens it again. Whoever is training goes on to the end.' },
+  { at: 'POST /api/admin/ml/runs/:id/stop',
+    what: 'Ends the training of any visitor. What it has learned up to then stays theirs.' },
+  { at: 'DELETE /api/admin/ml/runs/:id',
+    what: 'Deletes a training of any visitor with its model, and ends it first when it is at work.' },
+  { at: 'DELETE /api/admin/ml/datasets/:id',
+    what: 'Deletes a saved table of any visitor with every training on it.' },
+  { at: 'DELETE /api/admin/ml/models/:id',
+    what: 'Deletes a trained model of any visitor. The training it came from stays.' },
+  { at: 'DELETE /api/admin/ml/people/:no',
+    what: 'Deletes everything one visitor has in the machine learning section. The account itself stays.' },
+].map((e) => ({ kind: 'admin/ml', page: '/settings', who: 'vault', ...e }));
 
 export default [
   ...[...open, ...runs, ...mine, ...models, ...datasets].map((e) => entry('ml')({ page: PAGES, header: ['X-Client-Key'], ...e })),
   ...pc.map(entry('worker')),
-  entry('owner')(owner),
+  ...owner.map(entry('owner')),
 ];
 /** For the section's own text. */
 export const ABOUT = `Training a model on the server, one or two at a time, each in a small process of its own with at most ${SERVER.memoryBytes / MB} MB and ${SERVER.runMs / MINUTE} minutes, or on the PC with the graphics card. What a visitor sends and trains belongs to their browser or account alone.`;

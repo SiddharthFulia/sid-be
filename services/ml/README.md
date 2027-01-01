@@ -517,7 +517,8 @@ table. On a PC that was full with other work half of them took under 0.1 ms, the
 | `window.js`, `feed.js` | the pieces in memory, taking one in |
 | `lane.js`, `child.js`, `../../workers/mlRun.js`, `mlWatch.js` | the server: a child for each training, its memory, time and stop |
 | `card.js` | the graphics card: queue, beat, lost workers |
-| `runs.js`, `datasets.js`, `sweep.js`, `owner.js` | |
+| `runs.js`, `datasets.js`, `sweep.js` | |
+| `owner.js`, `ownerLive.js`, `ownerLists.js`, `ownerPeople.js`, `ownerActs.js`, `ownerTables.js` | for the owner: counts, live, lists, whose it is, deleting and closing, the indexes and the log of presses |
 | `shared/` | copies of `core`, `data` and `models/*` of the website, as far as the server needs them. `node scripts/copy-ml.mjs <website>` makes them, `--check` compares |
 
 Only for tests, ignored on the live server: `ML_TEST_MODELS` (a folder with more models), `ML_GIVES_WAY=no` (usual priority for the child).
