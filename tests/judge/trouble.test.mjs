@@ -12,19 +12,21 @@ const quick = (text = code.straw(0)) => submit(text, { kind: 'run', only: ['Only
 const last = (events) => events.findLast((e) => e.type === 'done' || e.type === 'failed');
 const fine = (end, why = '') => assert.equal(end?.verdict, 'accepted', `${why} ${JSON.stringify(end)?.slice(0, 700)}`);
 const at = async (opts, fn) => { const stack = await startStack(opts); try { await fn(stack); } finally { await stack.close(); } };
+/** Awaited later. When something else fails before that, the streams that break then are only its echo. */
+const later = (p) => { p.catch(() => {}); return p; };
 const working = (stack, n = 1) => stack.until('at work', () => stack.ask("SELECT id FROM runs WHERE status = 'running'").length === n);
 
 // A busy computer needs minutes for this, and whoever waits that long isn't overtaken any more. That rule has its own test (order.test.mjs).
 test('many people press at the same moment', () => at({ env: { JUDGE_AGED_MS: '3600000' } }, async (stack) => {
   const many = Number(process.env.JUDGE_TEST_PEOPLE) || 200, people = Array.from({ length: many }, () => stack.person()), from = Date.now();
   // One of them presses three times before anybody else, and a fourth time. The others don't wait for that.
-  // Two programs keep both slots until everybody stands in the line, however long this computer needs for that.
+  // Programs keep every slot until everybody stands in the line, however long this computer needs for that.
   const holding = await Promise.all([stack.person(), stack.person()].map(async (p) => { const { id } = await p.post(quick(code.straw(50_000))); return () => p.call('DELETE', `/runs/${id}`); }));
   await working(stack, 2);
   const greedy = stack.person(), three = [];
   for (let i = 0; i < 3; i++) three.push((await greedy.post(quick())).id);
   assert.equal((await greedy.call('POST', '/runs', quick())).code, 'AT_ONCE');
-  const patient = Promise.all(three.map((id) => greedy.watch(id)));   // who doesn't listen loses a place that only waits
+  const patient = later(Promise.all(three.map((id) => greedy.watch(id))));   // who doesn't listen loses a place that only waits
   const pressed = await Promise.all(people.map((p) => p.post(quick())));
   const accepted = Date.now() - from;
   for (const letGo of holding) await letGo();
@@ -79,7 +81,7 @@ test('a run that is cut off every time ends with a sentence, not with a loop', (
 }));
 
 test('an orderly end: what is nearly done is finished, the rest goes back without losing an attempt', () => at({ env: { JUDGE_SLOTS: '1' } }, async (stack) => {
-  const a = stack.person(), b = stack.person(), short = await a.post(quick(code.straw(900))), next = await b.post(quick()), both = Promise.all([a.watch(short.id), b.watch(next.id)]);
+  const a = stack.person(), b = stack.person(), short = await a.post(quick(code.straw(900))), next = await b.post(quick()), both = later(Promise.all([a.watch(short.id), b.watch(next.id)]));
   await working(stack);
   await quit(stack.judge);
   assert.equal(stack.ask('SELECT status FROM runs WHERE id = ?', short.id)[0].status, 'done');
@@ -129,7 +131,10 @@ test('no judge, no room: the page is told so at once, and nothing runs without t
 }));
 
 test('somebody deletes what they have here while it runs', () => at({}, async (stack) => {
-  const me = stack.person(), { id } = await me.post(submit(code.straw(2500))), watched = me.watch(id);
+  const me = stack.person(), { id } = await me.post(submit(code.straw(2500)));
+  let heard = false;
+  const watched = me.watch(id, { stopAt: () => { heard = true; return false; } });
+  await stack.until('it listens', () => heard);
   await working(stack);
   stack.api.send({ forget: id });
   const events = await watched;
