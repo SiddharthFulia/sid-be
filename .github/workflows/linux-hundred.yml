@@ -1,0 +1,76 @@
+name: A hundred people at once on Linux
+
+# Runs on the kind of computer the server has. It deploys nothing and asks nobody outside.
+on:
+  push:
+    branches: ['linux-hundred*']
+
+permissions:
+  contents: read
+
+jobs:
+  hundred:
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - run: npm ci --no-audit --no-fund
+      - name: A hundred people with files of 100 to 200 MB
+        run: taskset -c 2,3 node tests/ml/stress/hundred.mjs
+
+  signals:
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - run: npm ci --no-audit --no-fund
+      - name: A restart that sends a signal to every process
+        run: timeout 600 node --test tests/ml/signals.test.mjs
+
+  again:
+    name: twelve times in a row
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - run: npm ci --no-audit --no-fund
+      - name: The log of a run, the slots and the card, again and again
+        run: |
+          wrong=0
+          for i in $(seq 12); do
+            for f in facts slots card; do
+              c=0; timeout 120 node --test tests/ml/$f.test.mjs > out.txt 2>&1 || c=$?
+              echo "$i $f: ended with $c, $(grep -E '^# (pass|fail)' out.txt | tr '\n' ' ')"
+              if [ $c != 0 ]; then wrong=1; tail -60 out.txt; fi
+            done
+          done
+          exit $wrong
+
+  folder:
+    name: folder ${{ matrix.part }}
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - run: npm ci --no-audit --no-fund
+      - name: Every test of the folder, a quarter in each job
+        run: |
+          files=$(ls tests/ml/*.test.mjs | grep -v signals | awk -v p=${{ matrix.part }} 'NR % 4 == p')
+          echo "$files"
+          timeout 1300 node --test --test-concurrency=2 $files
