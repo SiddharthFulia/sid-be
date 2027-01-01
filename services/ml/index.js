@@ -3,7 +3,7 @@
 import logger from '../../helpers/logger.js';
 import { emptyLog } from '../overwriting.js';
 import { adoptRunning } from './card.js';
-import { DAY, PIECES, SERVER, SETTINGS } from './config.js';
+import { AGED_MS, DAY, PIECES, SERVER, SETTINGS } from './config.js';
 import { logLine } from './facts.js';
 import { close } from './job.js';
 import { closeServer, restServer } from './lane.js';
@@ -39,6 +39,11 @@ export async function learnPace() {
   for (const run of runs) steps.push(await stepsOf(run).catch(() => 0));
   runs.forEach(({ lane, model, ms }, i) => lanes[lane].pace.learn(model, steps[i], ms));
 }
+/** Who was served last decides where everybody stands, so a restart must not forget it. */
+function remember() {
+  const { q } = tables(), now = Date.now(), served = q.servedLately.all({ from: now - AGED_MS });
+  for (const lane of Object.values(lanes)) lane.knew(served.filter((run) => run.lane === lane.name));
+}
 /**
  * Without a good copy of the database the section stays off at the start, and comes with one of the next requests. What the
  * process before left at work must not stand there as running for ever.
@@ -46,6 +51,7 @@ export async function learnPace() {
 function takeUp() {
   try {
     restorePlaces();
+    remember();
     learnPace().catch((err) => logger.error('Machine learning: how long the last runs took could not be read', err.code ?? err.message));
     recover();
     clear();

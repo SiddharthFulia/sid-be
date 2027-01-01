@@ -236,6 +236,8 @@ Feed     { want: [[pass, part], …], pass, passes, part, parts, window: { bytes
 - A paused run is kept for 3 days with all it has learned, then it ends with `LEFT`.
 - A restart of the server: the run goes on from what was last kept (every 30 s, and at an orderly end at the last piece). Its pieces after that are asked for again. Whoever wants to restart can let the server rest first
   (`restMl()` in `index.js`): orders are still taken and nobody is ended, but nobody new begins, until the restart or `restMl(false)`.
+  A restart costs nobody the turn. Everybody stands where they stood before: who was served last is read from the table. For the first 60 s a run from before it is neither late nor away while nothing of it comes.
+  Whoever isn't back yet, or listens and can't send yet, is passed over and asked again a few seconds later. And no run with `where: 'auto'` leaves the card's line in the first 30 s only because the PC hasn't spoken yet.
 - One run may work for 15 minutes in all on the server, 30 on the card, and its daily time counts as for any other. When the day's time is used up in the middle of it, it pauses (`why: 'time'`);
   when the card is off or does something else for 10 minutes, too (`why: 'card'`).
 - What all its pieces weigh is asked at the order already: more than is left for today is refused with `PIECES_USED` then, and not in the middle.

@@ -8,7 +8,8 @@
 // with a hundred people keeps its own order, and somebody from elsewhere doesn't stand behind all of them.
 //
 // What is true stands in the database (queued, feeding, running, paused). In here is only what is lost without harm
-// when the server restarts: the pieces, who was served last, and how fast this computer is.
+// when the server restarts: the pieces, and how fast this computer is. Who was served last is found in the tables again
+// (takeUp in index.js), so that everybody stands where they stood.
 //
 // A line can have 150 people in it, and all of them want to know where they stand. So the order and the waits are worked
 // out once for everybody (look()), and again only when something was written or a moment has passed.
@@ -21,7 +22,7 @@ import { Job, close } from './job.js';
 import { Arrivals, paces } from './pace.js';
 import { available, runsChanged, tables } from './schema.js';
 import { Diary } from './store.js';
-import { hangUp, isSentAway, note, quietFor, say } from './stream.js';
+import { hangUp, isFromBefore, isSentAway, note, quietFor, say } from './stream.js';
 import { Window } from './window.js';
 
 const GAP_MS = 50;                                      // between two runs
@@ -45,7 +46,7 @@ export class Lane {
    * jobs: who is at work. ahead: [{ id, window, … }] who sends pieces while they wait. slow: run → since when it makes room for others while its pieces come.
    * closed: { why, at } when the owner of the site switched the place off: nobody new begins, and nobody is ended for it.
    */
-  constructor(name, numbers) { Object.assign(this, { name, numbers, work: null, jobs: [], ahead: [], slow: new Map(), served: new Map(), pace: paces[name], places: new Map(), logged: new Map(), blockedSince: null, called: null, resends: false, closed: null, seen: null }); }
+  constructor(name, numbers) { Object.assign(this, { name, numbers, work: null, jobs: [], ahead: [], slow: new Map(), served: new Map(), aside: new Map(), pace: paces[name], places: new Map(), logged: new Map(), blockedSince: null, called: null, resends: false, closed: null, seen: null }); }
 
   slots() { return this.work?.slots?.() ?? 1; }
   hasSlot() { return this.jobs.length < this.slots(); }
@@ -163,7 +164,8 @@ export class Lane {
   }
   /** The first few runs with a file in the line get a small window, so that their pieces are here when their turn comes. A line to somebody's home is slower than any training, so several of them send at the same time. */
   lookAhead(list, now) {
-    const first = [], files = list.filter((run) => run.kind === 'file' && !isSentAway(run.id));
+    for (const [id, until] of this.aside) if (until <= now) this.aside.delete(id);
+    const first = [], files = list.filter((run) => run.kind === 'file' && !isSentAway(run.id, run.createdAt) && !this.aside.has(run.id));
     // Whoever hasn't been there for a minute isn't asked for pieces first: the next one begins without waiting for that.
     while (files.length && first.length < PIECES.aheads) { const run = files.shift(); if (!this.aheadOf(run.id) && quietFor(run.id, run.queuedAt) > 6 * PIECES.awayMs) this.pause(run, 'away'); else first.push(run); }
     for (const { id } of [...this.ahead]) if (!first.some((run) => run.id === id)) this.forget(id);
@@ -180,6 +182,8 @@ export class Lane {
     if (quietFor(run.id, one.at) > PIECES.awayMs && !window.arriving()) { this.forget(run.id); this.pause(run, 'away'); return; }
     // An empty slot waits for the first byte of the next one for 5 seconds. Somebody slow is not late: whoever is ready sooner begins sooner. But nobody needs longer for a piece than one may take.
     const waits = now - Math.max(window.since, one.at) - window.ours();
+    // After a restart its page is there again, but may have been told to wait before it sends. Then the next one is asked, and this one again in a moment.
+    if (!window.begun && !window.arriving() && isFromBefore(run.createdAt)) { if (others && waits >= PIECES.firstMs) { this.forget(run.id); this.aside.set(run.id, now + PIECES.firstMs); } return; }
     if (waits < (window.arriving() ? PIECES.endMs : next && !window.begun && this.hasSlot() && !this.work.free() ? PIECES.firstMs : PIECES.lateMs)) return;
     if (window.arriving() && !others) return;
     // It goes to the end of the line, and the third time it pauses. Whoever never sent anything pauses at once.
@@ -248,6 +252,8 @@ export class Lane {
     // Twice, so that whoever asked meanwhile is answered between the end of this one and the beginning of the next.
     setImmediate(() => setImmediate(() => this.tick()));
   }
+  /** What this process would know if it had been here before: [{ owner, finishedAt }], the latest first. */
+  knew(served) { for (const { owner, finishedAt } of served.reverse()) { this.served.delete(owner); this.served.set(owner, finishedAt); } this.seen = null; }
   pause(run, why, diary = new Diary(run.id)) {
     // Nobody loses a wait of hours because their computer fell asleep or the card was off: back in the line they stand where they were.
     const until = Date.now() + PIECES.pausedMs, keeps = (why === 'away' || why === 'card') && !this.jobOf(run.id);
