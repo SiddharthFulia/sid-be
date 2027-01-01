@@ -33,10 +33,11 @@ test('a submit comes live, test by test, and ends with the result', async () => 
   assert.equal(told.filter((e) => e.type === 'test').length, end.total);
   assert.deepEqual(told.map((e) => e.seq), [...told.map((e) => e.seq)].sort((a, b) => a - b));
   assert.ok(told[1].came < end.came, 'not everything at once');
-  // Coming back: everything again, or only what is new.
-  const again = await me.watch(id);
-  assert.deepEqual(again.filter((e) => e.seq).map((e) => [e.seq, e.type]), told.map((e) => [e.seq, e.type]));
-  assert.deepEqual(types(await me.watch(id, { after: told[3].seq })).slice(0, 2), ['test', 'test']);
+  // Coming back when it is over: the end has everything in it.
+  const [again, saved] = await me.watch(id);
+  assert.deepEqual([again.seq, again.type, again.tests, saved.type], [end.seq, 'done', end.tests, 'saved']);
+  assert.deepEqual(types(await me.watch(id, { after: told[3].seq })), ['done', 'saved']);
+  assert.deepEqual(told.filter((e) => e.type === 'test').map(({ seq, type, n, at, came, ...t }) => t), end.tests);
   assert.deepEqual(types(await me.watch(id, { after: end.seq })), ['saved']);
 });
 
@@ -47,7 +48,7 @@ test('the same program with the same tests is answered from memory', async () =>
   assert.ok(Date.now() - from < 3000);
   const done = events.find((e) => e.type === 'done');
   assert.deepEqual([done.verdict, done.same, done.ms], [first.verdict, true, first.ms]);
-  assert.equal(types(events).filter((t) => t === 'test').length, done.total);
+  assert.equal(done.tests.length, done.total);
   assert.ok(!(await stack.person().press(run(text))).find((e) => e.type === 'done').same, 'other tests are another question');
   const slow = code.straw(0, 'slow'), order = run(slow, { only: ['Only the 0'] });
   await stack.person().press(order);
