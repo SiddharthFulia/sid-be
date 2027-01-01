@@ -17,6 +17,7 @@ import {
   postRoomProgress, postRoomComplete, postRoomFailed,
 } from '../../controllers/gpuWorker/index.js';
 import * as ml from '../../controllers/gpuWorker/ml.js';
+import { getOrders, postState } from '../../controllers/gpuWorker/pc.js';
 
 const router = Router();
 
@@ -85,5 +86,9 @@ router.post('/gpu-worker/ml-progress',         ml.postProgress);
 router.post('/gpu-worker/ml-complete',         ml.postComplete);
 router.post('/gpu-worker/ml-failed',           ml.postFailed);
 router.post('/gpu-worker/ml-stopped',          ml.postStopped);
+
+// The settings: start, stop and restart on the PC, and what runs there (services/pc).
+router.get( '/gpu-worker/orders',              getOrders);
+router.post('/gpu-worker/state',               postState);
 
 export default router;

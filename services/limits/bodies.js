@@ -90,10 +90,12 @@ const [readWorkers, sayTooLarge] = jsonBody(MOST, LARGE['PATCH /sentinel/worker/
 const fromWorker = (req) => (GPU_WORKER_TOKEN ? isWorker(req) : NODE_ENV !== 'production');
 // What is large of a training comes as bytes (controllers/gpuWorker/ml.js): JSON of that size would be read for half a second, and nobody answered.
 const [readTrainings, sayAsBytes] = jsonBody(TRAINING.workerJson, 'That is too much as JSON. The large part comes as bytes.');
+// What runs on the PC, for the settings (controllers/gpuWorker/pc.js): a few numbers and words.
+const [readState, sayTooLong] = jsonBody(32 * KB, 'That is too much for one look at the PC.', undefined, tangled({ deep: 10, parts: 2000 }));
 export const workerBody = [
   (req, res, next) => {
     if (!fromWorker(req)) return readSmall(req, res, next);
-    const [read, refuse] = /^\/ml-/i.test(req.path) ? [readTrainings, sayAsBytes] : [readWorkers, sayTooLarge];
+    const [read, refuse] = /^\/ml-/i.test(req.path) ? [readTrainings, sayAsBytes] : /^\/state\/?$/i.test(req.path) ? [readState, sayTooLong] : [readWorkers, sayTooLarge];
     return read(req, res, (err) => (err ? refuse(err, req, res, next) : next()));
   },
   sayTooMuch,
