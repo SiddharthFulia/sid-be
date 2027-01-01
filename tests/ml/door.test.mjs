@@ -45,6 +45,17 @@ test('a slow thread makes nobody late and nobody slow', async () => {
   for (const p of [a, b]) same(whys(p), ['new'], 'nobody went back into the line');
 });
 
+test('in the line: whoever was told to come back later is not late before that, and is afterwards', async () => {
+  const [busy, me, next] = [browser(), browser(), browser()], file = madeFile({ rows: 20_000 }), long = (await busy.slow({ ms: 20, steps: 5000 })).id;
+  await until('the slot is taken', () => lanes.server.jobOf(long));
+  const { id } = await me.order(order(file)), other = await next.order(order(file)), ears = me.listen(id), lateOf = () => tables().q.runById.get({ id }).late;
+  const window = await until('it is asked for pieces', () => lanes.server.aheadOf(id)?.window); Object.assign(window, { begun: true, since: Date.now() });
+  window.keeps(window.next, Date.now() + 4000);                          // as with a 503 at the door
+  await sleep(3800); same([lateOf(), lanes.server.aheadOf(id)?.window === window], [0, true]);
+  await until('its own time is over', () => lateOf() === 1);
+  ears.close(); for (const [p, run] of [[me, id], [next, other.id], [busy, long]]) await p.del(`/runs/${run}`);
+});
+
 test('a thread that hangs or dies: the page hears when to come back, the place is free again, and no piece is lost', async () => {
   for (const [fault, longest] of [[{ hangs: true }, 9000], [{ dies: true }, 6000]]) {
     const [a] = await two(), body = a.file.piece(0, 0), put = () => a.me.put(`/runs/${a.id}/pieces/0/0`, body, { headers: { 'x-piece-sum': sumOf(body) } });
