@@ -3,7 +3,7 @@
 // beside the data says how ({ open, state, compiles, dies }), and is read anew every time.
 //
 // A program with the line `// straw 150` is not run at all. The room answers in its place, every test right and after 150 ms,
-// or with `// straw 150 slow` every test too slow.
+// or with `// straw 150 slow` every test too slow. `// straw 9000 asleep` does nothing meanwhile.
 // So the line can be tested with hundreds of presses, and a computer that is busy with other things doesn't decide the test.
 
 import fs from 'node:fs';
@@ -31,7 +31,7 @@ const inside = (env = {}) => ({ PATH: process.env.PATH, SystemRoot: process.env.
 const ms = (from) => Math.round((performance.now() - from) * 10) / 10;
 
 /** Plays a program for the problem in code.mjs: the number that is missing. */
-function straw(wait, slow, { onOut }) {
+function straw(wait, how, { onOut }) {
   const from = performance.now();
   let token = null, text = '', ending, at = null, lapFrom = from;
   const done = new Promise((ok) => { ending = ok; });
@@ -40,13 +40,13 @@ function straw(wait, slow, { onOut }) {
   const line = (given) => {
     if (!token) { token = given; onOut(Buffer.from(`\n@${token} ready\n`)); return; }
     const [list] = JSON.parse(given), right = (list.length * (list.length + 1)) / 2 - list.reduce((a, b) => a + b, 0);
-    at = setTimeout(() => (slow ? end('time') : onOut(Buffer.from(`\n@${token} 400 500 =${right}\n`))), wait);
+    at = setTimeout(() => (how === 'slow' ? end('time') : onOut(Buffer.from(`\n@${token} 400 500 =${right}\n`))), wait);
   };
   return {
     done, end: () => {}, kill: () => end('stopped'),
     write: async (b) => { text += Buffer.from(b).toString('utf8'); for (let to; (to = text.indexOf('\n')) >= 0;) { const one = text.slice(0, to); text = text.slice(to + 1); line(one); } },
     lap: async () => { const was = { cpuMs: 1, wallMs: ms(lapFrom), memory: 1048576 }; lapFrom = performance.now(); return was; },
-    usage: async () => ({ cpuMs: 1, memory: 1048576 }),
+    usage: async () => ({ cpuMs: how === 'asleep' ? 1 : ms(lapFrom), memory: 1048576 }),
   };
 }
 
@@ -54,10 +54,10 @@ export async function open({ lang, files, signal }) {
   const { open: bad } = trouble();
   if (bad) throw Object.assign(new Error('no room'), { code: bad });
   if (signal?.aborted) throw new Error('stopped');
-  const [, wait, slow] = /^\/\/ straw (\d+)( slow)?/m.exec(Object.values(files).join('\n')) ?? [];
+  const [, wait, how] = /^\/\/ straw (\d+)(?: (slow|asleep))?/m.exec(Object.values(files).join('\n')) ?? [];
   if (wait !== undefined) {
     let played = null;
-    return { compile: async () => ({ ok: true, ms: 1, cpuMs: 1, memory: 0, text: '', end: 'exit' }), start: (o) => (played = straw(+wait, !!slow, o)), close: async () => { played?.kill(); } };
+    return { compile: async () => ({ ok: true, ms: 1, cpuMs: 1, memory: 0, text: '', end: 'exit' }), start: (o) => (played = straw(+wait, how, o)), close: async () => { played?.kill(); } };
   }
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sid-judge-room-')), main = path.join(dir, LANGUAGES.find((l) => l.id === lang).file);
   for (const [name, text] of Object.entries(files)) fs.writeFileSync(path.join(dir, name), text);

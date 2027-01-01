@@ -4,22 +4,33 @@
 // First one press of everybody, then the second one of everybody, and so on. What somebody has at work counts as a
 // press. Whoever had a turn just now stands behind those who wait since before that. Of one address ADDRESS_ROUND have
 // their turn together and the next ones count as the second press, so a hundred made-up browsers are not a hundred
-// people, and a school still moves. For every AGED_MS of waiting a press counts as one round earlier: nobody is
-// overtaken for ever.
+// people, and a school still moves. In the same round a quick one goes before a slow one that came up to QUICK times the
+// difference earlier: a Python program of half a second doesn't stand behind forty compilers, and the slow ones hardly
+// notice it. One address never has two turns in a row while somebody from another one waits. For every AGED_MS of waiting
+// a press counts as one round earlier: nobody is overtaken for ever.
 
-import { ADDRESS_ROUND, AGED_MS } from './config.js';
+import { ADDRESS_ROUND, AGED_MS, QUICK } from './config.js';
 
 const more = (map, key) => { const n = map.get(key) ?? 0; map.set(key, n + 1); return n; };
 
-/** rows: [{ id, owner, ip, queuedAt }] of those who wait. running: [{ owner, ip }]. served: owner → when the last turn began. */
-export function order(rows, { running = [], served = new Map(), now = Date.now() } = {}) {
+/** rows: [{ id, owner, ip, queuedAt, guess }] of those who wait. running: [{ owner, ip }]. served: owner → when the last turn began. last: the address that had
+ *  the newest turn. */
+export function order(rows, { running = [], served = new Map(), last = null, now = Date.now() } = {}) {
   const owners = new Map(), addresses = new Map();
   for (const r of running) { more(owners, r.owner); more(addresses, r.ip); }
-  return [...rows].sort((a, b) => a.queuedAt - b.queuedAt || (a.id < b.id ? -1 : 1)).map((run) => {
+  const list = [...rows].sort((a, b) => a.queuedAt - b.queuedAt || (a.id < b.id ? -1 : 1)).map((run) => {
     const round = Math.max(more(owners, run.owner), Math.floor(more(addresses, run.ip) / ADDRESS_ROUND));
     const aged = Math.floor((now - run.queuedAt) / AGED_MS);
-    return { run, round: Math.max(0, round - aged), at: round || aged ? run.queuedAt : Math.max(run.queuedAt, served.get(run.owner) ?? 0) };
+    return { run, round: Math.max(0, round - aged), at: (round || aged ? run.queuedAt : Math.max(run.queuedAt, served.get(run.owner) ?? 0)) + (run.guess ?? 0) * QUICK };
   }).sort((a, b) => a.round - b.round || a.at - b.at || a.run.queuedAt - b.run.queuedAt || (a.run.id < b.run.id ? -1 : 1)).map((m) => m.run);
+  // One address never has two turns in a row while somebody from another one waits.
+  for (let i = 0, had = new Set(running.length ? running.map((r) => r.ip) : [last]); i < list.length; had = new Set([list[i].ip]), i++) {
+    if (!had.has(list[i].ip)) continue;
+    const other = list.findIndex((r, n) => n > i && !had.has(r.ip));
+    if (other < 0) break;
+    list.splice(i, 0, ...list.splice(other, 1));
+  }
+  return list;
 }
 
 /** id → ms until it begins. list: in order, each with its `guess` in ms. running: [{ guess, startedAt }]. */
