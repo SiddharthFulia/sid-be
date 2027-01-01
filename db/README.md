@@ -38,7 +38,8 @@ db/
 
 The server keeps up to three in `data/copies`: one every night, and one before a
 version with new tables starts. How they are made, what they don't help against,
-and how to go back to one is at the top of `services/dbCopies/index.js`.
+and how to go back to one is at the top of `services/dbCopies/index.js`. They are
+copies of `sid.db` alone; the same place says what becomes of the other files.
 
 ## When to touch what
 
