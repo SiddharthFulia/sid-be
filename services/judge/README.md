@@ -22,9 +22,13 @@ changes something `X-Player: 1` and JSON. Guests send `X-Client-Key`, accounts h
 
 With the tests of a problem:
 
-    { lang, version?, code, slug, kind: 'run' | 'submit',
+    { lang, version?, code, slug, kind: 'run' | 'submit', state?,
       only?: [names], own?: [inputs], open?: true }
 
+- `state` is `stateOf(problem, lang)` of `shared/code/state.js`: a short number for what is judged, which the page counts for the question it
+  shows. A page can be days old, and the website and this server are never renewed in the same second. With another number here,
+  or without this question, the answer is `QUESTION`, and the page runs the tests by itself or asks its visitor to load it again.
+  Without `state` nothing is compared.
 - `run` has the samples of the task and the visitor's `own` inputs. `only` takes some tests by name instead, hidden ones too. Such a run doesn't go into the history.
 - `submit` has all tests, and takes neither `only` nor `own`.
 - `open` shows hidden tests with their input, answer and output.
@@ -41,6 +45,7 @@ The stream tells every change of both.
 | --- | --- | --- |
 | `VALIDATION` | 400 | `field` says what |
 | `CLIENT_KEY` | 400 | neither a key nor a login |
+| `QUESTION` | 409 | the page has another version of this question, or this server doesn't have it. Nothing was counted |
 | `AT_ONCE`, `RATE_MINUTE`, `RATE_DAY` | 429 | with `retryAfterMs` |
 | `FULL`, `FULL_DAY` | 503 | the line is too long, or everybody together used the day |
 | `NOT_READY` | 503 | the judge or its room is not there, or nothing can be written down right now |
@@ -53,7 +58,7 @@ The stream tells every change of both.
 | `compiling` | T001 | `{ total, again? }` |
 | `test` | T002 + n | `{ n, name, group, status, ms, memory, limit, … }` |
 | `done` | T999 | the result |
-| `failed` | T999 | `{ code, message }`, our trouble or an input that doesn't fit: `BROKEN`, `WAITED`, `LEFT`, `AWAY`, `INPUT` |
+| `failed` | T999 | `{ code, message }`, our trouble or an input that doesn't fit: `BROKEN`, `WAITED`, `LEFT`, `AWAY`, `INPUT`, and `QUESTION` when this server got new questions while it waited |
 | `saved` | none | `{ id }` in the history of the visitor, `null` when it couldn't be kept |
 
 T is the turn. `again: true`, at either of them: it was cut off and begins anew, so forget the tests told so far. `?after=<id>`
@@ -102,6 +107,7 @@ Stops it. The stream ends with `done`, `verdict: 'stopped'`.
     turns.js            one after the other        answers.js, built.js   what is right, what was compiled
              order.js  store.js  events.js         room.js, languages.js  the closed room
              wire.js   broker.js                   shared/                the problems, copied from the website
+             questions.js                          which of them are here, and in which version
 
 - **What is true stands in `data/judge/judge.db`**, which both processes open: who waits, who works on what, and the results of
   the last hour. A message in RabbitMQ (`code_runs`) carries only the id and wakes the judge. A short way between the two
@@ -137,8 +143,23 @@ Stops it. The stream ends with `done`, `verdict: 'stopped'`.
 
 ## The problems
 
-`shared/` comes from the website: `node scripts/copy-algo.mjs <folder of the website>` copies it and proves that each problem has
-the same tests, `--check` only compares.
+`shared/` comes from the website, and nobody changes it here. Two things are in it:
+
+| | folders | who looks at it |
+|---|---|---|
+| **data**, new at every release | `shared/problems`, `shared/list.json`, `shared/shared.json` | the script |
+| **code**: languages, what stands around a solution, how answers are compared, limits | `shared/code`, `shared/run`, `shared/scene` | somebody, before it goes live, like everything else in `services/judge` |
+
+    node scripts/copy-algo.mjs <folder of the website>            the questions, and proves that each has the same tests
+    node scripts/copy-algo.mjs <folder of the website> --code     the code too, when that has changed
+    node scripts/copy-algo.mjs <folder of the website> --check    only compares. Right before a release
+
+Without `--code` nothing is copied when the code is another one. A question is never only data: it makes its inputs by itself, and
+our own solution in it gives the right answers. Both run in the judge and not in a room, because they are ours. So the script
+refuses a question that imports something or reaches for anything of Node.
+
+The state doesn't see what a function makes. Who changes the `make` of a hidden test, and not its name or size, gives an old page
+another input beside the right answer, when somebody opens that test. So it gets another name or size too.
 
 ## Settings
 
