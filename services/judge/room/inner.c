@@ -139,6 +139,8 @@ static void run(char *head) {
     if (chdir("/box")) _exit(126);
     prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
     if (unshare(CLONE_NEWIPC)) _exit(126);      // shared memory, semaphores and queues of its own: they would outlive it
+    // No right is even left in the list of those it could ever get.
+    for (int i = 0; i < 64; i++) { prctl(PR_CAPBSET_DROP, i, 0, 0, 0); if (prctl(PR_CAPBSET_READ, i, 0, 0, 0) == 1) _exit(126); }
     if (setgroups(0, 0) || setresgid(uid, uid, uid) || setresuid(uid, uid, uid)) _exit(126);
     if (getuid() == 0 || setuid(0) == 0) _exit(126);
     execve(argv[0], argv, envp);

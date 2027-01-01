@@ -12,7 +12,7 @@ const there = state(); if (!there.ok) { console.log(there.why); process.exit(1) 
 const home = process.env.JUDGE_HOME || (there.mode === 'system' ? '/opt/sid-judge' : join(homedir(), '.sid-judge')), mb = (n) => (n / 1048576).toFixed(1)
 const stat = (a) => { const s = [...a].sort((x, y) => x - y); return `${s[0].toFixed(0)} … ${s[s.length >> 1].toFixed(0)} … ${s.at(-1).toFixed(0)}` }
 const make = async (lang, code, more = {}) => {
-  const v = findVersion(lang), t = performance.now(), room = await _openRaw({ socket: there.socket, v, files: { [v.lang.file]: code }, ...more })
+  const found = findVersion(lang), v = { ...found, base: there.base[`${lang}/${found.id}`] }, t = performance.now(), room = await _openRaw({ socket: there.socket, v, files: { [v.lang.file]: code }, ...more })
   const opened = performance.now() - t, made = await room.compile(); if (!made.ok) throw new Error(made.text || made.detail)
   return Object.assign(room, { opened, made })
 }
