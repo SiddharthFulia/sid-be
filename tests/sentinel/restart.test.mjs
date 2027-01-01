@@ -29,6 +29,8 @@ test('open sockets are told about a restart, and the server closes at once', asy
   closeRelay();
   assert.deepEqual(await told, [1012, 'service restart']);
   await closed; assert.ok(Date.now() - started < 2000, `${Date.now() - started} ms`);
-  assert.equal(signs.now().on, false);
+  // The server is closed when the last connection is gone. That the link itself has ended, its own side may hear a moment later.
+  for (const until = Date.now() + 1000; signs.now().on && Date.now() < until;) await new Promise((r) => setTimeout(r, 5));
+  assert.equal(signs.now().on, false, 'a link that is gone is no sign of life');
   process.chdir(back);
 });
