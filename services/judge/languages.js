@@ -5,12 +5,12 @@
 //
 // Flags follow what the judges publish:
 //   AtCoder     https://img.atcoder.jp/file/language-update/2025-10/language-list.html   -O2, gnu++; node --stack-size; python int_max_str_digits=0
-//   Codeforces  https://codeforces.com/blog/entry/121114                                  -O2 -DONLINE_JUDGE, a stack of 256 MB, java SerialGC -Xss64m
+//   Codeforces  https://codeforces.com/blog/entry/121114                                  -O2 -DONLINE_JUDGE, a stack of 256 MB, java SerialGC -Xss64m and a small heap to begin with
 //   DOMjudge    https://github.com/DOMjudge/domjudge/tree/main/sql/files/defaultdata      -O2 -static -pipe -lm; java SerialGC -Xmx -Xss
 //   LeetCode    support article 360011833974                                              -O2, C++23, the newest Java with a long life
 //
 // memory: MB for the compiler · timeMs: processor time for the compiler · processes: how many processes and threads at once ·
-// own: MB the runtime needs for itself beside the memory of the program (a virtual machine and its compiler) ·
+// reserve: MB that a runtime may grow by while the program runs, beyond its limit and beyond what the empty program needs (that is measured by the setup) ·
 // full: what the language says when its memory ran out, so that it is called that and not a crash.
 
 /** MB of stack for the first thread: three quarters of the memory, so that a call without an end is told as a full stack and not as full memory. */
@@ -20,7 +20,7 @@ const ENV = ['PATH=/usr/bin:/bin', 'HOME=/tmp', 'TMPDIR=/tmp', 'LANG=C.UTF-8', '
 const GNU = '/usr/bin/aarch64-linux-gnu-'
 
 // A processor of this kind answers 0 to a division by zero. Every other judge ends the program there, so the compiler puts that in: a trap (SIGTRAP).
-// -pipe and -static don't matter for the prepared header of the setup, everything else has to be the same there (HEADER in judge-setup.sh).
+// -pipe and -static don't matter for the prepared header of the setup, everything else has to be the same there (header in judge-setup.sh).
 const ZERO = (gcc) => ['-fsanitize=integer-divide-by-zero', gcc < 13 ? '-fsanitize-undefined-trap-on-error' : '-fsanitize-trap=integer-divide-by-zero']
 const c = (gcc, std, flag) => ({
   id: `gcc${gcc}-${std}`, name: `GCC ${gcc}`, standard: `C${std}`, needs: [`gcc${gcc}`],
@@ -33,7 +33,7 @@ const cpp = (gcc, std, flag) => ({
   run: () => ['/box/main'],
 })
 
-const JVM = ['-XX:+UseSerialGC', '-XX:-UsePerfData', '-Xshare:auto', '-Dfile.encoding=UTF-8']
+const JVM = ['-XX:+UseSerialGC', '-XX:NewRatio=5', '-Xms32m', '-XX:-UsePerfData', '-Xshare:auto', '-Dfile.encoding=UTF-8']
 const java = (v) => ({
   id: String(v), name: `Java ${v}`, needs: [`jdk${v}`],
   // The compiler is itself a Java program: its first tier is enough for it, and its classes come from an archive where the version has one.
@@ -94,23 +94,23 @@ const kotlin = {
 
 const JAVA_FULL = /java\.lang\.OutOfMemoryError|insufficient memory for the Java Runtime/
 export const LANGUAGES = [
-  { id: 'c', name: 'C', file: 'main.c', memory: 512, timeMs: 10000, processes: 32, own: 0, standard: 'gcc15-17',
+  { id: 'c', name: 'C', file: 'main.c', memory: 512, timeMs: 10000, processes: 32, reserve: 0, standard: 'gcc15-17',
     versions: [c(15, 23), c(15, 17), c(15, 11), c(13, 23, 'gnu2x'), c(13, 17), c(13, 11), c(11, 17), c(11, 11)] },
-  { id: 'cpp', name: 'C++', file: 'main.cpp', memory: 1024, timeMs: 15000, processes: 32, own: 0, standard: 'gcc15-23',
+  { id: 'cpp', name: 'C++', file: 'main.cpp', memory: 1024, timeMs: 15000, processes: 32, reserve: 0, standard: 'gcc15-23',
     versions: [cpp(15, 23), cpp(15, 20), cpp(15, 17), cpp(15, 14), cpp(15, 11), cpp(13, 23), cpp(13, 20), cpp(13, 17), cpp(13, 14), cpp(13, 11), cpp(11, 20), cpp(11, 17), cpp(11, 14), cpp(11, 11)],
     full: /std::bad_alloc/ },
-  { id: 'java', name: 'Java', file: 'Main.java', memory: 768, timeMs: 15000, processes: 100, own: 96, standard: '21', versions: [java(25), java(21), java(17), java(11), java(8)], full: JAVA_FULL },
-  { id: 'python', name: 'Python', file: 'main.py', memory: 256, timeMs: 5000, processes: 32, own: 0, standard: '3.14',
+  { id: 'java', name: 'Java', file: 'Main.java', memory: 768, timeMs: 15000, processes: 100, reserve: 64, standard: '21', versions: [java(25), java(21), java(17), java(11), java(8)], full: JAVA_FULL },
+  { id: 'python', name: 'Python', file: 'main.py', memory: 256, timeMs: 5000, processes: 32, reserve: 16, standard: '3.14',
     versions: [python('3.15'), python('3.14'), python('3.13'), python('3.12'), python('3.11'), python('3.10'),
-      { id: 'pypy3.12', name: 'PyPy 3.12', needs: ['pypy312'], own: 48, compile: ['/lang/pypy312/bin/pypy3', '-I', '-B', '-c', CHECK], run: () => ['/lang/pypy312/bin/pypy3', '-B', '-X', 'int_max_str_digits=0', '/box/main.py'] }],
+      { id: 'pypy3.12', name: 'PyPy 3.12', needs: ['pypy312'], reserve: 48, compile: ['/lang/pypy312/bin/pypy3', '-I', '-B', '-c', CHECK], run: () => ['/lang/pypy312/bin/pypy3', '-B', '-X', 'int_max_str_digits=0', '/box/main.py'] }],
     full: /^MemoryError/m },
-  { id: 'js', name: 'JavaScript', file: 'main.js', memory: 256, timeMs: 5000, processes: 64, own: 64, standard: '24', versions: [node(26), node(24), node(22), node(20)], full: /JavaScript heap out of memory|Array buffer allocation failed/ },
-  { id: 'ts', name: 'TypeScript', file: 'main.ts', memory: 768, timeMs: 15000, processes: 64, own: 64, standard: '7.1',
+  { id: 'js', name: 'JavaScript', file: 'main.js', memory: 256, timeMs: 5000, processes: 64, reserve: 64, standard: '24', versions: [node(26), node(24), node(22), node(20)], full: /JavaScript heap out of memory|Array buffer allocation failed/ },
+  { id: 'ts', name: 'TypeScript', file: 'main.ts', memory: 768, timeMs: 15000, processes: 64, reserve: 64, standard: '7.1',
     versions: [ts('7.1', ['/lang/ts71/lib/tsc']), ts('5.9', ['/lang/node24/bin/node', '/lang/ts59/lib/tsc.js'])], full: /JavaScript heap out of memory|Array buffer allocation failed/ },
-  { id: 'rust', name: 'Rust', file: 'main.rs', memory: 1024, timeMs: 20000, processes: 64, own: 0, standard: '2024', versions: [rust('2024'), rust('2021')], full: /^memory allocation of \d+ bytes failed/m },
-  { id: 'go', name: 'Go', file: 'main.go', memory: 1024, timeMs: 15000, processes: 64, own: 16, standard: '1.27', versions: [go('1.27'), go('1.26')], full: /^(fatal error|runtime): out of memory/m },
-  { id: 'csharp', name: 'C#', file: 'Main.cs', memory: 768, timeMs: 15000, processes: 64, own: 96, standard: '14', versions: [csharp('14'), csharp('13'), csharp('12')], full: /System\.OutOfMemoryException|^Out of memory/m },
-  { id: 'kotlin', name: 'Kotlin', file: 'Main.kt', memory: 1100, timeMs: 30000, processes: 100, own: 96, standard: '2.5', versions: [kotlin], full: JAVA_FULL },
+  { id: 'rust', name: 'Rust', file: 'main.rs', memory: 1024, timeMs: 20000, processes: 64, reserve: 0, standard: '2024', versions: [rust('2024'), rust('2021')], full: /^memory allocation of \d+ bytes failed/m },
+  { id: 'go', name: 'Go', file: 'main.go', memory: 1024, timeMs: 15000, processes: 64, reserve: 16, standard: '1.27', versions: [go('1.27'), go('1.26')], full: /^(fatal error|runtime): out of memory/m },
+  { id: 'csharp', name: 'C#', file: 'Main.cs', memory: 768, timeMs: 15000, processes: 64, reserve: 64, standard: '14', versions: [csharp('14'), csharp('13'), csharp('12')], full: /System\.OutOfMemoryException|^Out of memory/m },
+  { id: 'kotlin', name: 'Kotlin', file: 'Main.kt', memory: 1100, timeMs: 30000, processes: 100, reserve: 64, standard: '2.5', versions: [kotlin], full: JAVA_FULL },
 ]
 
 const byId = new Map(LANGUAGES.flatMap((l) => l.versions.map((v) => [`${l.id}/${v.id}`, { ...v, lang: l }])))
@@ -121,13 +121,14 @@ export function findVersion(lang, version) {
   return l ? byId.get(`${lang}/${version || l.standard}`) || null : null
 }
 
-/** What is started in the room for it: program, arguments, environment, limits. `memory` in MB is that of the task. */
+/** What is started in the room for it: program, arguments, environment, limits. `memory` in MB is that of the task and belongs to the program alone:
+ *  the language's own switch is set to it, and the wall of the room stands behind it, after what the empty program of this version needs (v.base). */
 export function commandsOf(v, memory = 256) {
   const l = v.lang
-  const env = [...ENV, ...(l.id === 'csharp' ? DOTNET : [])]
+  const env = [...ENV, ...(l.id === 'csharp' ? DOTNET : [])], need = v.base ? Math.ceil(v.base.held / 1048576) : 300      // not measured yet: only while the setup does that
   return {
     compile: v.compile ? { argv: v.compile, env, memory: l.memory, cpuMs: l.timeMs, wallMs: l.timeMs * 3, processes: Math.max(64, l.processes), stack: 256 } : null,
-    run: { argv: v.run(memory), env: [...ENV, ...(v.env ? v.env(memory) : [])], memory: memory + (v.own ?? l.own), processes: l.processes, stack: stackOf(memory) },
+    run: { argv: v.run(memory), env: [...ENV, ...(v.env ? v.env(memory) : [])], memory: memory + need + (v.reserve ?? l.reserve), base: v.base ? need : null, processes: l.processes, stack: stackOf(memory) },
   }
 }
 
