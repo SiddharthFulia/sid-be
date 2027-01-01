@@ -2,6 +2,7 @@
 // that was done already is done again.
 import test, { after, before, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { sleep, startSmall } from './small.mjs';
@@ -225,6 +226,29 @@ test('a download begins again, and one that the PC has stays with the PC', async
   assert.deepEqual([row(pc).status, row(pc).progress], ['processing', 30]);
   assert.ok(fs.readdirSync(path.dirname(row(waits).filePath)).filter((f) => f.startsWith('.half-')).length <= 1, 'the one of the process that was killed goes later (leftovers.js)');
   await quiet();
+});
+
+test('a download that is deleted while it runs ends, and whoever has the number in its row lives on', async () => {
+  S.hold('cobalt');
+  const headers = { 'x-client-key': 'd'.repeat(32) }, stranger = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 120_000)'], { stdio: 'ignore' });
+  let over = null;
+  stranger.once('exit', (code, signal) => { over = signal ?? code; });
+  try {
+    const r = await S.call('POST', '/yt-dl', { url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', format: 'mp3', quality: '192', worker: 'cobalt' }, { headers });
+    const id = r.data.jobId, folder = path.join(S.home, 'data', 'yt-downloads'), halves = () => fs.readdirSync(folder).filter((f) => f.startsWith('.half-')).length;
+    const before = halves();
+    await S.until('half of it', () => one('SELECT progress FROM yt_jobs WHERE id = ?', id).progress >= 50);
+    assert.equal(halves(), before + 1);
+    S.db.prepare('UPDATE yt_jobs SET pid = ? WHERE id = ?').run(stranger.pid, id);       // as in rows from the time when the server ran yt-dlp itself
+    assert.equal((await S.call('DELETE', `/yt-dl/${id}`, undefined, { headers })).http, 200);
+    await sleep(300);
+    assert.equal(over, null, 'the stranger lives');
+    await quiet();
+    await S.until('its half is gone', () => halves() === before);
+    S.free('cobalt');
+    await sleep(500);
+    assert.ok(!fs.readdirSync(folder).some((f) => f.startsWith(`${id}-`)), 'no file without a row');
+  } finally { stranger.kill('SIGKILL'); }
 });
 
 // ── Films of the cinema ─────────────────────────────────────────
