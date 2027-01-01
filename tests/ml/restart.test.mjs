@@ -79,7 +79,7 @@ test('killed again and again while people save and delete: whatever is answered 
 test('a run that was told to stop does not begin anew when the server ends in these seconds', async () => {
   for (const how of ['kill', 'stop']) {
     let server = await second(); const { folder } = server, me = browser({ base: server.base }), { id } = await me.order({ model: 'test-bad', way: 'hang' });
-    await until('it works', () => server.in('return lanes.server.jobs[0]?.diary.seq > 2'));
+    await until('it works', () => server.in('return lanes.server.jobs[0]?.written > 0'));
     assert.equal((await me.post(`/runs/${id}/stop`)).data.run.stopping, true);
     await server[how]();
     server = await second({ folder }); me.base = server.base;
