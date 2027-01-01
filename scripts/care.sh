@@ -37,13 +37,14 @@ readonly NAMES=(sid-be-consumer sid-be-editor face-service sid-be)     # the API
 MOST=2400                                                              # seconds for a whole job
 readonly KEEP_JOBS=50
 readonly START_NEEDS=$(( 200 * 1024 * 1024 ))                           # free on the disk, or nothing is restarted
+readonly FLUSH_NEEDS=$(( 50 * 1024 * 1024 ))                            # free on the disk, or the log of PM2 itself isn't emptied
 readonly JOURNAL_KEEPS=$(( 200 * 1024 * 1024 ))
 readonly NO_RIGHTS='This needs administrator rights, and the server does not give them to the site.'
 readonly NOTHING='There is nothing to clean.'
 
 declare -A NAME=() WORDS=()
 declare -a T=() USES=() INODES=()
-OUT='' RC=0 WHY='' CAN='' BYTES='' ROOT='' FILE='' JOB='' ENDED='' CODE='' FREED=0
+OUT='' RC=0 WAS_FULL='' WHY='' CAN='' BYTES='' ROOT='' FILE='' JOB='' ENDED='' CODE='' FREED=0
 
 quit() { printf '%s\n' "$2" >&2; exit "$1"; }
 has() { command -v -- "$1" >/dev/null 2>&1; }
@@ -51,7 +52,7 @@ has() { command -v -- "$1" >/dev/null 2>&1; }
 # ── Where everything is ─────────────────────────────────────────
 
 where() {
-  local self folder people line
+  local self folder people
   (( EUID != 0 )) || quit 64 'Not as root, please: run it as the user the site runs as. Where it needs more rights it asks for them itself.'
   (( BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 404 )) || quit 64 'This needs bash 4.4 or newer.'
   self=$(realpath -e -- "${BASH_SOURCE[0]}")
@@ -259,6 +260,9 @@ finish() {   # done|failed, code, words, freed bytes
   write "{\"at\":\"$NOW\",\"end\":\"$1\",\"freedBytes\":$freed,\"code\":$code,\"say\":$J}"
   for (( i = 0; i < 10 && ${#WAIT[@]}; i++ )); do sleep 1; write; done
   set_aside
+  # A log that couldn't be written while the disk was full is opened again. PM2 answers a little earlier.
+  if [[ -n $WAS_FULL ]] && room_to_start && pm2_lives && pm2 60 reloadLogs; then sleep 1; fi
+  pm2_room
   rm -f -- "$CARE/at-work.$JOB" 2>/dev/null || true
 }
 
@@ -303,7 +307,7 @@ scan() {
     { mapfile -d '' -t raw <"$d/cmdline"; } 2>/dev/null || continue
     for a in "${raw[@]}"; do [[ -z $a ]] || w+=("$a"); done
     (( ${#w[@]} )) || continue
-    if [[ ${#w[@]} == 1 && ${w[0]} == *' '* ]]; then set -f; w=(${w[0]}); set +f; fi      # npm calls itself `npm install …`
+    if [[ ${#w[@]} == 1 && ${w[0]} == *' '* ]]; then read -r -d '' -a w <<<"${w[0]}" || true; fi      # npm calls itself `npm install …`
     a=${w[0]##*/}; a=${a#-}
     case $a in
       python*|node|nodejs|bash|sh|dash|perl|env)
@@ -413,10 +417,10 @@ in_place() {   # the folder that really is where its path says, and only on this
 }
 
 fine() {   # id, path
-  local p=$2 t found=''
+  local p=$2 t listed=''
   targets "$1"
-  for t in "${T[@]}"; do if [[ $t == "$p" ]]; then found=yes; fi; done
-  if [[ -z $found || $p != "$R"/?*/?* || $p == */ || $p == *//* || $p == */../* || $p == */./* ]]; then WHY='That is not on the list.'; return 1; fi
+  for t in "${T[@]}"; do if [[ $t == "$p" ]]; then listed=yes; fi; done
+  if [[ -z $listed || $p != "$R"/?*/?* || $p == */ || $p == *//* || $p == */../* || $p == */./* ]]; then WHY='That is not on the list.'; return 1; fi
   for t in "${KEEP[@]}"; do if [[ $t/ == "$p"/* ]]; then WHY='The server needs something in there.'; return 1; fi; done
   # The program itself may be a link into its folder. Only the link goes then.
   if [[ -L $p && $p == "$R/usr/local/bin/ollama" && $(realpath -e -- "${p%/*}") == "${p%/*}" ]]; then return 0; fi
@@ -507,8 +511,15 @@ pm2() { limit "$1"; shift; RC=0; OUT=$(timeout -k 10 "$LIMIT" "${RUN[@]}" "$PM2"
 look_site_logs() {
   if ! pm2_lives; then WHY='PM2 is not running.'; return; fi
   site_logs
-  size_of me "${LOGS[@]}"
+  logs_size
   if [[ $BYTES == 0 ]]; then nothing; fi
+}
+logs_size() {   # what is written in them, into BYTES. What they take on the disk is more: see pm2_room
+  local n
+  BYTES=0
+  (( ${#LOGS[@]} )) || return 0
+  me 60 stat -c %s -- "${LOGS[@]}" || true
+  while read -r n; do if [[ $n =~ ^[0-9]+$ ]]; then BYTES=$(( BYTES + n )); fi; done <<<"$OUT"
 }
 site_logs() { local f; LOGS=(); [[ ! -L $PM2DIR && ! -L $PM2DIR/logs ]] || return 0; for f in "$PM2DIR"/logs/*.log "$PM2DIR/pm2.log"; do if [[ -f $f && ! -L $f ]]; then LOGS+=("$f"); fi; done; }
 
@@ -667,19 +678,45 @@ clean_old_logs() {
   WHY='Some of them could not be deleted.'
   return 1
 }
-clean_site_logs() {
-  local before
-  size_of me "${LOGS[@]}"; before=${BYTES:-0}
-  if ! pm2 60 flush; then WHY='PM2 did not do it.'; return 1; fi
-  # PM2 only empties those of the programs it has now.
+# Node ends a program whose own error output can't be written for the second time, with status 1. For PM2
+# that is pm2.log, and with PM2 the whole site is gone. On a full disk it comes to that as soon as the last
+# block of pm2.log is used up, so at once when it was emptied. And a program's log that can't be written
+# once is closed until the next restart. So for the next lines of each log PM2 has open a megabyte of the
+# disk is always taken. It doesn't show in the size of the file, and emptying the file gives it away.
+pm2_room() {
+  local log size pid='' open
+  if ! has fallocate || ! pm2_lives; then return 0; fi
+  read -r pid <"$PM2DIR/pm2.pid" || true
+  open=$'\n'$(readlink -- "$R/proc/$pid/fd/"* 2>/dev/null || true)$'\n'
   site_logs
-  if (( ${#LOGS[@]} )); then me 60 truncate -s 0 -- "${LOGS[@]}" || true; fi
-  size_of me "${LOGS[@]}"; GOT=$(( before > ${BYTES:-0} ? before - ${BYTES:-0} : 0 ))
+  for log in "${LOGS[@]}"; do
+    [[ $open == *$'\n'"$log"$'\n'* ]] || continue
+    size=$(stat -c %s -- "$log" 2>/dev/null) || continue
+    timeout 10 fallocate -n -o "$size" -l 1048576 -- "$log" >/dev/null 2>&1 </dev/null 9>&- || true
+  done
+}
+clean_site_logs() {
+  local before l
+  local -a programs=()
+  logs_size; before=$BYTES
+  # First those of the programs: on a full disk that makes the room the rest needs.
+  for l in "${LOGS[@]}"; do if [[ $l != "$PM2DIR/pm2.log" ]]; then programs+=("$l"); fi; done
+  if (( ${#programs[@]} )); then me 60 truncate -s 0 -- "${programs[@]}" || true; fi
+  pm2_room
+  if free_room "$PM2DIR" && (( FREE < FLUSH_NEEDS )); then line site-logs 'The log of PM2 itself stays as it is until there is more room on the disk.'
+  else
+    l=yes
+    pm2 60 flush || l=''
+    pm2_room
+    if [[ -z $l ]]; then WHY='PM2 did not do it.'; return 1; fi
+  fi
+  site_logs
+  logs_size; GOT=$(( before > BYTES ? before - BYTES : 0 ))
 }
 clean_join_uploads() {
-  local at=$APP/data/combine-uploads b total=0
-  not_open "$at" || return 1
-  while read -r b; do total=$(( total + b * 512 )); done < <(find "$at" "${old_uploads[@]}" "${INODES[@]}" -delete -printf '%b\n' 2>/dev/null || true)
+  local dir=$APP/data/combine-uploads b total=0
+  not_open "$dir" || return 1
+  while read -r b; do total=$(( total + b * 512 )); done < <(find "$dir" "${old_uploads[@]}" "${INODES[@]}" -delete -printf '%b\n' 2>/dev/null || true)
   GOT=$total
   look_join_uploads
   if [[ $BYTES == 0 ]]; then WHY=''; return 0; fi
@@ -758,8 +795,12 @@ freed() {   # what went, and the room there was before
 
 do_clean() {
   local id before good=0 bad=0 sum=0 words
+  local -a order=()
   room_now; before=$ROOM
-  for id in "$@"; do
+  # The logs of the site come last, when the others have made room: see pm2_room.
+  for id in "$@"; do if [[ $id != site-logs ]]; then order+=("$id"); fi; done
+  if [[ " $* " == *' site-logs '* ]]; then order+=(site-logs); fi
+  for id in "${order[@]}"; do
     if (( SECONDS >= MOST )); then CODE=TOO_LONG; bad=$(( bad + 1 )); line "$id" 'Left out: the whole job took too long.' '' false; continue; fi
     GOT=0
     look "$id"
@@ -775,7 +816,7 @@ do_clean() {
   done
   freed "$sum" "$before"; words=$J
   if (( sum == 0 )); then words='There was nothing to clean.'; fi
-  if (( bad == 0 )); then finish done '' "$words" "$FREED"
+  if (( bad == 0 )); then finish 'done' '' "$words" "$FREED"
   elif (( good == 0 )); then finish failed "${CODE:-NOT_DONE}" "Nothing could be cleaned." "$FREED"
   else finish failed "${CODE:-NOT_ALL}" "Not everything could be cleaned. $words" "$FREED"; fi
 }
@@ -814,7 +855,7 @@ answers() {   # the second it was restarted
 up() {   # name, number of the process before, the second it was restarted
   local name=$1 was=$2 from=$3 until=$(( SECONDS + 90 )) watch=8 pause=2 falls=20 pid times since gone='' first='' fell=''
   if [[ $name == sid-be ]]; then watch=15; fi
-  if [[ -n $R ]]; then until=$(( SECONDS + 9 )) watch=2 pause=0.5 falls=6; fi
+  if [[ -n $R ]]; then until=$(( SECONDS + 20 )) watch=2 pause=0.5 falls=15; fi
   while (( SECONDS < until )); do
     sleep "$pause"
     processes && row "$name" || continue
@@ -864,6 +905,7 @@ do_restart() {
     else names+=("$name"); fi
   done
   if (( ${#names[@]} == 0 )); then stop NOT_DONE 'There is nothing PM2 could restart.'; return; fi
+  pm2_room
   for name in "${names[@]}"; do
     row "$name" || true
     was=$PID from=$SECONDS
@@ -877,8 +919,8 @@ do_restart() {
   done
   if [[ -n $down ]]; then stop DOWN 'The API does not answer. Over SSH, this shows why: pm2 logs sid-be --lines 50'
   elif [[ -n $bad ]]; then stop NOT_UP "Not everything came up again: $bad."
-  elif [[ $what == all ]]; then finish done '' 'Everything runs again.'
-  else finish done '' "$what runs again."; fi
+  elif [[ $what == all ]]; then finish 'done' '' 'Everything runs again.'
+  else finish 'done' '' "$what runs again."; fi
 }
 
 # ── A new version ───────────────────────────────────────────────
@@ -914,7 +956,7 @@ do_deploy() {
   else
     if [[ -n $half ]]; then again=yes; half=''; fi      # its packages may still be half of something
   fi
-  if [[ -z $again && -z $half && $target == "$OLD" && $target == "$VERSION" ]]; then finish done NOTHING_NEW 'The newest version runs already.'; return; fi
+  if [[ -z $again && -z $half && $target == "$OLD" && $target == "$VERSION" ]]; then finish 'done' NOTHING_NEW 'The newest version runs already.'; return; fi
   in_git 20 log -1 --format=%s "$target" -- || true
   title=${OUT:0:200}
   line version "It is this one: $title"
@@ -925,6 +967,7 @@ do_deploy() {
     human "$FREE"; r=$SIZE; human "$need"
     stop NO_ROOM "There is too little room: $r are free, and $SIZE are needed. Clean the disk first. Nothing was changed."; return
   fi
+  pm2_room
 
   if [[ -z $half ]]; then
     line keep 'The version that runs now is put aside.'
@@ -976,7 +1019,7 @@ do_deploy() {
   rm -f -- "$CARE/deploying"
   save_list
   delete packages "$CARE/before" me || true
-  finish done '' "The newest version runs: $title"
+  finish 'done' '' "The newest version runs: $title"
 }
 
 # All programs of ecosystem.config.cjs, with its settings. How PM2 ends says little: for one that fell and
@@ -1004,6 +1047,7 @@ runs() {
   runtime
   for name in sid-be sid-be-consumer sid-be-editor; do up "$name" 0 "$(( SECONDS - 600 ))" || bad+="${bad:+, }$name"; done
   [[ -z $bad ]] || quit 1 "This does not stay up: $bad"
+  pm2_room
   printf 'Everything runs, and the API answers.\n'
 }
 
@@ -1187,9 +1231,9 @@ may_go() {   # name, owner: WHY says why not
 key_of() { KEY=$(printf '%s' "$1" | sha256sum); KEY=${KEY:0:24}; }      # disk:number:name
 things() {   # home|trash, into THINGS: `disk:number type owner time name`
   local -a not=()
-  local at=$TRASH
-  if [[ $1 == home ]]; then at=$HOME not=(! -name '.*' ! -name "${APP##*/}" ! -name snap ! -type l); fi
-  mapfile -d '' -t THINGS < <(find "$at" -mindepth 1 -maxdepth 1 "${not[@]}" -printf '%D:%i %y %U %Ts %f\0' 2>/dev/null </dev/null || true)
+  local dir=$TRASH
+  if [[ $1 == home ]]; then dir=$HOME not=(! -name '.*' ! -name "${APP##*/}" ! -name snap ! -type l); fi
+  mapfile -d '' -t THINGS < <(find "$dir" -mindepth 1 -maxdepth 1 "${not[@]}" -printf '%D:%i %y %U %Ts %f\0' 2>/dev/null </dev/null || true)
 }
 thing() { read -r NODE_ TYPE OWNER TIME _ <<<"${1%%$'\n'*}"; TITLE=${1#"$NODE_ $TYPE $OWNER $TIME "}; }      # the name may have spaces and line breaks
 sizes() {   # folder, seconds: what each of THINGS takes, into SIZES by its place; empty when there was no time
@@ -1270,7 +1314,7 @@ do_trash() {
   if [[ ! -d $TRASH ]] && ! (umask 077; mkdir -- "$TRASH") 2>/dev/null; then stop NOT_DONE 'The trash could not be made. Is the disk full?'; return; fi
   now
   to=${NOW%.*}Z; to=$TRASH/${to//[-:]/}-$TITLE
-  if move "$HOME/$TITLE" "$to"; then finish done '' 'It is in the trash, and still takes its room there until the trash is emptied.'
+  if move "$HOME/$TITLE" "$to"; then finish 'done' '' 'It is in the trash, and still takes its room there until the trash is emptied.'
   else stop NOT_DONE 'It could not be moved into the trash.'; fi
 }
 do_untrash() {
@@ -1281,20 +1325,20 @@ do_untrash() {
   untitled
   if [[ -z $TITLE || $TITLE == */* || $TITLE == . || $TITLE == .. ]]; then stop REFUSED 'Its name is none that could be put back.'; return; fi
   if [[ -e $HOME/$TITLE || -L $HOME/$TITLE ]]; then stop REFUSED 'Something of that name is in the home folder again, so it stays in the trash.'; return; fi
-  if move "$from" "$HOME/$TITLE"; then finish done '' 'It is back in the home folder.'
+  if move "$from" "$HOME/$TITLE"; then finish 'done' '' 'It is back in the home folder.'
   else stop NOT_DONE 'It could not be put back.'; fi
 }
 do_empty_trash() {
   local before
   if ! trash_fine; then stop REFUSED "$WHY"; return; fi
   things trash
-  if (( ${#THINGS[@]} == 0 )); then finish done '' 'The trash is empty already.' 0; return; fi
+  if (( ${#THINGS[@]} == 0 )); then finish 'done' '' 'The trash is empty already.' 0; return; fi
   size_of "$(who_can)" "$TRASH"; SUM=${BYTES:-0}
   room_now; before=$ROOM
   line trash 'It is being emptied.'
   if delete trash "$TRASH" me; then
     freed "$SUM" "$before"
-    finish done '' "$J" "$FREED"
+    finish 'done' '' "$J" "$FREED"
   else
     if [[ -e $TRASH ]]; then size_of "$(who_can)" "$TRASH"; SUM=$(( SUM > ${BYTES:-0} ? SUM - ${BYTES:-0} : 0 )); fi
     freed "$SUM" "$before"
@@ -1316,14 +1360,14 @@ lock() {
   return 2
 }
 at_work() {   # who holds the lock? BUSY is its job, empty for the deploy of GitHub; fails when nobody does
-  local f
+  local f try
   BUSY=''
   [[ -e $CARE/lock ]] && has flock || return 1
-  for f in once again; do      # a job that just begins gives its name a moment after it took the lock
+  for try in once again; do      # a job that just begins gives its name a moment after it took the lock
     if ( exec 8<"$CARE/lock" && flock -s -n 8 ); then return 1; fi
     for f in "$CARE"/at-work.*; do BUSY=${f##*/at-work.}; done
     [[ -z $BUSY ]] || return 0
-    sleep 0.4
+    if [[ $try == once ]]; then sleep 0.4; fi
   done
 }
 
@@ -1403,6 +1447,7 @@ work() {
   local l=''
   if ! { IFS= read -r l <"$FILE"; } 2>/dev/null || [[ $l != *'}' ]]; then CUT=$'\n'; first_line "$@"; fi
   runtime
+  room_to_start || WAS_FULL=yes
   local kind=$1; shift
   "do_${kind//-/_}" "$@"
 }

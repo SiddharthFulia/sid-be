@@ -50,7 +50,7 @@ test('all of it is cleaned, and nothing but that is gone', async () => {
   assert.deepEqual([...after].filter((l) => !before.includes(l)).map((l) => l.replace(/^\S+ \S+ /, '')).sort(), ['etc/group', 'etc/passwd', 'home/ubuntu/.pm2/logs/face-service-out.log', 'home/ubuntu/.pm2/logs/long-gone-out.log', 'home/ubuntu/.pm2/logs/sid-be-error.log', 'home/ubuntu/.pm2/logs/sid-be-out.log']);
 
   // the log: one line for each, no name and no path of a file, and the sum
-  assert.deepEqual(job.lines.map((l) => l.step).filter((s, i, a) => s && a.indexOf(s) === i), ['start', ...ids.filter((i) => i !== 'journal')]);
+  assert.deepEqual(job.lines.map((l) => l.step).filter((s, i, a) => s && a.indexOf(s) === i), ['start', ...ids.filter((i) => !['journal', 'site-logs'].includes(i)), 'site-logs']);
   assert.ok(!/mp4|\/home|\/var|sid\.db/.test(fs.readFileSync(b.file(job.id), 'utf8')));
   assert.equal(job.freedBytes, job.lines.reduce((n, l) => n + (l.bytes || 0), 0));
   assert.ok(job.freedBytes > 15 * MB);
@@ -224,4 +224,39 @@ if [[ "$*" == *cache/pip* ]]; then rmdir "${b.R}/home/ubuntu/sid-be/data/care/"*
   assert.deepEqual(b.lines(id).map((l) => [l.step ?? l.end, l.ok]), [['start', undefined], ['pip-cache', undefined], ['pip-cache', true], ['apt-cache', undefined], ['apt-cache', true], ['done', undefined]]);
   await sleep(300);
   assert.deepEqual([fs.readFileSync(b.at('/order'), 'utf8').split('\n')[0], fs.statSync(b.at(`${care}/room`)).size], ['room', MB]);      // given away first, and set aside again
+});
+
+test('the log of PM2 always has room of its own, and the logs are emptied last', async () => {
+  const b = furnish(), log = `${b.home}/.pm2/pm2.log`;
+  b.tool('fallocate', '');
+  b.put(log, 'x'.repeat(700));
+  const short = () => b.calls().filter((c) => /^(pm2 flush|fallocate|truncate)/.test(c)).map((c) => c.replace(b.R, ''));
+  b.tool('truncate', `exec ${b.sh('command -v truncate').trim()} "$@"`);
+  const job = await b.job('clean', 'site-logs', 'pip-cache');
+  assert.equal(job.end, 'done');
+  assert.deepEqual(job.lines.filter((l) => l.say === 'It is being cleaned.').map((l) => l.step), ['pip-cache', 'site-logs']);
+  const calls = short(), last = calls.at(-1);
+  assert.match(last, /^fallocate -n -o 0 -l 1048576 -- \/home\/ubuntu\/\.pm2\/pm2\.log$/);
+  assert.ok(calls.some((c) => /^fallocate -n -o 0 .*\/sid-be-out\.log$/.test(c)) && !calls.some((c) => /^fallocate.*long-gone/.test(c)));
+  assert.ok(calls.includes('fallocate -n -o 700 -l 1048576 -- /home/ubuntu/.pm2/pm2.log'));       // behind what is written
+  const flush = calls.indexOf('pm2 flush');
+  assert.ok(flush > 0 && /^fallocate/.test(calls[flush + 1]));
+  assert.ok(!calls.some((c) => /^truncate.*pm2\.log/.test(c)));           // that would give the room away again
+
+  // With little room left the logs of the programs go all the same, and PM2's own stays.
+  const out = `${b.home}/.pm2/logs/sid-be-out.log`;
+  b.put(out, MB); b.put(log, 'x'.repeat(900));
+  const real = b.sh('command -v stat').trim(), before = short().length;
+  b.tool('stat', `[[ $1 == -f ]] && { echo "300 4096"; exit; }\nexec ${real} "$@"`);
+  const full = await b.job('clean', 'site-logs');
+  assert.equal(full.end, 'done', JSON.stringify(full.lines));
+  assert.ok(full.lines.some((l) => l.say === 'The log of PM2 itself stays as it is until there is more room on the disk.'));
+  assert.deepEqual([fs.statSync(b.at(out)).size, fs.statSync(b.at(log)).size, short().slice(before).includes('pm2 flush')], [0, 900, false]);
+  // A log that could not be written is closed for PM2. It is opened again when there is room, and only then.
+  const opened = () => b.calls().filter((c) => c === 'pm2 reloadLogs').length;
+  assert.equal(opened(), 0);
+  b.put('/looks', '');
+  b.tool('stat', `[[ $1 == -f ]] && { echo x >>"${b.R}/looks"; if (( $(wc -l <"${b.R}/looks") == 1 )); then echo "300 4096"; else echo "300000 4096"; fi; exit; }\nexec ${real} "$@"`);
+  await b.job('clean', 'pip-cache');
+  assert.equal(opened(), 1);
 });

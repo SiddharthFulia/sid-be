@@ -41,6 +41,7 @@ if (command === 'jlist') {
   }))));
 } else if (command === 'flush') {
   for (const f of fs.readdirSync(path.join(home, '.pm2/logs'))) if (list.some((p) => f.startsWith(`${p.name}-`))) fs.truncateSync(path.join(home, '.pm2/logs', f));
+  if (fs.existsSync(path.join(home, '.pm2/pm2.log'))) fs.truncateSync(path.join(home, '.pm2/pm2.log'));
   console.log('[PM2] Logs flushed');
 } else if (command === 'restart' && list.some((p) => p.name === name)) {
   const p = list.find((x) => x.name === name);

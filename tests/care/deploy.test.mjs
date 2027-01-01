@@ -231,6 +231,22 @@ test('one that fell and waits for its next start: PM2 reports a fault, and it co
   assert.deepEqual(does(b, 'startOrRestart').map((c) => c.includes('--only')), [false, true]);
 });
 
+test('before a restart and a deploy the logs get room, and nobody minds when that fails', async () => {
+  const { b, push, head } = await site();
+  b.put(`${b.home}/.pm2/pm2.log`, 'x'.repeat(50));
+  b.tool('fallocate', 'echo "fallocate: Operation not supported" >&2; exit 1');
+  const calls = () => b.calls().filter((c) => /^(fallocate|pm2 (restart|startOrRestart))/.test(c)).map((c) => c.replace(/^(\S+).*/, '$1'));
+  assert.equal((await b.job('restart', 'sid-be-editor')).end, 'done');
+  assert.deepEqual(calls(), ['fallocate', 'pm2', 'fallocate']);
+  const target = push({ 'a.txt': 'new' });
+  assert.equal((await b.job('deploy')).end, 'done');
+  assert.equal(head(), target);
+  assert.deepEqual(calls().slice(3), ['fallocate', 'pm2', 'fallocate']);
+  b.put('/bin/fallocate', '#!/usr/bin/env bash\nexit 127\n', { mode: 0o755 });
+  const runs = b.spawn(['runs'], { stdio: 'ignore' });                  // not b.care: the made-up API answers out of this process
+  assert.equal(await new Promise((r) => { runs.on('exit', r); }), 0);
+});
+
 test('on a full disk nothing is restarted: what runs goes on, and the page can still clean', async () => {
   const { b, push, head } = await site();
   const real = b.sh('command -v stat').trim(), was = pids(b), old = head();

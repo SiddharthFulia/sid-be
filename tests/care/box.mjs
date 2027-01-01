@@ -85,6 +85,7 @@ exec perl -MFcntl=:flock -e 'my ($fd, $wait) = @ARGV; open(my $f, "<&=", $fd) or
   const pm2 = (list = [{ name: 'sid-be', pid: 101 }, { name: 'sid-be-consumer', pid: 102 }, { name: 'sid-be-editor', pid: 103 }, { name: 'face-service', pid: 104 }]) => {
     put(`${home}/.pm2/pm2.pid`, '7');
     process_(7, ['PM2 v5.4.3: God Daemon (/home/ubuntu/.pm2)']);
+    sh(`n=3; for l in pm2 ${list.map((p) => `logs/${p.name}-out logs/${p.name}-error`).join(' ')}; do ln -s -- "${home}/.pm2/$l.log" "$R/proc/7/fd/$n"; n=$((n+1)); done`);
     put('/pm2.json', JSON.stringify(list.map((p) => ({ status: 'online', restarts: 3, since: Date.now() - 3600_000, memory: 123 * MB, cpu: 1.5, ...p }))));
     tool('pm2', `env | cut -d= -f1 | sort >"${R}/pm2-env"\nexec "${posix(process.execPath)}" "${FAKE('fake-pm2.mjs').replace(/\\/g, '/')}" "${root.replace(/\\/g, '/')}" "$@"`);
   };
@@ -142,7 +143,7 @@ exec perl -MFcntl=:flock -e 'my ($fd, $wait) = @ARGV; open(my $f, "<&=", $fd) or
       const all = fs.readFileSync(file(id), 'utf8').split('\n').filter(Boolean);
       const last = all.length && JSON.parse(all.at(-1));
       if (last?.end) {
-        for (let n = 0; n < 50 && fs.existsSync(at(`${app}/data/care/at-work.${id}`)); n++) await sleep(50);      // eslint-disable-line no-await-in-loop
+        for (let n = 0; n < 1200 && fs.existsSync(at(`${app}/data/care/at-work.${id}`)); n++) await sleep(50);      // eslint-disable-line no-await-in-loop
         return { id, lines: all.map((l) => JSON.parse(l)), ...last };
       }
       await sleep(150);      // eslint-disable-line no-await-in-loop
