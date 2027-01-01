@@ -200,7 +200,7 @@ test('what was built before: starts in another room, cannot be written there, an
   const code = `#include <bits/stdc++.h>
 int main(int n, char **a) { std::string s; std::cin >> s; std::ofstream f(a[0], std::ios::app); std::ofstream g("/box/new"); std::cout << s << (f ? " wrote itself" : "") << (g ? " wrote into box" : ""); }`
   const files = { 'main.cpp': code }, first = await open({ lang: 'cpp', files })
-  let kept; try { assert.equal(await first.built(), null, 'nothing is compiled yet'); assert.ok((await first.compile()).ok); kept = await first.built(); assert.equal((await once(first, { input: 'one' })).out, 'one'); assert.deepEqual(await first.built(), kept, 'the same after a program ran') } finally { await first.close() }
+  let kept; try { assert.equal(await first.built(), null, 'nothing is compiled yet'); assert.ok((await first.compile()).ok); const asked = first.built(); assert.throws(() => first.start({ memory: 64, cpuMs: 100, wallMs: 100 }), { code: 'BUSY' }); kept = await asked; assert.equal((await once(first, { input: 'one' })).out, 'one'); assert.deepEqual(await first.built(), kept, 'the same after a program ran') } finally { await first.close() }
   assert.ok(kept.length > 1000)
   const second = await open({ lang: 'cpp', files, built: kept }); try { const made = await second.compile(); assert.ok(made.ok && made.cpuMs === 0, JSON.stringify(made)); assert.equal((await once(second, { input: 'two' })).out, 'two') } finally { await second.close() }
   const blob = (name, size = 1) => { const index = Buffer.from(JSON.stringify([[Buffer.from(name).toString('hex'), 0o755, size]])), head = Buffer.alloc(4); head.writeUInt32BE(index.length); return Buffer.concat([head, index, Buffer.from('x')]) }
