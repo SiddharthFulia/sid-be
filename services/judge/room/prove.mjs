@@ -68,6 +68,8 @@ async function tryOut(v) {
   if (kept) for (let i = 0; i < 3; i++) { later.push(await one(kept)); if (!i && Math.abs(later[0].whole - middle(rooms)) < 1 << 20) break }
   const { all, ...rest } = got, base = { held: middle(rooms), rss: Math.max(...rss) }
   if (later.length > 1) base.again = { held: middle(later.map((h) => h.whole)), rss: Math.max(...later.map((h) => h.rss)) }
+  // These numbers move the limit of a program as well. Two that are so far apart are no measurement, and nobody should go by them.
+  const far = Math.max(...rooms, ...later.map((h) => h.whole)) - Math.min(...rooms, ...later.map((h) => h.whole)); if (far > 32 << 20) return { why: `what the empty program holds differs by ${mb(far)} MB from room to room: ${rooms.map(mb).join(', ')}, built before ${later.map((h) => mb(h.whole)).join(', ')}` }
   return { ...rest, base, rooms, later: later.map((h) => h.whole) }
 }
 
