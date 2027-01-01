@@ -15,7 +15,7 @@
 //                                          also silently refreshes if the row
 //                                          is > 30 days old — see AUTO_REFRESH_MS)
 //   GET  /api/city-graphs/:slug/places   — public, fuzzy search for area names
-//                                          (Trie + trigram + substring, lazy
+//                                          (prefix + trigram + substring, lazy
 //                                          per city). Returns {name, kind,
 //                                          lat, lng, score, matchType}.
 //   GET  /api/city-graphs/places         — public, cross-city fuzzy search
@@ -23,20 +23,20 @@
 //                                          mode). Adds city_slug/city_name.
 //   POST /api/city-graphs/:slug/refresh  — vault-gated, forces re-fetch
 //
+// A road graph is megabytes, and a city has up to 40,000 places. So nothing
+// here reads, searches or unpacks them: two threads do (services/cityGraphs).
+//
 // Overpass rate-limit is polite:
 //   • one hit per city per 30 days from the public GET path (auto-refresh)
 //   • the refresh endpoint bypasses this check but requires vault
 
-import { promisify } from 'node:util';
-import { gzip as gzipCb, gunzip as gunzipCb } from 'node:zlib';
 import { createHash } from 'node:crypto';
 import { success, error } from '../../helpers/res_helper.js';
+import { sendBytes } from '../../helpers/asBytes.js';
+import { gone } from '../../helpers/side.js';
 import logger from '../../helpers/logger.js';
 import { db } from '../../services/aiVideo/db.js';
-import { tokenize, overlap, phraseTrigrams } from '../../services/search/trigram.js';
-
-const gzip   = promisify(gzipCb);
-const gunzip = promisify(gunzipCb);
+import { cities, keeping } from '../../services/cityGraphs/threads.js';
 
 // ── Schema ─────────────────────────────────────────────────────────
 // Kept next to the controller — every domain in this codebase declares
@@ -466,349 +466,6 @@ function buildPlacesQL(bbox) {
 out body;`;
 }
 
-// Parse Overpass response into a compact {nodes, edges} shape suitable
-// for storing as JSON. Nodes: [id, lat, lng] triplets. Edges: [from,
-// to, weightMeters] triplets — oneway=yes ways emit a single directed
-// edge; everything else emits both directions.
-//
-// We use haversine on the server so the FE doesn't need to recompute
-// edge weights on load. Rounding to 1 m keeps the JSON smaller.
-function haversine(lat1, lng1, lat2, lng2) {
-  const R = 6371000;
-  const toRad = (d) => (d * Math.PI) / 180;
-  const dLat = toRad(lat2 - lat1);
-  const dLng = toRad(lng2 - lng1);
-  const la1 = toRad(lat1), la2 = toRad(lat2);
-  const s = Math.sin(dLat / 2) ** 2 + Math.cos(la1) * Math.cos(la2) * Math.sin(dLng / 2) ** 2;
-  return 2 * R * Math.asin(Math.sqrt(s));
-}
-
-function parseOverpass(json) {
-  const nodePos = new Map();       // id -> {lat, lng}
-  const nodes = [];
-  const edges = [];
-
-  for (const el of json.elements || []) {
-    if (el.type === 'node') {
-      nodePos.set(el.id, { lat: el.lat, lng: el.lon });
-    }
-  }
-  for (const [id, n] of nodePos) {
-    nodes.push([id, n.lat, n.lng]);
-  }
-  for (const el of json.elements || []) {
-    if (el.type !== 'way' || !Array.isArray(el.nodes)) continue;
-    const t = el.tags || {};
-    const oneway = t.oneway === 'yes' || t.oneway === 'true' || t.oneway === '1';
-    for (let i = 0; i < el.nodes.length - 1; i++) {
-      const a = el.nodes[i], b = el.nodes[i + 1];
-      const na = nodePos.get(a), nb = nodePos.get(b);
-      if (!na || !nb) continue;
-      const w = Math.round(haversine(na.lat, na.lng, nb.lat, nb.lng));
-      edges.push([a, b, w]);
-      if (!oneway) edges.push([b, a, w]);
-    }
-  }
-  return { nodes, edges };
-}
-
-// Map an OSM tag bag to our normalised `kind` enum. The order matters —
-// a hospital that's also tagged `building=hospital` should surface as
-// `hospital` (the more specific label), not `building`. Callers of this
-// helper only get a kind back if the row actually deserves one; nameless
-// or featureless elements return null and are skipped upstream.
-//
-// Enum values the FE knows about (Pathfinding.jsx KIND_ICON):
-//   suburb, neighbourhood, quarter, square, town, village   (place=*)
-//   landmark                                                 (tourism=attraction)
-//   hospital, school, university, mall, office, library,
-//   theatre, cinema, building                                (widened Sep 2026)
-function kindForTags(t) {
-  if (!t) return null;
-  // 1) `place=*` — highest-level administrative label wins over any
-  //    building tag if both are present (rare but happens with landmark
-  //    suburb centroids).
-  if (t.place && /^(suburb|neighbourhood|quarter|square|town|village)$/.test(t.place)) {
-    return t.place;
-  }
-  // 2) Tourist attractions — well-known landmarks that aren't buildings.
-  if (t.tourism === 'attraction') return 'landmark';
-  // 3) Function-tagged specific buildings — hospitals, schools, malls…
-  //    Grouped: college → school (same emoji), clinic → hospital.
-  if (t.amenity) {
-    switch (t.amenity) {
-      case 'hospital':
-      case 'clinic':
-      case 'doctors':
-      case 'dentist':       return 'hospital';
-      case 'pharmacy':      return 'pharmacy';
-      case 'veterinary':    return 'veterinary';
-      case 'school':
-      case 'college':       return 'school';
-      case 'university':    return 'university';
-      case 'kindergarten':  return 'kindergarten';
-      case 'library':       return 'library';
-      case 'theatre':
-      case 'cinema':        return t.amenity;
-      case 'arts_centre':
-      case 'studio':        return 'arts_centre';
-      case 'police':
-      case 'fire_station':
-      case 'marketplace':
-      case 'post_office':
-      case 'courthouse':
-      case 'townhall':
-      case 'embassy':
-      case 'community_centre': return t.amenity;
-      // Fuel + transport
-      case 'fuel':          return 'fuel';
-      case 'charging_station': return 'charging_station';
-      case 'bus_station':   return 'bus_station';
-      case 'taxi':          return 'taxi';
-      case 'parking':       return 'parking';
-      case 'ferry_terminal': return 'ferry_terminal';
-      case 'car_rental':
-      case 'car_wash':
-      case 'motorcycle_rental':
-      case 'bicycle_rental': return 'transport_service';
-      // Food & drink
-      case 'restaurant':    return 'restaurant';
-      case 'cafe':          return 'cafe';
-      case 'fast_food':     return 'fast_food';
-      case 'bar':
-      case 'pub':
-      case 'biergarten':    return 'bar';
-      case 'food_court':    return 'food_court';
-      case 'ice_cream':     return 'ice_cream';
-      // Finance
-      case 'bank':          return 'bank';
-      case 'atm':           return 'atm';
-      case 'bureau_de_change': return 'bank';
-      // Hospitality + leisure
-      case 'hotel':         return 'hotel';
-      case 'nightclub':     return 'nightclub';
-      case 'casino':        return 'casino';
-      case 'place_of_worship': return 'place_of_worship';
-      case 'gym':
-      case 'fitness_centre': return 'gym';
-      case 'spa':           return 'spa';
-      // Working spaces
-      case 'coworking_space':
-      case 'internet_cafe': return 'coworking';
-      case 'conference_centre':
-      case 'events_venue':  return 'venue';
-      default:              break;
-    }
-  }
-  if (t.tourism) {
-    switch (t.tourism) {
-      case 'attraction':    return 'landmark';
-      case 'museum':        return 'museum';
-      case 'gallery':       return 'gallery';
-      case 'hotel':
-      case 'hostel':
-      case 'guest_house':
-      case 'motel':
-      case 'apartment':     return 'hotel';
-      case 'camp_site':     return 'camp_site';
-      case 'viewpoint':     return 'viewpoint';
-      case 'zoo':           return 'zoo';
-      case 'theme_park':    return 'theme_park';
-      case 'aquarium':      return 'aquarium';
-      case 'artwork':       return 'artwork';
-      case 'information':   return 'information';
-      case 'picnic_site':   return 'park';
-      default:              break;
-    }
-  }
-  if (t.shop) {
-    switch (t.shop) {
-      case 'mall':          return 'mall';
-      case 'supermarket':
-      case 'convenience':
-      case 'department_store': return 'supermarket';
-      case 'clothes':
-      case 'shoes':
-      case 'jewelry':
-      case 'watches':       return 'clothing';
-      case 'electronics':
-      case 'mobile_phone':
-      case 'computer':      return 'electronics';
-      case 'bakery':
-      case 'butcher':
-      case 'greengrocer':
-      case 'deli':          return 'grocery';
-      case 'alcohol':
-      case 'wine':          return 'alcohol';
-      case 'bookshop':
-      case 'books':         return 'bookshop';
-      case 'sports':        return 'sports_shop';
-      case 'furniture':
-      case 'hardware':      return 'hardware';
-      case 'car':
-      case 'car_parts':
-      case 'bicycle':       return 'auto_shop';
-      case 'beauty':
-      case 'hairdresser':
-      case 'optician':      return 'beauty';
-      default:              return 'shop';
-    }
-  }
-  if (t.office)          return 'office';
-  if (t.leisure) {
-    switch (t.leisure) {
-      case 'park':
-      case 'garden':
-      case 'nature_reserve': return 'park';
-      case 'playground':    return 'playground';
-      case 'stadium':       return 'stadium';
-      case 'sports_centre':
-      case 'fitness_centre': return 'sports_centre';
-      case 'swimming_pool':
-      case 'water_park':    return 'pool';
-      case 'marina':        return 'marina';
-      case 'golf_course':   return 'golf';
-      case 'ice_rink':      return 'ice_rink';
-      case 'beach_resort':  return 'beach';
-      case 'amusement_arcade':
-      case 'bowling_alley':
-      case 'escape_game':
-      case 'dance':         return 'entertainment';
-      default:              return 'leisure';
-    }
-  }
-  if (t.historic) {
-    switch (t.historic) {
-      case 'castle':
-      case 'fort':
-      case 'city_gate':     return 'castle';
-      case 'monument':
-      case 'memorial':
-      case 'tomb':          return 'monument';
-      case 'ruins':
-      case 'archaeological_site': return 'ruins';
-      case 'church':
-      case 'cathedral':
-      case 'temple':
-      case 'mosque':
-      case 'wayside_shrine':
-      case 'wayside_cross': return 'place_of_worship';
-      case 'manor':         return 'manor';
-      default:              return 'historic';
-    }
-  }
-  if (t.aeroway) {
-    switch (t.aeroway) {
-      case 'aerodrome':
-      case 'terminal':      return 'airport';
-      case 'heliport':      return 'heliport';
-      default:              break;
-    }
-  }
-  if (t.railway) {
-    switch (t.railway) {
-      case 'station':
-      case 'halt':          return 'train_station';
-      case 'tram_stop':     return 'tram_stop';
-      case 'subway_entrance': return 'metro';
-      default:              break;
-    }
-  }
-  if (t.man_made) {
-    switch (t.man_made) {
-      case 'lighthouse':    return 'lighthouse';
-      case 'tower':
-      case 'water_tower':   return 'tower';
-      case 'bridge':        return 'bridge';
-      case 'windmill':      return 'windmill';
-      case 'observatory':
-      case 'telescope':     return 'observatory';
-      default:              break;
-    }
-  }
-  // 4) Generic named buildings — apartments, offices, tech parks that
-  //    have a name but no more-specific function tag.
-  if (t.building) return 'building';
-  return null;
-}
-
-// Extract [{name, kind, lat, lng}] from Overpass places JSON. Handles
-// both nodes (single point) and ways (polygon → centroid from member
-// nodes in the same payload). Ways emitted by Overpass include a
-// `nodes` array of node IDs; the corresponding node elements are in
-// the same response thanks to the `(._;>;)` recurse-down in the QL.
-//
-// De-dupe key is (name_lc, coarse_lat, coarse_lng) — 3 decimal places
-// ≈ 110 m grid. Prevents a hospital tagged as both a node (entrance
-// pin) and a way (footprint polygon) from inserting twice, and also
-// prevents suburb boundaries tagged under two admin levels from
-// double-inserting.
-function parsePlaces(json) {
-  const elements = json.elements || [];
-
-  // Pass 1: index every node's coords so we can centroid ways later.
-  // Not all nodes here are named place candidates — many are just
-  // structural nodes of a building polygon (no tags of their own).
-  const nodePos = new Map(); // id -> {lat, lng}
-  for (const el of elements) {
-    if (el.type === 'node' && typeof el.lat === 'number' && typeof el.lon === 'number') {
-      nodePos.set(el.id, { lat: el.lat, lng: el.lon });
-    }
-  }
-
-  const out = [];
-  const seen = new Set();
-
-  const push = (name, kind, lat, lng) => {
-    if (!name || !kind) return;
-    if (typeof lat !== 'number' || typeof lng !== 'number') return;
-    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
-    const key = `${name.toLowerCase()}|${lat.toFixed(3)}|${lng.toFixed(3)}`;
-    if (seen.has(key)) return;
-    seen.add(key);
-    out.push({ name, kind, lat, lng });
-  };
-
-  // Pass 2: named nodes.
-  for (const el of elements) {
-    if (el.type !== 'node') continue;
-    const t = el.tags || {};
-    const name = t.name || t['name:en'];
-    if (!name) continue;
-    const kind = kindForTags(t);
-    if (!kind) continue;
-    push(name, kind, el.lat, el.lon);
-  }
-
-  // Pass 3: named ways — centroid = arithmetic mean of member node
-  // coords. Fine for search / marker placement at this zoom level
-  // (a mall footprint is at most ~300 m across; the centre-of-mass
-  // approximation is well within the 110 m de-dupe grid). We skip
-  // ways whose member nodes weren't included in the payload — that
-  // shouldn't happen with the `(._;>;)` recurse but is defensive.
-  for (const el of elements) {
-    if (el.type !== 'way' || !Array.isArray(el.nodes) || el.nodes.length === 0) continue;
-    const t = el.tags || {};
-    const name = t.name || t['name:en'];
-    if (!name) continue;
-    const kind = kindForTags(t);
-    if (!kind) continue;
-
-    let sumLat = 0, sumLng = 0, count = 0;
-    for (const nid of el.nodes) {
-      const p = nodePos.get(nid);
-      if (!p) continue;
-      sumLat += p.lat;
-      sumLng += p.lng;
-      count++;
-    }
-    if (count === 0) continue;
-    push(name, kind, sumLat / count, sumLng / count);
-  }
-
-  return out;
-}
-
 // Hit Overpass with mirror-fallback + retry. We POST the QL body
 // form-urlencoded — same shape the FE used before we moved this call
 // server-side. Node 18+ has native fetch.
@@ -822,9 +479,9 @@ function parsePlaces(json) {
 //   • 400 with "runtime error: Query timed out" body — the query
 //     itself is too big for the mirror's per-slot budget. Retry.
 //
-// We read the body as text before JSON.parse so we can distinguish
-// "network truncation" from "endpoint returned HTML error page".
-async function overpassPost(qlBody) {
+// `keep` reads the answer, in a thread (services/cityGraphs/overpass.js),
+// and fails when it was cut off on the way.
+async function overpassPost(qlBody, keep) {
   const body = new URLSearchParams({ data: qlBody }).toString();
   const errors = [];
 
@@ -853,22 +510,12 @@ async function overpassPost(qlBody) {
         const text = await res.text().catch(() => '');
         throw new Error(`HTTP ${res.status}${text ? `: ${text.slice(0, 120)}` : ''}`);
       }
-      const text = await res.text();
-      let json;
-      try {
-        json = JSON.parse(text);
-      } catch (e) {
-        // Truncated payload — text ends mid-object.
-        throw new Error(`truncated JSON at ${text.length} bytes (${e.message.slice(0, 80)})`);
-      }
-      if (!json || !Array.isArray(json.elements)) {
-        throw new Error(`unexpected shape (no elements[])`);
-      }
+      const kept = await keep(new Uint8Array(await res.arrayBuffer()));
       if (attempt > 0) {
         // Note which mirror actually served us so we can spot rotation trends.
         logger.warn(`overpass: succeeded on mirror #${attempt + 1} after ${attempt} failure(s)`);
       }
-      return json;
+      return kept;
     } catch (err) {
       errors.push(`${url.split('/')[2]}: ${err.message}`);
       // Small back-off between mirrors so we don't hammer the pool.
@@ -880,15 +527,10 @@ async function overpassPost(qlBody) {
   throw new Error(`Overpass — all mirrors failed. ${errors.join(' | ')}`);
 }
 
-async function fetchFromOverpass(bbox) {
-  const json = await overpassPost(buildOverpassQL(bbox));
-  return parseOverpass(json);
-}
+const handed = (what, before, after = []) => (bytes) => keeping.run(what, [...before, bytes, ...after], { give: [bytes.buffer] });
 
-export async function fetchPlacesFromOverpass(bbox) {
-  const json = await overpassPost(buildPlacesQL(bbox));
-  return parsePlaces(json);
-}
+/** For scripts/seedCityPlaces.js --dry-run. */
+export const fetchPlacesFromOverpass = (bbox) => overpassPost(buildPlacesQL(bbox), handed('readPlaces', []));
 
 // ── Prepared statements (module-scoped, reused per request) ────────
 // SQLite parses SQL every time db.prepare() is called. On a warm process
@@ -903,133 +545,29 @@ export async function fetchPlacesFromOverpass(bbox) {
 // EXPLAIN QUERY PLAN and update the comment — a query that suddenly says
 // "SCAN city_places" is a red flag.
 
-// EXPLAIN: SEARCH city_graphs USING INTEGER PRIMARY KEY (rowid=?) — PK on slug
-const stmtSelectMeta = db.prepare(`
-  SELECT slug, name, state, bbox, center_lat, center_lng, node_count, edge_count,
-         fetched_at, bytes, created_at, updated_at
-    FROM city_graphs WHERE slug = ?
-`);
-
-// EXPLAIN: SEARCH city_graphs USING INTEGER PRIMARY KEY (rowid=?) — PK on slug
-// Kept separate from stmtSelectMeta because pulling the BLOB column adds
-// non-trivial IO cost we don't want on the meta-only path.
-const stmtSelectRow = db.prepare(`
-  SELECT slug, name, state, bbox, center_lat, center_lng, graph, node_count,
-         edge_count, fetched_at, bytes, created_at, updated_at
-    FROM city_graphs WHERE slug = ?
-`);
-
-// EXPLAIN: SCAN city_graphs — full scan is intentional (we want every row).
-// ORDER BY name uses no index; sort buffer is fine at 154 rows.
-const stmtListCitiesAll = db.prepare(`
-  SELECT slug, name, state, bbox, center_lat, center_lng, node_count, edge_count,
-         fetched_at, bytes, updated_at
-    FROM city_graphs
-   ORDER BY name COLLATE NOCASE ASC
-`);
-
-// EXPLAIN: SEARCH city_graphs USING INDEX idx_city_graphs_state (state=?)
-// State-filtered list — hits the new state index for O(log n) prefix seek.
-const stmtListCitiesByState = db.prepare(`
-  SELECT slug, name, state, bbox, center_lat, center_lng, node_count, edge_count,
-         fetched_at, bytes, updated_at
-    FROM city_graphs
-   WHERE state = ?
-   ORDER BY name COLLATE NOCASE ASC
-`);
-
-// UPSERT keyed on slug. `created_at` is preserved on conflict — only
-// the first write for a slug sets it. `updated_at` is set every write.
-// `state` also updates every write so a catalog rename lands in the DB.
-const stmtUpsertGraph = db.prepare(`
-  INSERT INTO city_graphs (slug, name, state, bbox, center_lat, center_lng, graph,
-                           node_count, edge_count, fetched_at, bytes,
-                           created_at, updated_at)
-  VALUES (@slug, @name, @state, @bbox, @center_lat, @center_lng, @graph,
-          @node_count, @edge_count, @fetched_at, @bytes,
-          @created_at, @updated_at)
-  ON CONFLICT(slug) DO UPDATE SET
-    name       = excluded.name,
-    state      = excluded.state,
-    bbox       = excluded.bbox,
-    center_lat = excluded.center_lat,
-    center_lng = excluded.center_lng,
-    graph      = excluded.graph,
-    node_count = excluded.node_count,
-    edge_count = excluded.edge_count,
-    fetched_at = excluded.fetched_at,
-    bytes      = excluded.bytes,
-    updated_at = excluded.updated_at
-`);
-
-const stmtUpsertPlace = db.prepare(`
-  INSERT INTO city_places (city_slug, name, name_lc, kind, lat, lng, created_at, updated_at)
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-`);
-
 // EXPLAIN: SEARCH city_places USING COVERING INDEX idx_city_places_slug_kind_name (city_slug=?)
 // SQLite prefers the wider composite index because it covers this query
 // without heap fetches — the count aggregate doesn't need any other columns.
-const stmtCountPlaces = db.prepare(`SELECT COUNT(*) AS n FROM city_places WHERE city_slug = ?`);
+const countPlacesStmt = db.prepare(`SELECT COUNT(*) AS n FROM city_places WHERE city_slug = ?`);
 
-// EXPLAIN: SEARCH city_places USING INDEX idx_city_places_slug_name (city_slug=?)
-const stmtDeletePlaces = db.prepare(`DELETE FROM city_places WHERE city_slug = ?`);
+// EXPLAIN: SEARCH city_graphs USING COVERING INDEX idx_city_graphs_updated_at
+// Two looks at an index: the same answer means that no row has changed.
+const markStmt = db.prepare(`SELECT COUNT(*) || ' ' || COALESCE(MAX(updated_at), 0) FROM city_graphs`).pluck();
 
-// EXPLAIN: SEARCH city_places USING INDEX idx_city_places_slug_kind_name (city_slug=?)
-// Same composite-index pick as the count — the (slug, kind, name_lc)
-// leaf points at rowid, then we fetch id/lat/lng from the heap.
-const stmtSelectPlaces = db.prepare(`
-  SELECT id, name, name_lc, kind, lat, lng FROM city_places WHERE city_slug = ?
-`);
-
-// EXPLAIN: SEARCH city_places USING INDEX idx_city_places_slug_kind_name (city_slug=?)
-// LIMIT-bounded read — used to sample the first N rows when a city has
-// enough places that we want to skip the full-city Trie warm. Ordered by
-// PK for stable pagination.
-const stmtSelectPlacesLimited = db.prepare(`
-  SELECT id, name, name_lc, kind, lat, lng FROM city_places
-   WHERE city_slug = ? ORDER BY id LIMIT ?
-`);
-
-// ── Stats prepared statements ─────────────────────────────────────
-// EXPLAIN: SCAN city_graphs — full-scan aggregates. 154 rows is trivial.
-const stmtStatsGraphs = db.prepare(`
-  SELECT COUNT(*) AS total_cities,
-         COUNT(DISTINCT state) AS total_states,
-         COALESCE(SUM(bytes), 0) AS total_graph_bytes,
-         COALESCE(SUM(node_count), 0) AS total_nodes,
-         COALESCE(SUM(edge_count), 0) AS total_edges
-    FROM city_graphs
-`);
-// EXPLAIN: SCAN city_places — single scalar aggregate.
-const stmtStatsPlacesCount = db.prepare(`SELECT COUNT(*) AS total_places FROM city_places`);
-// EXPLAIN: SCAN city_graphs — orderby uses ephemeral index but tiny row count.
-// Emulates a median via OFFSET on a sorted list — cheap at n=154.
-const stmtNodeCountsSorted = db.prepare(`
-  SELECT node_count FROM city_graphs WHERE node_count > 0 ORDER BY node_count ASC
-`);
-// EXPLAIN: SCAN city_places USING COVERING INDEX idx_city_places_slug_kind
-// Group-by-slug aggregate — SQLite walks the covering index in slug order
-// (grouping-friendly) so the aggregate needs no sort for the group step,
-// only for the final ORDER BY places DESC. At current row counts (<500k)
-// the walk is well under 5 ms.
-const stmtTopCitiesByPlaces = db.prepare(`
-  SELECT city_slug, COUNT(*) AS places
-    FROM city_places
-   GROUP BY city_slug
-   ORDER BY places DESC
-   LIMIT 5
-`);
-
-// Legacy aliases — keep the old names alive so any downstream helpers
-// that happen to import them still work. Points at the same handles.
-const selectMeta = (slug) => stmtSelectMeta.get(slug);
-const selectRow = (slug) => stmtSelectRow.get(slug);
-const upsertStmt = stmtUpsertGraph;
-const upsertPlaceStmt = stmtUpsertPlace;
-const countPlacesStmt = stmtCountPlaces;
-const deletePlacesStmt = stmtDeletePlaces;
-const selectPlacesStmt = stmtSelectPlaces;
+// Everything about every stored city except its graph. To get at it SQLite
+// has to walk through the graphs, so a thread reads it, once after a change.
+let cards = { mark: null, bySlug: new Map(), reading: null };
+async function cardsNow() {
+  const mark = markStmt.get();
+  if (cards.mark === mark) return cards.bySlug;
+  if (cards.reading?.mark !== mark) {
+    const reading = { mark, done: cities.run('cards').then((rows) => { cards = { mark, bySlug: new Map(rows.map((r) => [r.slug, r])), reading: null }; }, (err) => { if (cards.reading === reading) cards.reading = null; throw err; }) };
+    cards.reading = reading;
+  }
+  await cards.reading.done;
+  return cards.bySlug;
+}
+const selectMeta = async (slug) => (await cardsNow()).get(slug);
 
 // Fetch, compress, write. Returns the freshly-stored row.
 export async function fetchAndStoreCity(slug) {
@@ -1037,29 +575,10 @@ export async function fetchAndStoreCity(slug) {
   if (!spec) throw new Error(`Unknown city slug: ${slug}`);
   logger.info(`city-graphs: fetching Overpass for ${slug} (${spec.bbox})`);
   const t0 = Date.now();
-  const graph = await fetchFromOverpass(spec.bbox);
-  const json = JSON.stringify(graph);
-  const blob = await gzip(Buffer.from(json, 'utf8'));
-  const now = Date.now();
-  const existing = selectMeta(slug);
-  upsertStmt.run({
-    slug,
-    name: spec.name,
-    state: spec.state || null,
-    bbox: spec.bbox,
-    center_lat: spec.center.lat,
-    center_lng: spec.center.lng,
-    graph: blob,
-    node_count: graph.nodes.length,
-    edge_count: graph.edges.length,
-    fetched_at: now,
-    bytes: blob.length,
-    created_at: existing?.created_at || now,
-    updated_at: now,
-  });
+  const stored = await overpassPost(buildOverpassQL(spec.bbox), handed('keepGraph', [spec]));
   logger.info(
-    `city-graphs: stored ${slug} — nodes=${graph.nodes.length} edges=${graph.edges.length} ` +
-    `gz=${(blob.length / 1024).toFixed(1)} KB in ${Date.now() - t0} ms`,
+    `city-graphs: stored ${slug} — nodes=${stored.node_count} edges=${stored.edge_count} ` +
+    `gz=${(stored.bytes / 1024).toFixed(1)} KB in ${Date.now() - t0} ms`,
   );
   // Also warm the place list on first fetch (idempotent — skips if the
   // city already has ≥ MIN_PLACES rows). Non-fatal on failure — the road
@@ -1072,7 +591,7 @@ export async function fetchAndStoreCity(slug) {
   return selectMeta(slug);
 }
 
-// ── Places seeding + Trie ──────────────────────────────────────────
+// ── Places ─────────────────────────────────────────────────────────
 // Minimum number of places we consider "seeded". Below this we assume
 // the last seed failed / was partial and re-hit Overpass.
 const MIN_PLACES = 10;
@@ -1084,267 +603,9 @@ export async function ensurePlacesForCity(slug, { force = false } = {}) {
     const { n } = countPlacesStmt.get(slug);
     if (n >= MIN_PLACES) return { seeded: false, count: n };
   }
-  const places = await fetchPlacesFromOverpass(spec.bbox);
-  const now = Date.now();
-  const tx = db.transaction((rows) => {
-    if (force) deletePlacesStmt.run(slug);
-    for (const p of rows) {
-      upsertPlaceStmt.run(slug, p.name, p.name.toLowerCase(), p.kind, p.lat, p.lng, now, now);
-    }
-  });
-  tx(places);
-  // Invalidate the cached Trie for this city so the next search
-  // rebuilds from fresh rows.
-  trieCache.delete(slug);
-  logger.info(`city-graphs: seeded ${places.length} places for ${slug}`);
-  return { seeded: true, count: places.length };
-}
-
-// Trie backed by contiguous arrays of small objects — cheap to build,
-// O(k) prefix walks where k = length of the query. Value nodes store an
-// array of place indexes so we can rank later.
-class Trie {
-  constructor() {
-    // root: { children: Map<char, node>, indexes: [] }
-    this.root = { children: new Map(), indexes: [] };
-    this.places = [];
-  }
-  insert(place, idx) {
-    // Insert every whitespace-separated token so multi-word names like
-    // "Cubbon Park" are searchable by either "cubb" or "park".
-    const tokens = place.name_lc.split(/[\s\-_/,]+/).filter(Boolean);
-    // Also index the full lowercased name as one token (covers hyphens
-    // in the token split loop above being aggressive).
-    const all = new Set([place.name_lc, ...tokens]);
-    for (const tok of all) {
-      let node = this.root;
-      for (let i = 0; i < tok.length; i++) {
-        const ch = tok[i];
-        let next = node.children.get(ch);
-        if (!next) { next = { children: new Map(), indexes: [] }; node.children.set(ch, next); }
-        node = next;
-        if (i >= 1) node.indexes.push(idx);   // start collecting after 2 chars
-      }
-    }
-  }
-  // Prefix walk. Returns unique matching place indexes, sliced to limit.
-  search(prefix, limit) {
-    const q = prefix.toLowerCase().trim();
-    if (!q) return [];
-    let node = this.root;
-    for (const ch of q) {
-      const next = node.children.get(ch);
-      if (!next) return [];
-      node = next;
-    }
-    const seen = new Set();
-    const out = [];
-    for (const idx of node.indexes) {
-      if (seen.has(idx)) continue;
-      seen.add(idx);
-      out.push(idx);
-      if (out.length >= limit) break;
-    }
-    return out;
-  }
-}
-
-// Slug -> { trie, trigrams, rows, rowTrigrams }. Built lazily on first
-// search per city; invalidated when places for that city are re-seeded.
-//
-// Shape:
-//   trie         — prefix walker (existing)
-//   rows         — the raw place rows for this city, indexable by idx
-//   rowTrigrams  — parallel array of Set<string> — the trigram bag for
-//                  each row's full name (used for scoring)
-//   trigrams     — inverted index Map<3gram, Set<idx>> — quick "which
-//                  rows share ANY trigram with my query token" lookup
-//                  so we don't scan the full row list on every query
-//
-// LRU cap: with 154 cities × up to ~20k places each, keeping every warm
-// index in memory could balloon past a few hundred MB. Map iteration
-// order is insertion order in V8, so we implement LRU by deleting +
-// re-inserting on hit (moves the key to the tail), and evicting the head
-// (oldest) when we exceed the cap. Simple and allocation-free.
-const TRIE_CACHE_MAX = 10;
-const trieCache = new Map();
-
-function touchTrieCacheEntry(slug, entry) {
-  // Refresh insertion position so LRU eviction skips this city.
-  trieCache.delete(slug);
-  trieCache.set(slug, entry);
-}
-
-function evictOldestTrieIfNeeded() {
-  while (trieCache.size >= TRIE_CACHE_MAX) {
-    const oldest = trieCache.keys().next().value;
-    if (oldest === undefined) break;
-    trieCache.delete(oldest);
-    logger.info(`city-graphs: evicted LRU trie for ${oldest} (cache size cap ${TRIE_CACHE_MAX})`);
-  }
-}
-
-function buildIndexRows(rows) {
-  const rowTrigrams = new Array(rows.length);
-  const invIndex = new Map(); // 3gram -> Set<idx>
-  for (let i = 0; i < rows.length; i++) {
-    const bag = phraseTrigrams(rows[i].name);
-    rowTrigrams[i] = bag;
-    for (const g of bag) {
-      let set = invIndex.get(g);
-      if (!set) { set = new Set(); invIndex.set(g, set); }
-      set.add(i);
-    }
-  }
-  return { rowTrigrams, trigrams: invIndex };
-}
-
-// Cities above this row count skip the in-memory Trie build entirely for
-// no-query listing calls and get streamed via SQL LIMIT instead. Trie
-// build for a 20k-row city still takes ~120 ms and allocates ~30 MB — not
-// worth it if the caller just wants the first 20 rows.
-const HEAVY_CITY_ROW_THRESHOLD = 20000;
-
-function getIndexFor(slug) {
-  const cached = trieCache.get(slug);
-  if (cached) {
-    touchTrieCacheEntry(slug, cached);
-    return cached;
-  }
-  evictOldestTrieIfNeeded();
-  const rows = selectPlacesStmt.all(slug);
-  const trie = new Trie();
-  trie.places = rows;
-  for (let i = 0; i < rows.length; i++) trie.insert(rows[i], i);
-  const { rowTrigrams, trigrams: invIndex } = buildIndexRows(rows);
-  const entry = { trie, rows, rowTrigrams, trigrams: invIndex };
-  trieCache.set(slug, entry);
-  return entry;
-}
-
-// ── Fuzzy ranking ──────────────────────────────────────────────────
-// Google-Maps style: prefix and substring hits beat pure trigram hits;
-// exact match trumps everything. Scores capped so a heavy substring hit
-// never outranks a genuine exact match.
-//
-//   exact match on the full name (case-insensitive)     → 100
-//   any tokenised prefix hit (Trie)                     →  90
-//   substring hit anywhere in name                      →  70
-//   pure trigram overlap (Dice)                         →  60 * dice
-//
-// The output is a Map<idx, {score, matchType}> so caller can dedupe by
-// idx and re-rank on the strongest signal per row.
-function scoreQueryAgainstIndex(entry, q) {
-  const scored = new Map(); // idx -> { score, matchType }
-  const bump = (idx, score, matchType) => {
-    const prev = scored.get(idx);
-    if (!prev || score > prev.score) scored.set(idx, { score, matchType });
-  };
-
-  const qTrim = q.trim();
-  if (!qTrim) return scored;
-  const qLc = qTrim.toLowerCase();
-  const tokens = tokenize(qTrim);
-
-  // 1) Exact match on full lowercased name.
-  for (let i = 0; i < entry.rows.length; i++) {
-    if (entry.rows[i].name_lc === qLc) bump(i, 100, 'exact');
-  }
-
-  // 2) Prefix hits — walk the Trie per token. Trie.search already
-  //    handles multi-token names (each token was inserted separately).
-  for (const tok of tokens) {
-    const idxs = entry.trie.search(tok, 500);
-    for (const i of idxs) bump(i, 90, 'prefix');
-  }
-
-  // 3) Substring hits — cheap pass through all rows. Row count per
-  //    city is small (< a few hundred) so this is O(n·q) and fine.
-  for (let i = 0; i < entry.rows.length; i++) {
-    const nlc = entry.rows[i].name_lc;
-    if (nlc.includes(qLc)) { bump(i, 70, 'substring'); continue; }
-    // Also try individual tokens so "cubbon park" query hits a row
-    // whose name is just "Cubbon Park (Bandstand)" without needing
-    // the exact ordering.
-    for (const tok of tokens) {
-      if (tok.length >= 3 && nlc.includes(tok)) { bump(i, 70, 'substring'); break; }
-    }
-  }
-
-  // 4) Trigram overlap — narrows to a candidate set via the inverted
-  //    index (rows that share ANY 3gram with the query), then Dice-
-  //    scores each candidate against the query's full trigram bag.
-  const qBag = phraseTrigrams(qTrim);
-  if (qBag.size) {
-    const candidates = new Set();
-    for (const g of qBag) {
-      const hit = entry.trigrams.get(g);
-      if (hit) for (const i of hit) candidates.add(i);
-    }
-    for (const i of candidates) {
-      const dice = overlap(qBag, entry.rowTrigrams[i]);
-      if (dice > 0) bump(i, Math.round(60 * dice), 'trigram');
-    }
-  }
-
-  return scored;
-}
-
-// Kind → prominence weight for the final ranker. Suburbs, hospitals,
-// universities and malls are "landmark-tier" and stay at 1.0 — they're
-// what a user typically means when the query matches both a suburb and
-// a nearby building of the same name (e.g. "Andheri" the suburb vs
-// "Andheri Apartments"). Generic buildings, small offices, schools and
-// libraries are still returned but scored 25 % lower so they don't
-// crowd out the tier-1 hits when both match.
-//
-// Any kind not in this map defaults to 1.0 (fail-open) — safer than
-// silently zero-weighting an unfamiliar tag that Overpass might send.
-const KIND_WEIGHT = {
-  // top tier — administrative + iconic named places
-  suburb: 1.0, neighbourhood: 1.0, quarter: 1.0, square: 1.0,
-  town: 1.0, village: 1.0, hamlet: 1.0, city_block: 1.0, locality: 1.0,
-  landmark: 1.0, museum: 1.0, gallery: 1.0,
-  hospital: 1.0, university: 1.0, mall: 1.0,
-  airport: 1.0, heliport: 1.0, train_station: 1.0,
-  castle: 1.0, monument: 1.0, ruins: 1.0, place_of_worship: 1.0, manor: 1.0,
-  stadium: 1.0, park: 1.0, zoo: 1.0, theme_park: 1.0, aquarium: 1.0,
-  observatory: 1.0, lighthouse: 1.0, viewpoint: 1.0,
-  // mid tier — commonly searched, still prominent
-  bus_station: 0.9, tram_stop: 0.9, metro: 0.9, ferry_terminal: 0.9,
-  hotel: 0.9, marina: 0.9, marketplace: 0.9,
-  fuel: 0.85, charging_station: 0.85,
-  townhall: 0.9, embassy: 0.9, courthouse: 0.9, community_centre: 0.85,
-  arts_centre: 0.85, theatre: 0.85, cinema: 0.85,
-  beach: 0.9, historic: 0.85, tower: 0.85, bridge: 0.9, windmill: 0.85,
-  // background — searchable but not "loud" against a same-name suburb
-  building: 0.75, office: 0.75, school: 0.75, kindergarten: 0.7,
-  library: 0.75, casino: 0.75, nightclub: 0.75, venue: 0.75,
-  restaurant: 0.7, cafe: 0.65, fast_food: 0.6, bar: 0.7,
-  food_court: 0.7, ice_cream: 0.55,
-  bank: 0.7, atm: 0.5,
-  pharmacy: 0.7, veterinary: 0.65,
-  supermarket: 0.7, grocery: 0.55, clothing: 0.55, electronics: 0.55,
-  bookshop: 0.6, alcohol: 0.6, sports_shop: 0.55, hardware: 0.55,
-  auto_shop: 0.55, beauty: 0.5, shop: 0.5,
-  gym: 0.65, spa: 0.6, pool: 0.65, sports_centre: 0.7, ice_rink: 0.7,
-  golf: 0.75, playground: 0.6, leisure: 0.55, entertainment: 0.6,
-  police: 0.75, fire_station: 0.75, post_office: 0.7,
-  parking: 0.5, taxi: 0.55, transport_service: 0.55,
-  camp_site: 0.75, coworking: 0.7, artwork: 0.7,
-  information: 0.55, fountain: 0.5, clock: 0.4,
-  childcare: 0.6, social_facility: 0.6, shelter: 0.6,
-};
-
-function weightForKind(k) {
-  return KIND_WEIGHT[k] != null ? KIND_WEIGHT[k] : 1.0;
-}
-
-// Apply the kind_weight bump on top of the raw match score. Kept as a
-// separate helper so both the single-city and cross-city rankers use
-// the exact same formula.
-function weightedScore(row, rawScore) {
-  return rawScore * weightForKind(row.kind);
+  const count = await overpassPost(buildPlacesQL(spec.bbox), handed('keepPlaces', [slug], [force]));
+  logger.info(`city-graphs: seeded ${count} places for ${slug}`);
+  return { seeded: true, count };
 }
 
 // ── Handlers ───────────────────────────────────────────────────────
@@ -1367,7 +628,7 @@ function weakEtag(...parts) {
 //
 // Query params:
 //   ?state=Karnataka   — filter to one state (matches CITY_CATALOG.state
-//                        exactly). Uses idx_city_graphs_state.
+//                        exactly).
 //
 // Response caching:
 //   • Cache-Control: public, max-age=60 — content changes hourly at most
@@ -1375,18 +636,15 @@ function weakEtag(...parts) {
 //     safe. FE hub page hits this once per page load; CDN can absorb it.
 //   • ETag derived from (max updated_at, row count, state filter) — a
 //     matching If-None-Match short-circuits to 304 with no body.
-export const listCities = (req, res) => {
+export const listCities = async (req, res) => {
   try {
     const stateFilter = req.query.state ? String(req.query.state).trim() : '';
     const catalogRows = stateFilter
       ? CITY_CATALOG.filter((c) => c.state === stateFilter)
       : CITY_CATALOG;
 
-    // Pull DB rows via the state-filtered index if a filter is supplied.
-    // Both statements are module-scoped prepared handles.
-    const dbRows = stateFilter
-      ? stmtListCitiesByState.all(stateFilter)
-      : stmtListCitiesAll.all();
+    const all = [...(await cardsNow()).values()];
+    const dbRows = stateFilter ? all.filter((r) => r.state === stateFilter) : all;
     const stored = new Map();
     let maxUpdatedAt = 0;
     for (const r of dbRows) {
@@ -1431,16 +689,14 @@ export const listCities = (req, res) => {
 };
 
 // GET /api/city-graphs/stats
-// Public aggregates for the FE hub page. All queries run against the
-// module-scoped stmts above — a warm hit is ~2 ms total for 154 cities.
-export const getStats = (_req, res) => {
+// Public aggregates for the FE hub page.
+export const getStats = async (_req, res) => {
   try {
-    const g = stmtStatsGraphs.get() || {};
-    const p = stmtStatsPlacesCount.get() || {};
+    const [stored, counts] = await Promise.all([cardsNow(), cities.run('placeCounts')]);
+    const rows = [...stored.values()], sum = (field) => rows.reduce((n, r) => n + (r[field] || 0), 0);
     // Median = middle element of the sorted node_count list. For an even
-    // count we pick the lower-middle (SQLite has no percentile function
-    // and pulling the list once at 154 rows is trivial).
-    const nodeCounts = stmtNodeCountsSorted.all().map((r) => r.node_count);
+    // count we pick the lower-middle.
+    const nodeCounts = rows.map((r) => r.node_count).filter((n) => n > 0).sort((a, b) => a - b);
     const median_nodes_per_city = nodeCounts.length
       ? nodeCounts[Math.floor((nodeCounts.length - 1) / 2)]
       : 0;
@@ -1448,7 +704,7 @@ export const getStats = (_req, res) => {
     // Top 5 by places — join to catalog via the in-memory map (avoids a
     // full JOIN against city_graphs since not every place-carrying city
     // has a graph row yet).
-    const top_5_by_places = stmtTopCitiesByPlaces.all().map((row) => {
+    const top_5_by_places = counts.slice(0, 5).map((row) => {
       const spec = CATALOG_BY_SLUG.get(row.city_slug);
       return {
         slug: row.city_slug,
@@ -1459,12 +715,12 @@ export const getStats = (_req, res) => {
     });
 
     const payload = {
-      total_cities: g.total_cities || 0,
-      total_states: g.total_states || 0,
-      total_places: p.total_places || 0,
-      total_graph_bytes: g.total_graph_bytes || 0,
-      total_nodes: g.total_nodes || 0,
-      total_edges: g.total_edges || 0,
+      total_cities: rows.length,
+      total_states: new Set(rows.map((r) => r.state).filter((state) => state !== null)).size,
+      total_places: counts.reduce((n, c) => n + c.places, 0),
+      total_graph_bytes: sum('bytes'),
+      total_nodes: sum('node_count'),
+      total_edges: sum('edge_count'),
       median_nodes_per_city,
       catalog_size: CITY_CATALOG.length,
       top_5_by_places,
@@ -1496,13 +752,13 @@ export const getCity = async (req, res) => {
     if (!CATALOG_BY_SLUG.has(slug)) {
       return error(res, `Unknown city: ${slug}`, 404);
     }
-    let row = selectRow(slug);
+    let row = await selectMeta(slug);
     if (!row) {
       // First-ever request for this city — do the Overpass hit inline.
       // ~5-15 s worst case; caller sees a single slow request then it's
       // cached forever.
       await fetchAndStoreCity(slug);
-      row = selectRow(slug);
+      row = await selectMeta(slug);
       if (!row) return error(res, 'Failed to populate city graph', 500);
     } else {
       // Auto-refresh if the row is > 30 days old. Non-blocking — the
@@ -1515,9 +771,7 @@ export const getCity = async (req, res) => {
           .finally(() => backgroundRefreshes.delete(slug));
       }
     }
-    const json = (await gunzip(row.graph)).toString('utf8');
-    const graph = JSON.parse(json);
-    return success(res, {
+    const body = await cities.run('graphAnswer', [slug, {
       slug: row.slug,
       name: row.name,
       bbox: row.bbox,
@@ -1527,9 +781,10 @@ export const getCity = async (req, res) => {
       fetched_at: row.fetched_at,
       kb: Math.round(row.bytes / 1024),
       stale: (Date.now() - (row.updated_at || row.fetched_at)) > AUTO_REFRESH_MS,
-      graph,
-    });
+    }], { signal: gone(res) });
+    return body ? sendBytes(res, body) : error(res, 'Failed to populate city graph', 500);
   } catch (err) {
+    if (err.code === 'GONE') return res.end();
     logger.error(`city-graphs get failed: ${err.message}`);
     return error(res, err.message);
   }
@@ -1551,12 +806,12 @@ export const getCityMeta = async (req, res) => {
     if (!CATALOG_BY_SLUG.has(slug)) {
       return error(res, `Unknown city: ${slug}`, 404);
     }
-    let meta = selectMeta(slug);
+    let meta = await selectMeta(slug);
     if (!meta) {
       // First-ever request for this city — do the Overpass hit inline
       // just like getCity() does. ~5-15 s worst case, cached forever after.
       await fetchAndStoreCity(slug);
-      meta = selectMeta(slug);
+      meta = await selectMeta(slug);
       if (!meta) return error(res, 'Failed to populate city graph', 500);
     } else {
       // Auto-refresh > 30 days old rows in the background — same policy
@@ -1603,10 +858,10 @@ export const getCityGraphBlob = async (req, res) => {
     if (!CATALOG_BY_SLUG.has(slug)) {
       return error(res, `Unknown city: ${slug}`, 404);
     }
-    let row = selectRow(slug);
+    let row = await selectMeta(slug);
     if (!row) {
       await fetchAndStoreCity(slug);
-      row = selectRow(slug);
+      row = await selectMeta(slug);
       if (!row) return error(res, 'Failed to populate city graph', 500);
     }
 
@@ -1615,7 +870,7 @@ export const getCityGraphBlob = async (req, res) => {
     // would still shift bytes. Cold-cache clients that already hold the
     // matching version get a 304 with no body — saves ~1.2 MB per hit.
     const updatedAt = row.updated_at || row.fetched_at || 0;
-    const etag = weakEtag(slug, updatedAt, row.graph.length);
+    const etag = weakEtag(slug, updatedAt, row.bytes);
 
     // Set headers BEFORE writing the body. Content-Encoding: gzip tells
     // the browser to run the response through its native inflater — same
@@ -1636,18 +891,19 @@ export const getCityGraphBlob = async (req, res) => {
       return;
     }
 
-    res.setHeader('Content-Length', row.graph.length);
-    return res.end(row.graph);
+    const graph = await cities.run('graph', [slug], { signal: gone(res) });
+    res.setHeader('Content-Length', graph.length);
+    return res.end(graph);
   } catch (err) {
+    if (err.code === 'GONE') return res.end();
     logger.error(`city-graphs blob failed: ${err.message}`);
     return error(res, err.message);
   }
 };
 
 // GET /api/city-graphs/:slug/places?q=&limit=20&kind=hospital,school
-// Prefix-match search on lowercased place names for the given city.
-// First request per city warms an in-memory Trie built from the DB rows,
-// so subsequent hits are O(k) where k = prefix length.
+// Fuzzy search in the names of the given city: services/cityGraphs/places.js.
+// First request per city puts its rows in order, in memory of the thread.
 //
 // Query params:
 //   q     — free-text query. Empty = "popular labels" mode.
@@ -1689,83 +945,9 @@ export const searchPlaces = async (req, res) => {
       }
     }
 
-    if (!q) {
-      // No query — return the top-N by row insertion order (stable) so
-      // the FE can still show "popular labels" on the map overlay.
-      //
-      // Fast path for heavy cities (>= 20k rows): skip the in-memory
-      // Trie warm entirely and stream the first N rows via SQL LIMIT.
-      // Uses idx_city_places_slug_name (covering) for a pure index scan.
-      //
-      // Optional kind filter runs SQL-side against
-      // idx_city_places_slug_kind so we never load rows we don't need.
-      let rows;
-      if (totalRowsForCity >= HEAVY_CITY_ROW_THRESHOLD) {
-        if (kindSet) {
-          // Build a dynamic IN(...) since the kind list is variadic and
-          // we want the composite index to take effect. Prepared per
-          // request (rare path — heavy city + kind filter) but still
-          // cheaper than warming a 20k-row Trie for a bare list request.
-          const placeholders = Array.from(kindSet).map(() => '?').join(',');
-          const sql = `
-            SELECT id, name, name_lc, kind, lat, lng FROM city_places
-             WHERE city_slug = ? AND kind IN (${placeholders})
-             ORDER BY id LIMIT ?
-          `;
-          // EXPLAIN: SEARCH city_places USING COVERING INDEX idx_city_places_slug_kind_name (city_slug=? AND kind=?)
-          rows = db.prepare(sql).all(slug, ...kindSet, limit);
-        } else {
-          rows = stmtSelectPlacesLimited.all(slug, limit);
-        }
-      } else {
-        // Small/medium city — Trie is already going to be warm for the
-        // next query anyway, so build it now to serve both requests.
-        const entry = getIndexFor(slug);
-        const filtered = kindSet
-          ? entry.rows.filter((r) => kindSet.has(String(r.kind || '').toLowerCase()))
-          : entry.rows;
-        rows = filtered.slice(0, limit);
-      }
-      return success(res, {
-        items: rows.map((r) => ({ name: r.name, kind: r.kind, lat: r.lat, lng: r.lng })),
-        total_count: totalRowsForCity,
-      });
-    }
-
-    // Fuzzy pipeline: exact → prefix (Trie) → substring → trigram.
-    // Winner-per-row scoring, then kind_weight bump, then top-N by
-    // weighted score. See KIND_WEIGHT above for tier rationale.
-    const entry = getIndexFor(slug);
-    const scored = scoreQueryAgainstIndex(entry, q);
-    // Kind filter — applied AFTER scoring so we still surface the right
-    // matches per kind (SQL-side pre-filter would break trigram overlap).
-    const rankedAll = [...scored.entries()]
-      .map(([idx, meta]) => ({
-        idx,
-        meta,
-        weighted: weightedScore(entry.rows[idx], meta.score),
-      }))
-      .filter(({ idx }) => {
-        if (!kindSet) return true;
-        const k = String(entry.rows[idx].kind || '').toLowerCase();
-        return kindSet.has(k);
-      })
-      .sort((a, b) => b.weighted - a.weighted);
-    const totalMatches = rankedAll.length;
-    const ranked = rankedAll.slice(0, limit);
-    const items = ranked.map(({ idx, meta, weighted }) => {
-      const p = entry.rows[idx];
-      return {
-        name: p.name,
-        kind: p.kind,
-        lat: p.lat,
-        lng: p.lng,
-        score: Math.round(weighted),
-        matchType: meta.matchType,
-      };
-    });
-    return success(res, { items, total_count: totalMatches });
+    return sendBytes(res, await cities.run('search', [slug, { q, limit, kinds: kindSet && [...kindSet], total: totalRowsForCity }], { signal: gone(res) }));
   } catch (err) {
+    if (err.code === 'GONE') return res.end();
     logger.error(`city-graphs places search failed: ${err.message}`);
     return error(res, err.message);
   }
@@ -1791,88 +973,15 @@ export const searchPlacesAll = async (req, res) => {
 
     if (!q) return success(res, { items: [], total_count: 0 });
 
-    const all = [];
-    let totalMatches = 0;
-    for (const spec of CITY_CATALOG) {
-      const { n } = countPlacesStmt.get(spec.slug);
-      if (n < 1) continue;
-      const entry = getIndexFor(spec.slug);
-      const scored = scoreQueryAgainstIndex(entry, q);
-      // Take this city's top-N by score, then merge across all cities
-      // and re-rank. Capping per-city keeps the merge budget bounded
-      // when many cities happen to match a common substring.
-      const cityAll = [...scored.entries()]
-        .map(([idx, meta]) => ({
-          idx,
-          meta,
-          weighted: weightedScore(entry.rows[idx], meta.score),
-        }))
-        .filter(({ idx }) => {
-          if (!kindSet) return true;
-          const k = String(entry.rows[idx].kind || '').toLowerCase();
-          return kindSet.has(k);
-        })
-        .sort((a, b) => b.weighted - a.weighted);
-      totalMatches += cityAll.length;
-      const cityTop = cityAll.slice(0, limit);
-      for (const { idx, meta, weighted } of cityTop) {
-        const p = entry.rows[idx];
-        all.push({
-          name: p.name,
-          kind: p.kind,
-          lat: p.lat,
-          lng: p.lng,
-          city_slug: spec.slug,
-          city_name: spec.name,
-          score: Math.round(weighted),
-          matchType: meta.matchType,
-        });
-      }
-    }
-
-    all.sort((a, b) => b.score - a.score);
-    return success(res, { items: all.slice(0, limit), total_count: totalMatches });
+    return sendBytes(res, await cities.run('searchAll', [CITY_CATALOG.map((c) => [c.slug, c.name]), { q, limit, kinds: kindSet && [...kindSet] }], { signal: gone(res) }));
   } catch (err) {
+    if (err.code === 'GONE') return res.end();
     logger.error(`city-graphs cross-city places search failed: ${err.message}`);
     return error(res, err.message);
   }
 };
 
 // ── Label bundle for the on-canvas overlay ────────────────────────
-// Tiered kind allow-list per zoom bucket. Top-tier always renders,
-// mid-tier turns on at zoom ≥ 3, bottom-tier at zoom ≥ 6. Matches the
-// LOD ladder the FE uses to hide labels at low canvas scales.
-const LABEL_KIND_TOP = new Set([
-  'landmark', 'mall', 'hospital', 'university', 'airport', 'heliport',
-  'train_station', 'stadium', 'museum', 'castle', 'monument',
-  'place_of_worship', 'observatory', 'lighthouse',
-  'suburb', 'neighbourhood', 'quarter', 'town',
-]);
-const LABEL_KIND_MID = new Set([
-  'hotel', 'park', 'office', 'bus_station', 'theatre', 'arts_centre',
-  'marketplace', 'zoo', 'theme_park', 'aquarium', 'gallery',
-  'courthouse', 'townhall', 'embassy', 'ferry_terminal', 'metro',
-  'tram_stop', 'community_centre', 'cinema', 'library', 'school',
-]);
-const LABEL_KIND_BOTTOM = new Set([
-  'restaurant', 'cafe', 'bar', 'bank', 'shop', 'supermarket',
-  'pharmacy', 'building', 'gym', 'spa', 'fuel', 'fast_food',
-  'nightclub', 'post_office', 'clothing', 'electronics',
-]);
-
-// EXPLAIN: SEARCH city_places USING INDEX idx_city_places_lat_lng
-// Bounded read — bbox filter on the (lat, lng) spatial index keeps
-// heavy cities (Mumbai has ~40k rows) from full-scanning per request.
-const stmtSelectPlacesBbox = db.prepare(`
-  SELECT name, kind, lat, lng FROM city_places
-   WHERE city_slug = ?
-     AND lat BETWEEN ? AND ?
-     AND lng BETWEEN ? AND ?
-`);
-
-// Same as above but pre-filtered to top-tier kinds via the composite
-// (city_slug, kind) index. Falls back to a per-row post-filter for
-// mid/bottom tiers so we can keep a single prepared handle.
 function parseBounds(raw) {
   if (!raw) return null;
   const parts = String(raw).split(',').map((s) => Number(s.trim()));
@@ -1953,60 +1062,9 @@ export const getCityLabels = async (req, res) => {
       return;
     }
 
-    // Bbox read — index seek on (lat, lng). Even in Mumbai (~40k rows)
-    // a metro-tile viewport lands ~2-5k candidate rows.
-    const rows = stmtSelectPlacesBbox.all(
-      slug, bounds.south, bounds.north, bounds.west, bounds.east,
-    );
-
-    // Tier gate. LABEL_KIND_TOP is always in. Mid/bottom flip on with
-    // the canvas scale, matching the FE LOD ladder so the BE and FE
-    // agree on "what belongs on the map right now".
-    const useMid    = zoom >= 3;
-    const useBottom = zoom >= 6;
-
-    // Center of the viewport for the distance-from-center rank tie-break.
-    // Cheap Euclidean over lat/lng is fine at metro-tile scale — the
-    // pole distortion is negligible over ~10 km.
-    const cLat = (bounds.south + bounds.north) / 2;
-    const cLng = (bounds.west  + bounds.east)  / 2;
-
-    // Score = weight − 0.15 * normDist. Weight dominates (top-tier
-    // always beats mid-tier), distance only breaks ties inside a tier.
-    // Normalised so the max distance-from-center is 1.0.
-    const diagLat = Math.max(1e-6, (bounds.north - bounds.south) / 2);
-    const diagLng = Math.max(1e-6, (bounds.east  - bounds.west)  / 2);
-
-    const scored = [];
-    for (let i = 0; i < rows.length; i++) {
-      const r = rows[i];
-      const kind = String(r.kind || '').toLowerCase();
-      // Tier gate — skip anything the current zoom shouldn't show.
-      if (LABEL_KIND_TOP.has(kind)) {
-        // always in
-      } else if (LABEL_KIND_MID.has(kind)) {
-        if (!useMid) continue;
-      } else if (LABEL_KIND_BOTTOM.has(kind)) {
-        if (!useBottom) continue;
-      } else {
-        // Unknown / low-tier kind — only surface at max zoom.
-        if (!useBottom) continue;
-      }
-      const w = weightForKind(kind);
-      const dLat = (r.lat - cLat) / diagLat;
-      const dLng = (r.lng - cLng) / diagLng;
-      const dist = Math.min(1, Math.sqrt(dLat * dLat + dLng * dLng));
-      const score = w - 0.15 * dist;
-      scored.push({ name: r.name, kind, lat: r.lat, lng: r.lng, weight: w, score });
-    }
-
-    scored.sort((a, b) => b.score - a.score);
-    const items = scored.slice(0, limit).map((r) => ({
-      name: r.name, kind: r.kind, lat: r.lat, lng: r.lng, weight: r.weight,
-    }));
-
-    return success(res, { items, total_count: scored.length });
+    return sendBytes(res, await cities.run('labels', [slug, { bounds, zoom, limit }], { signal: gone(res) }));
   } catch (err) {
+    if (err.code === 'GONE') return res.end();
     logger.error(`city-graphs labels failed: ${err.message}`);
     return error(res, err.message);
   }
