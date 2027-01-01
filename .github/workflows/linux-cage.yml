@@ -8,9 +8,50 @@ on:
 permissions:
   contents: read
 
+env:
+  JUDGE_TEST_MUST: '1'      # here the room has to open: a test that is skipped would be a wall nobody has looked at
+
 jobs:
+  first:
+    name: Does a room open
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - name: With sudo
+        run: bash scripts/judge-setup.sh install py314
+      - name: One room, and everything it says
+        if: always()
+        run: JUDGE_TEST_BREAK=1 timeout 200 node tests/judge/room/first.mjs
+      - name: What the services said
+        if: always()
+        run: |
+          sudo journalctl --no-pager -o cat -u 'sid-judge@*' | sort | uniq -c | sort -rn | head -40
+          sudo journalctl --no-pager -k | grep -iE 'audit|seccomp|apparmor|oom' | tail -20 || true
+          bash scripts/judge-setup.sh undo
+      - name: A user without any right
+        if: always()
+        run: |
+          sudo useradd -m -s /bin/bash plain
+          sudo cp -r "$PWD" /home/plain/repo && sudo chown -R plain: /home/plain/repo
+          printf '#!/bin/bash\ncd /home/plain/repo && exec sudo -u plain env HOME=/home/plain PATH="%s" JUDGE_TEST_MUST=1 "$@"\n' "$PATH" > "$HOME/as" && chmod +x "$HOME/as"
+          sudo loginctl enable-linger plain
+      - name: Without sudo
+        if: always()
+        run: '"$HOME/as" bash scripts/judge-setup.sh install py314'
+      - name: One room, and everything it says
+        if: always()
+        run: '"$HOME/as" env JUDGE_TEST_BREAK=1 timeout 200 node tests/judge/room/first.mjs'
+      - name: What the services said
+        if: always()
+        run: sudo journalctl --no-pager -o cat _UID="$(id -u plain)" | sort | uniq -c | sort -rn | head -40
+
   walls:
     name: With sudo, walls
+    needs: first
     runs-on: ubuntu-22.04-arm
     timeout-minutes: 15
     steps:
@@ -46,6 +87,7 @@ jobs:
 
   plain:
     name: Without sudo, walls
+    needs: first
     runs-on: ubuntu-22.04-arm
     timeout-minutes: 15
     steps:
@@ -57,7 +99,7 @@ jobs:
         run: |
           sudo useradd -m -s /bin/bash plain
           sudo cp -r "$PWD" /home/plain/repo && sudo chown -R plain: /home/plain/repo
-          printf '#!/bin/bash\ncd /home/plain/repo && exec sudo -u plain env HOME=/home/plain PATH="%s" "$@"\n' "$PATH" > "$HOME/as" && chmod +x "$HOME/as"
+          printf '#!/bin/bash\ncd /home/plain/repo && exec sudo -u plain env HOME=/home/plain PATH="%s" JUDGE_TEST_MUST=1 "$@"\n' "$PATH" > "$HOME/as" && chmod +x "$HOME/as"
       - name: Before the system lets its services run
         run: |
           "$HOME/as" bash scripts/judge-setup.sh plan small
@@ -79,6 +121,7 @@ jobs:
 
   measure:
     name: How exactly it measures
+    needs: first
     runs-on: ubuntu-22.04-arm
     timeout-minutes: 15
     steps:
@@ -91,6 +134,7 @@ jobs:
 
   languages:
     name: ${{ matrix.of }}
+    needs: first
     runs-on: ubuntu-22.04-arm
     timeout-minutes: 20
     strategy:
