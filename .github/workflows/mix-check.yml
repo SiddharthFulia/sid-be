@@ -1,0 +1,31 @@
+name: The mix on Linux
+
+# Runs on the kind of computer the server has. It deploys nothing and asks nobody outside.
+on:
+  push:
+    branches: ['linux-mix*']
+
+permissions:
+  contents: read
+
+jobs:
+  mix:
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - run: npm ci --no-audit --no-fund
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg && ffmpeg -version | head -1
+      - name: Does any job slow down the others
+        run: node tests/ml/stress/mix.mjs
+        env:
+          MIX_PROFILE: '1'
+          MIX_KEEP: ${{ runner.temp }}/mix
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mix
+          path: ${{ runner.temp }}/mix
