@@ -5,6 +5,7 @@ import { execFileSync, fork } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -22,8 +23,13 @@ for (const key of ['XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS', 'USER', 'LOGNA
 
 let stack, asker;
 const say = (t, text) => t.diagnostic(text);
+/** The API and the judge stay on the cores of JUDGE_TEST_CORES, like 0,1. What asks them has the others, and the rooms do what their slice says. */
+function hold() { if (process.env.JUDGE_TEST_CORES) for (const { pid } of [stack.api, stack.judge]) execFileSync('taskset', ['-a', '-cp', process.env.JUDGE_TEST_CORES, String(pid)]); }
 async function begin(env = {}) {
   stack = await startStack({ env: { ...(REAL && real), ...env } });
+  const { startJudge } = stack;
+  stack.startJudge = async (...more) => { await startJudge(...more); hold(); };
+  hold();
   asker = fork(beside('asker.mjs'), [`http://127.0.0.1:${stack.port}/api/health`]);
 }
 async function finish() { asker?.disconnect(); await stack?.close(); }
@@ -236,10 +242,11 @@ test('one address with long programs and a full line, and others with short ones
   try {
     const ip = '198.51.100.205', LONG = 12_000, runs = [];
     const row = (id) => stack.ask('SELECT startedAt, finishedAt FROM runs WHERE id = ?', id)[0];
-    for (let n = 0; n < 10; n++) { const me = stack.person({ ip }); for (let i = 0; i < 3; i++) runs.push({ me, id: (await me.post(lasting(LONG))).id }); }
-    const begun = () => runs.filter((r) => row(r.id).startedAt).length;
+    for (let n = 0; n < 10; n++) { const me = stack.person({ ip }); for (let i = 0; i < 3; i++) { const { id } = await me.post(lasting(LONG)); runs.push({ me, id, heard: me.watch(id) }); } }
+    const begun = () => runs.filter((r) => row(r.id).startedAt).length, waiting = () => runs.filter((r) => !row(r.id).finishedAt && !row(r.id).startedAt).length;
     await stack.until('the address had the place for more than half a minute', () => runs.filter((r) => row(r.id).finishedAt).length >= 3, 90_000);
     const others = async (many) => {
+      assert.ok(waiting() >= 10, `only ${waiting()} of the busy address still wait`);   // somebody listens to each, so none has left
       const from = Date.now(), had = begun(), all = await Promise.all(Array.from({ length: many }, async () => {
         const me = stack.person(), { id } = await me.post(REAL ? program("console.log('quick');") : lasting(300));
         await bytesOf(me, id);
@@ -253,6 +260,7 @@ test('one address with long programs and a full line, and others with short ones
     assert.ok(c.gives.six.turns <= 1 && c.gives.six.last < 2 * LONG + 8000, JSON.stringify(c.gives));
     assert.ok(c.gives.one.last < 2 * LONG + 2000, JSON.stringify(c.gives));
     for (const { me, id } of runs) await me.call('DELETE', `/runs/${id}`);
+    await Promise.allSettled(runs.map(({ heard }) => heard));
   } finally { await finish(); }
 });
 
@@ -285,5 +293,56 @@ test('what was built for a visitor starts again only for them, and as it was bui
       assert.equal(typeof await ms(me), 'number', 'after the judge was ended by force');
       say(t, `${lang}: compiled in ${first} ms, and started again without that`);
     }
+  } finally { await finish(); }
+});
+
+test('the disk is full for some seconds: everybody else is answered, and afterwards the line goes on by itself', { skip: REAL || !LINUX, timeout: 5 * 60_000 }, async (t) => {
+  const small = fs.mkdtempSync(path.join(os.tmpdir(), 'small-disk-')), was = process.env.TMPDIR, full = path.join(small, 'full');
+  execFileSync('sudo', ['-n', 'mount', '-t', 'tmpfs', '-o', `size=80m,mode=700,uid=${process.getuid()},gid=${process.getgid()}`, 'small', small]);
+  process.env.TMPDIR = small;
+  try {
+    await begin({ JUDGE_SLOTS: '1' });
+    const runs = [];
+    for (let i = 0; i < 4; i++) { const me = stack.person(); runs.push({ me, id: (await me.post(lasting(2000))).id }); }
+    await stack.until('one is at work and the next one is prepared', () => stack.ask("SELECT id FROM runs WHERE status = 'running'").length === 2);
+    await meanwhile(t, 'the disk is full for eight seconds', async () => {
+      const file = fs.openSync(full, 'w');
+      assert.throws(() => { for (const zeros = Buffer.alloc(64 * KB); ;) fs.writeSync(file, zeros); }, { code: 'ENOSPC' });
+      fs.closeSync(file);
+      await sleep(4000);
+      const no = await stack.person().call('POST', '/runs', lasting(300));
+      say(t, `a press meanwhile: ${no.http} ${no.code ?? ''}`);
+      await sleep(4000);
+      fs.rmSync(full);
+    });
+    assert.match(stack.judge.log, /disk is full|SQLITE_FULL|SQLITE_IOERR/, 'the judge felt it');
+    const states = () => runs.map(({ id }) => stack.ask('SELECT status, code FROM runs WHERE id = ?', id)[0]);
+    await stack.until('all four are over', () => states().every(({ status }) => status === 'done' || status === 'failed'), 60_000);
+    const from = Date.now(), end = (await stack.person().press(lasting(300))).at(-1);
+    say(t, `the four: ${states().map(({ status, code: why }) => why ?? status).join(', ')}; a new press was ready after ${Date.now() - from} ms`);
+    assert.equal(end.verdict, 'accepted', JSON.stringify(end));
+    assert.equal(stack.ask("SELECT COUNT(*) AS n FROM runs WHERE status IN ('queued', 'running')")[0].n, 0, 'nothing is left behind');
+    assert.deepEqual([stack.api.exitCode, stack.judge.exitCode], [null, null], 'both processes are the same as before');
+  } finally {
+    await finish();
+    if (was === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = was;
+    execFileSync('sudo', ['-n', 'umount', '-l', small]);
+  }
+});
+
+test('whoever deletes what they have here keeps what they have used', { timeout: 3 * 60_000 }, async (t) => {
+  await begin({ JUDGE_SLOTS: '1' });
+  try {
+    const me = stack.person(), left = async () => (await me.call('GET', '/languages')).data.limits.left.seconds, before = await left();
+    const { id } = await me.post(lasting(20_000));
+    await stack.until('at work', () => stack.ask('SELECT startedAt FROM runs WHERE id = ?', id)[0].startedAt);
+    await sleep(5000);
+    stack.api.send({ forget: id });
+    await stack.until('nothing of them is at work', () => !stack.ask("SELECT id FROM runs WHERE status IN ('queued', 'running')").length);
+    await sleep(1000);
+    const after = await left(), from = Date.now(), end = (await stack.person().press(REAL ? program("console.log('next');") : lasting(100))).at(-1);
+    say(t, `${before} s before, ${after} s after a program that was deleted after five seconds; the next one from elsewhere was ready after ${Date.now() - from} ms`);
+    assert.ok(after < before, 'its time counts');
+    assert.ok(['accepted', 'unknown'].includes(end.verdict) && Date.now() - from < 10_000, JSON.stringify(end));
   } finally { await finish(); }
 });
