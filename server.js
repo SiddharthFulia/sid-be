@@ -1,3 +1,4 @@
+import './helpers/mallocHere.js';
 import 'dotenv/config';
 import http from 'http';
 import app from './app.js';
