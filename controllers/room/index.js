@@ -15,7 +15,7 @@ import path from 'path';
 import crypto from 'crypto';
 import multer from 'multer';
 import { success, error } from '../../helpers/res_helper.js';
-import { roomStorage, withRoom } from '../../middlewares/uploads.js';
+import { endingOf, roomStorage, withRoom } from '../../middlewares/uploads.js';
 import logger from '../../helpers/logger.js';
 import { startAnalyze } from '../../services/aiVideo/roomAnalyze.js';
 import {
@@ -39,8 +39,7 @@ const storage = roomStorage({
   destination: (_req, _file, cb) => cb(null, ROOM_UPLOADS_DIR),
   filename:    (_req, file, cb) => {
     const id  = crypto.randomBytes(6).toString('hex');
-    const ext = path.extname(file.originalname || '.mp4') || '.mp4';
-    cb(null, `room_${id}${ext}`);
+    cb(null, `room_${id}${endingOf(file.originalname, '.mp4')}`);
   },
 });
 const upload = multer({
