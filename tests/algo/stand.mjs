@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 export const GB = 1024 ** 3, MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
 export const disk = { free: 500 * GB };
@@ -16,7 +17,7 @@ export const later = (ms) => { clock.ahead += ms; };
 
 const scrypt = crypto.scrypt;
 crypto.scrypt = (password, salt, length, options, done) => scrypt(password, salt, length, { ...options, N: 16, p: 1 }, done);
-const usual = { NODE_ENV: 'test', CRONS: 'off', ROOMS: 'off', RABBITMQ_URL: '', VAULT_PASSWORD: 'a test password', VAULT_JWT_SECRET: 'a test session secret', ALGO_IP_CALLS_PER_MINUTE: '1000000', ALGO_IP_WRITES_PER_MINUTE: '1000000' };
+const usual = { NODE_ENV: 'test', CRONS: 'off', ROOMS: 'off', RABBITMQ_URL: '', GROQ_API_KEY: 'nobody', VAULT_PASSWORD: 'a test password', VAULT_JWT_SECRET: 'a test session secret', ALGO_IP_CALLS_PER_MINUTE: '1000000', ALGO_IP_WRITES_PER_MINUTE: '1000000' };
 for (const [key, value] of Object.entries(usual)) process.env[key] ??= value;
 
 /** Everything the server logged. */
@@ -41,8 +42,9 @@ let file = null;
 export const look = (sql, ...given) => { file ??= openToRead(); return file.prepare(sql).all(...given); };
 export const one = (sql, ...given) => Object.values(look(sql, ...given)[0])[0];
 export async function close() { file?.close(); server.closeAllConnections(); server.close(); await algo.stopAlgo(); setTimeout(() => process.exit(), 200).unref(); }
-/** The files of data/algo in which these words lie. */
-export const lieIn = (words) => fs.readdirSync(config.DATA_DIR).filter((f) => fs.readFileSync(path.join(config.DATA_DIR, f)).includes(words));
+export const unlook = () => { file?.close(); file = null; };
+/** The files of data/algo in which these words lie. What is in the -shm are only numbers, and Windows keeps others out of it. */
+export const lieIn = (words) => fs.readdirSync(config.DATA_DIR, { withFileTypes: true }).filter((f) => f.isFile() && !f.name.endsWith('-shm') && fs.readFileSync(path.join(config.DATA_DIR, f.name)).includes(words)).map((f) => f.name);
 
 /**
  * Counts everything anew and compares it with the numbers that are kept: [] when they are the same. However a number
@@ -50,12 +52,12 @@ export const lieIn = (words) => fs.readdirSync(config.DATA_DIR).filter((f) => fs
  */
 export function wrongNumbers() {
   const same = (name, a, b) => (JSON.stringify(a) === JSON.stringify(b) ? [] : [`${name}: ${JSON.stringify(a).slice(0, 300)} is kept, ${JSON.stringify(b).slice(0, 300)} is there`]);
-  const solved = 'solved IS NOT NULL AND counted = 1';
+  const solved = 'solved IS NOT NULL AND counted > 0', since = config.dayNo(Date.now()) - config.LIMITS.countDays;       // older days are gone
   return [
     ...same('questions', look('SELECT id, stars, solved, tried, done FROM algo_questions WHERE stars + solved + tried + done > 0 ORDER BY id'),
       look(`SELECT question AS id, COUNT(star) AS stars, SUM(${solved}) AS solved, COUNT(tried) AS tried, SUM(solved IS NOT NULL AND tried IS NOT NULL) AS done FROM algo_marks GROUP BY question HAVING COUNT(star) + SUM(${solved}) + COUNT(tried) > 0 ORDER BY question`)),
-    ...same('stars by day', look('SELECT day, question, stars AS n FROM algo_days WHERE stars > 0 ORDER BY 1, 2'), look('SELECT star / 86400000 AS day, question, COUNT(*) AS n FROM algo_marks WHERE star IS NOT NULL GROUP BY 1, 2 ORDER BY 1, 2')),
-    ...same('solved by day', look('SELECT day, question, solved AS n FROM algo_days WHERE solved > 0 ORDER BY 1, 2'), look(`SELECT solved / 86400000 AS day, question, COUNT(*) AS n FROM algo_marks WHERE ${solved} GROUP BY 1, 2 ORDER BY 1, 2`)),
+    ...same('stars by day', look('SELECT day, question, stars AS n FROM algo_days WHERE stars > 0 ORDER BY 1, 2'), look('SELECT star / 86400000 AS day, question, COUNT(*) AS n FROM algo_marks WHERE star / 86400000 >= ? GROUP BY 1, 2 ORDER BY 1, 2', since)),
+    ...same('solved by day', look('SELECT day, question, solved AS n FROM algo_days WHERE solved > 0 ORDER BY 1, 2'), look(`SELECT counted AS day, question, COUNT(*) AS n FROM algo_marks WHERE ${solved} AND counted >= ? GROUP BY 1, 2 ORDER BY 1, 2`, since)),
     ...same('people', look('SELECT id, runs, texts, bytes FROM algo_people ORDER BY id'), look('SELECT id, (SELECT COUNT(*) FROM algo_runs WHERE person = p.id) AS runs, (SELECT COUNT(*) FROM algo_texts WHERE person = p.id) AS texts, (SELECT TOTAL(octet_length(body)) FROM algo_texts WHERE person = p.id) AS bytes FROM algo_people p ORDER BY id')),
     ...same('totals', look('SELECT people, guests, marks, runs, texts, bytes FROM algo_totals')[0], look('SELECT (SELECT COUNT(*) FROM algo_people) AS people, (SELECT COUNT(*) FROM algo_people WHERE guest = 1) AS guests, (SELECT COUNT(*) FROM algo_marks) AS marks, (SELECT COUNT(*) FROM algo_runs) AS runs, (SELECT COUNT(*) FROM algo_texts) AS texts, (SELECT TOTAL(octet_length(body)) FROM algo_texts) AS bytes')[0]),
     ...same('texts nobody needs', [], look('SELECT id FROM algo_texts t WHERE NOT EXISTS (SELECT 1 FROM algo_runs r WHERE r.person = t.person AND (r.code = t.id OR r.error = t.id))')),
@@ -114,3 +116,6 @@ export async function atOnce(list) {
 }
 /** A run of our own judge, as services/judge hands it over. */
 export const judged = (me, slug, more = {}) => ({ runId: crypto.randomUUID(), owner: me.owner, ip: me.ip ?? `ip-${me.from}`, slug, kind: 'submit', lang: 'python', version: '3.12', code: RUN.code, result: { verdict: 'accepted', passed: 9, total: 9, ms: 40, memory: 9_000_000, tests: [] }, ...more });
+
+// Started by itself it is a second server, for the tests that end one in the middle.
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) process.stdout.write(`at ${base}\n`);
