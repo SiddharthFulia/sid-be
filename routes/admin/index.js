@@ -25,11 +25,13 @@ import { getBoards, getBoardLines, deleteBoardLine } from '../../controllers/adm
 import { getPlayCounts, getPlayCountsOf } from '../../controllers/admin/playCounts.js';
 import { getMl } from '../../controllers/admin/ml.js';
 import careRoutes from './care.js';
+import pcRoutes from './pc.js';
 import { getPlayers, searchPlayers, getPlayersSummary, getPlayer, deletePlayer } from '../../controllers/admin/players.js';
 
 const router = Router();
 
 router.use(careRoutes);   // cleaning, restarting and deploying the server
+router.use(pcRoutes);     // the PC with the graphics card: what runs there, start and stop
 
 router.get( '/admin/server-stats', requireVault, getServerStats);
 router.get( '/admin/db-stats',     requireVault, getDbStats);
