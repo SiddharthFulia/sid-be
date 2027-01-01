@@ -9,7 +9,7 @@ const { default: assert } = await import('node:assert/strict');
 const { default: fs } = await import('node:fs');
 const { default: express } = await import('express');
 const { default: jwt } = await import('jsonwebtoken');
-const { BASH } = await import('./box.mjs');
+const { BASH, JOB_MS } = await import('./box.mjs');
 const { furnish } = await import('./furnished.mjs');
 
 const b = furnish();
@@ -39,8 +39,8 @@ const call = async (path = '', { body, key, login = token, method = body === und
   return { ...(await res.json()), status: res.status, headers: res.headers };
 };
 const events = async (id, after_ = '') => {
-  const res = await fetch(`${base}/jobs/${id}/events${after_ && `?after=${after_}`}`, { headers: { authorization: `Bearer ${token}` } });
-  const text = await res.text();
+  const res = await fetch(`${base}/jobs/${id}/events${after_ && `?after=${after_}`}`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(JOB_MS) });
+  const text = await res.text().catch((err) => { throw new Error(`no end of it (${err.name}): ${fs.readFileSync(b.file(id), 'utf8')}`); });
   return { headers: res.headers, text, lines: text.split('\n').filter((l) => l.startsWith('data: ')).map((l) => JSON.parse(l.slice(6))) };
 };
 let key;
@@ -246,4 +246,24 @@ test('a job that only listens to what was interrupted is still at work, and what
   assert.deepEqual([(await now()).end, (await call()).data.busy], [null, null]);
   write({ end: 'done', freedBytes: null, code: null, say: 'Everything runs again.' }, { step: 'item', id: 'late', state: 'done' });
   assert.deepEqual([(await now()).end, (await events(id)).lines.length], ['done', 3]);
+});
+
+test('the stream of a job that says nothing more ends with its folder, and all of them with the process', async () => {
+  const id = `${new Date().toISOString().replace(/[-:.]/g, '')}-restart-0a0b0c0e`, care = b.at(`${b.app}/data/care`), at = new Date().toISOString();
+  fs.writeFileSync(b.file(id), [{ at, step: 'start', say: 'x', kind: 'restart', ids: ['all'], by: 'script' }, { at, step: 'after', say: 'y' }].map((l) => `${JSON.stringify(l)}\n`).join(''));
+  const open = async () => {
+    const res = await fetch(`${base}/jobs/${id}/events`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(30_000) }), from = res.body.getReader();
+    assert.ok((await from.read()).value.length);
+    return async () => { while (!(await from.read()).done); return true; };      // eslint-disable-line no-await-in-loop
+  };
+  const ends = await open();
+  for (let i = 0; ; i++) { try { fs.renameSync(care, `${care}-away`); break; } catch (err) { if (i === 100) throw err; await new Promise((r) => { setTimeout(r, 100); }); } }      // eslint-disable-line no-await-in-loop
+  assert.ok(await ends());
+  fs.rmSync(care, { recursive: true, force: true });
+  fs.renameSync(`${care}-away`, care);
+
+  const last = await open();
+  closeStreams();
+  assert.ok(await last());
+  assert.ok(await (await open())(), 'one that comes only then');
 });

@@ -140,8 +140,9 @@ async function prune() {
 
 const LOOK_MS = 400, QUIET_MS = 5000, BEAT_MS = 15_000, MOST = 12;
 const streams = new Set();
+let closed = false;
 /** At the end of the process: open streams would keep server.close() waiting. */
-export function closeStreams() { for (const end of [...streams]) end(); }
+export function closeStreams() { closed = true; for (const end of [...streams]) end(); }
 
 /**
  * Sends every line after the number `after` and then what comes, until the last one. Each line is a
@@ -170,7 +171,9 @@ export async function follow(id, after, res) {
   const sizeNow = async () => { if (mine.has(id)) return mine.get(id).lines.length; try { return (await fsp.stat(fileOf(id))).size; } catch { return -1; } };
   const go = async () => {
     try {
-      const now = await sizeNow(), quiet = Date.now() - quietSince > QUIET_MS;
+      const now = await sizeNow();
+      if (now < 0 && !fs.existsSync(folder())) { over(); return; }            // nothing will ever come out of it any more
+      const quiet = Date.now() - quietSince > QUIET_MS;
       if (now !== size || quiet) {
         size = now;
         const lines = (await linesOf(id)) ?? [];
@@ -186,6 +189,7 @@ export async function follow(id, after, res) {
     if (streams.has(over)) { timer = setTimeout(go, LOOK_MS); timer.unref(); }
   };
   send(first);
+  if (closed) over();                                      // it came while the process ends
   if (streams.has(over)) await go();
   return 'sent';
 }
