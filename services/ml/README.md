@@ -480,6 +480,9 @@ reason the events of a run go a few at a time. Only the nightly copies of `sid.d
 disk that kind is left alone for an hour. When more than 20 and more than half of a kind don't fit at once, or there is nothing at all of it, nothing goes and the log says `Nothing was removed`: then the disk, the
 folder or one of the databases is not what it was (an old copy of `sid.db` was put back, for example), and a person has to look.
 
+**With a million runs** (10,000 people, 333,000 models, 3 million events, 1.7 GB) each of the 98 questions of this section finds its lines through an index: `node tests/ml/million.mjs` asks them all and turns red when one walks through a
+table. On a PC that was full with other work half of them took under 0.1 ms, the slowest of everyday use 3 ms, and changing everything of a person with a hundred runs at once 31 ms. That happens once, when an account is deleted.
+
 ## For the owner
 
 `GET /api/admin/ml` (vault): what runs and waits, runs by model, place and end for 30 days, time at work, the most memory, the highest temperature, room taken, `watching: { open, tabs, most, mostTabs, turnedAway }` (streams),
