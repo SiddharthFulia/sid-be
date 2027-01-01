@@ -44,12 +44,17 @@ export async function keepRun(who, slug, run, { by, runId = null }) {
 }
 
 // ── What there is ──
+/** The line of somebody who looks at their own, or undefined. That they were here is written down every second day. */
+function visit(who) {
+  const p = personOf(who), now = Date.now();
+  if (p && p.seen < dayNo(now) - 1) write('seen', { who, now }).catch(() => {});
+  return p;
+}
 export const shownRun = (r) => shown(r, slugs);
 export async function mine(who) {
   await ready();
-  const p = personOf(who), out = { stars: [], solved: [], tried: [] };
+  const p = visit(who), out = { stars: [], solved: [], tried: [] };
   if (!p) return out;
-  if (p.seen < dayNo(Date.now()) - 1) write('seen', { who, now: Date.now() }).catch(() => {});
   for (const m of marksOf(p.id)) {
     const slug = slugFor(m.question);
     if (m.star) out.stars.push({ slug, at: m.star });
@@ -76,7 +81,7 @@ export async function runs(who, query) {
   await ready();
   const { after, limit } = query, filters = { verdict: several(query.verdict, 'verdict', verdictNo), lang: several(query.lang, 'lang', langNo), question: questionsFor(query) };
   const most = Math.min(LIMITS.pageMost, Math.max(1, parseInt(limit, 10) || LIMITS.page)), before = after === undefined || after === '' ? Number.MAX_SAFE_INTEGER : atOf(after);
-  const p = personOf(who);
+  const p = visit(who);
   if (!p) return { runs: [], next: null, total: 0 };
   const { rows, total } = listOf(p.id, filters, before, most + 1), page = rows.slice(0, most);
   return { runs: page.map(shownRun), next: rows.length > most ? idOf(page.at(-1).at) : null, total };
