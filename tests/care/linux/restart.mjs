@@ -98,7 +98,7 @@ await run([
     for (const line of ['', 'nonsense', 'clean', 'clean /etc', 'clean pip-cache ../x', 'restart', 'restart nginx', 'restart --all', 'trash', 'trash ../sid-be', 'deploy --force']) {
       const before = pids(), r = user(`bash ~/sid-be/scripts/care.sh ${line}`); check(line === '' || r.code !== 0, `care.sh ${line || '(nothing)'}: refused`, r.all.slice(0, 300)); check(same(before, pids()), `care.sh ${line}: nothing was restarted`);
     }
-    const asRoot = root(`bash ${APP}/scripts/care.sh restart all`); check(asRoot.code !== 0 && root('pgrep -u root -f "PM2 v.*God Daemon"').code !== 0, 'as root: refused, and no PM2 of root was started', asRoot.all.slice(0, 400));
+    const asRoot = root(`bash ${APP}/scripts/care.sh restart all`); check(asRoot.code !== 0 && root('pgrep -u root -f "[P]M2 v.*God Daemon"').code !== 0, 'as root: refused, and no PM2 of root was started', asRoot.all.slice(0, 400));
     const owned = root(`find ${APP} ${H}/.pm2 ! -user ubuntu | head`).out; check(!owned.trim(), 'nothing in the app belongs to root', owned);
     const before = pids(); root(`script -qec "sudo -H -u ubuntu bash -lc 'bash ~/sid-be/scripts/care.sh restart sid-be'" /dev/null < /dev/null > /tmp/by-hand 2>&1 & line=$!; sleep 1; kill -HUP $line`);
     check(await quiet(), 'the job by hand goes on to its end without its line'); await healthy(); await ready(); onlyNew('by hand, and the line drops after a second', before, ['sid-be']);
@@ -106,7 +106,7 @@ await run([
   ['PM2 is not there', async () => {
     user('pm2 kill >/dev/null'); await sleep(1000);
     const r = user('timeout 200 bash ~/sid-be/scripts/care.sh restart all', { ms: 220_000 }); say(r.all.slice(-900));
-    check(r.code !== 0 && /PM2 is not running/.test(r.all), 'it says so, and does not start a PM2 of its own', [r.code, r.all.slice(-300)]); check(root('pgrep -f "PM2 v.*God Daemon"').code !== 0, 'none was started');
+    check(r.code !== 0 && /PM2 is not running/.test(r.all), 'it says so, and does not start a PM2 of its own', [r.code, r.all.slice(-300)]); check(root('pgrep -f "[P]M2 v.*God Daemon"').code !== 0, 'none was started');
     check(same(saved(), [...OURS, 'other-tool'].sort()), 'what PM2 has written down still has all five', saved());
     root('systemctl restart pm2-ubuntu'); check(await healthy(), 'it starts from that');
   }],

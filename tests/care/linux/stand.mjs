@@ -43,6 +43,7 @@ export async function run(parts, { quietStart = false } = {}) {
 
 export function root(line, { ms = 120_000, input } = {}) {
   // `timeout` ends the whole group: with bash alone gone, what it has started would keep this waiting for its output.
+  // Its own command line holds the whole `line`, so a pgrep or pkill -f in there has to leave itself out: [P]M2, not PM2.
   const { status, stdout, stderr, signal } = spawnSync('timeout', ['-k', '5', String(Math.ceil(ms / 1000)), 'bash', '-c', line], { encoding: 'utf8', timeout: ms + 15_000, maxBuffer: 1 << 28, input, env: { PATH: '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin', HOME: '/root', LC_ALL: 'C', GITHUB_ACTIONS: 'true' } });
   return { code: status, signal, out: stdout ?? '', err: stderr ?? '', all: `${stdout ?? ''}${stderr ?? ''}` };
 }

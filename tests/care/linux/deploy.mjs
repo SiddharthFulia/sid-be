@@ -124,7 +124,7 @@ const parts = {
       const a = await deployOfGithub(soon).ends; check(a.code !== 0 && await answers() === 'D', 'a young lock: it gives up in clear words, and changes nothing', [a.code, a.took, a.out.slice(-600)]); say(a.out.slice(-400));
       root(`touch -d '70 minutes ago' ${file}`);
       const b = await deployOfGithub(soon).ends; check(b.code === 0 && await healthy() && await answers() === 'E', 'a lock that hangs: it goes on', [b.code, b.took, b.out.slice(-600)]);
-      hangs.kill(); root('pkill -f "sleep 900"');
+      hangs.kill(); root('pkill -f "[s]leep 900"');
     }],
   ],
   start: [

@@ -47,20 +47,20 @@ await run([
   ['Somebody talks to it in a terminal', async () => {
     root(`(setsid sudo -u ubuntu python3 -c "import socket,time; s=socket.create_connection(('127.0.0.1',11434)); time.sleep(300)" run >/dev/null 2>&1 &)`); await sleep(1200);
     await refuses('in a terminal'); check(active() === 'active', 'in a terminal: it still runs');
-    root("pkill -f 'create_connection'"); await sleep(500);
+    root("pkill -f '[c]reate_connection'"); await sleep(500);
   }],
   ['A program runs out of its folder', async () => {
     root('cp /bin/sleep /usr/share/ollama/helper; (setsid /usr/share/ollama/helper 300 >/dev/null 2>&1 &)'); await sleep(500);
     const r = await job('clean', ['ollama'], { wants: null });
     say(`a strange program out of its folder: ${r.end ?? r.status} ${r.words}`);
     check(r.end !== 'done', 'used by another program: it is not removed', r.words); untouched('used by another program');
-    root('pkill -f /usr/share/ollama/helper; rm -f /usr/share/ollama/helper');
+    root("pkill -f '[/]usr/share/ollama/helper'; rm -f /usr/share/ollama/helper");
     if (!FILES.every(there)) root(`bash ${PLANT}`);
   }],
   ['Nobody can say who uses it', async () => {
     root('cp /bin/sleep /usr/share/ollama/helper; (setsid /usr/share/ollama/helper 300 >/dev/null 2>&1 &)'); await sleep(500);
     await blind(async (how) => { await refuses(how); if (active() !== 'active') { check(false, `${how}: it still runs`); root('systemctl start ollama'); } if (!FILES.every(there)) root(`bash ${PLANT}`); });
-    root('pkill -f /usr/share/ollama/helper; rm -f /usr/share/ollama/helper');
+    root("pkill -f '[/]usr/share/ollama/helper'; rm -f /usr/share/ollama/helper");
   }],
   ['Its models lie on a mounted folder', async () => {
     root(`mkdir -p /usr/share/ollama/.ollama/models/other && mount --bind ${H}/precious /usr/share/ollama/.ollama/models/other`);
