@@ -9,7 +9,7 @@ import { getChannel } from '../aiVideo/messageQueue.js';
 import { closing, ending } from '../care/work/atwork.js';
 import { QUEUES } from './config.js';
 import { executeRun, releaseActiveRuns } from './executor.js';
-import { sweepRuns, pruneOld, getRunRow, stopRun } from './runs.js';
+import { sweepRuns, pruneOld, getRunRow, sendSoon, stopRun } from './runs.js';
 import { sweepRates } from './rateLimit.js';
 
 // ── Live listeners ─────────────────────────────────────────────
@@ -90,7 +90,7 @@ function pumpInline() {
     inlineRunning += 1;
     executeRun(runId, { send: dispatch })
       .then(({ next, retryInMs, released }) => {
-        if (released) sendFirst(runId);
+        if (released) sendSoon(runId);
         if (next) publishRun(next);
         if (retryInMs) setTimeout(() => publishRun(runId), retryInMs).unref();
       })
@@ -98,8 +98,6 @@ function pumpInline() {
       .finally(() => { inlineRunning -= 1; pumpInline(); });
   }
 }
-/** It waits in the table and no message about it is under way, so the next process sends one when it starts, not after a minute and a half. */
-const sendFirst = (runId) => db.prepare("UPDATE swarm_runs SET publishedAt = 0 WHERE runId = ? AND status = 'queued'").run(runId);
 const runInline = (runId) => { if (!inline.includes(runId)) inline.push(runId); pumpInline(); };
 
 /** Send a run to the consumer. Falls back to this process if nobody is there. */
@@ -118,7 +116,7 @@ export async function publishRun(runId) {
       logger.warn('[swarm] no consumer is listening, running in the API process');
     }
   } catch (err) { ready = null; logger.warn(`[swarm] publish failed: ${err.message}`); }
-  if (closing()) { sendFirst(runId); return 'later'; }
+  if (closing()) { sendSoon(runId); return 'later'; }
   runInline(runId);
   return 'inline';
 }
@@ -172,6 +170,6 @@ export function startSwarm() {
 export function stopSwarm() {
   clearInterval(timer);
   timer = null;
-  for (const runId of inline.splice(0)) sendFirst(runId);
+  for (const runId of inline.splice(0)) sendSoon(runId);
   releaseActiveRuns();
 }

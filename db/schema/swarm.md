@@ -9,7 +9,7 @@ Times are milliseconds. `workspaceId` is a hash of the key in the browser.
 
 | Table | One row per | Notes |
 |---|---|---|
-| `swarm_runs` | message being answered | `status` queued, running, done, failed, stopped. `published = 0` waits behind an earlier run in the same chat. `heartbeatAt` older than 45 s means the runner died. `ipHash` is cleared when the run ends. Deleted with the chat |
+| `swarm_runs` | message being answered | `status` queued, running, done, failed, stopped. `published = 0` waits behind an earlier run in the same chat. `heartbeatAt` older than 45 s means the runner died. `attempt` only goes up, `given` of them were given back. `ipHash` is cleared when the run ends. Deleted with the chat |
 | `swarm_events` | step in a run | `(runId, seq)`; what the event stream replays. Kept 30 days |
 | `swarm_memories` | remembered fact | `source` agent or person, `pinned` |
 | `swarm_documents` | document | current text and `version` |

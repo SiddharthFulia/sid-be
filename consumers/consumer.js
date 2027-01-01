@@ -16,7 +16,10 @@
 //      handle(payload, ctx) may return { ack: false } to leave a message
 //      unacknowledged so the broker delivers it again. work(payload) says what
 //      that is for the owner's list: [a kind of services/care/work/kinds.js, ref],
-//      or null when it is no message for it. Then it is laid aside.
+//      or null when it is no message for it. Then it is laid aside. ctx.began() puts
+//      it into that list, with another ref if it turns out to be another one.
+//      givenUp(payload, why) is called when it is laid aside after all tries.
+//      mostMs: after that long it counts as gone wrong, whatever it does.
 //   2. Add it to the HANDLERS array below
 //   3. Push. PM2 picks up the change on the next deploy.
 //
@@ -147,8 +150,9 @@ function read(handler, msg) {
   } catch { return null; }
 }
 /** Into the queue of those that did not work out, with the reason. */
-function layAside(handler, msg, me, why) {
+function layAside(handler, msg, me, why, payload = null) {
   logger.error(`[consumer/${handler.queue}] laid aside: ${why}`);
+  try { if (payload) handler.givenUp?.(payload, why); } catch (err) { logger.error(`[consumer/${handler.queue}] ${err.message}`); }
   try {
     me.channel.sendToQueue(handler.failed, msg.content, { ...msg.properties, expiration: undefined, persistent: true, headers: { ...msg.properties.headers, 'x-why': why.slice(0, 300) } });
     me.channel.ack(msg);
@@ -158,23 +162,25 @@ function layAside(handler, msg, me, why) {
 const MOST_TRIES = 8;               // about two minutes
 const FIRST_MS = Number(process.env.CONSUMER_PAUSE_MS ?? 1000);
 const wrong = new Map();            // kind:ref → how often it went wrong here
+/** Each handler has limits of its own. Should they not hold, its place is free again all the same. */
+const inTime = (work, ms) => { let t = null; return Promise.race([work, new Promise((_, no) => { t = setTimeout(no, ms, new PermanentError(`no end after ${Math.round(ms / 1000)} s`)); })]).finally(() => clearTimeout(t)); };
 
 async function run(handler, msg, me) {
   const started = Date.now(), it = read(handler, msg);
   if (!it) { layAside(handler, msg, me, 'nobody understands it'); return; }
-  const id = `${it.kind}:${it.ref}`, work = signIn(it.kind, it.ref);
+  const id = `${it.kind}:${it.ref}`, signed = [];
   let failed = null;
   try {
-    const result = await handler.handle(it.payload, { publish, replyTo: msg.properties.replyTo, redelivered: msg.fields.redelivered });
+    const result = await inTime(handler.handle(it.payload, { publish, replyTo: msg.properties.replyTo, redelivered: msg.fields.redelivered, began: (ref = it.ref) => { signed.push(signIn(it.kind, ref)); } }), handler.mostMs);
     wrong.delete(id);
     if (result?.ack === false) return;
     try { me.channel.ack(msg); } catch { /* the line is down. It comes once more, and then there is nothing left to do */ }
     logger.info(`[consumer/${handler.queue}] handled ${it.ref} in ${Date.now() - started}ms`);
-  } catch (err) { failed = err; } finally { work.signOut(); }
+  } catch (err) { failed = err; } finally { for (const one of signed) one.signOut(); }
   if (!failed) return;
 
   const tries = (wrong.get(id) ?? 0) + 1;
-  if (failed instanceof PermanentError || tries >= MOST_TRIES) { wrong.delete(id); layAside(handler, msg, me, failed.message); return; }
+  if (failed instanceof PermanentError || tries >= MOST_TRIES) { wrong.delete(id); layAside(handler, msg, me, failed.message, it.payload); return; }
   if (wrong.size > 1000) wrong.clear();
   wrong.set(id, tries);
   logger.error(`[consumer/${handler.queue}] try ${tries} went wrong: ${failed.message}`);

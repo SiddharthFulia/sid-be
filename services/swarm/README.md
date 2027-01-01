@@ -18,6 +18,13 @@ browser ◄── SSE /runs/:id/events ── API ◄── queue: agent_replies
 ```
 
 - One run per chat at a time. Later messages wait in order.
+- A message only says that there is work. Whoever has a free place takes the run
+  of the address with the fewest answers in the making, then the one that waits
+  longest (`claimRun` in `runs.js`). So nobody gets a second place while
+  somebody else waits for a first.
+- Each claim gets a number (`attempt`) that only goes up. Signs of life, giving
+  back and the answer count only with the number that stands in the row. A run
+  has two attempts; what was given back (`given`) doesn't count as one.
 - Failed deliveries go to `agent_runs_failed_queue`. When every model lane is
   cooling down the run goes to `agent_runs_retry` and comes back by itself.
 - If the broker or the consumer is away, the API runs the job in-process.
