@@ -1,0 +1,81 @@
+// The hands of the real thing, for a Linux machine: PM2 itself starts and restarts the three
+// apps, with everything as it stands in ecosystem.config.cjs (signals, kill_timeout, treekill,
+// max_restarts). Only the environment and preload.mjs come on top. hands.mjs does the same on a
+// computer without PM2; both have the same functions.
+//
+// The server runs from the folder that ecosystem.config.cjs names, so a copy of the repository
+// has to lie there. .github/workflows/linux-check.yml shows how.
+
+import { execFile, execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
+import { ROOT } from './hands.mjs';
+
+const call = promisify(execFile), sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
+const pm2 = (...args) => call('pm2', args, { maxBuffer: 2 ** 26, env: { ...process.env, PM2_DISCRETE_MODE: 'true' } });
+
+/** Every process of this machine: { pid, ppid, age, what } */
+export const processes = () => execFileSync('ps', ['-eo', 'pid=,ppid=,etimes=,args=']).toString().trim().split('\n').map((l) => { const [, pid, ppid, age, what] = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/.exec(l); return { pid: Number(pid), ppid: Number(ppid), age: Number(age), what }; });
+
+export async function startPm2({ run, env, outside, log }) {
+  const { apps } = createRequire(import.meta.url)(path.join(ROOT, 'ecosystem.config.cjs')), home = apps[0].cwd, names = apps.map((a) => a.name);
+  for (const f of ['pids', 'signals', 'tmp']) fs.mkdirSync(path.join(run, f), { recursive: true });
+  if (!fs.existsSync(path.join(home, 'server.js'))) throw new Error(`There has to be a copy of the repository in ${home}`);
+  // The data of the run before. The folder itself may be a disk of its own.
+  const data = path.join(home, 'data');
+  fs.mkdirSync(data, { recursive: true });
+  for (const f of fs.readdirSync(data)) if (f !== 'lost+found') fs.rmSync(path.join(data, f), { recursive: true, force: true });
+  const mine = apps.map((a) => {
+    const preload = pathToFileURL(path.join(home, 'tests', 'drain', 'preload.mjs')); preload.search = new URLSearchParams({ outside, run, app: a.name });
+    return { ...a, node_args: ['--import', preload.href], env: { ...a.env, ...env, TMPDIR: path.join(run, 'tmp'), DOTENV_CONFIG_PATH: path.join(run, 'none.env') }, out_file: log, error_file: log };
+  });
+  const file = path.join(run, 'ecosystem.config.cjs');
+  fs.writeFileSync(file, `module.exports = ${JSON.stringify({ apps: mine }, null, 2)};\n`);
+  await pm2('delete', 'all').catch(() => {});
+  await pm2('start', file);
+
+  const hands = { home, run, file, real: true };
+  const list = async () => JSON.parse((await pm2('jlist')).stdout.replace(/^[^[]*(?=\[)/, ''));
+  let known = [];
+  const look = async () => { known = (await list()).map((a) => ({ name: a.name, pid: a.pid, status: a.pm2_env.status, restarts: a.pm2_env.restart_time, unstable: a.pm2_env.unstable_restarts })); return known; };
+  await look();
+  const tree = (pid) => { const all = processes(), found = pid ? [pid] : []; for (let i = 0; i < found.length; i += 1) for (const p of all) if (p.ppid === found[i]) found.push(p.pid); return found; };
+  const kill = (pid, name) => { try { process.kill(pid, name); } catch { /* gone already */ } };
+  hands.look = look;
+  hands.pid = (name) => known.find((a) => a.name === name)?.pid;
+  hands.signal = (name, what) => { const pid = hands.pid(name); if (pid) kill(pid, what); };
+  hands.tree = (name) => tree(hands.pid(name));
+  hands.restart = async ({ force = false, only } = {}) => {
+    const some = only ?? names;
+    await look();
+    if (force) {
+      // First nobody can do anything any more, then the main processes, then what they started.
+      const main = some.map(hands.pid).filter(Boolean);
+      for (const pid of main) kill(pid, 'SIGSTOP');
+      const all = main.flatMap(tree);
+      for (const pid of [...main, ...all]) kill(pid, 'SIGKILL');
+    } else await pm2('restart', ...(only ?? [file]), '--update-env');
+    for (let i = 0; i < 100; i += 1) { await look(); if (some.every((n) => known.find((a) => a.name === n)?.status === 'online')) return; await sleep(100); }
+    throw new Error(`PM2 gave up: ${JSON.stringify(known)}`);
+  };
+  /** What a deploy does on the server, without fetching anything from elsewhere. */
+  hands.deploy = async () => {
+    await call('git', ['reset', '--hard', 'HEAD'], { cwd: home });
+    await call('npm', ['install', '--omit=dev', '--no-audit', '--no-fund', '--prefer-offline'], { cwd: home, maxBuffer: 2 ** 26 });
+    await pm2('startOrRestart', file, '--update-env');
+    await sleep(300); await look();
+  };
+  hands.crash = (only) => { for (const n of only ?? names) hands.signal(n, 'SIGKILL'); };
+  hands.log = () => { try { return fs.readFileSync(log, 'utf8').slice(-4000); } catch { return ''; } };
+  hands.ready = async (url, ms = 60_000) => {
+    for (const end = Date.now() + ms; ; await sleep(50)) {
+      try { if ((await fetch(url, { signal: AbortSignal.timeout(3000) })).ok) { await look(); return; } } catch { /* not yet */ }
+      if (Date.now() > end) throw new Error(`the server does not answer: ${JSON.stringify(await look())}\n${hands.log().slice(-1500)}`);
+    }
+  };
+  hands.close = async () => { await pm2('delete', 'all').catch(() => {}); };
+  return hands;
+}
