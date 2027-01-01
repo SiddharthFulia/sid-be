@@ -85,6 +85,9 @@ export const readLarge = (small, { limit, shape, files }) => async function read
   try {
     const pieces = await gather(req, limit, known ? length : 0);
     req.body = whole(await reading.run('parse', [pieces, { shape, files }], { give: pieces.map((p) => p.buffer) }));
-  } catch (err) { return next(Object.assign(err, { type: err.type ?? err.data?.type })); }
+  } catch (err) {
+    if (err.code === 'TOO_MUCH') Object.assign(err, { status: 413, type: 'entity.too.large' });
+    return next(Object.assign(err, { type: err.type ?? err.data?.type }));
+  }
   return next();
 };

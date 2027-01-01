@@ -8,6 +8,7 @@ import http from 'node:http';
 import routes from '../../routes/index.js';
 import { AT_ONCE, heldNow, inLine } from '../../services/limits/atOnce.js';
 import { LARGE, SMALL, smallBodies, workerBody } from '../../services/limits/bodies.js';
+import { reading } from '../../services/limits/readLarge.js';
 
 const MB = 1024 * 1024;
 const TOO_MUCH = 'That is too much for one request. 200 KB is the most.';
@@ -196,6 +197,16 @@ test('whatever is wrong with a body, the answer is a sentence', async () => {
     assert.ok(no.http >= 400 && no.http < 500, `${at} ${body.slice(0, 20)}: ${no.http}`);
     assert.doesNotMatch(no.message, /header check|unsupported|parameter|klingon|zip|JSON at|JSON input|depth/i, `${at} ${body.slice(0, 20)}`);
   }
+});
+
+test('a body that fills the memory of its thread is refused, read once, and the next one is fine', async (t) => {
+  const run = reading.run.bind(reading);
+  let asked = 0;
+  t.mock.method(reading, 'run', (...job) => { asked += 1; return asked === 1 ? run('notThere').catch(() => { throw Object.assign(new Error('it took too much memory'), { code: 'TOO_MUCH' }); }) : run(...job); });
+  const at = 'POST /summarize', [method, path] = at.split(' '), headers = await allowed(at);
+  const no = await send(method, path, headers, filled(MB)), fine = await send(method, path, headers, filled(MB));
+  assert.deepEqual([no.http, no.message, asked], [413, LARGE[at].says, 2]);
+  assert.ok(fine.http !== 413 && fine.http < 500, `${fine.http}`);
 });
 
 test('a request that brings nothing gets a sentence from every route too', async () => {
