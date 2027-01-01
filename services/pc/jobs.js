@@ -10,6 +10,10 @@ import { ALL, DO, ENDS, LABELS, LIMITS, MODES, PROGRAMS, labelOf, sentence } fro
 
 const MINUTE = 60_000;
 const UP = ['running', 'waiting'];
+// When this server ends before the PC has said how it went. They also stand in the lines as `died`, for a server that was
+// ended by force: the next one finds the job without an end and says the last of them (services/care/jobs.js).
+const NOT_OUT = 'The server restarted before the order went out to the PC, so nothing was done there. Please press again.';
+const OUT = 'The server restarted after the order had gone out to the PC, so it never heard how it ended. Look at what runs there now.';
 
 export class PcError extends Error {
   constructor(status, code, message, more = {}) { super(message); Object.assign(this, { status, code, more }); }
@@ -29,6 +33,7 @@ export function readPress(body) {
 }
 
 export function createJobs({ line, state, openJob, quietMs = 5 * MINUTE, mono = () => performance.now(), onChange = () => {} }) {
+  let closed = false;
   const running = new Map();    // n -> { n, press, names, log, taken, handed, timer }
   let pressed = [];             // when, in the last minute
 
@@ -45,7 +50,7 @@ export function createJobs({ line, state, openJob, quietMs = 5 * MINUTE, mono = 
   /** Without a word for so long nobody can say how it went. */
   const wait = (r) => {
     clearTimeout(r.timer);
-    r.timer = setTimeout(() => end(r, 'failed', 'NO_WORD', 'The PC took the order, but did not say how it ended. Look at what runs there now.'), quietMs);
+    r.timer = setTimeout(() => end(r, 'failed', 'NO_WORD', 'The order went out to the PC, but it did not say how it ended. Look at what runs there now.'), quietMs);
     r.timer.unref?.();
   };
 
@@ -59,6 +64,7 @@ export function createJobs({ line, state, openJob, quietMs = 5 * MINUTE, mono = 
   return {
     press(body) {
       const press = readPress(body);
+      if (closed) throw new PcError(503, 'RESTARTING', 'The server is restarting. Please press again in a minute.', { retryAfterMs: 15_000 });
       if (!line.on()) throw new PcError(409, 'PC_OFF', 'The PC is off or not connected, so nothing can be done there right now.');
       const off = (name) => state.of(name)?.state === 'off';
       const names = press.program === ALL ? PROGRAMS.filter((name) => !off(name)) : [press.program];
@@ -72,7 +78,7 @@ export function createJobs({ line, state, openJob, quietMs = 5 * MINUTE, mono = 
 
       const log = openJob({ kind: 'pc', ids: [press.program], do: press.do, mode: press.mode, say: title(press) });
       for (const r of others) end(r, 'failed', 'FORCED', 'Replaced by an order to do it at once.');
-      log.line({ step: 'affected', items: names.map((id) => ({ id, label: LABELS[id], work: state.of(id)?.work ?? [] })) });
+      log.line({ step: 'affected', items: names.map((id) => ({ id, label: LABELS[id], work: state.of(id)?.work ?? [] })), died: NOT_OUT });
       const r = { press, names, log, taken: false, handed: false, last: '' };
       line.give(press, (n) => { r.n = n; running.set(n, r); });
       onChange();
@@ -84,7 +90,7 @@ export function createJobs({ line, state, openJob, quietMs = 5 * MINUTE, mono = 
       const r = running.get(n);
       if (!r) return;
       r.taken = true;
-      r.log.line({ step: 'taken', say: 'The PC has the order.' });
+      r.log.line({ step: 'taken', say: 'The order is on its way to the PC.', died: OUT });      // written before the answer goes out
       wait(r);
     },
     /** From the line: a minute is over. */
@@ -122,6 +128,10 @@ export function createJobs({ line, state, openJob, quietMs = 5 * MINUTE, mono = 
     },
     /** The job that is at work for a program, if there is one. */
     of: (name) => at([name])[0]?.log.job.id ?? null,
-    close() { for (const r of running.values()) clearTimeout(r.timer); },
+    /** This server ends, and the orders with it: each job says what is known. */
+    close() {
+      closed = true;
+      for (const r of [...running.values()]) end(r, 'failed', 'RESTARTED', r.taken ? OUT : NOT_OUT);
+    },
   };
 }

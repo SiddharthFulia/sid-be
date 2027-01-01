@@ -43,7 +43,7 @@ export function createPc({ open = openJob, times = {}, mono, wall } = {}) {
     work: () => (line.on() ? state.work().map((w) => ({ id: w.id, kind: w.kind, label: `${KINDS[w.kind]} on the PC (${labelOf(w.program)})`, where: 'pc', startedAt: w.startedAt, progress: w.progress, normal: 'goes-on', force: 'goes-on' })) : []),
     /** Called whenever one of the two above may look different. Gives back how to stop that. */
     onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); },
-    close() { line.close(); jobs.close(); },
+    close() { jobs.close(); line.close(); },
   };
 }
 
