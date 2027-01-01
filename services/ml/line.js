@@ -21,7 +21,7 @@ import { Job, close } from './job.js';
 import { Arrivals, paces } from './pace.js';
 import { available, runsChanged, tables } from './schema.js';
 import { Diary } from './store.js';
-import { hangUp, note, quietFor, say } from './stream.js';
+import { hangUp, isSentAway, note, quietFor, say } from './stream.js';
 import { Window } from './window.js';
 
 const GAP_MS = 50;                                      // between two runs
@@ -163,7 +163,7 @@ export class Lane {
   }
   /** The first few runs with a file in the line get a small window, so that their pieces are here when their turn comes. A line to somebody's home is slower than any training, so several of them send at the same time. */
   lookAhead(list, now) {
-    const first = [], files = list.filter((run) => run.kind === 'file');
+    const first = [], files = list.filter((run) => run.kind === 'file' && !isSentAway(run.id));
     // Whoever hasn't been there for a minute isn't asked for pieces first: the next one begins without waiting for that.
     while (files.length && first.length < PIECES.aheads) { const run = files.shift(); if (!this.aheadOf(run.id) && quietFor(run.id, run.queuedAt) > 6 * PIECES.awayMs) this.pause(run, 'away'); else first.push(run); }
     for (const { id } of [...this.ahead]) if (!first.some((run) => run.id === id)) this.forget(id);
