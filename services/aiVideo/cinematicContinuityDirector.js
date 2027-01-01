@@ -19,9 +19,9 @@
 // outputs onto job rows + job_logs.
 
 import fs from 'fs/promises';
-import { spawn } from 'child_process';
 import path from 'path';
 import os from 'os';
+import { program } from '../care/work/programs.js';
 
 // ─── Constants ──────────────────────────────────────────────────────
 
@@ -470,7 +470,7 @@ export async function extractContinuityFrames(mp4Path, tmpDir) {
   // Probe duration so we don't ask ffmpeg for a time past the start.
   const probeOut = await new Promise((resolve, reject) => {
     let buf = '';
-    const proc = spawn('ffprobe', [
+    const proc = program('ffprobe', [
       '-v', 'error',
       '-show_entries', 'format=duration',
       '-of', 'default=noprint_wrappers=1:nokey=1',
@@ -491,7 +491,7 @@ export async function extractContinuityFrames(mp4Path, tmpDir) {
         const args = duration > 0
           ? ['-y', '-ss', String(seekFromEnd), '-i', mp4Path, '-frames:v', '1', '-q:v', '2', framePath]
           : ['-y', '-sseof', `-${offset}`, '-i', mp4Path, '-frames:v', '1', '-q:v', '2', framePath];
-        const proc = spawn('ffmpeg', args);
+        const proc = program('ffmpeg', args);
         proc.on('error', reject);
         proc.on('close', code => code === 0 ? resolve() : reject(new Error(`ffmpeg exit ${code}`)));
       });
