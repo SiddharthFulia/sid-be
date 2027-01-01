@@ -4,7 +4,8 @@
 //
 //   runs      whose it is, in which state, for how long. Small lines: the whole line of waiting people is read often
 //   orders    the program and its tests, gone as soon as the run is over
-//   results   what the page gets
+//   results   what the page gets, as the finished bytes, and the little of it that goes into the history. One that is given to
+//             the same program again stands here once, for all of them (`made`)
 //   pace      how long a press took until now, for honest waiting times
 //   judge     one line: the judge was here at `beatAt`, with so many slots and these languages
 //
@@ -15,7 +16,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import Database from 'better-sqlite3';
-import { DATA_DIR, KEEP } from './config.js';
+import { DATA_DIR, KEEP, MB } from './config.js';
+import { briefOf, finished } from './short.js';
 
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS runs (
@@ -38,6 +40,7 @@ const SCHEMA = `
     judge      TEXT,                             -- who works on it
     stop       INTEGER NOT NULL DEFAULT 0,
     again      INTEGER NOT NULL DEFAULT 0,       -- 1: its result may be given to the same program once more
+    made       TEXT,                             -- which run made its result: itself, or the first one with this program
     cpuMs      INTEGER NOT NULL DEFAULT 0,
     kept       INTEGER NOT NULL DEFAULT 0,       -- 1: it goes into the history of its visitor
     told       INTEGER NOT NULL DEFAULT 0,       -- 1: its time is counted, 2: the history of its visitor has it too
@@ -48,17 +51,19 @@ const SCHEMA = `
   CREATE INDEX IF NOT EXISTS idx_runs_ip     ON runs(ip, status);
   CREATE INDEX IF NOT EXISTS idx_runs_same   ON runs(same, finishedAt) WHERE again = 1;
   CREATE INDEX IF NOT EXISTS idx_runs_told   ON runs(finishedAt) WHERE told < 2;
+  CREATE INDEX IF NOT EXISTS idx_runs_made   ON runs(made) WHERE made IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS idx_runs_begun  ON runs(startedAt) WHERE startedAt IS NOT NULL;
   CREATE INDEX IF NOT EXISTS idx_runs_old    ON runs(finishedAt);
   CREATE TABLE IF NOT EXISTS orders  (id TEXT PRIMARY KEY NOT NULL, body TEXT NOT NULL) WITHOUT ROWID;
-  CREATE TABLE IF NOT EXISTS results (id TEXT PRIMARY KEY NOT NULL, body TEXT NOT NULL) WITHOUT ROWID;
+  CREATE TABLE IF NOT EXISTS results (id TEXT PRIMARY KEY NOT NULL, brief TEXT NOT NULL, body BLOB NOT NULL);
   CREATE TABLE IF NOT EXISTS pace    (name TEXT PRIMARY KEY NOT NULL, ms REAL NOT NULL, n INTEGER NOT NULL, at INTEGER NOT NULL) WITHOUT ROWID;
   CREATE TABLE IF NOT EXISTS judge   (id INTEGER PRIMARY KEY CHECK (id = 1), name TEXT NOT NULL, beatAt INTEGER NOT NULL, body TEXT NOT NULL);
   CREATE TRIGGER IF NOT EXISTS runs_gone AFTER DELETE ON runs BEGIN
     DELETE FROM orders WHERE id = OLD.id;
-    DELETE FROM results WHERE id = OLD.id;
+    DELETE FROM results WHERE id = OLD.made AND NOT EXISTS (SELECT 1 FROM runs WHERE made = OLD.made);
   END;`;
 
-const LIGHT = 'id, owner, ip, status, code, kind, lang, version, slug, same, guess, queuedAt, startedAt, finishedAt, attempt, turn, judge, stop, again, cpuMs, kept, told, saved';
+const LIGHT = 'id, owner, ip, status, code, kind, lang, version, slug, same, guess, queuedAt, startedAt, finishedAt, attempt, turn, judge, stop, again, made, cpuMs, kept, told, saved';
 const ACTIVE = "status IN ('queued', 'running')";
 
 let open = null;
@@ -67,18 +72,20 @@ export function tables() {
   if (open) return open;
   fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
   const db = new Database(path.join(DATA_DIR, 'judge.db'), { timeout: 3000 });
+  db.pragma('auto_vacuum = INCREMENTAL');              // before the first table: room that is free goes back to the disk (sweep)
   db.pragma('journal_mode = WAL');
   db.pragma('synchronous = NORMAL');
   db.pragma('secure_delete = ON');
   db.pragma('journal_size_limit = 16777216');
   db.exec(SCHEMA);
   const q = Object.fromEntries(Object.entries({
-    add: `INSERT INTO runs (id, owner, ip, status, kind, lang, version, slug, same, guess, kept, queuedAt, finishedAt) VALUES (@id, @owner, @ip, @status, @kind, @lang, @version, @slug, @same, @guess, @kept, @queuedAt, @finishedAt)`,
+    add: `INSERT INTO runs (id, owner, ip, status, kind, lang, version, slug, same, guess, kept, made, queuedAt, finishedAt) VALUES (@id, @owner, @ip, @status, @kind, @lang, @version, @slug, @same, @guess, @kept, @made, @queuedAt, @finishedAt)`,
     addOrder: 'INSERT INTO orders (id, body) VALUES (@id, @body)',
-    addResult: 'INSERT INTO results (id, body) VALUES (@id, @body) ON CONFLICT (id) DO UPDATE SET body = @body',
+    addResult: 'INSERT INTO results (id, brief, body) VALUES (@id, @brief, @body) ON CONFLICT (id) DO UPDATE SET brief = @brief, body = @body',
     one: `SELECT ${LIGHT} FROM runs WHERE id = @id`,
     order: 'SELECT body FROM orders WHERE id = @id',
-    result: 'SELECT body FROM results WHERE id = @id',
+    result: 'SELECT r.id, r.body FROM runs JOIN results r ON r.id = runs.made WHERE runs.id = @id',
+    brief: 'SELECT r.brief FROM runs JOIN results r ON r.id = runs.made WHERE runs.id = @id',
     dropOrder: 'DELETE FROM orders WHERE id = @id',
     waiting: `SELECT ${LIGHT} FROM runs WHERE status = 'queued' ORDER BY queuedAt`,
     running: `SELECT ${LIGHT} FROM runs WHERE status = 'running'`,
@@ -86,20 +93,21 @@ export function tables() {
     ofOwner: `SELECT COUNT(*) AS n FROM runs WHERE owner = @owner AND ${ACTIVE}`,
     ofAddress: `SELECT COUNT(*) AS n FROM runs WHERE ip = @ip AND ${ACTIVE}`,
     served: 'SELECT owner, MAX(startedAt) AS at FROM runs WHERE finishedAt > @from GROUP BY owner',
-    sameDone: `SELECT ${LIGHT} FROM runs WHERE same = @same AND again = 1 AND finishedAt > @from ORDER BY finishedAt DESC LIMIT 1`,
+    newest: 'SELECT ip FROM runs WHERE startedAt IS NOT NULL ORDER BY startedAt DESC LIMIT 1',
+    sameDone: `SELECT id FROM runs WHERE same = @same AND again = 1 AND finishedAt > @from ORDER BY finishedAt DESC LIMIT 1`,
     // The step that decides who works on it: only one can change the line.
     claim: "UPDATE runs SET status = 'running', judge = @judge, startedAt = @at, attempt = attempt + 1, turn = turn + 1 WHERE id = @id AND status = 'queued' AND stop = 0",
     // Only the judge who has it may end it or give it back.
-    end: 'UPDATE runs SET status = @status, code = @code, finishedAt = @at, again = @again, cpuMs = cpuMs + @cpuMs, judge = NULL WHERE id = @id AND status = \'running\' AND judge = @judge',
+    end: 'UPDATE runs SET status = @status, code = @code, finishedAt = @at, again = @again, made = @made, cpuMs = cpuMs + @cpuMs, judge = NULL WHERE id = @id AND status = \'running\' AND judge = @judge',
     giveBack: "UPDATE runs SET status = 'queued', judge = NULL, startedAt = NULL, attempt = attempt - @free, cpuMs = cpuMs + @cpuMs WHERE id = @id AND status = 'running' AND judge = @judge",
     lost: "UPDATE runs SET status = 'queued', judge = NULL, startedAt = NULL WHERE status = 'running' AND judge <> @judge",
-    endWaiting: "UPDATE runs SET status = @status, code = @code, finishedAt = @at WHERE id = @id AND status = 'queued'",
+    endWaiting: "UPDATE runs SET status = @status, code = @code, made = @made, finishedAt = @at WHERE id = @id AND status = 'queued'",
     askStop: `UPDATE runs SET stop = 1 WHERE id = @id AND ${ACTIVE}`,
     untold: `SELECT ${LIGHT} FROM runs WHERE told < 2 AND finishedAt IS NOT NULL ORDER BY finishedAt LIMIT 50`,
     counted: 'UPDATE runs SET told = 1 WHERE id = @id AND told = 0',
     tell: 'UPDATE runs SET told = 2, saved = @saved WHERE id = @id',
     stops: "SELECT id, stop FROM runs WHERE status = 'running'",
-    old: 'DELETE FROM runs WHERE finishedAt < @before',
+    old: 'DELETE FROM runs WHERE id IN (SELECT id FROM runs WHERE finishedAt < @before ORDER BY finishedAt LIMIT 20)',
     ofAll: 'SELECT id FROM runs WHERE owner = @owner',
     drop: 'DELETE FROM runs WHERE owner = @owner',
     pace: 'SELECT ms, n FROM pace WHERE name = @name',
@@ -116,23 +124,24 @@ export function closeTables() { open?.db.close(); open = null; }
 export const newId = () => randomBytes(16).toString('base64url');
 const step = (fn) => { const { db, q } = tables(); return db.transaction(() => fn(q)).immediate(); };
 
-/** A new one, in the line or, with a result, over already. */
-export function add(run, order, result = null) {
+const keepResult = (q, id, result) => q.addResult.run({ id, brief: JSON.stringify(briefOf(result)), body: finished(result) });
+
+/** A new one in the line. made: the run whose result it gets, when the same program was here already. Then it is over. */
+export function add(run, order) {
   step((q) => {
-    q.add.run({ slug: null, kept: 0, finishedAt: null, status: 'queued', ...run });
-    if (result) q.addResult.run({ id: run.id, body: JSON.stringify(result) });
+    q.add.run({ slug: null, kept: 0, made: null, finishedAt: null, status: 'queued', ...run });
     // Also one that is over keeps its order until the history has it.
     q.addOrder.run({ id: run.id, body: JSON.stringify(order) });
   });
 }
 export const runOf = (id) => tables().q.one.get({ id }) ?? null;
 export const orderOf = (id) => { const row = tables().q.order.get({ id }); return row ? JSON.parse(row.body) : null; };
-export const resultOf = (id) => { const row = tables().q.result.get({ id }); return row ? JSON.parse(row.body) : null; };
-/** The result of the same program with the same tests, when there is a good one. */
-export function sameResult(same, now = Date.now()) {
-  const row = tables().q.sameDone.get({ same, from: now - KEEP.sameMs });
-  return row ? resultOf(row.id) : null;
-}
+/** What the page gets, as it was written down: { text, same } or null. same: another run made it. */
+export function textOf(id) { const row = tables().q.result.get({ id }); return row ? { text: row.body, same: row.id !== id } : null; }
+/** verdict, passed, total, ms, memory, error and failed. */
+export function briefly(id) { const row = tables().q.brief.get({ id }); return row ? JSON.parse(row.brief) : null; }
+/** The run that has the result of the same program with the same tests, when there is a good one. */
+export const sameRun = (same, now = Date.now()) => tables().q.sameDone.get({ same, from: now - KEEP.sameMs })?.id ?? null;
 
 /** Everything the order of the line needs, as it was in one moment: a press that begins between two looks would stand in both lists. */
 export function line(now = Date.now()) {
@@ -140,16 +149,16 @@ export function line(now = Date.now()) {
   return db.transaction(() => {
     const waiting = q.waiting.all(), running = q.running.all();
     const served = new Map(waiting.length ? q.served.all({ from: now - 10 * 60_000 }).map((r) => [r.owner, r.at]) : []);
-    return { waiting, running, served };
+    return { waiting, running, served, last: waiting.length ? q.newest.get()?.ip : null };
   }).deferred();
 }
 
 export const claim = (id, judge, at = Date.now()) => tables().q.claim.run({ id, judge, at }).changes === 1;
 /** It is over. false: somebody else has it by now, or it was deleted. */
-export function end(id, judge, { status = 'done', code = null, result = null, again = false, cpuMs = 0 }, at = Date.now()) {
+export function end(id, judge, { status = 'done', code = null, result = null, made = result && id, again = false, cpuMs = 0 }, at = Date.now()) {
   return step((q) => {
-    if (!q.end.run({ id, judge, status, code, at, again: again ? 1 : 0, cpuMs: Math.round(cpuMs) }).changes) return false;
-    if (result) q.addResult.run({ id, body: JSON.stringify(result) });
+    if (!q.end.run({ id, judge, status, code, at, made, again: again ? 1 : 0, cpuMs: Math.round(cpuMs) }).changes) return false;
+    if (result) keepResult(q, id, result);
     return true;
   });
 }
@@ -159,8 +168,8 @@ export const giveBack = (id, judge, { free = false, cpuMs = 0 } = {}) => tables(
 export const takeBack = (judge) => tables().q.lost.run({ judge }).changes;
 /** One that never began. false: it has begun by now. */
 export const endWaiting = (id, status, code, result = null, at = Date.now()) => step((q) => {
-  if (!q.endWaiting.run({ id, status, code, at }).changes) return false;
-  if (result) q.addResult.run({ id, body: JSON.stringify(result) });
+  if (!q.endWaiting.run({ id, status, code, at, made: result && id }).changes) return false;
+  if (result) keepResult(q, id, result);
   return true;
 });
 export const askStop = (id) => tables().q.askStop.run({ id }).changes === 1;
@@ -195,8 +204,21 @@ export function learn(run, ms, at = Date.now()) { step((q) => { for (const name 
 export const beat = (name, body, at = Date.now()) => tables().q.beat.run({ name, at, body: JSON.stringify(body) });
 export const judgeNow = () => { const row = tables().q.judge.get(); return row ? { name: row.name, beatAt: row.beatAt, ...JSON.parse(row.body) } : null; };
 
-export function sweep(now = Date.now()) {
-  const { q } = tables();
+// ── The size of the file ────────────────────────────────────────
+
+const number = (name) => tables().db.pragma(name, { simple: true });
+/** Bytes that are in use. */
+export const size = () => (number('page_count') - number('freelist_count')) * number('page_size');
+
+/**
+ * One small step of tidying up, because whoever wants to write meanwhile has to wait for it: what is older than an hour goes,
+ * then the oldest as long as the file is too large, and then the room goes back to the disk. → is there more to do?
+ */
+export function tidy(now = Date.now(), most = KEEP.fileBytes * 0.75) {
+  const { db, q } = tables();
+  if (q.old.run({ before: now - KEEP.doneMs }).changes) return true;
+  if (size() > most && q.old.run({ before: Number.MAX_SAFE_INTEGER }).changes) return true;
+  if (number('freelist_count') * number('page_size') > 4 * MB) { db.pragma(`incremental_vacuum(${MB / number('page_size')})`); return true; }
   q.oldPace.run({ before: now - 30 * 86_400_000 });
-  return q.old.run({ before: now - KEEP.doneMs }).changes;
+  return false;
 }
