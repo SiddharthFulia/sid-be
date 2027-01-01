@@ -64,6 +64,13 @@ test('a loop without an end: a submit stops there, a run tries every test', asyn
   assert.ok(run.result.total === 2 && statuses(run).every((s) => s === 'slow'));
 });
 
+test('a right answer that comes after the limit is too slow, and a submit ends there', async () => {
+  const { result } = await go({ code: code.late(2300) });
+  assert.deepEqual([result.verdict, result.tests[0].status, result.tests[0].fault.fault, result.passed], ['time', 'slow', 'slow', 0]);
+  assert.ok(result.tests[0].ms > result.tests[0].limit);
+  assert.ok(result.tests.slice(1).every((t) => t.status === 'skipped'));
+});
+
 test('a program that ends by itself in the middle', async () => {
   const { result } = await go({ kind: 'run', code: code.untilMany("process.stderr.write('I am going\\n'); process.exit(7)"), only: undefined, own: [{ [ARG]: MANY }, { [ARG]: [1] }] });
   const [bad, good] = result.tests.slice(-2);
