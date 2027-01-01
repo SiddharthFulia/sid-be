@@ -65,6 +65,12 @@ test('what is behind the open ends is there by name', () => {
   assert.deepEqual([...has].filter((a) => a.startsWith('/api/proxy/') && !a.endsWith('*') && !own.includes(a)), [], 'services/nasa.js does not know these');
 });
 
+test('where an order can be sent again with its key, the guide says so, and the key is read before the limit counts', () => {
+  const takes = found.filter((r) => r.guards.includes('orderKey')), said = entries.filter((e) => e.params.some((p) => p.name === 'Idempotency-Key')).map(nameOf);
+  assert.deepEqual(takes.map((r) => r.name).sort(), said.sort()); assert.equal(takes.length, 24);
+  for (const { name, guards } of takes) { const at = guards.indexOf('orderKey'), limit = guards.findIndex((g) => g === 'countVisitor' || g === 'limitAssist'); assert.ok(limit < 0 || at < limit, name); }
+});
+
 test('no address stands there twice, but for the lookups that share one', () => {
   const seen = new Set(), twice = [];
   for (const e of entries) { const name = `${nameOf(e)} ${e.tool_name || ''}`; if (seen.has(name)) twice.push(name); seen.add(name); }
