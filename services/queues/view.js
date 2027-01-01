@@ -7,6 +7,7 @@ import logger from '../../helpers/logger.js';
 import { db } from '../aiVideo/db.js';
 import { WAITS_FOR_PC } from '../aiVideo/roomStore.js';
 import { listAllQueues } from '../rabbitmq/managementApi.js';
+import { signs } from '../pc/signs.js';
 import { LANES } from './lanes.js';
 import { plain } from './log.js';
 import { can } from './messages.js';
@@ -19,7 +20,7 @@ export const NAMES = [...Object.keys(LANES), ...Object.keys(OTHERS)];
 const DAY = 86_400_000;
 const iso = (ms) => (Number.isFinite(ms) && ms > 0 ? new Date(ms).toISOString() : null);
 const middle = (list) => (list.length ? [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)] : null);
-const places = { keepalive: 2 };
+const places = { keepalive: 1 };
 
 // ── What was ordered: a short view of the job's own row ─────────
 
@@ -116,7 +117,7 @@ function ofMessages(queue, since) {
     typicalMs: middle(took), oldestAt: iso(waits.oldest), lastError: wrong?.error ? { at: iso(wrong.finished_at), text: plain(wrong.error) } : null, broker: atBroker(lane.at),
   };
 }
-const AT = { agents: ['agent_runs'] };
+const AT = { agents: ['agent_runs'], learning: ['ml_queue'] };
 function ofOthers(queue, since) {
   const o = OTHERS[queue], c = countsOf(queue, since), last = lastOf(queue);
   return {
@@ -124,11 +125,13 @@ function ofOthers(queue, since) {
     lastError: last.failed?.error ? { at: iso(last.failed.finishedAt), text: plain(last.failed.error) } : null, broker: atBroker(AT[queue] ?? []),
   };
 }
+// Which of the kinds of work that the PC speaks of (services/pc/words.js) a line is.
+const AT_PC = { video: 'video', image: 'picture', lipsync: 'lipsync', audio: 'sound', mesh: 'model3d', deepfake: 'face', room: 'room', download: 'download', live: 'live', learning: 'training' };
 /** Where the owner's day begins. At most two days ago, otherwise midnight in UTC. */
 export const dayOf = (since, now = Date.now()) => (Number.isFinite(since) && since <= now && since >= now - 2 * DAY ? since : Math.floor(now / DAY) * DAY);
-const linesNow = (since) => NAMES.map((queue) => (Object.hasOwn(OTHERS, queue) ? ofOthers(queue, since) : ofMessages(queue, since)));
-/** `messages`: whether the table is there. */
-export async function lines(since) { await askBroker(); return { lines: linesNow(since), since, messages: !!table() }; }
+const linesNow = (since) => NAMES.map((queue) => ({ ...(Object.hasOwn(OTHERS, queue) ? ofOthers(queue, since) : ofMessages(queue, since)), kind: AT_PC[queue] ?? null }));
+/** `messages`: whether the table is there. `pc`: whether it is on, when it last spoke, and for each `kind` whether its program runs. */
+export async function lines(since) { await askBroker(); return { lines: linesNow(since), since, messages: !!table(), pc: signs.look() }; }
 
 // ── While somebody watches ──────────────────────────────────────
 
@@ -139,11 +142,12 @@ export function changes(was, now) {
   const items = now.items.filter((i) => before.get(i.id) !== json(i));
   const gone = was.items.filter((i) => !is.has(i.id) && !(full && i.queuedAt <= last.queuedAt)).map((i) => i.id);
   const old = new Map(was.lines.map((l) => [l.queue, json(l)])), changed = now.lines.filter((l) => old.get(l.queue) !== json(l));
-  return items.length || gone.length || changed.length || was.messages !== now.messages ? { lines: changed, items, gone, ...(was.messages !== now.messages && { messages: now.messages }) } : null;
+  const pc = ({ on, runs }) => json([on, runs]), more = { ...(was.messages !== now.messages && { messages: now.messages }), ...(pc(was.pc) !== pc(now.pc) && { pc: now.pc }) };      // it speaks every few seconds, that is no news
+  return items.length || gone.length || changed.length || Object.keys(more).length ? { lines: changed, items, gone, ...more } : null;
 }
 const groups = new Map();              // what they look at → { filter, since, last, fns }
 let timer = null;
-const look = ({ filter, since }) => ({ lines: linesNow(since), since, messages: !!table(), ...page(filter) });
+const look = ({ filter, since }) => ({ lines: linesNow(since), since, messages: !!table(), pc: signs.look(), ...page(filter) });
 function tick() {
   askBroker();
   for (const g of groups.values()) {
