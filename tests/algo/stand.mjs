@@ -1,0 +1,101 @@
+// The whole app (app.js) with empty databases, talked to over HTTP. The questions are those of the real list. The clock
+// and the free disk are ours, also in the thread that writes: it gets every time from here.
+import '../ownFolder.mjs';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+
+export const GB = 1024 ** 3, MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
+export const disk = { free: 500 * GB };
+fs.statfsSync = () => ({ bavail: disk.free, bsize: 1 });
+const real = Date.now.bind(Date);
+export const clock = { ahead: 0 };
+Date.now = () => real() + clock.ahead;
+export const later = (ms) => { clock.ahead += ms; };
+
+const scrypt = crypto.scrypt;
+crypto.scrypt = (password, salt, length, options, done) => scrypt(password, salt, length, { ...options, N: 16, p: 1 }, done);
+const usual = { NODE_ENV: 'test', CRONS: 'off', ROOMS: 'off', RABBITMQ_URL: '', VAULT_PASSWORD: 'a test password', VAULT_JWT_SECRET: 'a test session secret', ALGO_IP_CALLS_PER_MINUTE: '1000000', ALGO_IP_WRITES_PER_MINUTE: '1000000' };
+for (const [key, value] of Object.entries(usual)) process.env[key] ??= value;
+
+/** Everything the server logged. */
+export const log = [];
+if (process.env.SHOW_LOG !== 'yes') for (const how of ['log', 'info', 'warn', 'error', 'debug']) console[how] = (...parts) => { log.push(parts.map((p) => (typeof p === 'string' ? p : JSON.stringify(p))).join(' ')); };
+
+const { default: app } = await import('../../app.js');
+export const { db: accounts } = await import('../../services/aiVideo/db.js');
+export const algo = await import('../../services/algo/index.js');
+export const store = await import('../../services/algo/store.js');
+export const config = await import('../../services/algo/config.js');
+export const { questions } = await import('../../services/algo/list.js');
+export const { keep } = await import('../../services/algo/fromJudge.js');
+const { openToRead } = await import('../../services/algo/file.js');
+const { signVaultToken } = await import('../../services/auth/vault.js');
+const server = await new Promise((r, no) => { const s = app.listen(Number(process.env.ALGO_PORT) || 0, '127.0.0.1', (err) => (err ? no(err) : r(s))); });
+export const base = `http://127.0.0.1:${server.address().port}/api`;
+export const SLUGS = [...questions().keys()];
+
+let file = null;
+/** Looks into data/algo/algo.db, on a connection of its own. */
+export const look = (sql, ...given) => { file ??= openToRead(); return file.prepare(sql).all(...given); };
+export const one = (sql, ...given) => Object.values(look(sql, ...given)[0])[0];
+export async function close() { file?.close(); server.closeAllConnections(); server.close(); await algo.stopAlgo(); setTimeout(() => process.exit(), 200).unref(); }
+/** The files of data/algo in which these words lie. */
+export const lieIn = (words) => fs.readdirSync(config.DATA_DIR).filter((f) => fs.readFileSync(path.join(config.DATA_DIR, f)).includes(words));
+
+/**
+ * Counts everything anew and compares it with the numbers that are kept: [] when they are the same. However a number
+ * came to be wrong, this finds it.
+ */
+export function wrongNumbers() {
+  const same = (name, a, b) => (JSON.stringify(a) === JSON.stringify(b) ? [] : [`${name}: ${JSON.stringify(a).slice(0, 300)} is kept, ${JSON.stringify(b).slice(0, 300)} is there`]);
+  const solved = 'solved IS NOT NULL AND counted = 1';
+  return [
+    ...same('questions', look('SELECT id, stars, solved, tried, done FROM algo_questions WHERE stars + solved + tried + done > 0 ORDER BY id'),
+      look(`SELECT question AS id, COUNT(star) AS stars, SUM(${solved}) AS solved, COUNT(tried) AS tried, SUM(solved IS NOT NULL AND tried IS NOT NULL) AS done FROM algo_marks GROUP BY question HAVING COUNT(star) + SUM(${solved}) + COUNT(tried) > 0 ORDER BY question`)),
+    ...same('stars by day', look('SELECT day, question, stars AS n FROM algo_days WHERE stars > 0 ORDER BY 1, 2'), look('SELECT star / 86400000 AS day, question, COUNT(*) AS n FROM algo_marks WHERE star IS NOT NULL GROUP BY 1, 2 ORDER BY 1, 2')),
+    ...same('solved by day', look('SELECT day, question, solved AS n FROM algo_days WHERE solved > 0 ORDER BY 1, 2'), look(`SELECT solved / 86400000 AS day, question, COUNT(*) AS n FROM algo_marks WHERE ${solved} GROUP BY 1, 2 ORDER BY 1, 2`)),
+    ...same('people', look('SELECT id, runs, texts, bytes FROM algo_people ORDER BY id'), look('SELECT id, (SELECT COUNT(*) FROM algo_runs WHERE person = p.id) AS runs, (SELECT COUNT(*) FROM algo_texts WHERE person = p.id) AS texts, (SELECT TOTAL(octet_length(body)) FROM algo_texts WHERE person = p.id) AS bytes FROM algo_people p ORDER BY id')),
+    ...same('totals', look('SELECT people, guests, marks, runs, texts, bytes FROM algo_totals')[0], look('SELECT (SELECT COUNT(*) FROM algo_people) AS people, (SELECT COUNT(*) FROM algo_people WHERE guest = 1) AS guests, (SELECT COUNT(*) FROM algo_marks) AS marks, (SELECT COUNT(*) FROM algo_runs) AS runs, (SELECT COUNT(*) FROM algo_texts) AS texts, (SELECT TOTAL(octet_length(body)) FROM algo_texts) AS bytes')[0]),
+    ...same('texts nobody needs', [], look('SELECT id FROM algo_texts t WHERE NOT EXISTS (SELECT 1 FROM algo_runs r WHERE r.person = t.person AND (r.code = t.id OR r.error = t.id))')),
+    ...same('texts that are missing', [], look('SELECT at FROM algo_runs r WHERE (code IS NOT NULL AND NOT EXISTS (SELECT 1 FROM algo_texts t WHERE t.id = r.code AND t.person = r.person)) OR (error IS NOT NULL AND NOT EXISTS (SELECT 1 FROM algo_texts t WHERE t.id = r.error AND t.person = r.person))')),
+    ...same('marks of nobody', [], look('SELECT person FROM algo_marks WHERE person NOT IN (SELECT id FROM algo_people)')),
+    ...same('newest runs that are gone', [], look('SELECT id FROM algo_newest n WHERE NOT EXISTS (SELECT 1 FROM algo_runs r WHERE r.person = n.person AND r.at = n.at)')),
+  ];
+}
+
+export const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
+export async function until(what, test, ms = 30_000) {
+  for (const end = performance.now() + ms; ;) { const v = await test(); if (v) return v; if (performance.now() > end) throw new Error(`timed out: ${what}\n${log.slice(-10).join('\n')}`); await sleep(15); }
+}
+export const PAGE = 'http://localhost:3170', PASS = 'quiet otters swim';
+let people = 0;
+const newKey = () => crypto.randomBytes(24).toString('hex');
+export const address = () => { people += 1; return `10.7.${people >> 8}.${people & 255}`; };
+export const owner = { authorization: `Bearer ${signVaultToken()}` };
+
+/** Somebody at a browser of their own, with a key and a cookie jar. */
+export function browser(more = {}) {
+  const me = { cookie: null, key: newKey(), from: address(), ...more };
+  me.ask = async (method, url, body, { headers = {}, origin = PAGE, raw } = {}) => {
+    const all = { origin, 'x-real-ip': me.from, ...(method === 'GET' ? {} : { 'content-type': 'application/json', 'x-player': '1' }), ...(me.cookie ? { cookie: `sid_player=${me.cookie}` } : {}), 'x-client-key': me.key, ...headers };
+    for (const name of Object.keys(all)) if (all[name] === null) delete all[name];
+    const res = await fetch(base + url, { method, headers: all, body: raw ?? (body === undefined ? undefined : JSON.stringify(body)) });
+    const [, token, age] = /^sid_player=([^;]*); Max-Age=(\d+)/.exec(res.headers.get('set-cookie') ?? '') ?? [];
+    if (age !== undefined) me.cookie = age === '0' ? null : token;
+    const text = await res.text(); let json = null; try { json = JSON.parse(text); } catch { /* not JSON */ }
+    return { http: res.status, headers: res.headers, text, ...json };
+  };
+  me.get = (url, opts) => me.ask('GET', `/algo${url}`, undefined, opts);
+  me.post = (url, body = {}, opts) => me.ask('POST', `/algo${url}`, body, opts);
+  me.put = (url, body = {}, opts) => me.ask('PUT', `/algo${url}`, body, opts);
+  me.drop = (url, body = {}, opts) => me.ask('DELETE', `/algo${url}`, body, opts);
+  me.star = (slug, on = true) => (on ? me.put : me.drop)(`/stars/${slug}`);
+  me.run = (slug, run = {}, opts) => me.post('/runs', { slug, ...RUN, ...run }, opts);
+  me.join = async (id) => { const r = await me.ask('POST', '/player/join', { id, name: `Ada ${id}`, password: PASS }); if (r.http !== 201) throw new Error(`join: ${r.http} ${r.text}`); return r; };
+  me.login = async (id) => { const r = await me.ask('POST', '/player/login', { id, password: PASS }); if (r.http !== 200) throw new Error(`login: ${r.http} ${r.text}`); return r; };
+  return me;
+}
+export const RUN = { kind: 'submit', lang: 'python', verdict: 'accepted', passed: 9, total: 9, ms: 12, memory: 3_000_000, failed: null, error: null, code: 'def solve(rows):\n    return sorted(rows)\n' };
+/** A run of our own judge, as services/judge hands it over. */
+export const judged = (me, slug, more = {}) => ({ runId: crypto.randomUUID(), owner: me.owner, ip: me.ip ?? `ip-${me.from}`, slug, kind: 'submit', lang: 'python', version: '3.12', code: RUN.code, result: { verdict: 'accepted', passed: 9, total: 9, ms: 40, memory: 9_000_000, tests: [] }, ...more });
