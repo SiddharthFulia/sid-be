@@ -25,7 +25,8 @@ import { assertRoom } from '../../services/diskRoom.js';
 import { sizeOf } from '../../services/editor/storage.js';
 import { checkUrl } from '../../services/swarm/safeFetch.js';
 import logger from '../../helpers/logger.js';
-import { NO_ROOM, combineVideos } from '../../services/ffmpeg/combine.js';
+import { NO_ROOM } from '../../services/ffmpeg/combine.js';
+import { startCombine } from '../../services/ffmpeg/combineJob.js';
 import {
   createCombine, getCombine, listCombines, updateCombine, deleteCombine,
 } from '../../services/ffmpeg/combineStore.js';
@@ -124,37 +125,9 @@ export const postCreate = async (req, res) => {
     const inheritVault = resolved.some(r => r.vault) ? 1 : 0;
     const job = createCombine({ sources: resolved, title, vault: inheritVault });
 
-    // Fire-and-forget — controller returns immediately with the jobId;
-    // FE polls /status/:id. ffmpeg writes progress/log into the row +
-    // job_logs table for the live log feed.
-    (async () => {
-      updateCombine(job.id, { status: 'processing', progress: 0 });
-      try {
-        const result = await combineVideos(job.id, resolved.map(r => r.url), {
-          onLog: (line) => appendJobLog(job.id, 'combine', line),
-          onProgress: (pct) => updateCombine(job.id, { progress: pct }),
-        });
-        updateCombine(job.id, {
-          status:      'completed',
-          progress:    100,
-          strategy:    result.strategy,
-          outputPath:  result.outputPath,
-          fileSize:    result.sizeBytes,
-          completedAt: new Date().toISOString(),
-        });
-        appendJobLog(job.id, 'combine', `Combine ${job.id} complete (${(result.sizeBytes / 1024 / 1024).toFixed(1)} MB, ${result.strategy})`);
-        logger.info(`combine done jobId=${job.id} size=${result.sizeBytes} strategy=${result.strategy}`);
-      } catch (err) {
-        const why = withoutPaths(err?.message || err);
-        updateCombine(job.id, {
-          status:      'failed',
-          error:       why.slice(0, 800),
-          completedAt: new Date().toISOString(),
-        });
-        appendJobLog(job.id, 'combine', `Failed: ${why}`);
-        logger.warn(`combine failed jobId=${job.id}: ${err?.message || err}`);
-      }
-    })();
+    // The answer goes out at once with the jobId, the page asks /status/:id. After a restart
+    // of the server the work begins again by itself (services/care/work/long.js).
+    startCombine(job.id);
 
     return success(res, { jobId: filmId(job.id), status: job.status });
   } catch (err) {
