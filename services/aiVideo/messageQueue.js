@@ -14,7 +14,7 @@
 
 import amqplib from 'amqplib';
 import logger from '../../helpers/logger.js';
-import { forget, order, sendAgain, sendWith } from './orders.js';
+import { forget, order, sendAgain, sendWith } from '../queues/send.js';
 
 const RABBITMQ_URL = process.env.RABBITMQ_URL || '';
 const QUEUE_FAST = 'video_fast_queue';
@@ -85,18 +85,22 @@ function scheduleReconnect() {
 }
 
 async function ensureChannel() {
-  if (channel) return channel;
   if (!isConfigured()) return null;
+  // Before the queues are there nobody gets the channel: what is sent to a queue that isn't there is confirmed and lost.
   if (connecting) return connecting;
+  if (channel) return channel;
 
   connecting = (async () => {
+    let line = null;
     try {
-      connection = await amqplib.connect(RABBITMQ_URL, { heartbeat: 30 });
+      line = await amqplib.connect(RABBITMQ_URL, { heartbeat: 30 });
+      connection = line;
       connection.on('error', (err) => logger.error('RabbitMQ connection error', err.message));
       connection.on('close', () => {
         // Heartbeat timeout, broker restart, or remote close. Clear our
         // cached refs and schedule a reconnect with backoff. Skipped if
         // we're already shutting down (graceful exit cleanup runs once).
+        if (connection !== line) return;              // one that was given up below
         connection = null;
         channel = null;
         if (!shuttingDown) {
@@ -105,13 +109,14 @@ async function ensureChannel() {
         }
       });
 
-      channel = await connection.createConfirmChannel();      // the broker says when it has a message
+      const made = await line.createConfirmChannel();         // the broker says when it has a message
+      channel = made;
       channel.on('error', (err) => logger.error('RabbitMQ channel error', err.message));
       // A broker-side channel error closes only the channel. Drop the whole
       // connection then, so the reconnect path above hands out a working one.
       channel.on('close', () => {
-        channel = null;
-        if (!shuttingDown) connection?.close().catch(() => {});
+        if (channel === made) channel = null;
+        if (!shuttingDown) line.close().catch(() => {});
       });
       // assertExchange / assertQueue are idempotent: they create on first use,
       // verify on subsequent calls. Safe to run on every BE boot.
@@ -175,6 +180,9 @@ async function ensureChannel() {
       await channel.bindQueue('ml_failed_queue', EXCHANGE_ML_DLX, '');
       await channel.assertQueue(QUEUE_ML, { durable: true, deadLetterExchange: EXCHANGE_ML_DLX });
 
+      // Videos that are watched (services/sentinel). Another program takes them, and declares it like this.
+      await channel.assertQueue('live.process', { durable: true });
+
       logger.info('RabbitMQ ready — video/image/lipsync/audio/mesh/deepfake/yt/room/ml queues connected');
       setImmediate(sendAgain);                                 // what could not be sent while it was away
       return channel;
@@ -182,6 +190,8 @@ async function ensureChannel() {
       logger.error('RabbitMQ connect failed (workers will fall back to HTTP polling)', err.message);
       connection = null;
       channel = null;
+      line?.close().catch(() => {});                          // or each try leaves an open one behind, and the broker allows only so many
+      scheduleReconnect();
       return null;
     } finally {
       connecting = null;
@@ -267,7 +277,7 @@ function queueFor({ provider, role }) {
  */
 async function send(queue, message, done = () => {}) {
   if (!isConfigured()) return false;
-  const body = Buffer.from(JSON.stringify({ ...message, enqueuedAt: Date.now() }));
+  const body = Buffer.from(JSON.stringify({ enqueuedAt: Date.now(), ...message }));
   let wrong = 'broker unavailable';
   for (let attempt = 1; attempt <= PUBLISH_MAX_ATTEMPTS; attempt++) {
     const ch = await ensureChannel();
@@ -282,23 +292,25 @@ async function send(queue, message, done = () => {}) {
   logger.error(`RabbitMQ: nothing could be sent to ${queue}: ${wrong}`);
   return false;
 }
-sendWith(send);
+sendWith(send, async (queue) => { const ch = await ensureChannel(); return ch ? (await ch.checkQueue(queue)).messageCount : null; });
 
-// Orders that only come to the PC this way (orders.js). Resolves to true when it was sent. When not, it is sent later.
+// What only comes to the PC this way (services/queues). Resolves to true when it was sent. When not, it is sent later.
 // Without a broker in the settings there is no PC that listens.
-const toPc = (lane, id, queue, message) => (isConfigured() ? order(lane, id, queue, message) : Promise.resolve(false));
+const toPc = (lane, id, message) => (isConfigured() ? order(lane, id, message) : Promise.resolve(false));
 
-export const publishImageJob = ({ imageId, type, engine, presetId }) => toPc('image', imageId, QUEUE_IMAGE, { imageId, type, engine, presetId });
+export const publishImageJob = ({ imageId, type, engine, presetId }) => toPc('image', imageId, { imageId, type, engine, presetId });
 /** The worker pulls the full row of each of these over HTTP. */
-export const publishLipsyncJob = ({ jobId, model }) => toPc('lipsync', jobId, QUEUE_LIPSYNC, { jobId, model });
-export const publishAudioJob = ({ jobId, kind, model }) => toPc('audio', jobId, QUEUE_AUDIO, { jobId, kind, model });
-export const publishMeshJob = ({ jobId, model }) => toPc('mesh', jobId, QUEUE_MESH, { jobId, model });
+export const publishLipsyncJob = ({ jobId, model }) => toPc('lipsync', jobId, { jobId, model });
+export const publishAudioJob = ({ jobId, kind, model }) => toPc('audio', jobId, { jobId, kind, model });
+export const publishMeshJob = ({ jobId, model }) => toPc('mesh', jobId, { jobId, model });
+/** A video that is watched for people (services/sentinel). */
+export const publishLiveJob = (payload) => toPc('live', payload.sessionId, payload);
 /** Vault-gated lane; only the password-holder reaches this code path. */
-export const publishDeepfakeJob = ({ jobId, kind, model }) => toPc('deepfake', jobId, QUEUE_DEEPFAKE, { jobId, kind, model });
-export const publishRoomJob = ({ jobId, kind = 'room-render' }) => toPc('room', jobId, QUEUE_ROOM, { jobId, kind });
+export const publishDeepfakeJob = ({ jobId, kind, model }) => toPc('deepfake', jobId, { jobId, kind, model });
+export const publishRoomJob = ({ jobId, kind = 'room-render' }) => toPc('room', jobId, { jobId, kind });
 /** Here the visitor is told at once when it can't be sent, so it isn't sent later. */
 export async function publishYtJob({ jobId }) {
-  const sent = await toPc('download', jobId, QUEUE_YT, { jobId });
+  const sent = await toPc('download', jobId, { jobId });
   if (!sent) forget('download', jobId);
   return sent;
 }
@@ -311,5 +323,5 @@ export const publishMlJob = ({ runId }) => send(QUEUE_ML, { runId });
 /** The same for videos: a message that gets lost costs the time until the PC asks over HTTP. */
 export async function publishJob({ provider, role, jobId, videoId }) {
   const target = queueFor({ provider, role });
-  return target ? send(target, { jobId: jobId || videoId, videoId: videoId || jobId, provider, role }) : false;
+  return target ? toPc('video', videoId || jobId, { jobId: jobId || videoId, videoId: videoId || jobId, provider, role }) : false;
 }
