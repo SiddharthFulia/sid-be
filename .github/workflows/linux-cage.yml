@@ -188,7 +188,7 @@ jobs:
       - run: time bash scripts/judge-setup.sh install ${{ matrix.tools }}
       - name: Every version does the same things
         run: timeout 900 node tests/judge/room/languages.mjs ${{ matrix.run }}
-      - name: What a visitor reads as memory, counted in three ways
+      - name: What a visitor reads as memory, and what the program holds
         if: always()
         run: timeout 400 node tests/judge/room/memory.mjs ${{ matrix.run }}
       - name: The judge's own programs
