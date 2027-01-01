@@ -104,7 +104,9 @@ test('at the door: runs at work first, one in four is whoever waits longest, and
   const came = [], MB = 2 ** 20, gone = () => new Error('gone'), ask = (name, atWork, bytes = 4 * MB) => { const req = new EventEmitter(), one = {}; return { req, one, over: enter(req, { bytes, window: { atWork }, one }, gone).then(() => came.push(name), (err) => came.push(`${name} ${err.message}`)) }; };
   const from = performance.now(), list = [ask('0', false), ...['a', 'b', 'c'].map((n) => ask(n, false)), ...['W', 'X', 'Y', 'Z'].map((n) => ask(n, true))];
   assert.ok(waitNow() > 600, `${waitNow()} ms`);
+  const full = waitNow();
   list[2].req.emit('close'); list[3].one.end(new Error('not wanted'));
+  assert.ok(waitNow() <= full - 190, `their 8 MB are not waited for any more: ${full} ms before, ${waitNow()} now`);
   await Promise.all(list.map((l) => l.over));
   const took = performance.now() - from;
   same(came.slice(0, 3), ['0', 'b gone', 'c not wanted']);
