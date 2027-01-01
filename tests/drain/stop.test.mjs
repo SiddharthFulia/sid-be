@@ -161,8 +161,9 @@ test('by force in the middle of a restart with notice: the list says before what
   assert.deepEqual(shown.map((i) => i.force).sort(), ['begins-again', 'ends']);
   await S.kill();
   await asked;
-  S.free('ffmpeg');
   await S.start();
+  await S.until('picked up', () => states(name, combine.id).at(-1) === 'picked-up');
+  S.free('ffmpeg');
   await S.until('settled', () => S.log(name).at(-1)?.step === 'settled');
   assert.equal(states(name, cut.id).at(-1), 'cut');
   assert.deepEqual(states(name, combine.id).slice(-3), ['kept', 'picked-up', 'done']);
