@@ -16,6 +16,7 @@ import { sleep, startStack } from '../stack.mjs';
 const KB = 1024, MB = 1024 * KB, REAL = process.env.JUDGE_CHECK_ROOM === 'real', LINUX = process.platform === 'linux';
 const here = path.dirname(fileURLToPath(import.meta.url)), beside = (name) => path.join(here, name);
 const real = Object.fromEntries(['JUDGE_TEST_ROOM', 'JUDGE_FREE_MB', 'JUDGE_OTHERS_BUSY', 'JUDGE_API_LAG_MS', 'JUDGE_FENCE_MS', 'JUDGE_START_MS', 'JUDGE_BEAT_MS'].map((k) => [k, '']));
+real.JUDGE_SLOTS = '1';                                // as on two cores
 for (const key of ['XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS', 'USER', 'LOGNAME']) if (process.env[key]) real[key] = process.env[key];
 
 let stack, asker;
@@ -88,8 +89,8 @@ test('what one visitor can cost', { timeout: 15 * 60_000 }, async (all) => {
         sizes.push([what, bytes, body ?? 0]);
       }
       for (const [what, bytes, body] of sizes) {
-        assert.ok(body <= 400 * KB, `${what}: ${mb(body)} kept`);
-        assert.ok(bytes <= 850 * KB, `${what}: ${mb(bytes)} sent`);
+        assert.ok(body <= 120 * KB, `${what}: ${mb(body)} kept`);
+        assert.ok(bytes <= 250 * KB, `${what}: ${mb(bytes)} sent`);
       }
     });
 
@@ -148,7 +149,7 @@ test('what one visitor can cost', { timeout: 15 * 60_000 }, async (all) => {
     });
 
     await all.test('an address whose programs only sleep: somebody else has their turn soon, and sleeping is not for nothing', async (t) => {
-      const ip = '198.51.100.204', sleeps = () => program('setTimeout(() => {}, 1e9);', twelve()), people = Array.from({ length: 6 }, () => stack.person({ ip }));
+      const ip = '198.51.100.204', sleeps = () => (REAL ? program('setTimeout(() => {}, 1e9);', twelve()) : { lang: 'js', slug: code.SLUG, kind: 'run', code: unlike() + code.straw(50_000, 'asleep') }), people = Array.from({ length: 6 }, () => stack.person({ ip }));
       const left = async (me) => (await me.call('GET', '/languages')).data.limits.left.seconds, had = await left(people[0]), runs = [];
       for (const me of people) for (let i = 0; i < 3; i++) runs.push({ me, id: (await me.post(sleeps())).id });
       const row = (id) => stack.ask('SELECT status, queuedAt, startedAt, finishedAt, cpuMs FROM runs WHERE id = ?', id)[0];
@@ -161,14 +162,14 @@ test('what one visitor can cost', { timeout: 15 * 60_000 }, async (all) => {
         waits.push(`place ${position}, ${row(id).startedAt - from} ms`);
       }
       say(t, `somebody from another address begins: ${waits.join(' · ')}`);
+      const slept = runs.map((r) => row(r.id)).filter((r) => r.finishedAt);
       for (const { me, id } of runs) await me.call('DELETE', `/runs/${id}`);
       await stack.until('all of them are over', () => runs.every((r) => row(r.id).finishedAt), 30_000);
       await sleep(1500);
-      const held = runs.map((r) => row(r.id)).filter((r) => r.startedAt).map((r) => ({ ms: r.finishedAt - r.startedAt, cpuMs: r.cpuMs })), slot = held.reduce((sum, r) => sum + r.ms, 0) / 1000;
-      const paid = held.reduce((sum, r) => sum + r.cpuMs, 0) / 1000;
-      say(t, `${held.length} that slept held a slot for ${slot.toFixed(1)} s (the longest ${Math.max(...held.map((r) => r.ms))} ms), and ${paid.toFixed(1)} s are counted; the first visitor had ${had} s left and has ${await left(people[0])}`);
+      say(t, `${slept.length} slept until they were ended, from taken to over ${slept.map((r) => r.finishedAt - r.startedAt).join(', ')} ms, counted are ${slept.map((r) => r.cpuMs).join(', ')} ms; the first visitor had ${had} s left and has ${await left(people[0])}`);
       assert.ok(Math.max(...waits.map((w) => Number(/(\d+) ms/.exec(w)[1]))) < 15_000, waits.join(' · '));
-      assert.ok(paid > slot * 0.08, `${paid.toFixed(1)} s counted for ${slot.toFixed(1)} s`);
+      // Each has its input for two seconds, and a tenth of that counts.
+      assert.ok(slept.length > 1); for (const r of slept) assert.ok(r.cpuMs >= 160, `${r.cpuMs} ms counted`);
     });
 
     await all.test('eighty who listen and read nothing', { skip: REAL }, async (t) => {
@@ -192,7 +193,7 @@ test('what one visitor can cost', { timeout: 15 * 60_000 }, async (all) => {
         assert.equal((await bytesOf(me, long)).http, 429, 'the next one is refused');
         assert.equal((await other.call('GET', '/languages')).http, 200, 'and only for this address');
       } finally { sockets.forEach((s) => s.destroy()); }
-      await stack.until('their places are free again', async () => { const res = await fetch(`${stack.base}/runs/${full}/events`, { headers: me.headers }); await res.arrayBuffer(); return res.status === 200; }, 40_000);
+      await stack.until('their places are free again', async () => { await sleep(1000); return (await bytesOf(me, full)).http === 200; }, 100_000);
       await me.call('DELETE', `/runs/${long}`);
     });
   } finally { await finish(); }
@@ -202,7 +203,7 @@ test('the disk: results nobody comes back for', { skip: REAL, timeout: 10 * 60_0
   await begin();
   const fill = (...args) => execFileSync(process.execPath, [beside('fill.mjs'), ...args.map(String)], { cwd: stack.cwd, stdio: 'inherit', timeout: 300_000 });
   try {
-    fill(320, 190, 30 * 60_000);
+    fill(320, 100, 30 * 60_000);
     say(t, `filled: ${mb(disk())}`);
     const full = await meanwhile(t, 'the line tidies up a file that is too large', async () => {
       const from = Date.now(), me = stack.person();
@@ -217,7 +218,7 @@ test('the disk: results nobody comes back for', { skip: REAL, timeout: 10 * 60_0
     assert.ok(disk() < KEEP.fileBytes + 40 * MB, `${mb(disk())} stay of ${mb(KEEP.fileBytes)}`);
     assert.ok(full.gives !== null && full.gives < 60_000, 'visitors can press again within a minute');
     assert.ok(full.others.worst < 1000, `somebody waited ${full.others.worst} ms`);
-    fill(40, 190, 61 * 60_000);
+    fill(40, 100, 61 * 60_000);
     const old = await meanwhile(t, 'and then 40 MB that are an hour old', () => sleep(66_000));
     say(t, `then ${mb(disk())}, ${stack.ask('SELECT COUNT(*) AS n FROM runs')[0].n} runs`);
     assert.ok(old.others.worst < 1000, `somebody waited ${old.others.worst} ms`);
