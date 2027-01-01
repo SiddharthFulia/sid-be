@@ -51,6 +51,9 @@ const unlike = () => `// ${randomBytes(9).toString('hex')}\n`;
 const program = (text, tests = [{ input: '' }], more = {}) => ({ lang: 'js', code: unlike() + text, tests, ...more });
 const twelve = (input = () => '') => Array.from({ length: 12 }, (_, n) => ({ input: input(n) }));
 const prints = (what, n) => `process.stdout.write(${what}.repeat(${n}));`;
+/** It has the place for so long: the real room computes all the time, the other one only waits. */
+const lasting = (ms) => (REAL ? program('for (;;) {}', Array.from({ length: Math.ceil(ms / 15_700) }, () => ({ input: '' })), { time: Math.min(10_000, Math.round((ms - 700) / 1.5)) })
+  : { lang: 'js', slug: code.SLUG, kind: 'run', only: ['Only the 0'], code: unlike() + code.straw(ms) });
 /** What a visitor gets of a run, in bytes, and how it ended. */
 async function bytesOf(me, id) {
   const res = await fetch(`${stack.base}/runs/${id}/events`, { headers: me.headers, signal: AbortSignal.timeout(120_000) });
@@ -112,7 +115,7 @@ test('what one visitor can cost', { timeout: 15 * 60_000 }, async (all) => {
       assert.ok(c.others.worst < 500, `somebody waited ${c.others.worst} ms`);
     });
 
-    await all.test('the same program again and again costs no room on the disk', { skip: REAL }, async (t) => {
+    await all.test('the same program again and again costs no room on the disk', async (t) => {
       const order = program(LARGEST, twelve()), first = stack.person();
       await bytesOf(first, (await first.post(order)).id);
       const was = disk(), ip = '198.51.100.201', results = () => stack.ask('SELECT COUNT(*) AS n, COALESCE(SUM(length(body)), 0) AS size FROM results')[0], had = results();
@@ -126,9 +129,9 @@ test('what one visitor can cost', { timeout: 15 * 60_000 }, async (all) => {
       assert.ok(c.thread / 180 < 25, `${Math.round(c.thread / 180)} ms of the API for each`);
     });
 
-    await all.test('sixty orders as large as they may be wait, and nobody listens', { skip: REAL }, async (t) => {
+    await all.test('sixty orders as large as they may be wait, and nobody listens', async (t) => {
       const busy = [stack.person(), stack.person()];   // the judge has two slots at most
-      const long = await Promise.all(busy.map((me) => me.post({ lang: 'js', slug: code.SLUG, kind: 'run', only: ['Only the 0'], code: code.straw(50_000) })));
+      const long = await Promise.all(busy.map((me) => me.post(lasting(50_000))));
       await stack.until('the judge is busy', () => stack.ask("SELECT COUNT(*) AS n FROM runs WHERE status = 'running'")[0].n > 0);
       const ip = '198.51.100.202', fat = () => { const text = unlike(); return { lang: 'js', code: `${text}//${'x'.repeat(64 * KB - text.length - 3)}`, tests: twelve(() => 'y'.repeat(8 * KB)) }; };
       const c = await meanwhile(t, 'sixty presses', async () => {
@@ -172,10 +175,10 @@ test('what one visitor can cost', { timeout: 15 * 60_000 }, async (all) => {
       assert.ok(slept.length > 1); for (const r of slept) assert.ok(r.cpuMs >= 160, `${r.cpuMs} ms counted`);
     });
 
-    await all.test('eighty who listen and read nothing', { skip: REAL }, async (t) => {
+    await all.test('eighty who listen and read nothing', async (t) => {
       const ip = '198.51.100.203', me = stack.person({ ip }), { id: full } = await me.post(program(LARGEST, twelve()));
       await bytesOf(me, full);
-      const other = stack.person(), { id: long } = await me.post({ lang: 'js', slug: code.SLUG, kind: 'run', only: ['Only the 0'], code: code.straw(50_000) });
+      const other = stack.person(), { id: long } = await me.post(lasting(50_000));
       const sockets = [], deaf = (id) => new Promise((ok, no) => {
         const s = net.connect(stack.port, '127.0.0.1', () => { s.pause(); s.write(`GET /api/judge/runs/${id}/events HTTP/1.1\r\nHost: localhost\r\n${Object.entries(me.headers).map(([k, v]) => `${k}: ${v}\r\n`).join('')}\r\n`, () => ok(s)); });
         s.on('error', () => no(new Error('no connection')));
@@ -199,10 +202,11 @@ test('what one visitor can cost', { timeout: 15 * 60_000 }, async (all) => {
   } finally { await finish(); }
 });
 
-test('the disk: results nobody comes back for', { skip: REAL, timeout: 10 * 60_000 }, async (t) => {
+test('the disk: results nobody comes back for', { timeout: 10 * 60_000 }, async (t) => {
   await begin();
   const fill = (...args) => execFileSync(process.execPath, [beside('fill.mjs'), ...args.map(String)], { cwd: stack.cwd, stdio: 'inherit', timeout: 300_000 });
   try {
+    await stack.person().post(lasting(50_000));        // the judge has something else to do as well
     fill(320, 100, 30 * 60_000);
     say(t, `filled: ${mb(disk())}`);
     const full = await meanwhile(t, 'the line tidies up a file that is too large', async () => {
@@ -223,5 +227,30 @@ test('the disk: results nobody comes back for', { skip: REAL, timeout: 10 * 60_0
     say(t, `then ${mb(disk())}, ${stack.ask('SELECT COUNT(*) AS n FROM runs')[0].n} runs`);
     assert.ok(old.others.worst < 1000, `somebody waited ${old.others.worst} ms`);
     assert.equal(stack.ask('SELECT COUNT(*) AS n FROM runs WHERE finishedAt < ?', Date.now() - 62 * 60_000)[0].n, 0, 'nothing old stays');
+  } finally { await finish(); }
+});
+
+test('one address with long programs and a full line, and others with short ones: the turns are shared by time', { timeout: 10 * 60_000 }, async (t) => {
+  await begin({ JUDGE_SLOTS: '1' });                    // as on two cores
+  try {
+    const ip = '198.51.100.205', LONG = 12_000, runs = [];
+    const row = (id) => stack.ask('SELECT startedAt, finishedAt FROM runs WHERE id = ?', id)[0];
+    for (let n = 0; n < 10; n++) { const me = stack.person({ ip }); for (let i = 0; i < 3; i++) runs.push({ me, id: (await me.post(lasting(LONG))).id }); }
+    const begun = () => runs.filter((r) => row(r.id).startedAt).length;
+    await stack.until('the address had the place for more than half a minute', () => runs.filter((r) => row(r.id).finishedAt).length >= 3, 90_000);
+    const others = async (many) => {
+      const from = Date.now(), had = begun(), all = await Promise.all(Array.from({ length: many }, async () => {
+        const me = stack.person(), { id } = await me.post(REAL ? program("console.log('quick');") : lasting(300));
+        await bytesOf(me, id);
+        return row(id).startedAt - from;
+      }));
+      say(t, `${many} from other addresses begin after ${all.sort((a, b) => a - b).join(', ')} ms, and the busy one had ${begun() - had} turns in between`);
+      return { last: all.at(-1), turns: begun() - had };
+    };
+    const c = await meanwhile(t, 'six others press at the same moment, and later one more', async () => { const six = await others(6); await sleep(3000); return { six, one: await others(1) }; });
+    // What is at work is not ended for anybody. One more may have been prepared already.
+    assert.ok(c.gives.six.turns <= 1 && c.gives.six.last < 2 * LONG + 8000, JSON.stringify(c.gives));
+    assert.ok(c.gives.one.last < 2 * LONG + 2000, JSON.stringify(c.gives));
+    for (const { me, id } of runs) await me.call('DELETE', `/runs/${id}`);
   } finally { await finish(); }
 });
