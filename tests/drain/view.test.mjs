@@ -88,6 +88,11 @@ test('programs of visitors: how many run and wait, and nothing of whose they are
   assert.deepEqual([item.where, item.normal, item.force, item.label], ['judge', 'finishes', 'goes-back', 'A program of a visitor']);
   assert.deepEqual(w.waiting, [{ queue: 'Programs of visitors', count: 1 }]);
   assert.ok(!JSON.stringify(w).includes('secret') && !JSON.stringify(w).includes(a));
+  // A restart by force cuts it off. It stands in the judge's file and comes again, so nobody has to keep a list of it.
+  await S.affected({ job: 'cut-off', names: ['sid-be-judge'] });
+  const lines = S.log('cut-off').map(({ step, of, id, state, items }) => (step === 'affected' ? [step, items.map((i) => i.id)] : [step, of, id, state]));
+  assert.deepEqual(lines, [['affected', [item.id]], ['item', 'sid-be-judge', item.id, 'kept']]);
+  assert.equal(S.care('affected-sid-be-judge.json'), null);
   store.end(a, 'j', {}); store.endWaiting(b, 'failed', 'LEFT');
   store.closeTables();
 });
