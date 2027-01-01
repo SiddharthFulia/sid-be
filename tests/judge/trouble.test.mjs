@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import '../ownFolder.mjs';
 import * as code from './code.mjs';
+import path from 'node:path';
+import Database from 'better-sqlite3';
 import { kill, quit, sleep, startStack } from './stack.mjs';
 
 const { SLUG } = code;
@@ -45,8 +47,9 @@ test('many people press at the same moment', () => at({ env: { JUDGE_AGED_MS: '3
   }
   const ends = streams.map((events) => last(events).came - free).sort((a, b) => a - b);
   for (const events of await patient) fine(last(events), 'the greedy one too');
-  const begun = (id) => stack.ask('SELECT startedAt FROM runs WHERE id = ?', id)[0].startedAt, others = pressed.map(({ id }) => begun(id));
-  assert.ok(begun(three[0]) <= Math.min(...others), 'the first press keeps its place');
+  const begun = (id) => stack.ask('SELECT startedAt FROM runs WHERE id = ?', id)[0].startedAt, others = pressed.map(({ id }) => begun(id)).sort((a, b) => a - b);
+  // There are two places, and which of two programs gets ready a little sooner isn't a matter of the line.
+  assert.ok(begun(three[0]) <= others[1], 'the first press keeps its place');
   assert.ok(begun(three[1]) >= Math.max(...others), 'the second press of somebody waits for the first one of everybody');
   slow.sort((a, b) => a - b);
   console.log(`# ${many} people: all in the line after ${accepted} ms, first result ${ends[0]} ms, last ${ends.at(-1)} ms, ${(many / (ends.at(-1) / 60_000)).toFixed(0)} a minute; the API answered meanwhile in ${slow[slow.length >> 1]?.toFixed(0)} ms (middle), ${slow.at(-1)?.toFixed(0)} ms (slowest of ${slow.length})`);
@@ -118,6 +121,22 @@ test('the API restarts while somebody waits: the page comes back and hears every
   assert.deepEqual(all, [...Array(last(rest).total).keys()], 'no test is missing and none comes twice');
 }));
 
+test('the file is out of reach while one program ends and the next one is prepared: afterwards everybody gets their result', () => at({ env: { JUDGE_SLOTS: '1' } }, async (stack) => {
+  const people = [1, 2, 3].map(() => stack.person()), ids = [];
+  for (const p of people) ids.push((await p.post(quick(code.straw(1500)))).id);
+  await working(stack, 2);
+  const file = new Database(path.join(stack.cwd, 'data', 'judge', 'judge.db')), held = Date.now();
+  file.exec('BEGIN IMMEDIATE');
+  // Every try to write waits for three seconds. Long enough for all of them: the end of the first, giving it back, and the
+  // beginning of the second, each behind the beat of the judge.
+  await sleep(25_000);
+  if (process.env.JUDGE_TEST_TELL) console.log(Date.now() - held, stack.judge.log.slice(-2500));
+  file.exec('ROLLBACK');
+  file.close();
+  await stack.until('all are over', () => ids.every((id) => stack.ask('SELECT status FROM runs WHERE id = ?', id)[0].status === 'done'), 40_000);
+  for (const [i, p] of people.entries()) fine(last(await p.watch(ids[i])), `number ${i + 1}`);
+}));
+
 test('no judge, no room: the page is told so at once, and nothing runs without the walls', () => at({ judge: false }, async (stack) => {
   const me = stack.person(), none = await me.call('POST', '/runs', quick());
   assert.deepEqual([none.http, none.code, none.data], [503, 'NOT_READY', null]);
@@ -128,6 +147,17 @@ test('no judge, no room: the page is told so at once, and nothing runs without t
   await sleep(1000);
   assert.equal((await me.call('POST', '/runs', quick())).code, 'NOT_READY');
   assert.deepEqual((await me.call('GET', '/languages')).data.languages.filter((l) => l.ready), []);
+}));
+
+test('a stop that comes while the judge is away ends the run that was at work', () => at({ env: { JUDGE_SLOTS: '1' } }, async (stack) => {
+  const me = stack.person(), { id } = await me.post(submit(code.straw(5000))), watched = me.watch(id);
+  await working(stack);
+  await kill(stack.judge);
+  await me.call('DELETE', `/runs/${id}`);
+  await stack.startJudge();
+  await stack.until('it is over', () => stack.ask('SELECT status FROM runs WHERE id = ?', id)[0].status === 'done', 8000);
+  assert.equal(last(await watched).verdict, 'stopped');
+  fine(last(await me.press(quick())), 'the next one is fine');
 }));
 
 test('somebody deletes what they have here while it runs', () => at({}, async (stack) => {
