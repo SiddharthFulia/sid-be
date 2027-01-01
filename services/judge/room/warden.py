@@ -37,7 +37,7 @@ CALM = 4 << 20        # what may be left of the last program when the next one s
 REST = 0.15           # how long that may take before a new sandbox is made instead
 PACKED = 96 << 20     # what a compiler may leave behind
 MEASURED = ('--directfs=true', '--overlay2=all:memory', '--file-access=shared')     # other ways to read files, only for tests/judge/room/measure.mjs
-SPARE = 16            # MB above the limit before the kernel ends the room: what gVisor itself needs more with a large program
+SPARE = 48            # MB above the limit before the kernel ends the room: what gVisor itself needs more with a large program, its own heap
 MOST = 5000           # files a compiler may leave behind
 BEHIND = 128 << 20    # from the limit at which the kernel slows the room down to the one at which it ends it
 NAME = re.compile(r'^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$')
@@ -390,15 +390,10 @@ class Sandbox:
     def cpu(self):
         return number(ROOM + '/cpu.stat', 'usage_usec') / 1000
 
-    def memory(self):
-        got = {}
-        for row in read(ROOM + '/memory.stat').splitlines():
-            k, v = row.split()
-            if k in ('anon', 'shmem'):
-                got[k] = int(v)
-                if len(got) == 2:
-                    break
-        return sum(got.values())
+    def memory(self, kind='shmem'):
+        """What the programs in the room hold. gVisor keeps all of their memory, and the files they write, in one file in memory ("shmem"). Its own heap
+        ("anon") isn't counted here: it grows by eight megabytes and falls again when gVisor sweeps, whatever the program does. The kernel's limit holds both."""
+        return number(ROOM + '/memory.stat', kind)
 
     def kernel(self):
         """What gVisor itself did so far: its processor time in ms, and how often it read from and wrote to the server. Only to be measured, nothing hangs on it."""
@@ -670,6 +665,7 @@ class Warden:
         after = before and box.kernel()
         if after:
             last['kernel'] = [round(b - a, 1) for a, b in zip(before, after)]
+            last['heap'] = box.memory('anon')
         code, sig, rss = p.ended or (None, 0, 0)
         if p.reason:
             end = p.reason
