@@ -223,7 +223,7 @@ class Proc {
         // A language that hits its own wall says so and ends by itself. That is no crash, its memory was full.
         const full = (x.end === 'exit' && x.code !== 0 || x.end === 'signal') && room.v.lang.full?.test(stderr)
         const end = full ? 'memory' : x.end
-        finish(hide({ end, code: x.code, signal: x.signal, cpuMs: x.cpuMs, wallMs: x.wallMs, totalCpuMs: x.totalCpuMs, memory: end === 'memory' ? limit : own(x.memory, x.rss), whole: x.memory, rss: x.rss, rested: x.rested, kernel: x.kernel, stderr: clean(stderr), stderrCut: x.stderrCut }, { detail: x.why }))
+        finish(hide({ end, code: x.code, signal: x.signal, cpuMs: x.cpuMs, wallMs: x.wallMs, totalCpuMs: x.totalCpuMs, memory: end === 'memory' ? limit : own(x.memory, x.rss), whole: x.memory, rss: x.rss, rested: x.rested, kernel: x.kernel, heap: x.heap, stderr: clean(stderr), stderrCut: x.stderrCut }, { detail: x.why }))
       }
       on.w = (piece) => { try { onOut?.(piece) } catch { /* the fault of the listener is not the program's */ } }
       on.a = (n) => { this.taken += n.readUInt32BE(0); while (this.queue.length && this.queue[0].until <= this.taken) this.queue.shift().yes() }
