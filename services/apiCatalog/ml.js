@@ -13,6 +13,8 @@ const open = [
     what: 'Says whether the server and the graphics card can train something right now, how many runs wait for each, and how much a visitor has left for today.' },
   { at: 'GET /api/ml/sets', kind: 'ml/status', page: PAGES, keep: 3600,
     what: 'Lists the sample data sets that the server can make by itself, with their sizes.' },
+  { at: 'GET /api/ml/live', kind: 'ml/status', page: ['/ml', ...PAGES], limit: `${LIMITS.streams.guest} open at once`,
+    what: 'Tells live how full the places for training are and how the own runs stand, once a second at most and only what changed.' },
 ];
 const runs = [
   { at: 'POST /api/ml/runs', limit: `${RUNS}; ${PACK}`, body: ['model!=linear-regression', 'where!=server', 'params:object', 'way', 'seed:number', 'data:object'],
@@ -41,6 +43,12 @@ const runs = [
     what: 'Takes one piece of a large file that is being trained on. Each piece is thrown away as soon as it was used.' },
   { at: 'GET /api/ml/runs/:id/model', limit: CALLS,
     what: 'Gives the trained model of a run, so that the page can go on with it.' },
+].map((e) => ({ kind: 'ml/runs', ...e }));
+const mine = [
+  { at: 'GET /api/ml/mine', limit: CALLS,
+    what: 'Counts what this browser or account has here: data sets, runs, models and their size.' },
+  { at: 'DELETE /api/ml/mine', limit: CALLS, body: ['sure!:boolean'],
+    what: 'Deletes all data sets, runs and models of this browser or account at once. Runs that still work are ended first.' },
 ].map((e) => ({ kind: 'ml/runs', ...e }));
 const models = [
   { at: 'GET /api/ml/models', limit: `${both(LIMITS.models)} models`, query: ['model', 'after', 'limit:number=20'],
@@ -93,7 +101,7 @@ const owner = { at: 'GET /api/admin/ml', kind: 'admin/ml', page: '/settings', wh
   what: 'Counts the trainings of the last days by model and place, with their times, memory and temperature, and says how full the room for them is. Nothing of a single visitor.' };
 
 export default [
-  ...[...open, ...runs, ...models, ...datasets].map((e) => entry('ml')({ page: PAGES, header: ['X-Client-Key'], ...e })),
+  ...[...open, ...runs, ...mine, ...models, ...datasets].map((e) => entry('ml')({ page: PAGES, header: ['X-Client-Key'], ...e })),
   ...pc.map(entry('worker')),
   entry('owner')(owner),
 ];

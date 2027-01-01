@@ -10,6 +10,7 @@ import { KINDS, has, hasFolder, names, wipe } from './large.js';
 import { TABLES } from './private.js';
 import { available, tables } from './schema.js';
 import { clear, inOne } from './store.js';
+import { touched } from './stream.js';
 
 const SPARE = 1024;                                                       // pages, 8 MB
 const breathe = () => new Promise(setImmediate);
@@ -91,7 +92,7 @@ export async function sweep(now = Date.now()) {
   if (!available()) return {};
   const { q } = tables(), done = { datasets: 0, runs: 0, left: 0, quiet: 0 };
   for (let rows; (rows = q.endedDatasets.all({ now })).length;) { for (const r of rows) inOne(() => q.dropDataset.run(r)); done.datasets += rows.length; await breathe(); }
-  for (let rows; (rows = q.endedRuns.all({ now })).length;) { for (const r of rows) inOne(() => q.dropRun.run(r)); done.runs += rows.length; await breathe(); }
+  for (let rows; (rows = q.endedRuns.all({ now })).length;) { for (const r of rows) { inOne(() => q.dropRun.run(r)); touched({ owner: r.owner, gone: [r.id] }); } done.runs += rows.length; await breathe(); }
   for (let rows; (rows = q.leftRuns.all({ now })).length;) { for (const run of rows) close(run, { status: 'failed', code: 'LEFT' }); done.left += rows.length; await breathe(); }
   done.quiet = await dropEnded(now - LIMITS.eventHours * 3_600_000);
   await ease();

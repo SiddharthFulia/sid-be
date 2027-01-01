@@ -49,6 +49,7 @@ const NO_COMPRESSION_PATHS = [
   /^\/api\/agents\/[^/]+\/stream$/,                // SSE — agent output stream
   /^\/api\/swarm\/runs\/[^/]+\/events$/,            // SSE — agent chat
   /^\/api\/ml\/runs\/[^/]+\/events$/,               // SSE — training
+  /^\/api\/ml\/live$/,                             // SSE — how the training places are doing
   /^\/api\/city-graphs\/[^/]+\/graph\.json\.gz$/,  // pre-gzipped BLOB (manual header)
   /^\/api\/qr-saves\/[^/]+$/,                      // base64 png_data_url — poor ratio
   /^\/api\/job-logs\//,                            // polled at 500 ms — keep raw
