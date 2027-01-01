@@ -20,6 +20,10 @@ for (const l of LANGUAGES) {
     try {
       const made = await room.compile()
       if (!made.ok) { wrong('compile', made); continue }
+      // What the compiler made starts in another room as well, without a second compiler, and says the same. And it comes out the same after programs ran.
+      const kept = await room.built(), t2 = performance.now(); if (!kept?.length) wrong('nothing built', made)
+      const second = await open({ lang: l.id, version: id, files: { [l.file]: PROGRAMS[l.id] }, built: kept }), again = await second.compile(), ms2 = performance.now() - t2
+      const same = again.ok ? await once(second, { input: 'hello\n' }) : { out: '' }; if (same.out !== 'hello\n') wrong('built in another room', { again, same }); await second.close()
       const hello = []; for (let i = 0; i < 5; i++) hello.push(await once(room, { input: 'hello\n' }))
       if (hello.some((h) => h.out !== 'hello\n')) wrong('hello', hello[0])
       const n = ROUNDS[id.startsWith('pypy') ? 'pypy' : l.id]
@@ -43,11 +47,11 @@ for (const l of LANGUAGES) {
         if (next.how.rested < 0) fresh++; else rests.push(next.how.rested)
       }
       const h = hello.map((x) => x.how).sort((a, b) => a.cpuMs - b.cpuMs)[2]
-      rows.push([name, opened, made.ms, made.cpuMs, mb(made.memory), h.cpuMs, h.wallMs, shown.toFixed(1), mb(h.whole), mb(h.rss), mb(h50.how.memory), mb(h200.how.memory), `${rests.sort((a, b) => a - b)[rests.length >> 1] ?? '-'}/${rests.at(-1) ?? '-'} ${fresh}x`, compute.how.cpuMs, read.how.cpuMs, mb(read.how.memory), loop.how.cpuMs, mb(memory.how.memory), memory.how.cpuMs, output.how.cpuMs, `${crash.how.end} ${crash.how.signal || crash.how.code}`].map((x) => typeof x === 'number' ? String(Math.round(x)) : x))
+      rows.push([name, opened, made.ms, made.cpuMs, mb(made.memory), `${ms2.toFixed(0)}/${Math.round(kept.length / 1024)}K`, h.cpuMs, h.wallMs, shown.toFixed(1), mb(h.whole), mb(h.rss), mb(h50.how.memory), mb(h200.how.memory), `${rests.sort((a, b) => a - b)[rests.length >> 1] ?? '-'}/${rests.at(-1) ?? '-'} ${fresh}x`, compute.how.cpuMs, read.how.cpuMs, mb(read.how.memory), loop.how.cpuMs, mb(memory.how.memory), memory.how.cpuMs, output.how.cpuMs, `${crash.how.end} ${crash.how.signal || crash.how.code}`].map((x) => typeof x === 'number' ? String(Math.round(x)) : x))
     } catch (e) { wrong('room', { why: e.message, detail: e.detail }) } finally { await room.close() }
   }
 }
-const head = ['version', 'open', 'compile', 'its cpu', 'its MB', 'hello', 'wall', 'shows', 'holds', 'rss', '50', '200', 'rest ms, new', 'compute', 'large', 'its MB', 'loop', 'full at', 'cpu', 'output', 'crash']
+const head = ['version', 'open', 'compile', 'its cpu', 'its MB', 'again', 'hello', 'wall', 'shows', 'holds', 'rss', '50', '200', 'rest ms, new', 'compute', 'large', 'its MB', 'loop', 'full at', 'cpu', 'output', 'crash']
 const wide = head.map((x, i) => Math.max(x.length, ...rows.map((r) => r[i].length)))
 for (const r of [head, ...rows]) console.log(r.map((x, i) => i ? x.padStart(wide[i]) : x.padEnd(wide[i])).join('  '))
 for (const b of bad) console.log('WRONG ' + b)

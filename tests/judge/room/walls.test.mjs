@@ -6,7 +6,7 @@ import { createServer } from 'node:net'
 import { rmSync, writeFileSync } from 'node:fs'
 import { homedir, networkInterfaces, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { open, check } from '../../../services/judge/room.js'
+import { builtKey, open, check } from '../../../services/judge/room.js'
 import { empty, left, once, run, skip, there, wait } from './help.mjs'
 
 const say = (code) => run({ code }).then(({ how, out, made }) => { assert.ok(made.ok, made.text || made.detail); assert.equal(how.end, 'exit', JSON.stringify(how)); assert.equal(how.code, 0, how.stderr); return out.trim() })
@@ -195,6 +195,22 @@ test('files of a compiler with any letter in their name, or far too many of them
   assert.equal(many.made.ok, false); assert.equal(many.made.end, 'output', JSON.stringify(many.made)); assert.match(many.made.text, /too large/)
 })
 
+test('what was built before: starts in another room, cannot be written there, and a name that leads out of /box is not taken', { skip }, async () => {
+  const code = `#include <bits/stdc++.h>
+int main(int n, char **a) { std::string s; std::cin >> s; std::ofstream f(a[0], std::ios::app); std::ofstream g("/box/new"); std::cout << s << (f ? " wrote itself" : "") << (g ? " wrote into box" : ""); }`
+  const files = { 'main.cpp': code }, first = await open({ lang: 'cpp', files })
+  let kept; try { assert.equal(await first.built(), null, 'nothing is compiled yet'); assert.ok((await first.compile()).ok); kept = await first.built(); assert.equal((await once(first, { input: 'one' })).out, 'one'); assert.deepEqual(await first.built(), kept, 'the same after a program ran') } finally { await first.close() }
+  assert.ok(kept.length > 1000)
+  const second = await open({ lang: 'cpp', files, built: kept }); try { const made = await second.compile(); assert.ok(made.ok && made.cpuMs === 0, JSON.stringify(made)); assert.equal((await once(second, { input: 'two' })).out, 'two') } finally { await second.close() }
+  const blob = (name, size = 1) => { const index = Buffer.from(JSON.stringify([[Buffer.from(name).toString('hex'), 0o755, size]])), head = Buffer.alloc(4); head.writeUInt32BE(index.length); return Buffer.concat([head, index, Buffer.from('x')]) }
+  for (const bad of [blob('../tmp/x'), blob('/base/x'), blob('a/../../x'), blob('main', 2), blob('main', -1), Buffer.from('nothing')]) {
+    const room = await open({ lang: 'cpp', files, built: bad }); try { const made = await room.compile(); assert.equal(made.ok, false); assert.equal(made.end, 'broken') } finally { await room.close() }
+  }
+  assert.equal((await open({ lang: 'cpp', files, built: 'text' }).catch((e) => e)).code, 'BAD_FILES')
+  const key = (more = {}) => builtKey({ lang: 'cpp', files, who: 'a', ...more }); assert.match(key(), /^[0-9a-f]{64}$/); assert.equal(key(), key())
+  assert.equal(new Set([key(), key({ who: 'b' }), key({ version: 'gcc15-17' }), key({ files: { 'main.cpp': code + ' ' } }), key({ files: { ...files, 'x.h': '' } }), key({ lang: 'c' })]).size, 6)
+  assert.deepEqual(await empty(), [])
+})
 test('prints line by line, as beginners do: every line arrives, in its order, and it takes no second', { skip }, async () => {
   const { how, out } = await run({ lang: 'cpp', code: '#include <iostream>\nint main() { for (int i = 0; i < 30000; i++) { std::cout << i << std::endl; if (i % 10000 == 5000) std::cerr << i << std::endl; } }' })
   assert.equal(out, Array.from({ length: 30000 }, (_, i) => `${i}\n`).join('')); assert.equal(how.stderr, '5000\n15000\n25000\n')
