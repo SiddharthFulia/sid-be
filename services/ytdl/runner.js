@@ -69,7 +69,7 @@ function buildCobaltBody({ url, format, quality }) {
   };
 }
 
-async function callCobalt(body) {
+async function callCobalt(body, stop) {
   const headers = {
     'Content-Type': 'application/json',
     'Accept':       'application/json',
@@ -80,7 +80,7 @@ async function callCobalt(body) {
     method:  'POST',
     headers,
     body:    JSON.stringify(body),
-    signal:  AbortSignal.timeout(30_000),
+    signal:  AbortSignal.any([stop, AbortSignal.timeout(30_000)]),
   });
   if (!res.ok) {
     const text = await res.text().catch(() => '');
@@ -103,8 +103,8 @@ async function callCobalt(body) {
 
 // Stream the Cobalt tunnel response straight into the final job file
 // path, updating the progress column at most once per percentage point.
-async function streamToDisk(downloadUrl, finalPath, jobId, progress) {
-  const res = await fetch(downloadUrl, { signal: AbortSignal.timeout(15 * 60_000) });
+async function streamToDisk(downloadUrl, finalPath, jobId, progress, stop) {
+  const res = await fetch(downloadUrl, { signal: AbortSignal.any([stop, AbortSignal.timeout(15 * 60_000)]) });
   if (!res.ok) throw new Error(`Tunnel HTTP ${res.status} ${res.statusText}`);
   const totalBytes = parseInt(res.headers.get('content-length') || '0', 10);
 
@@ -124,7 +124,7 @@ async function streamToDisk(downloadUrl, finalPath, jobId, progress) {
     done(null, part);
   } });
   try {
-    await pipeline(Readable.fromWeb(res.body), count, fs.createWriteStream(tmpPath));
+    await pipeline(Readable.fromWeb(res.body), count, fs.createWriteStream(tmpPath), { signal: stop });
   } catch (err) {
     fs.rmSync(tmpPath, { force: true });
     throw err.code === 'ENOSPC' ? new NoRoom(NO_ROOM) : err;
@@ -145,25 +145,32 @@ export function safeFilename(name) {
 
 const isOver = (row) => !row || row.status === 'completed' || row.status === 'failed';
 
-async function download(job, progress) {
+async function download(job, progress, stop) {
   const { id } = job;
   updateJob(id, { status: 'processing', progress: 0 });
   logger.info(`cobalt start jobId=${id} fmt=${job.format} q=${job.quality}`);
-  const { downloadUrl, filename } = await callCobalt(buildCobaltBody(job));
+  const { downloadUrl, filename } = await callCobalt(buildCobaltBody(job), stop);
   const cleanFilename = safeFilename(filename) || `yt-${id}.${job.format}`;
   // Prefix with jobId so concurrent jobs can't collide on the same name.
   const fileName = `${id}-${cleanFilename}`, filePath = path.join(DOWNLOADS_DIR, fileName);
-  const fileSize = await streamToDisk(downloadUrl, filePath, id, progress);
+  const fileSize = await streamToDisk(downloadUrl, filePath, id, progress, stop);
   updateJob(id, { status: 'completed', progress: 100, title: cleanFilename.replace(/\.[^.]+$/, ''), filePath, fileName, fileSize, completedAt: new Date().toISOString() });
   logger.info(`cobalt done jobId=${id} size=${fileSize} file=${fileName}`);
 }
+
+// Those at work in this process. No other program works for them, so there is none to end.
+const running = new Map();
+/** Its row is being deleted. */
+export const stopDownload = (id) => running.get(String(id))?.abort();
 
 // One download, from asking Cobalt to the finished file. After a restart it begins again by itself
 // (services/care/work/long.js).
 define('download', {
   over: (id) => isOver(getJob(id)),
   async run(id, _args, progress) {
-    try { await download(getJob(id), progress); } finally { setImmediate(scheduleNext); }
+    const stop = new AbortController();
+    running.set(id, stop);
+    try { await download(getJob(id), progress, stop.signal); } catch (err) { if (!stop.signal.aborted) throw err; } finally { running.delete(id); setImmediate(scheduleNext); }
   },
   fail: (id, message, err) => updateJob(id, { status: 'failed', error: message ?? (err.message || String(err)), completedAt: new Date().toISOString() }),
   // Only its own: what the PC downloads ('home') goes on there while this server restarts.
