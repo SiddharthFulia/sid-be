@@ -10,7 +10,8 @@ import { _openRaw } from '../room.js'
 import { HELLO } from './hello.js'
 
 const home = process.env.JUDGE_HOME, socket = process.env.JUDGE_SOCKET, mode = process.env.JUDGE_KIND, quick = process.argv[2] === 'quick'
-const old = (() => { try { return JSON.parse(readFileSync(join(home, 'installed.json'), 'utf8')) } catch { return {} } })()
+// During a renewal the note says "not ready"; what was known before lies beside it.
+const old = ['installed.was', 'installed.json'].map((f) => { try { return JSON.parse(readFileSync(join(home, f), 'utf8')) } catch { return null } }).find(Boolean) || {}
 const gvisor = (() => { try { return readFileSync(join(home, 'gvisor', 'version'), 'utf8').trim() } catch { return null } })()
 const say = (line) => console.log(line.replaceAll(home, '(room)').replaceAll(process.env.HOME || home, '(home)'))      // the lines go into a log of the server
 const keep = (o) => { writeFileSync(join(home, 'installed.new'), JSON.stringify(o) + '\n'); renameSync(join(home, 'installed.new'), join(home, 'installed.json')) }
