@@ -355,6 +355,10 @@ about a second later, and within ten when much is deleted at once. Should somebo
 the server ends before that, the next start does it first. One thread does this at a time (`helpers/dbLog.js`): writing a log into its file waits for the disk, and that must never hold up the API. For the same
 reason the events of a run go a few at a time. Only the nightly copies of `sid.db` keep a name longer: up to three days.
 
+**What the sweep never does.** Once an hour it compares the lines with the files: a sudden end can leave a few that don't fit, and those go. Only the answer "no such file" counts as missing; after any other fault of the
+disk that kind is left alone for an hour. When more than 20 and more than half of a kind don't fit at once, or there is nothing at all of it, nothing goes and the log says `Nothing was removed`: then the disk, the
+folder or one of the databases is not what it was (an old copy of `sid.db` was put back, for example), and a person has to look.
+
 ## For the owner
 
 `GET /api/admin/ml` (vault): what runs and waits, runs by model, place and end for 30 days, time at work, the most memory, the highest temperature, room taken. Counts and sizes

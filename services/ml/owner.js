@@ -1,19 +1,26 @@
 // What the owner of the site sees: how much is going on, how long it took and what it needed. Counts and sizes, and
 // nothing of anybody: no name, no data set, no number of a run.
 
-import fs from 'fs';
+import fs from 'fs/promises';
 import path from 'path';
 import { card } from './card.js';
 import { DATA_DIR, DAY, LIMITS } from './config.js';
+import { KINDS, names } from './large.js';
 import { lanes } from './line.js';
 import { available, tables } from './schema.js';
 import { roomOf, totalCap } from './store.js';
 import { openNow } from './stream.js';
 import { comingNow, heldNow } from './window.js';
 
-const sizeOnDisk = () => ['private.db', 'private.db-wal'].reduce((n, f) => { try { return n + fs.statSync(path.join(DATA_DIR, f)).size; } catch { return n; } }, 0);
+/** private.db, its log and the large files. What can't be looked at just now is left out of the sum. */
+async function sizeOnDisk() {
+  let n = 0;
+  for (const f of ['private.db', 'private.db-wal']) n += (await fs.stat(path.join(DATA_DIR, f)).catch(() => null))?.size ?? 0;
+  for (const kind of KINDS) try { for await (const list of names(kind)) for (const { size } of list) n += size; } catch { /* see above */ }
+  return n;
+}
 
-export function overview(days = 30, now = Date.now()) {
+export async function overview(days = 30, now = Date.now()) {
   if (!available()) return { on: false };
   const { q } = tables(), { datasets, runs, models, bytes } = roomOf('');
   const line = (lane) => {
@@ -26,7 +33,7 @@ export function overview(days = 30, now = Date.now()) {
   return {
     on: true, server: line(lanes.server), gpu: { ...card(), ...line(lanes.gpu) },
     days: q.days.all({ from: new Date(now - (days - 1) * DAY).toISOString().slice(0, 10) }),
-    room: { datasets, runs, models, bytes, most: LIMITS.totalBytes, mostNow: Math.round(totalCap()), onDisk: sizeOnDisk() },
+    room: { datasets, runs, models, bytes, most: LIMITS.totalBytes, mostNow: Math.round(totalCap()), onDisk: await sizeOnDisk() },
     pieces: { held: heldNow(), coming: comingNow() }, streams: openNow(),
   };
 }

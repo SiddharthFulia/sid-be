@@ -2,7 +2,7 @@
 
 import { overview } from '../../services/ml/owner.js';
 
-export const getMl = (req, res) => {
+export const getMl = async (req, res) => {
   const days = Math.min(90, Math.max(1, parseInt(req.query.days, 10) || 30));
-  return res.json({ status: true, message: 'ok', data: overview(days) });
+  return res.json({ status: true, message: 'ok', data: await overview(days) });
 };

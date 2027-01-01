@@ -114,9 +114,9 @@ test('the process dies between the two files: nobody reaches what is left, and i
   const three = await me.save(), four = await me.save(), run = await me.ends((await me.slow({ steps: 1 })).id);
   fs.unlinkSync(path.join(DATA_DIR, 'rows', three.id)); fs.unlinkSync(path.join(DATA_DIR, 'states', run.modelId)); p.drop_rows.run({ id: four.id });
   for (const url of [`/datasets/${three.id}/rows`, `/models/${run.modelId}`]) assert.equal((await me.get(url)).http, 404, url);
-  assert.equal((await sweep()).odd, 2, 'what was written just now may still get its line');
+  assert.equal((await sweep()).odd, 3, 'what was written just now may still get its line');
   const done = await sweep(Date.now() + 660_000);
-  assert.deepEqual([done.odd, count('ml_datasets'), count('ml_models'), remains(three.id) + remains(four.id)], [6, 0, 0, 0]);
+  assert.deepEqual([done.odd, count('ml_datasets'), count('ml_models'), remains(three.id) + remains(four.id)], [3, 0, 0, 0]);
   assert.equal(fs.readdirSync(path.join(DATA_DIR), { recursive: true, withFileTypes: true }).filter((e) => e.isFile() && !e.name.startsWith('private.db')).length, 0);
   await me.del(`/runs/${run.id}`);
 });
