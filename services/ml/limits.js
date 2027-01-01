@@ -11,7 +11,7 @@ import { tables } from './schema.js';
 import { ease } from './pictures.js';
 import { keptBytes, kindOf, roomOf, totalCap, waitingBytes, waitingCap } from './store.js';
 
-const MINUTE = 60_000, MANY = Number.MAX_SAFE_INTEGER;
+const MINUTE = 60_000, HOUR = 60 * MINUTE, MANY = Number.MAX_SAFE_INTEGER;
 const words = (ms) => { const n = Math.ceil(ms / MINUTE); return n < 2 ? 'in a minute' : n < 90 ? `in ${n} minutes` : `in ${Math.ceil(n / 60)} hours`; };
 const times = (limit) => ({ ms: MINUTE, limit });
 const tonight = 'It starts again at midnight UTC.';
@@ -49,13 +49,38 @@ export const takePieceBytes = (owner, ip, bytes) => {
 
 const secondsOf = (lane) => (lane === 'server' ? [LIMITS.serverSeconds, LIMITS.allServerSeconds] : [LIMITS.gpuSeconds, LIMITS.allGpuSeconds]);
 const used = (name, ms = DAY) => usedNow(`ml:${name}`, ms);
+/**
+ * When the card was at work in the last hours, longer than any run has its place. Several runs train on it side by side, and the day of everybody is how long
+ * the card works, not the sum of their times: so each moment is counted once. Parts of a second wait for the next time.
+ */
+class AtWork {
+  constructor() { Object.assign(this, { spans: [], rest: 0 }); }
+  /** How much of this time isn't counted yet, in ms. */
+  fresh(from, to) { return this.spans.reduce((left, [a, b]) => left - Math.max(0, Math.min(b, to) - Math.max(a, from)), Math.max(0, to - from)); }
+  /** Counts it, and gives the full seconds that are new. */
+  add(from, to) {
+    const ms = this.fresh(from, to) + this.rest, touch = this.spans.filter(([a, b]) => a <= to && b >= from), seconds = Math.floor(ms / 1000);
+    this.rest = ms - seconds * 1000;
+    if (to > from) this.spans = [...this.spans.filter((one) => !touch.includes(one) && one[1] > to - 3 * HOUR), [Math.min(from, ...touch.map(([a]) => a)), Math.max(to, ...touch.map(([, b]) => b))]];
+    return seconds;
+  }
+}
+const card = new AtWork();
+/** A run was at work there from then to then. On the server each has a processor of its own, so there the times are added together. */
+export function addWork(owner, ip, lane, from, to) { const seconds = (to - from) / 1000; addTime(owner, ip, lane, seconds, lane === 'gpu' ? card.add(from, to) : undefined); }
+/** Is the day of this person over, or that of everybody, with what those at work have used by now? since: when this run began, first: the first of all that are at work there. */
+export function isUsedUp(owner, lane, since, first, now) {
+  const [mine, all] = secondsOf(lane), seconds = (now - since) / 1000;
+  return mine[kindOf(owner)] - used(`time:${lane}:${owner}`) <= seconds || all - used(`time:${lane}:all`) <= (lane === 'gpu' ? card.fresh(first, now) / 1000 : seconds);
+}
 export function timeLeft(owner, lane, ip = null) {
   const [mine, all] = secondsOf(lane);
   return Math.max(0, Math.min(mine[kindOf(owner)] - used(`time:${lane}:${owner}`), all - used(`time:${lane}:all`), ip ? all * LIMITS.ip.time - used(`time:${lane}:ip:${ip}`) : Infinity));
 }
-export function addTime(owner, ip, lane, seconds) {
+/** all: what it costs of the day of everybody, when that is less. */
+export function addTime(owner, ip, lane, seconds, all = Math.max(1, Math.ceil(seconds))) {
   const cost = Math.max(1, Math.ceil(seconds));
-  take([owner, 'all', ...(ip ? [`ip:${ip}`] : [])].map((name) => ({ name: `ml:time:${lane}:${name}`, ms: DAY, limit: MANY, cost })));
+  take([owner, 'all', ...(ip ? [`ip:${ip}`] : [])].map((name) => ({ name: `ml:time:${lane}:${name}`, ms: DAY, limit: MANY, cost: name === 'all' ? all : cost })));
 }
 
 // ── Room ────────────────────────────────────────────────────────

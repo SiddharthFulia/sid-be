@@ -7,7 +7,7 @@ import { LIMITS, PIECES } from './config.js';
 import { Curves } from './curves.js';
 import { ENDS, endOf } from './errors.js';
 import { Log, lastLines } from './facts.js';
-import { addTime, roomLeft, timeLeft } from './limits.js';
+import { addWork, isUsedUp, roomLeft, timeLeft } from './limits.js';
 import { headAndRest } from './pack.js';
 import { afterRun } from './pictures.js';
 import { tables } from './schema.js';
@@ -181,7 +181,7 @@ export class Job {
     if (this.file) {
       if (this.window.want().length && now - this.feedAt > PIECES.feedMs) this.feed();
       this.lookAtWait(now);
-      if (!this.leaving && timeLeft(this.run.owner, this.lane.name) <= (now - this.since) / 1000) this.leave('time');
+      if (!this.leaving && isUsedUp(this.run.owner, this.lane.name, this.since, Math.min(...this.lane.jobs.map((job) => job.since)), now)) this.leave('time');
     }
     this.hand?.beat?.(now);
   }
@@ -223,7 +223,7 @@ export class Job {
   over(counts = true) {
     if (this.ended) return false;
     const ms = this.ms();
-    if (counts) addTime(this.run.owner, this.run.ipHash, this.lane.name, (Date.now() - this.since) / 1000);
+    if (counts) addWork(this.run.owner, this.run.ipHash, this.lane.name, this.since, Date.now());
     this.ended = true;
     this.before = ms;
     clearImmediate(this.soon); clearTimeout(this.lookTimer);

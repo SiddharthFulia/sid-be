@@ -335,7 +335,7 @@ All in `config.js`, each can be changed with an environment variable, `GET /stat
 | runs started in a minute | 6 | 6 | 240 |
 | runs in a day (UTC) | 60 | 120 | 5,000 |
 | time at work in a day, server | 20 min | 40 min | 16 h |
-| time at work in a day, card | 15 min | 30 min | 6 h |
+| time at work in a day, card | 15 min | 30 min | 6 h in which it works, however many runs it has then |
 | pieces in a day | 8 GB | 24 GB | 300 GB |
 | new data in a day (data sets, numbers that come with an order) | 200 MB | 200 MB | |
 | waiting, running or feeding at once | 2 | 3 | 150 places in each of the two lines |
@@ -348,7 +348,7 @@ All in `config.js`, each can be changed with an environment variable, `GET /stat
 | requests in a minute, open streams | 300, 12 | 300, 12 | |
 
 An address counts too, but it can be a school or an office with a hundred people behind it. So what it may do is wide, and only keeps one address from filling a line or using up everybody's day: 100 runs in line or at work at once,
-120 runs and 200 orders (also refused ones) a minute, 1,000 runs, a quarter of everybody's time (4 h on the server, 90 min on the card), 75 GB of pieces and 1 GB of new data a day, 3,000 requests and 6,000 pieces a minute, 400 open streams.
+120 runs and 200 orders (also refused ones) a minute, 1,000 runs, a quarter of everybody's time (4 h on the server, 90 min on the card, here the times of its runs added together), 75 GB of pieces and 1 GB of new data a day, 3,000 requests and 6,000 pieces a minute, 400 open streams.
 A piece counts as a piece only. Runs that pause count for what may be paused, and a new run is refused (`TOO_MANY`) while that is full.
 
 | | server | card |
