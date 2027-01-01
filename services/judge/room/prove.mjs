@@ -1,0 +1,54 @@
+// The last step of the setup (scripts/judge-setup.sh): tries every wall and every installed language through the same code the judge uses,
+// measures what a start costs, and writes installed.json, which is what room.js goes by. What doesn't work isn't offered.
+//   node prove.mjs          everything
+//   node prove.mjs quick    the walls and one version of each language; the others stay as they were
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { LANGUAGES, toolsOf } from '../languages.js'
+import { _openRaw } from '../room.js'
+import { HELLO } from './hello.js'
+
+const home = process.env.JUDGE_HOME, socket = process.env.JUDGE_SOCKET, mode = process.env.JUDGE_KIND, quick = process.argv[2] === 'quick'
+const old = (() => { try { return JSON.parse(readFileSync(join(home, 'installed.json'), 'utf8')) } catch { return {} } })()
+const gvisor = (() => { try { return readFileSync(join(home, 'gvisor', 'version'), 'utf8').trim() } catch { return null } })()
+const keep = (o) => { writeFileSync(join(home, 'installed.new'), JSON.stringify(o) + '\n'); renameSync(join(home, 'installed.new'), join(home, 'installed.json')) }
+const there = (v) => toolsOf(v).every((t) => existsSync(join(home, 'done', t)))
+const middle = (a) => [...a].sort((x, y) => x - y)[a.length >> 1]
+
+async function tryOut(v) {
+  const room = await _openRaw({ socket, v, files: { [v.lang.file]: HELLO[v.lang.id] } })
+  try {
+    const made = await room.compile()
+    if (!made.ok) return { why: `does not compile (${made.end}): ${made.text || made.why || ''}`.slice(0, 1500) }
+    const costs = []; let said = '', how = null
+    for (let i = 0; i < 3; i++) {
+      let out = ''
+      const proc = room.start({ memory: 256, outputBytes: 1000, cpuMs: 10000, wallMs: 20000, onOut: (b) => { out += b } })
+      proc.write('21\n-4\n'); proc.end(); how = await proc.done
+      costs.push(how.cpuMs); said = out
+      if (how.end !== 'exit' || how.code !== 0 || out !== '42\n-8\n') return { why: `ends with ${how.end} ${how.code ?? how.signal ?? ''}, says ${JSON.stringify(said.slice(0, 100))} ${how.stderr.slice(0, 800)} ${how.why || ''}` }
+    }
+    return { startMs: Math.round(middle(costs)), compileMs: Math.round(made.ms), compileMemory: made.memory, memory: how.memory, rss: how.rss, walls: room.ready.walls }
+  } finally { await room.close() }
+}
+
+const works = [], startMs = {}, compileMs = {}
+let walls = null, open = false, bad = 0
+all: for (const l of LANGUAGES) for (const v of quick ? l.versions.filter(there).slice(0, 1) : l.versions) {
+  const name = `${l.id}/${v.id}`
+  if (!there(v)) continue
+  const got = await tryOut({ ...v, lang: l }).catch((e) => ({ why: `${e.message} ${e.detail || ''}`, wall: e.code === 'NO_ROOM' }))
+  if (got.why) { bad++; console.log(`  ${name}: DOES NOT WORK. ${got.why}`); if (got.wall) { open = true; break all } continue }
+  walls ||= got.walls; works.push(name); startMs[name] = got.startMs; compileMs[name] = got.compileMs
+  console.log(`  ${name}: works, a start ${got.startMs} ms, compiled in ${got.compileMs} ms with ${Math.round(got.compileMemory / 1048576)} MB, holds ${Math.round(got.memory / 1048576)} MB (itself says ${Math.round(got.rss / 1048576)})`)
+}
+if (!walls || open) {
+  keep({ version: 1, ready: false, why: 'The room could not be locked on this server, so no program runs.', mode, gvisor, at: new Date().toISOString() })
+  console.log('NOT READY: the room could not be locked. Nothing will run.'); process.exit(2)
+}
+keep({
+  version: 1, ready: true, mode, socket, gvisor, at: new Date().toISOString(), walls,
+  works: quick ? [...new Set([...(old.works || []), ...works])] : works, startMs: { ...(quick ? old.startMs : {}), ...startMs }, compileMs: { ...(quick ? old.compileMs : {}), ...compileMs },
+})
+console.log(`Every wall stands (${Object.keys(walls).join(', ')}). ${works.length} versions work${bad ? `, ${bad} do not` : ''}.`)
+process.exit(quick && bad ? 2 : 0)
