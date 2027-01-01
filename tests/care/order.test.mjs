@@ -4,7 +4,7 @@ import '../ownFolder.mjs';
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { box, sleep } from './box.mjs';
+import { JOB_MS, box, sleep } from './box.mjs';
 
 const servers = [];
 after(() => { for (const s of servers) { s.close(); s.closeAllConnections(); } });
@@ -21,7 +21,7 @@ async function site({ takesPart = true, left = 0, git = false } = {}) {
   b.put('/left', String(left));
   const kills = () => b.calls().filter((c) => c.startsWith('kill '));
   const has = (name) => fs.existsSync(b.at(`${care}/${name}`));
-  const until = async (what, fn) => { for (const end = Date.now() + 240_000; Date.now() < end;) { const v = fn(); if (v) return v; await sleep(100); } throw new Error(`never: ${what}\n${b.calls().join('\n')}`); };      // eslint-disable-line no-await-in-loop
+  const until = async (what, fn) => { for (const end = Date.now() + JOB_MS; Date.now() < end;) { const v = fn(); if (v) return v; await sleep(100); } throw new Error(`never: ${what}\n${b.calls().join('\n')}`); };      // eslint-disable-line no-await-in-loop
   const step = (id, name) => until(name, () => b.lines(id).find((l) => l.step === name));
   const end = (id) => until('the end', () => b.lines(id).find((l) => l.end));
   return { b, care, says, kills, has, until, step, end, ...more };
@@ -41,6 +41,7 @@ test('in order: it waits until what is at work has ended, and follows it after t
   await sleep(1500);
   assert.ok(!b.calls().some((c) => c.startsWith('pm2 restart')), 'two things are still at work');
 
+  b.put('/listens', 'sid-be');
   b.put(`${care}/affected-sid-be.json`, JSON.stringify({ job, mode: 'normal', items: [] }));
   for (const n of PARTS) says(n, { ending: true, left: 0 });
   await step(job, 'after');

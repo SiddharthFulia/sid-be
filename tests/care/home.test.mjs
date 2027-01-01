@@ -60,7 +60,7 @@ test('what is there, with any name, and what the server needs out of it', () => 
 });
 
 test('into the trash, back again, and gone for good only when it is emptied', async () => {
-  const b = server();
+  const b = server(), began = Date.now();
   const before = b.all();
   const { items } = home(b);
   const went = [];
@@ -72,7 +72,7 @@ test('into the trash, back again, and gone for good only when it is emptied', as
   }
   const now = home(b);
   assert.deepEqual(now.trash.map((t) => t.name).sort(), ['old', ...WILD].sort());
-  assert.ok(now.items.every((i) => i.name !== 'old') && now.trash.every((t) => Math.abs(Date.now() - Date.parse(t.at)) < 120_000));
+  assert.ok(now.items.every((i) => i.name !== 'old') && now.trash.every((t) => Date.parse(t.at) > began - 2000 && Date.parse(t.at) < Date.now() + 2000));
   assert.ok(at(now.trash, 'old').sizeBytes >= MB);
   for (const job of went) assert.ok(!/old|touch|lines|home/.test(fs.readFileSync(b.file(job.id), 'utf8').replaceAll('the home folder', '')), 'no name in the log');
 
