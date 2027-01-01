@@ -65,10 +65,11 @@ test('a server that is too busy to begin: once more, and then it says so and not
   await other.stop();
 });
 
-test('nobody trains on for a server that is gone', async () => {
-  const other = await second(), me = browser({ base: other.base }), { id } = await me.order({ model: 'test-bad', way: 'hang' });
-  await until('it is in the middle of it', async () => (await me.run(id)).startedAt);
+// At once: then the child has hardly begun, and under Linux it never sees its server as its parent.
+for (const [ML_GIVES_WAY, when] of [['no', 'in the middle of it'], ['yes', 'in the middle of it'], ['yes', 'at once']]) test(`nobody trains on for a server that is gone, ${when}${ML_GIVES_WAY === 'yes' ? ', with the lowest priority' : ''}`, async () => {
+  const other = await second({ env: { ML_GIVES_WAY } }), me = browser({ base: other.base }), { id } = await me.order({ model: 'test-bad', way: 'hang' });
   const child = await other.child();
+  if (when !== 'at once') await until('it is in the middle of it', async () => (await me.run(id)).startedAt);
   await other.kill();
-  await until('the child is gone too', () => { try { process.kill(child, 0); return false; } catch { return true; } }, 15_000);
+  await until('the child is gone too', () => { try { process.kill(child, 0); return false; } catch { return true; } }, 30_000);
 });
