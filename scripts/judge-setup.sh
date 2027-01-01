@@ -6,11 +6,13 @@
 #                                                 at any time and started again: it goes on where it was
 #   bash scripts/judge-setup.sh check             tries every wall and every language once more
 #   bash scripts/judge-setup.sh renew             the newest gVisor, signed by its makers; kept only when every wall still holds
-#   bash scripts/judge-setup.sh state             one line of JSON: what is there, when the newest gVisor was last looked for, the last renewals
+#   bash scripts/judge-setup.sh switch on         lets "clock" renew. Off after the setup, and only the owner of the server turns it on
+#   bash scripts/judge-setup.sh clock             for a clock, once a day: renews when the switch is on, else it does nothing
+#   bash scripts/judge-setup.sh state             one line of JSON: what is there, how old gVisor is, the last look and the last renewals
 #   bash scripts/judge-setup.sh undo              takes everything away again, and only that
 #
 # Everything lies in one folder: /opt/sid-judge when sudo works without a password (then the room gets a user of its own), else ~/.sid-judge.
-# sudo is used for that one folder, three unit files of systemd and nothing else. Nothing of the system is changed or installed.
+# sudo is used for that one folder, three unit files of systemd and nothing else. No package is installed, no other service is touched.
 # Every file comes from its official maker, its checksum stands below, and a file that differs is thrown away.
 set -euo pipefail
 shopt -s inherit_errexit
@@ -194,8 +196,10 @@ get_bwrap() { # the one of the system when it has one; else the package of Ubunt
   dpkg-deb -x "$f" "$d/x"; cp "$d/x/usr/bin/bwrap" "$J/bin/bwrap.new"; mv "$J/bin/bwrap.new" "$J/bin/bwrap"; rm -rf "$d"
 }
 make_gvisor() {
-  local f; f=$(of_maker gvisor); rm -rf "$J/gvisor.new"; mkdir -p "$J/gvisor.new"; tar -C "$J/gvisor.new" --no-same-owner -xjf "$f"
-  slim_gvisor; echo 20261221 > "$J/gvisor.new/version"; rm -rf "$J/gvisor"; mv "$J/gvisor.new" "$J/gvisor"
+  local f v=20261221 have; have=$(cat "$J/gvisor/version" 2>/dev/null || echo 0)
+  if [ "$have" != 0 ] && [ "$(printf '%s\n%s\n' "$v" "$have" | sort -V | tail -1)" = "$have" ]; then return; fi      # a renewal was faster than this list
+  f=$(of_maker gvisor); rm -rf "$J/gvisor.new"; mkdir -p "$J/gvisor.new"; tar -C "$J/gvisor.new" --no-same-owner -xjf "$f"
+  slim_gvisor; echo "$v" > "$J/gvisor.new/version"; rm -rf "$J/gvisor"; mv "$J/gvisor.new" "$J/gvisor"; touch -d "$v" "$J/looked"
 }
 slim_gvisor() { rm -f "$J/gvisor.new/containerd-shim-runsc-v1" "$J/gvisor.new"/gvisor-bin/{checkpointgofer,runsc-metric-server,runsc-netgofer}; }
 
@@ -381,20 +385,20 @@ install() {
   done
   room; rm -rf "$J/work" "$J/load"; mkdir -p "$J/load" "$J/work"
   say 'Every wall and every language is tried'; prove
-  [ -e "$J/looked" ] || touch -d "$(cut -c1-8 "$J/gvisor/version")" "$J/looked"
-  flock -u 9; say 'Is there a newer gVisor?'; JUDGE_MODE=$MODE bash "${BASH_SOURCE[0]}" renew || say 'The newest gVisor could not be taken, the one of the list stays. "renew" tries again.'
+  say "gVisor $(cat "$J/gvisor/version") is in use. The button \"renew\" looks for a newer one; nothing does that by itself."
   say "Done. $(du -sm "$J" | cut -f1) MB in all, $(room_mb "$J") MB stay free."
 }
 
 half_renewed() { # a renewal that was cut off: the old one comes back
   [ ! -d "$J/gvisor.old" ] || { rm -rf "$J/gvisor"; mv "$J/gvisor.old" "$J/gvisor"; }
 }
-renewed() { printf '{"at":"%s","from":"%s","to":"%s","walls":%s}\n' "$(date -u +%FT%TZ)" "$1" "$2" "$3" >> "$J/renewals.jsonl"; }
+# One line for each renewal. end: renewed · back (not every wall held, the old one is in use again) · failed (not loaded, or not as its makers signed it)
+renewed() { printf '{"at":"%s","from":"%s","to":"%s","end":"%s"}\n' "$(date -u +%FT%TZ)" "$FROM" "$TO" "$1" >> "$J/renewals.jsonl"; trap - EXIT; }
 
 renew() {
   [ -e "$J/done/gvisor" ] || stop 'The room is not set up yet.'
   exec 9> "$J/lock"; flock -n 9 || CODE=5 stop 'The setup is running already.'
-  half_renewed
+  half_renewed; FROM=$(cat "$J/gvisor/version"); TO=; trap 'renewed failed' EXIT
   local at=https://storage.googleapis.com/gvisor/releases d=$J/load/renew v have sum; have=$(cat "$J/gvisor/version"); rm -rf "$d"; mkdir -p "$d"; cd "$d"
   get_bwrap
   local key; key=$(fetch "${GVISOR_KEY%%|*}" "${GVISOR_KEY#*|}"); awk '/^-----END/ {p=0} p && !/^=/ {print} /^$/ {p=1}' "$key" | base64 -d > key.gpg
@@ -403,13 +407,13 @@ renew() {
   curl -fsSL -o Packages "$at/dists/release/main/binary-arm64/Packages"
   sum=$(awk '/^SHA256:/ {p=1; next} /^[^ ]/ {p=0} p && $3=="main/binary-arm64/Packages" {print $1}' Release); printf '%s  Packages\n' "$sum" | sha256sum -c --status || stop 'The list of gVisor differs from its signature.'
   v=$(awk '/^Version:/ {print $2}' Packages)
-  [ "$(printf '%s\n%s\n' "$have" "$v" | sort -V | tail -1)" != "$have" ] || { say "gVisor $have is the newest."; touch "$J/looked"; cd /; rm -rf "$d"; return; }
-  say "gVisor $v is there, $have is in use."; curl -fsSL -o runsc.deb "$at/$(awk '/^Filename:/ {print $2}' Packages)"
+  [ "$(printf '%s\n%s\n' "$have" "$v" | sort -V | tail -1)" != "$have" ] || { say "gVisor $have is the newest."; touch "$J/looked"; trap - EXIT; cd /; rm -rf "$d"; return; }
+  TO=$v; say "gVisor $v is there, $have is in use."; curl -fsSL -o runsc.deb "$at/$(awk '/^Filename:/ {print $2}' Packages)"
   printf '%s  runsc.deb\n' "$(awk '/^SHA256:/ {print $2}' Packages)" | sha256sum -c --status || stop 'The file differs from the signed list.'
   rm -rf x "$J/gvisor.new"; dpkg-deb -x runsc.deb x; mkdir "$J/gvisor.new"; cp -r "$(dirname "$(find x -name runsc -type f | head -1)")"/. "$J/gvisor.new/"; slim_gvisor; echo "$v" > "$J/gvisor.new/version"
   rm -rf "$J/gvisor.old"; mv "$J/gvisor" "$J/gvisor.old"; mv "$J/gvisor.new" "$J/gvisor"; cd /; rm -rf "$d"
-  if prove quick; then rm -rf "$J/gvisor.old"; touch "$J/looked"; renewed "$have" "$v" true; say "gVisor $v is in use."
-  else half_renewed; renewed "$have" "$v" false; prove quick || true; stop "With gVisor $v not every wall held. $have stays."; fi
+  if prove quick; then rm -rf "$J/gvisor.old"; touch "$J/looked"; renewed renewed; say "gVisor $v is in use."
+  else half_renewed; renewed back; prove quick || true; stop "With gVisor $v not every wall held. $have stays."; fi
 }
 
 undo() {
@@ -424,15 +428,29 @@ undo() {
 
 # Only words that are known here: nothing else is ever taken.
 verb=${1:-help}; [ $# = 0 ] || shift
+if [ "$verb" = switch ]; then
+  [ -e "$J/done/gvisor" ] || stop 'The room is not set up yet.'
+  case ${1:-} in
+    on) touch "$J/daily"; say 'The clock may renew gVisor from now on.' ;;
+    off) rm -f "$J/daily"; say 'The clock no longer renews. Without a renewal for 90 days no program runs any more.' ;;
+    *) stop 'on or off' ;;
+  esac
+  exit 0
+fi
 for word in "$@"; do [[ " small all $(names | tr '\n' ' ')" == *" $word "* ]] || stop 'That is no set and no tool of this setup.'; done
 case $verb in
   plan) m=$(missing_here); [ -z "$m" ] || printf 'Missing: %s\n' "$m"; plan "${@:-small}" ;;
   install) install "${@:-small}" ;;
   check) prove ;;
   renew) renew ;;
+  clock) if [ -e "$J/daily" ]; then renew; else say 'Renewing by the clock is switched off.'; fi ;;
   state) if [ -e "$J/installed.json" ]; then
-      printf '%s,"looked":%s,"renewals":[%s]}\n' "$(sed 's/}$//' "$J/installed.json")" "$([ -e "$J/looked" ] && date -u -r "$J/looked" +'"%FT%TZ"' || echo null)" "$(tail -n 20 "$J/renewals.jsonl" 2>/dev/null | paste -sd, || true)"
+      days() { echo $((($(date +%s) - $1) / 86400)); }
+      printf '%s,"gvisorDays":%s,"looked":%s,"lookedDays":%s,"daily":%s,"renewals":[%s]}\n' "$(sed 's/}$//' "$J/installed.json")" \
+        "$([ -e "$J/gvisor/version" ] && days "$(date -d "$(cut -c1-8 "$J/gvisor/version")" +%s)" || echo null)" \
+        "$([ -e "$J/looked" ] && date -u -r "$J/looked" +'"%FT%TZ"' || echo null)" "$([ -e "$J/looked" ] && days "$(stat -c %Y "$J/looked")" || echo null)" \
+        "$([ -e "$J/daily" ] && echo true || echo false)" "$(tail -n 20 "$J/renewals.jsonl" 2>/dev/null | paste -sd, || true)"
     else echo '{"ready":false,"why":"The room is not set up yet."}'; fi ;;
   undo) undo ;;
-  *) sed -n '2,14p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
+  *) sed -n '2,16p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
 esac
