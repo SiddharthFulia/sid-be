@@ -7,6 +7,7 @@
     "start": "nodemon --watch . --ext js,json,env server.js",
     "postinstall": "node scripts/copy-before-deploy.mjs || exit 0",
     "dev": "nodemon --watch . --ext js,json,env server.js",
+    "test": "node --test --test-concurrency=2 \"tests/**/*.test.mjs\"",
     "test:endpoints": "node scripts/test-endpoints.mjs",
     "test:swarm": "node --test \"tests/swarm/*.test.mjs\"",
     "test:editor": "node --test \"tests/editor/*.test.mjs\"",
