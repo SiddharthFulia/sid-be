@@ -8,6 +8,9 @@
 //   no-db     health is fine, the rest is not           consumer  only sid-be-consumer never gets online
 //   falls     it is online and gone again, over and over, with a wait between that grows
 //
+// With a file <root>/takes-part the three programs tell who they are, as services/care/restart.js does,
+// and after a SIGUSR2 that so many things are still at work as <root>/left says ('silent': nothing).
+//
 // A program with the status 'waiting restart' comes by itself after so many looks as its `wait` says.
 // Until then PM2 answers a restart with a fault, and leaves out the programs behind it.
 import fs from 'node:fs';
@@ -21,11 +24,16 @@ const list = JSON.parse(fs.readFileSync(file, 'utf8'));
 const save = () => { fs.writeFileSync(`${file}.new`, JSON.stringify(list)); fs.renameSync(`${file}.new`, file); };
 const read = (p) => { try { return fs.readFileSync(p, 'utf8').trim(); } catch { return ''; } };
 
+function takesPart(p, more = {}) {
+  if (!fs.existsSync(path.join(root, 'takes-part')) || p.name === 'face-service') return;
+  fs.writeFileSync(path.join(app, 'data/care', `process-${p.name}.json`), JSON.stringify({ pid: p.pid, since: 'x', ending: false, ...more }));
+}
 function start(p) {
   const how = read(path.join(app, 'behaviour.txt'));
   const bad = how === 'crash' || (how === 'consumer' && p.name === 'sid-be-consumer') || read(path.join(root, 'stuck')) === p.name;
   const revision = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: app, encoding: 'utf8', env: { ...process.env, PATH: read(path.join(root, 'git-path')) || process.env.PATH } }).stdout?.trim();
-  Object.assign(p, { status: bad ? 'errored' : 'online', pid: bad ? 0 : Math.max(1000, ...list.map((x) => x.pid)) + 1, restarts: (p.restarts ?? 0) + 1, before: p.since, since: Date.now(), how, revision });
+  Object.assign(p, { status: bad ? 'errored' : 'online', pid: bad ? 0 : Math.max(1000, ...list.flatMap((x) => [x.pid, x.had ?? 0])) + 1, restarts: (p.restarts ?? 0) + 1, before: p.since, since: Date.now(), how, revision });
+  takesPart(p);
 }
 
 const falls = (p) => { Object.assign(p, { status: 'waiting restart', wait: 2 }); };      // its old number stays in the list
@@ -56,9 +64,14 @@ if (command === 'jlist') {
   }
   save();
 } else if (command === 'stop' && list.some((p) => p.name === name)) {
-  Object.assign(list.find((p) => p.name === name), { status: 'stopped', pid: 0 }); save();
+  const p = list.find((x) => x.name === name);
+  Object.assign(p, { status: 'stopped', had: p.pid, pid: 0 }); save();
 } else if (command === 'delete' && list.some((p) => p.name === name)) {
   list.splice(list.findIndex((p) => p.name === name), 1); save();
+} else if (command === 'kill') {                          // no command of PM2: what the stand-in for kill was told
+  const to = list.filter((p) => p.status === 'online' && process.argv.slice(5).includes(String(p.pid))), left = read(path.join(root, 'left'));
+  if (name === '-USR2' && left !== 'silent') for (const p of to) takesPart(p, { ending: true, left: Number(left) });
+  if (name === '-KILL') { for (const p of to) start(p); save(); }
 } else if (command === 'save') {
   fs.writeFileSync(path.join(home, '.pm2/dump.pm2'), JSON.stringify(list));
 } else {

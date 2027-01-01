@@ -24,6 +24,6 @@ export function orderIn(body) {
   if (typeof again !== 'boolean') throw wrong('That order could not be read.');
   if (!['normal', 'force'].includes(mode)) throw wrong('That order could not be read.');
   KINDS[kind](ids);
-  if (mode === 'force') throw wrong('This server can only restart the normal way so far: what is at work gets a few seconds to finish.');
-  return { kind, ids, args: [kind, ...ids, ...(kind === 'deploy' && again ? ['again'] : [])] };
+  if (mode === 'force' && kind !== 'restart') throw wrong('Only a restart can be forced.');
+  return { kind, ids, mode, args: [kind, ...ids, ...(kind === 'deploy' && again ? ['again'] : []), ...(mode === 'force' ? ['force'] : [])] };
 }
