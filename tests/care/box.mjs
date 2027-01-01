@@ -88,6 +88,8 @@ exec perl -MFcntl=:flock -e 'my ($fd, $wait) = @ARGV; open(my $f, "<&=", $fd) or
     sh(`n=3; for l in pm2 ${list.map((p) => `logs/${p.name}-out logs/${p.name}-error`).join(' ')}; do ln -s -- "${home}/.pm2/$l.log" "$R/proc/7/fd/$n"; n=$((n+1)); done`);
     put('/pm2.json', JSON.stringify(list.map((p) => ({ status: 'online', restarts: 3, since: Date.now() - 3600_000, memory: 123 * MB, cpu: 1.5, ...p }))));
     tool('pm2', `env | cut -d= -f1 | sort >"${R}/pm2-env"\nexec "${posix(process.execPath)}" "${FAKE('fake-pm2.mjs').replace(/\\/g, '/')}" "${root.replace(/\\/g, '/')}" "$@"`);
+    // The numbers in here are made up, so the script sends no signal and tells this instead (`signal` in care.sh).
+    tool('kill', `exec "${posix(process.execPath)}" "${FAKE('fake-pm2.mjs').replace(/\\/g, '/')}" "${root.replace(/\\/g, '/')}" kill "$@"`);
   };
 
   /** A repository for the app with its remote beside it, and npm. Needs pm2() before. Gives push(files), which brings a version to the remote, and head(). */
