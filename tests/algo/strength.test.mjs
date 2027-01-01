@@ -48,6 +48,19 @@ test('while 400 write at once, the API answers others at once', async () => {
   assert.ok(longest < 1500, `${Math.round(longest)} ms`);
 });
 
+test('what is too much for one step is done in the next, and the log does not grow without an end', async () => {
+  const size = () => fs.statSync(`${config.FILE}-wal`).size, slug = SLUGS[60], before = size();
+  // Codes that take their time: 300 of them are more than one step.
+  const round = (r) => Promise.all(Array.from({ length: 300 }, (_, i) => store.write('run', { who: { owner: `k:much${i}` }, ip: `much${i}`, question: store.idFor(slug), by: 0, now: Date.now(), run: { kind: 1, lang: 1, verdict: 0, passed: 1, total: 1, ms: 1, memory: 1, version: null, failed: null, failedIn: null, error: null, code: Array.from({ length: 6000 }, (_x, k) => (k * 7919 * (i + 1 + r)) % 9973).join(' ') } })));
+  const all = await round(0);
+  assert.equal(new Set(all.map((r) => r.id)).size > 0 && all.every((r) => r.solved), true);
+  assert.equal(one('SELECT runs FROM algo_questions WHERE slug = ?', slug), 300);
+  const grown = size(); assert.ok(grown > before);
+  await sleep(800); await round(400);
+  assert.ok(size() <= grown * 1.4, `${size()} bytes after ${grown}`);
+  right();
+});
+
 test('a thread that dies: nobody was told something that isn\'t there, and it goes on', async () => {
   const { Side } = await import('../../helpers/side.js');
   const people = Array.from({ length: 60 }, () => browser()), slug = SLUGS[20];
