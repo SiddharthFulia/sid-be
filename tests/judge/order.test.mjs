@@ -11,6 +11,7 @@ const { ADDRESS_ROUND, AGED_MS, DATA_DIR, KEEP } = await import('../../services/
 const { order, waits } = await import('../../services/judge/order.js');
 const store = await import('../../services/judge/store.js');
 const { numbered, retold } = await import('../../services/judge/events.js');
+const { atWork } = await import('../../services/judge/atWork.js');
 after(() => store.closeTables());
 
 const T = 1_000_000;
@@ -79,6 +80,17 @@ test('the line is looked at in one moment, although the judge takes a press out 
       judge.terminate().then(() => { assert.equal(twice, 0); for (const id of ids) store.endWaiting(id, 'failed', 'LEFT'); done(); }).catch(fail);
     }, 20));
   });
+});
+test('the owner sees how many programs run and wait, and nothing of whose they are', () => {
+  const [a, b] = [add({ owner: 'k:secret' }), add()];
+  store.claim(a, 'j', Date.now() - 50);
+  const { running, waiting } = atWork();
+  assert.equal(waiting, 1);
+  assert.deepEqual(Object.keys(running[0]), ['ref', 'at', 'progress']);
+  assert.ok(running[0].ref === a && running[0].progress > 0 && running[0].progress <= 0.95);
+  store.end(a, 'j', {});
+  store.endWaiting(b, 'failed', 'LEFT');
+  assert.deepEqual(atWork(), { running: [], waiting: 0 });
 });
 test('the same question has an answer for a while, unless its time was the trouble', () => {
   const a = add({ same: 'same' }), now = Date.now();
