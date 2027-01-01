@@ -35,6 +35,7 @@ import { filmId, filmNumber } from '../../services/ffmpeg/filmId.js';
 import { appendLog as appendJobLog } from '../../services/aiVideo/logStore.js';
 import { db } from '../../services/aiVideo/db.js';
 import { place } from '../../services/queues/keys.js';
+import { ipHash } from '../../services/swarm/workspace.js';
 
 // Local uploads land here so they can be fed straight to ffmpeg without
 // a network round-trip. Cleaned by removeUpload (or never — these are
@@ -129,7 +130,7 @@ export const postCreate = async (req, res) => {
 
     // The answer goes out at once with the jobId, the page asks /status/:id. After a restart
     // of the server the work begins again by itself (services/care/work/long.js).
-    startCombine(job.id);
+    startCombine(job.id, ipHash(req));
 
     return success(res, { jobId: filmId(job.id), status: job.status });
   } catch (err) {
@@ -148,7 +149,7 @@ export const postAgain = (req, res) => {
   if (row.sources.some(({ url }) => !/^https?:/i.test(url) && !fs.existsSync(url))) return refuse(res, 410, 'GONE', 'One of its videos is not on the server any more. Please add it again.');
   try { assertRoom(row.sources.reduce((n, { url }) => n + sizeOf(url), 0), { message: NO_ROOM }); } catch (err) { return refuse(res, err.status, err.code, err.message); }
   place(req, 'combine', () => { updateCombine(row.id, { status: 'queued', progress: 0, error: null, completedAt: null }); return row; });
-  startCombine(row.id);
+  startCombine(row.id, ipHash(req));
   return success(res, { jobId: filmId(row.id), status: 'queued' });
 };
 

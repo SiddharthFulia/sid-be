@@ -40,6 +40,7 @@ import { publishJob } from './messageQueue.js';
 import { appendLog, tagJobsToRender } from './logStore.js';
 import { db } from './db.js';
 import { createCombine, getCombine } from '../ffmpeg/combineStore.js';
+import { makerOf } from '../auth/madeBy.js';
 import { failCombine, isMade, makeCombine } from '../ffmpeg/combineJob.js';
 import { begin, define } from '../care/work/long.js';
 import { program } from '../care/work/programs.js';
@@ -355,7 +356,7 @@ async function joinShots(render, project, before) {
   // Under the lane 'combine' its lines show up in the log of the whole film.
   tagJobsToRender(renderId, [String(id)]);
   if (!isMade(getCombine(id))) {
-    try { await makeCombine(id, { renderId, title: titleOf(project) }); } catch (err) { throw Object.assign(err, { combineId: id }); }
+    try { await makeCombine(id, { renderId, title: titleOf(project), who: makerOf('cinema', projectId) ?? undefined }); } catch (err) { throw Object.assign(err, { combineId: id }); }
   }
   const made = { status: 'completed', completedAt: now() }, href = `/api/combine/file/${id}`;
   updateCinemaRender(renderId, { ...made, phase: 'done', finalDownloadHref: href });
