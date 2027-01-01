@@ -8,7 +8,7 @@ export function startBroker(port = 0) {
   const queues = new Map();
   const exchanges = new Map();
   const sockets = new Set();
-  let tags = 0;
+  let tags = 0, cancelMs = 0;
 
   const queue = (name) => queues.get(name);
   const enqueue = (name, msg, front = false) => {
@@ -77,6 +77,7 @@ export function startBroker(port = 0) {
       buffer = lines.pop();
       for (const line of lines) {
         const m = JSON.parse(line);
+        if (m.op === 'cancel' && cancelMs) { setTimeout(() => client.send({ id: m.id, result: ops.cancel(m) }), cancelMs); continue; }
         try { const r = ops[m.op](m); if (m.id) client.send({ id: m.id, result: r }); } catch (e) { if (m.id) client.send({ id: m.id, error: e.message }); }
       }
     });
@@ -96,6 +97,8 @@ export function startBroker(port = 0) {
     names: () => [...queues.keys()],
     messages: (name) => (queue(name)?.messages ?? []).map((m) => JSON.parse(Buffer.from(m.content, 'base64').toString())),
     inject: (name, content) => enqueue(name, { content: Buffer.from(content).toString('base64'), props: {} }),
+    /** Who wants no more messages still gets some for so long, as with a broker far away. */
+    slowCancel: (ms) => { cancelMs = ms; },
     dropConnections: () => { for (const s of sockets) s.destroy(); },
     close: () => new Promise((r) => { for (const s of sockets) s.destroy(); server.close(r); }),
     /** Gone for a while: the work in the queues stays, as in a broker that writes it to the disk. */

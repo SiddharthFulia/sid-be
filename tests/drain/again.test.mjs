@@ -23,6 +23,9 @@ test('joining videos: half a film is never shown, and the next process makes the
   await S.until('joining', () => S.programs() > 0);
   const before = one('SELECT * FROM combined_videos');
   assert.equal(before.outputPath, null);
+  const films = () => fs.readdirSync(path.join(S.home, 'data', 'combined-videos'));
+  const half = await S.until('half of it is there', () => films().find((n) => n.endsWith('.mp4')));
+  assert.match(half, /^\.half-/, 'and not under the name of the film');
   await again();
   const now = await S.until('made', () => { const r = one('SELECT * FROM combined_videos'); return r.status === 'completed' && r; });
   assert.equal(now.id, before.id);
