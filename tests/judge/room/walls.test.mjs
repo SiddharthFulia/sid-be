@@ -136,6 +136,15 @@ test('writes without an end: output limit, and only so much is passed on', { ski
   assert.ok(['output', 'time'].includes(e.how.end)); assert.ok(e.how.stderr.length <= 1 << 14)
 })
 
+test('calls itself without an end: a full stack, not full memory. Divides by zero: ended, not 0', { skip }, async () => {
+  const code = '#include <stdio.h>\n#include <sys/resource.h>\nint f(int n) { volatile char a[200]; a[n % 200] = 1; return f(n + 1) + a[n % 200]; }\nint main(void) { struct rlimit r; getrlimit(RLIMIT_STACK, &r); printf("%d\\n", (int)(r.rlim_cur >> 20)); fflush(stdout); return f(1); }'
+  const deep = await run({ lang: 'c', code }); assert.equal(deep.how.end, 'signal', JSON.stringify(deep.how)); assert.equal(deep.how.signal, 'SIGSEGV'); assert.equal(deep.out, '192\n')
+  for (const lang of ['c', 'cpp']) {
+    const zero = await run({ lang, code: '#include <stdio.h>\nint main(void) { int a = 7, b = 1; scanf("%d", &b); printf("%d", a / b); }', input: '0' })
+    assert.equal(zero.how.end, 'signal', JSON.stringify(zero.how)); assert.match(zero.how.signal, /^SIG(TRAP|ILL|FPE)$/); assert.equal(zero.out, '')
+  }
+})
+
 test('leaves a process and a file for the next program: both are gone', { skip }, async () => {
   const room = await open({ lang: 'python', files: { 'main.py': `
 import os, sys, time
