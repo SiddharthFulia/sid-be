@@ -41,6 +41,25 @@ jobs:
         if: always()
         run: sudo journalctl --no-pager -o cat -u 'sid-judge@*' | sort | uniq -c | sort -rn | head -40
 
+  neighbours:
+    name: What the rest of the site notices of one busy address
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - run: npm ci --no-audit --no-fund
+      - run: bash scripts/judge-setup.sh install small
+      # The server has two cores. What asks it runs on the other two.
+      - run: timeout 900 node tests/judge/neighbours.mjs
+        env:
+          JUDGE_TEST_ROOM: ''
+          JUDGE_TEST_SECONDS: 300
+          JUDGE_TEST_CORES: 0,1
+          JUDGE_TEST_MOST: 25
+
   rest:
     name: The rest of the server
     runs-on: ubuntu-22.04-arm
