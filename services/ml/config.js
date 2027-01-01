@@ -2,12 +2,20 @@
 // GET /api/ml/status tells the page most of them. README.md has them as a table.
 
 import path from 'path';
-import { MB, int } from '../editor/config.js';
+import { MB, int as read } from '../editor/config.js';
 
 const SECOND = 1000, MINUTE = 60 * SECOND, HOUR = 60 * MINUTE;
 export const DAY = 24 * HOUR;
 export { MB };
 const GB = 1024 * MB;
+
+/** What the environment sets otherwise than it stands here: [{ name, value, standard }]. An old number there wins over a new one here, and nobody would know. The log says it at the start, and the owner's page shows it. */
+export const SETTINGS = [];
+function int(name, standard) {
+  const value = read(name, standard);
+  if (value !== standard) SETTINGS.push({ name, value, standard });
+  return value;
+}
 
 // Who works without an account, and who is signed in.
 const mine = (name, guest, account, unit = 1) => ({ guest: int(`ML_GUEST_${name}`, guest) * unit, account: int(`ML_ACCOUNT_${name}`, account) * unit });
@@ -37,6 +45,10 @@ export const LIMITS = {
   allServerSeconds: int('ML_ALL_SERVER_MINUTES_PER_DAY', 16 * 60) * 60,
   allGpuSeconds:  int('ML_ALL_GPU_MINUTES_PER_DAY', 6 * 60) * 60,
   allPieceBytes:  int('ML_ALL_PIECES_GB_PER_DAY', 300) * GB,
+  // Each open stream takes two connections of nginx, and with 768 of them (Ubuntu's standard) the whole API would stop
+  // answering when they are used up. So the streams of this section take half of them at most
+  allStreams:     int('ML_ALL_STREAMS', 192),
+  allTabs:        int('ML_ALL_TABS', 96),                                // of these for GET /live. A page can do without that one, but a file only comes when its run is listened to
   totalBytes:     int('ML_TOTAL_MB', 768) * MB,                          // what people keep. The most; with little room on the disk it is less (store.js)
   waitingBytes:   int('ML_WAITING_MB', 1280) * MB,                       // numbers that came with an order and wait for their run: 160 of the largest
   ofFreeDisk:     0.25,                                                  // so much of what is free above the floor may each of the two fill

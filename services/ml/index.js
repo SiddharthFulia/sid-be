@@ -3,7 +3,7 @@
 import logger from '../../helpers/logger.js';
 import { emptyLog } from '../overwriting.js';
 import { adoptRunning } from './card.js';
-import { DAY, PIECES, SERVER } from './config.js';
+import { DAY, PIECES, SERVER, SETTINGS } from './config.js';
 import { logLine } from './facts.js';
 import { close } from './job.js';
 import { closeServer, restServer } from './lane.js';
@@ -38,6 +38,7 @@ export async function learnPace() {
   runs.forEach(({ lane, model, ms }, i) => lanes[lane].pace.learn(model, steps[i], ms));
 }
 export function startMl() {
+  if (SETTINGS.length) logger.info(`Machine learning: the environment sets ${SETTINGS.map((s) => `${s.name} to ${s.value} (standard ${s.standard})`).join(', ')}`);
   try {
     if (!available()) return;
     learnPace().catch((err) => logger.error('Machine learning: how long the last runs took could not be read', err.code ?? err.message));

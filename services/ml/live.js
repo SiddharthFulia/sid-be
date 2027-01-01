@@ -14,7 +14,7 @@ import { allowance, shownLimits } from './limits.js';
 import { lanes, shownOf } from './line.js';
 import { available, tables } from './schema.js';
 import { kindOf, modelIdOf, showRun } from './store.js';
-import { frame, onTouched } from './stream.js';
+import { frame, onFull, onTouched } from './stream.js';
 
 const SECOND = 1000, BEAT_MS = 15 * SECOND, MINUTE = 60 * SECOND;
 const PLACES = ['server', 'gpu'], MINUTES_AT_ONCE = 20;
@@ -103,6 +103,12 @@ const end = (tab) => { leave(tab); tab.line.end(); };
 export const endTabsOf = (owner) => { for (const tab of [...(byOwner.get(owner) ?? [])]) end(tab); };
 export const closeTabs = () => { for (const tab of [...tabs]) end(tab); };
 export const tabsNow = () => tabs.size;
+// A run that is followed goes before a tab: without its events a file can't be sent. Whoever has no run at work or in a line leaves first.
+onFull(() => {
+  const ask = available() && tables().q.countActive.pluck(), one = [...tabs].find((tab) => !(ask && tab.owner && ask.get({ owner: tab.owner }))) ?? [...tabs][0];
+  if (one) end(one);
+  return !!one;
+});
 
 // ── Once a second ───────────────────────────────────────────────
 

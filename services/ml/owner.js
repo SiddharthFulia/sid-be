@@ -4,12 +4,12 @@
 import fs from 'fs/promises';
 import path from 'path';
 import { card } from './card.js';
-import { DATA_DIR, DAY, LIMITS } from './config.js';
+import { DATA_DIR, DAY, LIMITS, SETTINGS } from './config.js';
 import { KINDS, names } from './large.js';
 import { lanes } from './line.js';
 import { available, tables } from './schema.js';
 import { roomOf, totalCap, waitingBytes, waitingCap } from './store.js';
-import { openNow } from './stream.js';
+import { openNow, watching } from './stream.js';
 import { comingNow, heldNow } from './window.js';
 
 /** private.db, its log and the large files. What can't be looked at just now is left out of the sum. */
@@ -35,6 +35,6 @@ export async function overview(days = 30, now = Date.now()) {
     on: true, server: line(lanes.server), gpu: { ...card(), ...line(lanes.gpu) },
     days: q.days.all({ from: new Date(now - (days - 1) * DAY).toISOString().slice(0, 10) }),
     room: { datasets, runs, models, bytes, most: LIMITS.totalBytes, mostNow: Math.round(totalCap()), waiting: waitingBytes(), waitingMost: Math.round(waitingCap()), onDisk: await sizeOnDisk() },
-    pieces: { held: heldNow(), coming: comingNow() }, streams: openNow(),
+    pieces: { held: heldNow(), coming: comingNow() }, streams: openNow(), watching: watching(), settings: SETTINGS,
   };
 }

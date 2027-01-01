@@ -165,7 +165,7 @@ function keepOpen(res, left, gone) {
 export const getLive = safely((req, res) => {
   const who = person(req, res);
   if (who) takeCall(who);
-  const left = openFor(who ?? { owner: null, ip: addressOf(req) });
+  const left = openFor(who ?? { owner: null, ip: addressOf(req) }, true);
   let tab = null;
   const over = keepOpen(res, left, () => tab?.close());
   tab = openTab(who, { write: (text) => { res.write(text); }, full: () => res.writableNeedDrain, cut: () => over(true), end: () => over() }, who?.signedIn ? loginOf(req) : undefined);
