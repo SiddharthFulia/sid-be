@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 
 const usual = {
-  NODE_ENV: 'test', CRONS: 'off', ROOMS: 'off', RABBITMQ_URL: '', ML_GIVES_WAY: 'no', VAULT_PASSWORD: 'a test password', VAULT_JWT_SECRET: 'a test session secret', GPU_WORKER_TOKEN: 'a test token',
+  NODE_ENV: 'test', CRONS: 'off', ROOMS: 'off', RABBITMQ_URL: '', ML_GIVES_WAY: 'no', ML_SERVER_SLOTS: '1', ML_AHEADS: '1', VAULT_PASSWORD: 'a test password', VAULT_JWT_SECRET: 'a test session secret', GPU_WORKER_TOKEN: 'a test token',
   ML_TEST_MODELS: fileURLToPath(new URL('./models/', import.meta.url)), ML_DATA_DIR: path.resolve('data/ml'),
   ML_ALL_RUNS_PER_MINUTE: '1000', ...Object.fromEntries(['GUEST', 'ACCOUNT', 'IP'].flatMap((who) => [[`ML_${who}_RUNS_PER_MINUTE`, '1000'], [`ML_${who}_TRIES_PER_MINUTE`, '1000'], [`ML_${who}_CALLS_PER_MINUTE`, '100000'], [`ML_${who}_PIECES_PER_MINUTE`, '100000']])),
 };

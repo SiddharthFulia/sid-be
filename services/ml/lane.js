@@ -1,5 +1,5 @@
-// The slot of the server: one child process (workers/mlRun.js) for one run, and for a run with a file for one
-// turn. It is made when somebody's turn comes and ended after it, so nothing of it is there while nobody trains.
+// The slots of the server: one child process (workers/mlRun.js) for each run at work, and for a run with a file for one
+// turn. How many there may be at the same time says slots.js. It is made when somebody's turn comes and ended after it, so nothing of it is there while nobody trains.
 // What it does to itself can't hurt the API: its memory is watched from inside and ends it, its time is
 // watched from here.
 
@@ -10,6 +10,7 @@ import { LIMITS, PIECES, SERVER, trainMs } from './config.js';
 import { read } from './large.js';
 import { Lane, addLane, lookSoon } from './line.js';
 import { fileOf } from './models.js';
+import { serverSlots } from './slots.js';
 import { tables } from './schema.js';
 
 const there = (body) => { if (!body) throw new Error('its file is missing'); return body; };
@@ -28,7 +29,7 @@ const server = new Lane('server', SERVER);
 let closing = false, resting = false;
 /** Before a restart: nobody new begins, what is at work goes on and may end, whoever waits keeps the turn. */
 export const restServer = (on = true) => { resting = on; lookSoon(); };
-server.work = { free: () => (closing || resting ? 'rests' : null), start: (run) => work(server.begin(run)) };
+server.work = { free: () => (closing || resting ? 'rests' : null), slots: serverSlots, start: (run) => work(server.begin(run)) };
 addLane(server);
 
 function work(job) {

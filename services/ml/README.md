@@ -218,14 +218,16 @@ Feed     { want: [[pass, part], …], pass, passes, part, parts, window: { bytes
 
 - **Pull, never push.** `want` is what should be sent now, in this order; the newest `run.feed` replaces the one before, and a piece stays in it until it is here. After a lost
   connection `GET /runs/:id` has the same. Send at most 4 at the same time.
-- **The window.** For a run that works at most 32 MB are kept or on their way, for the next in line 16 MB (status `feeding`), for nobody else anything. They are in memory, never on the disk.
+- **The window.** For a run that works at most 16 MB are kept or on their way, for each of the next three in line 8 MB (status `feeding`), for nobody else anything. They are in memory, never on the disk.
   A piece has its place before its first byte is read, and is thrown away when it was learned.
 - **The line** is fair: one run of everybody, then the second one of everybody. Who comes new stands before the second run of others. A run with a file gets the slot only when its next piece is here.
   A new key costs nothing, so the 21st run of one address counts as a second one and the 41st as a third: a school keeps its own order, and somebody from elsewhere doesn't stand behind all of it.
 - **Time.** While others wait, a run with a file gives back the slot after 2 minutes (server) or 3 (card), at the next piece. What it has learned is kept, and it stands in the line again. That
   costs it nothing: it goes on with exactly the state it had.
-- **Late.** When the next piece doesn't come within 20 s, the slot goes to somebody else, and so it does while that piece is still on its way: a slow line costs nobody else their time. An empty slot
-  waits 5 s for the first byte. The run goes back into the line, and the third time in a row it pauses (`why: 'late'`); one that never sent anything pauses the first time.
+- **A slow line.** Nearly every line is slower than the training. A slot that has waited 5 s for pieces in this turn, and longer than it worked, goes to somebody who is ready; the next times as soon as the window is empty. The run keeps its place at the
+  front (`run.queued` with `why: 'late'` and its position) and goes on sending. It has the slot again as soon as its window is full, or at once when nobody else is ready. All of that together is one turn of
+  2 minutes (card: 3): after that it stands in the line again like everybody.
+- **Late.** When nothing of the next piece comes for 20 s, the slot goes to somebody else. In the line a piece that is on its way has 90 s. An empty slot waits 5 s for the first byte of the next one in line. The run goes back into the line, and the third time in a row it pauses (`why: 'late'`); one that never sent anything pauses the first time.
 - **Away.** When nobody listens to the events of a run with a file for 10 s and it would be its turn, it pauses (`why: 'away'`). The page opens again, the visitor picks the same file, `resume`. `/live` doesn't count as listening: it can't ask for pieces.
   Whoever hasn't listened for a minute when the turn comes isn't asked for pieces first, so the next one begins without waiting for that.
 - A paused run is kept for 3 days with all it has learned, then it ends with `LEFT`.
@@ -364,7 +366,7 @@ The trainings have the lowest priority of the system, so however many there are,
 
 ### What a long line costs
 
-- **A file**: nothing of it is here while it waits, only a line in the table and what the browser told of it (some KB). Only the next one in each line sends ahead.
+- **A file**: nothing of it is here while it waits, only a line in the table and what the browser told of it (some KB). Only the next three in each line send ahead.
 - **Numbers that came with the order** (a sample of a file is that too) lie on the disk until their run is over, up to 8 MB each. All of them together may have 1,280 MB, that is 160 of the largest, and never more than a quarter of
   what is free above the floor of 3 GB. Above that `DISK_FULL`. They don't take from the 768 MB for what people keep, but when those are full too an order is refused: its result would find no room.
 - **Memory**: nothing that grows with the line but its rows, about 1 KB each.
