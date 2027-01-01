@@ -1272,8 +1272,8 @@ export const getCinemaDiskStats = (req, res) => {
 };
 
 // POST /api/cinema/render/:renderId/cancel  (idempotent)
-// Marks the render as cancelled in cinema_renders + cancels every
-// in-flight shot's video job + removes them from the inflight queue.
+// Marks the render as cancelled in cinema_renders + takes the shots that
+// still wait out of the inflight queue.
 // The chain's findRenderForCompletedVideo filters out 'cancelled', so
 // any worker job that completes AFTER cancel is processed normally
 // (the videos table still gets the row) but the chain won't advance
@@ -1297,13 +1297,12 @@ export const postCinemaRenderCancel = async (req, res) => {
       completedAt: new Date().toISOString(),
     });
 
-    // Mark every active shot job as cancelled in the jobs table + drop
-    // them from the inflight queue so the worker (when it polls
-    // next-queued) doesn't pick them up. The one shot the worker is
-    // CURRENTLY processing will finish on its own — we can't kill
-    // ComfyUI mid-render from here — but it just lands as a finished
-    // video and the chain ignores it.
-    const { removeInflightJob, updateInflightJob, getInflightJob } = await import('../../services/aiVideo/storage.js');
+    // Drop every waiting shot job from the inflight queue so the worker
+    // (when it polls next-queued) doesn't pick it up. The one shot the
+    // worker is CURRENTLY processing is left alone: we can't kill ComfyUI
+    // mid-render from here, so it lands as a finished video and the chain
+    // ignores it. Called cancelled, its result would not be taken any more.
+    const { removeInflightJob, updateJobNow, getInflightJob } = await import('../../services/aiVideo/storage.js');
     const cancelled = [];
     // The page writes the ids of the shots into the row, so a browser could name anybody's
     // there. Without the vault its film stops and no new shot is ordered, but a waiting
@@ -1312,8 +1311,8 @@ export const postCinemaRenderCancel = async (req, res) => {
       if (!jobId) continue;
       try {
         const existing = await getInflightJob(jobId);
-        if (existing && existing.status !== 'completed') {
-          await updateInflightJob(jobId, {
+        if (existing && existing.status !== 'completed' && existing.status !== 'processing') {
+          updateJobNow(jobId, {
             status: 'cancelled',
             error: 'Cinema render cancelled by user',
             completedAt: new Date().toISOString(),
