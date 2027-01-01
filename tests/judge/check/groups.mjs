@@ -3,6 +3,9 @@
 import { spawnSync } from 'node:child_process'
 import { there } from '../room/help.mjs'
 
+/** The groups of rooms that are there, whether anything runs in them or not. */
+export const folders = () => [...new Set(inGroups('cgroup.events').map(([f]) => f.slice(0, f.lastIndexOf('/'))).filter((f) => /sid-judge@[^/]*$/.test(f)))]
+
 /** Every line of the files with this name in all groups of rooms: [[file, line]]. */
 export function inGroups(name) {
   const find = ['find', '/sys/fs/cgroup', '-path', '*sidjudge.slice*', '-name', name, '-exec', 'grep', '-H', '', '{}', '+']

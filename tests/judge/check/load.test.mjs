@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs'
 import { availableParallelism } from 'node:os'
 import { open } from '../../../services/judge/room.js'
 import { empty, left, once, run, skip, wait } from '../room/help.mjs'
-import { inGroups } from './groups.mjs'
+import { folders, inGroups } from './groups.mjs'
 
 const journal = (since, ...only) => execFileSync('journalctl', ['--no-pager', '-o', 'short', '--since', `@${since}`, ...only], { encoding: 'utf8', maxBuffer: 1 << 28 }).split('\n').filter((x) => x && !x.startsWith('-- '))
 const now = () => Math.floor(Date.now() / 1000)
@@ -40,7 +40,7 @@ test('the whole server runs out of memory: the kernel takes a room first, not th
 
 // What the server itself has left, looked at every few milliseconds while the rooms do their worst.
 const free = () => Number(readFileSync('/proc/meminfo', 'utf8').match(/^MemAvailable:\s+(\d+) kB$/m)[1]) / 1024
-const peaksOf = () => inGroups('memory.peak').filter(([f]) => f.endsWith('/room/memory.peak')).map(([, n]) => Number(n) / 1048576)
+const peaksOf = (old) => inGroups('memory.peak').filter(([f]) => f.endsWith('/room/memory.peak') && !old.some((x) => f.startsWith(x + '/'))).map(([, n]) => Number(n) / 1048576)     // old: groups of rooms before
 async function watched(work) {
   const before = free(); let least = before, late = 0, at = performance.now()
   const timer = setInterval(() => { const now = performance.now(); late = Math.max(late, now - at - 5); at = now; least = Math.min(least, free()) }, 5)
@@ -50,12 +50,12 @@ const JUMPS = '#include <stdlib.h>\n#include <string.h>\nint main(void) { for (;
 const MANY = '#include <stdlib.h>\n#include <string.h>\n#include <unistd.h>\nint main(void) { for (int i = 0; i < 29; i++) if (!fork()) break; for (;;) { char *p = malloc(20 << 20); if (p) memset(p, 1, 20 << 20); } }'
 
 for (const [name, code] of [['in jumps of 200 MB', JUMPS], ['in thirty processes at once', MANY]]) test(`takes memory ${name}, in two rooms at the same time: the server keeps nearly all of its own`, { skip }, async () => {
-  assert.deepEqual(await empty(), []); const since = now(), MEMORY = 256
+  assert.deepEqual(await empty(), []); const since = now(), MEMORY = 256, old = folders()
   const rooms = await Promise.all([1, 2].map(() => open({ lang: 'c', files: { 'main.c': code } })))
   try {
     for (const r of rooms) assert.ok((await r.compile()).ok)
     const { got, took, late } = await watched(() => Promise.all(rooms.map(async (r) => { const ends = []; for (let i = 0; i < 6; i++) ends.push((await once(r, { memory: MEMORY })).how); return ends })))
-    const peaks = peaksOf(), ends = got.flat()
+    const peaks = peaksOf(old), ends = got.flat()
     console.log(`  ends: ${ends.map((x) => x.end).join(' ')} · ${Math.round(Math.max(...ends.map((x) => x.wallMs)))} ms at most · the server had ${Math.round(took)} MB less for a moment · a timer outside came ${Math.round(late)} ms late at most · peaks of the rooms: ${peaks.map(Math.round).join(', ')} MB`)
     assert.ok(ends.every((x) => x.end === 'memory'), ends.map((x) => x.end).join(' '))
     // The limit, 128 MB behind it, and what gVisor and the compiler hold themselves.
@@ -89,12 +89,12 @@ test('busy in eight processes at once: ended when the clock says so, on two core
 // number a visitor sees. They still have to count against the room.
 const PIPES = '#include <fcntl.h>\n#include <stdio.h>\n#include <string.h>\n#include <unistd.h>\nstatic char b[65536];\nint main(void) { memset(b, 1, sizeof b); for (int i = 0; i < 23; i++) if (!fork()) break; for (;;) { int f[2]; if (pipe(f)) continue; fcntl(f[1], F_SETFL, O_NONBLOCK); while (write(f[1], b, sizeof b) > 0); } }'
 test('fills pipes that nobody reads, in two rooms at the same time: the room holds it, its memory is full long before its time is up, and the next program runs', { skip }, async () => {
-  assert.deepEqual(await empty(), []); const MEMORY = 64, since = now()
+  assert.deepEqual(await empty(), []); const MEMORY = 64, since = now(), old = folders()
   const rooms = await Promise.all([1, 2].map(() => open({ lang: 'c', files: { 'main.c': PIPES } })))
   try {
     for (const r of rooms) assert.ok((await r.compile()).ok)
     const { got, took, late } = await watched(() => Promise.all(rooms.map(async (r) => [(await once(r, { memory: MEMORY, cpuMs: 3000, wallMs: 9000 })).how, (await once(r, { memory: MEMORY, cpuMs: 3000, wallMs: 9000 })).how])))
-    const peaks = peaksOf(), ends = got.flat()
+    const peaks = peaksOf(old), ends = got.flat()
     console.log(`  ends: ${ends.map((x) => `${x.end} after ${Math.round(x.wallMs)} ms with ${(x.memory / 1048576).toFixed(1)} MB told`).join(' · ')} · the server had ${Math.round(took)} MB less for a moment · a timer outside came ${Math.round(late)} ms late at most · peaks of the rooms: ${peaks.map(Math.round).join(', ')} MB`)
     for (const x of ends) { assert.equal(x.end, 'memory', JSON.stringify(x)); assert.ok(x.wallMs < 5000, `${x.wallMs} ms`) }
     for (const p of peaks) assert.ok(p < MEMORY + 128 + 300, `${p} MB in one room`)
