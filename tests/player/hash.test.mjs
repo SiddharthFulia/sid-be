@@ -26,3 +26,12 @@ test('codes: no two alike, letters that can\'t be mixed up, and only a hash in t
   assert.deepEqual(Object.keys(row), ['playerId', 'passHash', 'passSalt', 'passCost', 'codeHash']);
   assert.ok(!JSON.stringify(row).includes(ada.code));
 });
+
+test('the hashes don\'t take the threads that read files for the others: a thread of their own, two at once, as from crypto.scrypt()', async () => {
+  const { sides } = await import('../../helpers/side.js'), crypto = await import('node:crypto');
+  const names = Array.from({ length: 4 }, (_, i) => `${PASS} ${i} ä`), ways = names.map((_, i) => ({ ...visitor, ip: `198.51.100.${i}` }));
+  const all = names.map((p, i) => passwords.hashPassword(p, ways[i]));
+  await new Promise((r) => { setImmediate(r); });
+  assert.equal(sides().filter((s) => s.module.endsWith('player/hash.js')).length, 2);
+  for (const [i, { passHash, passSalt }] of (await Promise.all(all)).entries()) assert.deepEqual(passHash, crypto.scryptSync(names[i].normalize('NFC'), passSalt, 32, { N: 32768, r: 8, p: 3, maxmem: 2 ** 28 }));
+});
