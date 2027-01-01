@@ -1,0 +1,43 @@
+name: What one visitor can cost
+
+# The line for programs with the API really running, on the kind of computer the server has. It deploys nothing.
+on:
+  push:
+    branches: ['linux-line-check*']
+
+permissions:
+  contents: read
+
+jobs:
+  cost:
+    name: What one visitor can cost, on two cores
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - run: npm ci --no-audit --no-fund
+      - name: Two cores, like the server
+        run: |
+          for c in 2 3; do echo 0 | sudo tee "/sys/devices/system/cpu/cpu$c/online" > /dev/null || true; done
+          nproc; free -m; df -h .
+      - run: timeout 1500 node --test --test-force-exit tests/judge/check/line.test.mjs
+
+  real:
+    name: The same with the locked room
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - run: npm ci --no-audit --no-fund
+      - run: bash scripts/judge-setup.sh install small
+      - name: Two cores, like the server
+        run: |
+          for c in 2 3; do echo 0 | sudo tee "/sys/devices/system/cpu/cpu$c/online" > /dev/null || true; done
+          nproc; free -m
+      - run: JUDGE_CHECK_ROOM=real timeout 1200 node --test --test-force-exit tests/judge/check/line.test.mjs

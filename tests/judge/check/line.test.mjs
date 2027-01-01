@@ -1,0 +1,216 @@
+// What one visitor can cost the API and the disk with the line for programs: the real API and the real judge, and the limits
+// as they are on the server. The room is the one of the other tests, or the real one with JUDGE_CHECK_ROOM=real.
+import assert from 'node:assert/strict';
+import { execFileSync, fork } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import fs from 'node:fs';
+import net from 'node:net';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import '../../ownFolder.mjs';
+import * as code from '../code.mjs';
+import { sleep, startStack } from '../stack.mjs';
+
+const KB = 1024, MB = 1024 * KB, REAL = process.env.JUDGE_CHECK_ROOM === 'real', LINUX = process.platform === 'linux';
+const here = path.dirname(fileURLToPath(import.meta.url)), beside = (name) => path.join(here, name);
+const real = Object.fromEntries(['JUDGE_TEST_ROOM', 'JUDGE_FREE_MB', 'JUDGE_OTHERS_BUSY', 'JUDGE_API_LAG_MS', 'JUDGE_FENCE_MS', 'JUDGE_START_MS', 'JUDGE_BEAT_MS'].map((k) => [k, '']));
+for (const key of ['XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS', 'USER', 'LOGNAME']) if (process.env[key]) real[key] = process.env[key];
+
+let stack, asker;
+const say = (t, text) => t.diagnostic(text);
+async function begin(env = {}) {
+  stack = await startStack({ env: { ...(REAL && real), ...env } });
+  asker = fork(beside('asker.mjs'), [`http://127.0.0.1:${stack.port}/api/health`]);
+}
+async function finish() { asker?.disconnect(); await stack?.close(); }
+const told = (what) => new Promise((ok) => { asker.once('message', ok); asker.send(what); });
+
+/** ms of the processor the API has needed: its own thread, and all of it. Its memory in MB. */
+function cost() {
+  if (!LINUX) return { thread: 0, all: 0, memory: 0 };
+  const ticks = (file) => { const f = fs.readFileSync(file, 'utf8').split(') ')[1].split(' '); return (Number(f[11]) + Number(f[12])) * 10; };
+  const { pid } = stack.api, [, kb] = /VmRSS:\s+(\d+)/.exec(fs.readFileSync(`/proc/${pid}/status`, 'utf8'));
+  return { thread: ticks(`/proc/${pid}/task/${pid}/stat`), all: ticks(`/proc/${pid}/stat`), memory: Math.round(kb / KB) };
+}
+/** Does something, and says what it cost the API and how late the API was for everybody else meanwhile. */
+async function meanwhile(t, what, fn) {
+  await told('from');
+  const was = cost(), from = Date.now(), gives = await fn(), now = cost(), ms = Date.now() - from, others = await told('so');
+  const c = { ms, thread: now.thread - was.thread, all: now.all - was.all, memory: now.memory - was.memory, part: (now.thread - was.thread) / ms, others, gives };
+  say(t, `${what}: ${ms} ms, the API's thread ${c.thread} ms (${Math.round(c.part * 100)} %), all its threads ${c.all} ms, memory ${c.memory >= 0 ? '+' : ''}${c.memory} MB; everybody else waited ${others.middle} ms, 99 of 100 ${others.late}, at most ${others.worst}`);
+  assert.equal(others.failed, 0, 'the API answered everybody else');
+  return c;
+}
+const disk = () => fs.readdirSync(path.join(stack.cwd, 'data', 'judge')).filter((f) => f.startsWith('judge.db')).reduce((sum, f) => { try { return sum + fs.statSync(path.join(stack.cwd, 'data', 'judge', f)).size; } catch { return sum; } }, 0);
+const mb = (bytes) => `${(bytes / MB).toFixed(2)} MB`;
+
+const unlike = () => `// ${randomBytes(9).toString('hex')}\n`;
+const program = (text, tests = [{ input: '' }], more = {}) => ({ lang: 'js', code: unlike() + text, tests, ...more });
+const twelve = (input = () => '') => Array.from({ length: 12 }, (_, n) => ({ input: input(n) }));
+const prints = (what, n) => `process.stdout.write(${what}.repeat(${n}));`;
+/** What a visitor gets of a run, in bytes, and how it ended. */
+async function bytesOf(me, id) {
+  const res = await fetch(`${stack.base}/runs/${id}/events`, { headers: me.headers, signal: AbortSignal.timeout(120_000) });
+  if (res.status !== 200) return { http: res.status, bytes: (await res.arrayBuffer()).byteLength };
+  const parts = [];
+  for await (const part of res.body) parts.push(part);
+  const all = Buffer.concat(parts);
+  return { http: 200, bytes: all.length, text: all };
+}
+const kept = (id) => stack.ask('SELECT length(CAST(r.body AS BLOB)) AS n FROM runs JOIN results r ON r.id = runs.made WHERE runs.id = ?', id)[0]?.n;
+
+/** The program with the largest answer that was found: 64 KB of zeros for each of twelve inputs, one letter here and six in JSON. */
+const LARGEST = `${prints("'\\0'", 64 * KB)} process.stderr.write('\\0'.repeat(16384)); process.exitCode = 1;`;
+
+test('what one visitor can cost', { timeout: 15 * 60_000 }, async (all) => {
+  await begin();
+  try {
+    await all.test('an answer stays small, whatever a program prints, gives back or does wrong', async (t) => {
+      const many = code.ARG, own = Array.from({ length: 12 }, (_, n) => ({ [many]: Array.from({ length: 1500 + n }, (_, i) => i + 1) }));
+      const fn = (body) => ({ lang: 'js', slug: code.SLUG, kind: 'run', only: [], own, open: true, code: unlike() + `function ${code.NAME}(${many}) {\n${body}\n}` });
+      const sorts = {
+        'zeros for twelve inputs': program(LARGEST, twelve()),
+        'bytes that are no letters': program("process.stdout.write(Buffer.alloc(65536, 255));", twelve()),
+        'quotes and backslashes': program(prints("'\"\\\\'", 32 * KB), twelve()),
+        'a function that prints zeros': fn(`${prints("'\\0'", 50 * KB)} return 1;`),
+        'a function that gives back a long text': fn("return '\\0'.repeat(300000);"),
+        'a function that gives back very many lists': fn('return Array.from({ length: 60000 }, () => []);'),
+        'a function that throws a long text': fn("throw new Error('\\0'.repeat(300000));"),
+        'a mistake in a very long line': program(`${'x '.repeat(25 * KB)}`, twelve()),
+      };
+      const sizes = [];
+      for (const [what, order] of Object.entries(sorts)) {
+        const me = stack.person(), id = await me.post(order).then((r) => r.id), { bytes, text } = await bytesOf(me, id), body = kept(id);
+        const verdict = /event: (done|failed)\ndata: .{0,200}/.exec(text.toString('utf8'))?.[0].replaceAll('\n', ' ').slice(0, 130);
+        say(t, `${what}: ${mb(bytes)} to the visitor, ${body === undefined ? 'nothing' : mb(body)} kept · ${verdict}`);
+        sizes.push([what, bytes, body ?? 0]);
+      }
+      for (const [what, bytes, body] of sizes) {
+        assert.ok(body <= 400 * KB, `${what}: ${mb(body)} kept`);
+        assert.ok(bytes <= 850 * KB, `${what}: ${mb(bytes)} sent`);
+      }
+    });
+
+    await all.test('asking for the largest answer as often as it goes, for a minute', async (t) => {
+      const me = stack.person(), { id } = await me.post(program(LARGEST, twelve()));
+      await bytesOf(me, id);
+      const c = await meanwhile(t, 'asked all the time', async () => {
+        const until = Date.now() + 60_000, n = { 200: 0, 429: 0 };
+        let bytes = 0;
+        await Promise.all(Array.from({ length: 8 }, async () => {
+          while (Date.now() < until) { const r = await bytesOf(me, id); n[r.http] = (n[r.http] ?? 0) + 1; bytes += r.bytes; if (r.http === 429) await sleep(50); }
+        }));
+        return { ...n, bytes };
+      });
+      say(t, `${c.gives[200]} answers, ${c.gives[429]} refused, ${mb(c.gives.bytes)}`);
+      assert.ok(c.gives[429] > 0, 'there is a limit');
+      assert.ok(c.part < 0.2, `it took ${Math.round(c.part * 100)} % of the API's thread`);
+      assert.ok(c.others.late < 100, `everybody else waited ${c.others.late} ms`);
+      assert.ok(c.others.worst < 500, `somebody waited ${c.others.worst} ms`);
+    });
+
+    await all.test('the same program again and again costs no room on the disk', { skip: REAL }, async (t) => {
+      const order = program(LARGEST, twelve()), first = stack.person();
+      await bytesOf(first, (await first.post(order)).id);
+      const was = disk(), ip = '198.51.100.201', results = () => stack.ask('SELECT COUNT(*) AS n, COALESCE(SUM(length(body)), 0) AS size FROM results')[0], had = results();
+      const c = await meanwhile(t, 'pressed 180 times', async () => {
+        for (let n = 0; n < 15; n++) { const me = stack.person({ ip }); for (let i = 0; i < 12; i++) assert.equal((await me.post(order)).position, 0); }
+      });
+      const grown = disk() - was, now = results();
+      say(t, `the file grew by ${mb(grown)}, ${now.n - had.n} more results, ${mb(now.size - had.size)}`);
+      assert.ok(now.size - had.size < MB, 'the answer stands there once');
+      assert.ok(grown < 20 * MB, `the file grew by ${mb(grown)}`);
+      assert.ok(c.thread / 180 < 25, `${Math.round(c.thread / 180)} ms of the API for each`);
+    });
+
+    await all.test('sixty orders as large as they may be wait, and nobody listens', { skip: REAL }, async (t) => {
+      const busy = [stack.person(), stack.person()];   // the judge has two slots at most
+      const long = await Promise.all(busy.map((me) => me.post({ lang: 'js', slug: code.SLUG, kind: 'run', only: ['Only the 0'], code: code.straw(50_000) })));
+      await stack.until('the judge is busy', () => stack.ask("SELECT COUNT(*) AS n FROM runs WHERE status = 'running'")[0].n > 0);
+      const ip = '198.51.100.202', fat = () => { const text = unlike(); return { lang: 'js', code: `${text}//${'x'.repeat(64 * KB - text.length - 3)}`, tests: twelve(() => 'y'.repeat(8 * KB)) }; };
+      const c = await meanwhile(t, 'sixty presses', async () => {
+        const ids = [];
+        for (let n = 0; n < 20; n++) { const me = stack.person({ ip }); for (let i = 0; i < 3; i++) ids.push((await me.post(fat())).id); }
+        return ids;
+      });
+      assert.ok(c.thread / 60 < 60, `${Math.round(c.thread / 60)} ms of the API for each`);
+      assert.ok(c.others.worst < 500, `somebody waited ${c.others.worst} ms`);
+      const more = await stack.person({ ip }).call('POST', '/runs', fat());
+      assert.deepEqual([more.http, more.error?.code ?? more.code], [429, 'AT_ONCE'], JSON.stringify(more).slice(0, 300));
+      say(t, `the file has ${mb(disk())} with sixty of them waiting`);
+      const quiet = await meanwhile(t, 'they only wait, for twenty seconds', () => sleep(20_000));
+      assert.ok(quiet.part < 0.1, `waiting takes ${Math.round(quiet.part * 100)} % of the API's thread`);
+      await stack.until('nobody listens, so they left the line', () => c.gives.every((id) => stack.ask('SELECT status FROM runs WHERE id = ?', id)[0].status !== 'queued'), 60_000);
+      await stack.until('nothing of their orders is kept', () => stack.ask('SELECT COUNT(*) AS n FROM orders WHERE id IN (SELECT id FROM runs WHERE finishedAt IS NOT NULL)')[0].n === 0, 20_000);
+      for (const [i, me] of busy.entries()) await me.call('DELETE', `/runs/${long[i].id}`);
+    });
+
+    await all.test('an address whose programs only sleep: somebody else has their turn soon, and sleeping is not for nothing', async (t) => {
+      const ip = '198.51.100.204', sleeps = () => program('setTimeout(() => {}, 1e9);', twelve()), people = Array.from({ length: 6 }, () => stack.person({ ip }));
+      const left = async (me) => (await me.call('GET', '/languages')).data.limits.left.seconds, had = await left(people[0]), runs = [];
+      for (const me of people) for (let i = 0; i < 3; i++) runs.push({ me, id: (await me.post(sleeps())).id });
+      const row = (id) => stack.ask('SELECT status, queuedAt, startedAt, finishedAt, cpuMs FROM runs WHERE id = ?', id)[0];
+      await stack.until('the first one sleeps', () => runs.some((r) => row(r.id).status === 'running'));
+      await sleep(1500);
+      const other = stack.person(), waits = [];
+      for (let i = 0; i < 3; i++) {
+        const from = Date.now(), { id, position } = await other.post(program("console.log('quick');"));
+        await bytesOf(other, id);
+        waits.push(`place ${position}, ${row(id).startedAt - from} ms`);
+      }
+      say(t, `somebody from another address begins: ${waits.join(' · ')}`);
+      for (const { me, id } of runs) await me.call('DELETE', `/runs/${id}`);
+      await stack.until('all of them are over', () => runs.every((r) => row(r.id).finishedAt), 30_000);
+      await sleep(1500);
+      const held = runs.map((r) => row(r.id)).filter((r) => r.startedAt).map((r) => ({ ms: r.finishedAt - r.startedAt, cpuMs: r.cpuMs })), slot = held.reduce((sum, r) => sum + r.ms, 0) / 1000;
+      const paid = held.reduce((sum, r) => sum + r.cpuMs, 0) / 1000;
+      say(t, `${held.length} that slept held a slot for ${slot.toFixed(1)} s (the longest ${Math.max(...held.map((r) => r.ms))} ms), and ${paid.toFixed(1)} s are counted; the first visitor had ${had} s left and has ${await left(people[0])}`);
+      assert.ok(Math.max(...waits.map((w) => Number(/(\d+) ms/.exec(w)[1]))) < 30_000, waits.join(' · '));
+      assert.ok(paid > slot / 4, `${paid.toFixed(1)} s counted for ${slot.toFixed(1)} s`);
+    });
+
+    await all.test('eighty who listen and read nothing', { skip: REAL }, async (t) => {
+      const ip = '198.51.100.203', me = stack.person({ ip }), { id: full } = await me.post(program(LARGEST, twelve()));
+      await bytesOf(me, full);
+      const other = stack.person(), { id: long } = await me.post({ lang: 'js', slug: code.SLUG, kind: 'run', only: ['Only the 0'], code: code.straw(50_000) });
+      const sockets = [], deaf = (id) => new Promise((ok, no) => {
+        const s = net.connect(stack.port, '127.0.0.1', () => { s.pause(); s.write(`GET /api/judge/runs/${id}/events HTTP/1.1\r\nHost: localhost\r\n${Object.entries(me.headers).map(([k, v]) => `${k}: ${v}\r\n`).join('')}\r\n`, () => ok(s)); });
+        s.on('error', () => no(new Error('no connection')));
+        sockets.push(s);
+      });
+      try {
+        const c = await meanwhile(t, 'eighty on a run at work, and eighty on the largest answer', async () => {
+          await Promise.all(Array.from({ length: 80 }, () => deaf(full)));
+          await sleep(1000);
+          await Promise.all(Array.from({ length: 80 }, () => deaf(long)));
+          await sleep(1000);
+        });
+        assert.ok(c.memory < 150, `the API grew by ${c.memory} MB`);
+        assert.ok(c.others.worst < 700, `somebody waited ${c.others.worst} ms`);
+        assert.equal((await bytesOf(me, long)).http, 429, 'the next one is refused');
+        assert.equal((await other.call('GET', '/languages')).http, 200, 'and only for this address');
+      } finally { sockets.forEach((s) => s.destroy()); }
+      await stack.until('their places are free again', async () => { const res = await fetch(`${stack.base}/runs/${full}/events`, { headers: me.headers }); await res.arrayBuffer(); return res.status === 200; }, 40_000);
+      await me.call('DELETE', `/runs/${long}`);
+    });
+  } finally { await finish(); }
+});
+
+test('the disk: results nobody comes back for', { skip: REAL, timeout: 10 * 60_000 }, async (t) => {
+  await begin();
+  const fill = (...args) => execFileSync(process.execPath, [beside('fill.mjs'), ...args.map(String)], { cwd: stack.cwd, stdio: 'inherit', timeout: 300_000 });
+  try {
+    fill(320, 190, 30 * 60_000);
+    say(t, `filled: ${mb(disk())}`);
+    const full = await meanwhile(t, 'the line tidies up a file that is too large', () => sleep(66_000));
+    say(t, `then ${mb(disk())}`);
+    assert.ok(disk() < 300 * MB, `${mb(disk())} stay`);
+    assert.ok(full.others.worst < 1000, `somebody waited ${full.others.worst} ms`);
+    fill(40, 190, 61 * 60_000);
+    const old = await meanwhile(t, 'and then 40 MB that are an hour old', () => sleep(66_000));
+    say(t, `then ${mb(disk())}, ${stack.ask('SELECT COUNT(*) AS n FROM runs')[0].n} runs`);
+    assert.ok(old.others.worst < 1000, `somebody waited ${old.others.worst} ms`);
+    assert.equal(stack.ask('SELECT COUNT(*) AS n FROM runs WHERE finishedAt < ?', Date.now() - 62 * 60_000)[0].n, 0, 'nothing old stays');
+  } finally { await finish(); }
+});
