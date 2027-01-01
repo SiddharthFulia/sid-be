@@ -83,6 +83,8 @@ export class Lane {
   rows() { return this.look().rows; }
   /** Could it begin? With a file its next piece is here, and for one with a slow line all that has room: or it would only sit in the slot again. */
   ready(run) { const window = run.kind === 'file' && this.aheadOf(run.id)?.window; return window === false || (!!window && window.ready() && (!this.slow.has(run.id) || window.full())); }
+  /** When nobody is ready, the slot is better used by one with a slow line than by nobody. */
+  could(run) { return this.ready(run) || (this.slow.has(run.id) && !!this.aheadOf(run.id)?.window.ready()); }
   /** Could somebody else begin if a slot were given back? Only then does anybody have to. */
   othersReady() { return !this.hasSlot() && this.rows().some((run) => this.ready(run)); }
 
@@ -175,9 +177,9 @@ export class Lane {
     if (now - one.toldAt > PIECES.feedMs) this.tellFeed(one);
     // A slow line may fill its window in peace, but not for ever, and nobody waits for a visitor who is gone.
     if (window.ready()) { if (this.slow.has(run.id) && (quietFor(run.id, one.at) > PIECES.awayMs || now - Math.max(window.since, one.at) > PIECES.endMs)) this.slow.delete(run.id); return; }
-    if (quietFor(run.id, one.at) > PIECES.awayMs) { this.forget(run.id); this.pause(run, 'away'); return; }
+    if (quietFor(run.id, one.at) > PIECES.awayMs && !window.arriving()) { this.forget(run.id); this.pause(run, 'away'); return; }
     // An empty slot waits for the first byte of the next one for 5 seconds. Somebody slow is not late: whoever is ready sooner begins sooner. But nobody needs longer for a piece than one may take.
-    const waits = now - Math.max(window.since, one.at);
+    const waits = now - Math.max(window.since, one.at) - window.ours();
     if (waits < (window.arriving() ? PIECES.endMs : next && !window.begun && this.hasSlot() && !this.work.free() ? PIECES.firstMs : PIECES.lateMs)) return;
     if (window.arriving() && !others) return;
     // It goes to the end of the line, and the third time it pauses. Whoever never sent anything pauses at once.
@@ -215,8 +217,7 @@ export class Lane {
   /** Whoever's turn it is begins, as long as there is a slot. The PC fetches its run later: then one is called at a time. */
   fill() {
     while (this.hasSlot()) {
-      // When nobody is, the slot is better used by one with a slow line than by nobody.
-      const { list } = this.look(), next = list.find((run) => this.ready(run)) ?? list.find((run) => this.slow.has(run.id) && this.aheadOf(run.id)?.window.ready()), many = this.jobs.length;
+      const { list } = this.look(), next = list.find((run) => this.ready(run)) ?? list.find((run) => this.could(run)), many = this.jobs.length;
       if (next) this.work.start(next);
       if (this.jobs.length === many) return;
     }

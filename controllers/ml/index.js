@@ -16,7 +16,8 @@ import { takeCall, takePieceCall } from '../../services/ml/limits.js';
 import { closeTabs, openTab, status } from '../../services/ml/live.js';
 import { mineOf, removeAll } from '../../services/ml/mine.js';
 import { samples } from '../../services/ml/models.js';
-import { checkNumbers, unpack } from '../../services/ml/pack.js';
+import { lookAtTable } from '../../services/ml/check.js';
+import { unpack } from '../../services/ml/pack.js';
 import * as runs from '../../services/ml/runs.js';
 import { shownOf } from '../../services/ml/line.js';
 import { runOf } from '../../services/ml/store.js';
@@ -84,10 +85,7 @@ export const getSets = safely(async (_req, res) => {
 export const postRun = answer(async (req, res, who) => {
   let order;
   if (isPack(req)) {
-    const pack = unpack(await bytes(req, datasets.MOST));
-    checkNumbers(pack.X);
-    if (pack.y) checkNumbers(pack.y);
-    order = runInPack(pack);
+    order = runInPack(unpack(await lookAtTable(await bytes(req, datasets.MOST))));
   } else order = runIn(await json(req, LIMITS.jsonBytes));
   return ok(res, { run: await runs.create(who, order) }, 202);
 });

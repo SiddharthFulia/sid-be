@@ -7,17 +7,17 @@ import { invalid, notFound } from './errors.js';
 import { datasetIn, named, nextOf, pageIn, recipeIn } from './input.js';
 import { send } from './large.js';
 import { letGoOfDeleted } from './line.js';
-import { checkNumbers, unpack } from './pack.js';
+import { lookAtTable } from './check.js';
+import { unpack } from './pack.js';
 import { tables } from './schema.js';
 import { touched } from './stream.js';
 
 const json = (text) => (text ? JSON.parse(text) : null);
 
-export async function add(who, body) {
+export async function add(who, sent) {
   const { owner } = who;
-  const pack = unpack(body);
+  const body = await lookAtTable(sent, { missing: true }), pack = unpack(body);
   if (pack.type === 'u8' && pack.head.columns?.some?.((c) => c?.missing)) throw invalid('type', 'Small whole numbers have no sign for a missing value.');
-  checkNumbers(pack.X, { missing: true });
   const data = datasetIn(pack);
   assertRoom(owner, 'datasets', body.length);
   takeBytes(who, body.length);

@@ -220,6 +220,9 @@ Feed     { want: [[pass, part], …], pass, passes, part, parts, window: { bytes
   connection `GET /runs/:id` has the same. Send at most 4 at the same time.
 - **The window.** For a run that works at most 16 MB are kept or on their way, for each of the next three in line 8 MB (status `feeding`), for nobody else anything. They are in memory, never on the disk.
   A piece has its place before its first byte is read, and is thrown away when it was learned.
+- **All pieces together** come in at 48 MB a second at most, or they would take too much of the processor from the rest of the API. One that is too early waits before its first byte is read: for a run at work as long
+  as it takes, which is well below a second, because these go first. For a run in the line up to a second, then `BUSY` with `retryAfterMs`. Each piece is looked through in a thread; if that breaks down it is
+  `BUSY` too, and the page sends the same piece again. What the server itself keeps a piece waiting never makes a run late or its line slow, and `until` moves on by it.
 - **The line** is fair: one run of everybody, then the second one of everybody. Who comes new stands before the second run of others. A run with a file gets the slot only when its next piece is here.
   A new key costs nothing, so the 21st run of one address counts as a second one and the 41st as a third: a school keeps its own order, and somebody from elsewhere doesn't stand behind all of it.
 - **Time.** While others wait, a run with a file gives back the slot after 2 minutes (server) or 3 (card), at the next piece. What it has learned is kept, and it stands in the line again. That
