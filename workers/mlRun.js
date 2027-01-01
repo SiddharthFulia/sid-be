@@ -13,6 +13,8 @@ import { Frames } from '../services/ml/frames.js';
 import { headOf, startOf, unpack } from '../services/ml/pack.js';
 import { plain, thin } from '../services/ml/thin.js';
 
+// Whoever restarts the server may send these to its children as well. The server ends this process when it is time, and it ends by itself when the server is gone.
+for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => {});
 if (GIVES_WAY) try { os.setPriority(os.constants.priority.PRIORITY_LOW); } catch { /* then as it is */ }
 const send = (message) => new Promise((done) => { process.send(message, done); });
 const wide = (X) => (X instanceof Float64Array ? X : Float64Array.from(X));

@@ -17,8 +17,11 @@ module.exports = {
       autorestart:       true,
       watch:             false,
       max_memory_restart: '1G',
-      // server.js gives open requests 8 s to finish; PM2 would stop it after 1.6 s.
-      kill_timeout:      10000,
+      // services/care/stop.js lets work end for up to 10 s, then gives back the rest and is gone after 18 s at the latest.
+      kill_timeout:      20000,
+      // The signal is for the process itself. It ends its children in order: a training that hears it too would
+      // be gone before it could be saved.
+      treekill:          false,
       env: {
         NODE_ENV: 'production',
       },
@@ -37,8 +40,9 @@ module.exports = {
       watch:             false,
       // Runs the agent chat (services/swarm): several model streams at once.
       max_memory_restart: '512M',
-      // Time to hand unfinished runs back to the queue on a deploy.
-      kill_timeout:      8000,
+      // Time to finish answers, or to hand them back to the queue, on a deploy.
+      kill_timeout:      15000,
+      treekill:          false,
       min_uptime:        '10s',
       max_restarts:      10,
       env: {
@@ -59,8 +63,9 @@ module.exports = {
       autorestart:       true,
       watch:             false,
       max_memory_restart: '600M',
-      // Time to stop ffmpeg and hand the job back to the queue on a deploy.
-      kill_timeout:      8000,
+      // Time to finish what has almost ended, to stop ffmpeg and hand the job back to the queue on a deploy.
+      kill_timeout:      15000,
+      treekill:          false,
       min_uptime:        '10s',
       max_restarts:      10,
       env: {

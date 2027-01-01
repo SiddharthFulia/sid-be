@@ -68,7 +68,8 @@ function parseContext(custom = {}) {
 // detector fails on heavily-compressed inputs. Cloudinary's default `auto`
 // optimizes for byte savings (often ~23 KB for a portrait), which can
 // destroy enough detail to break face detection.
-export async function uploadSourceImage(dataUrl) {
+/** id: with one a second upload takes the place of the first. */
+export async function uploadSourceImage(dataUrl, { id } = {}) {
   configure();
   if (!dataUrl || typeof dataUrl !== 'string' || !dataUrl.startsWith('data:')) {
     throw new Error('Expected a data: URL');
@@ -76,6 +77,7 @@ export async function uploadSourceImage(dataUrl) {
   const result = await cloudinary.uploader.upload(dataUrl, {
     resource_type: 'image',
     folder: `${FOLDER}/sources`,
+    ...(id && { public_id: id, overwrite: true, invalidate: true }),
     tags: ['ai-video-source'],
     format: 'jpg',                    // PIL/ffmpeg compatibility
     quality: 'auto:best',             // preserve detail for face detection

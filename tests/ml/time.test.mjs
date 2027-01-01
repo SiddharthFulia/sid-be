@@ -11,7 +11,7 @@ const { SERVER, CARD } = config, pace = lanes.server.pace, pc = worker(), LIMIT 
 /** As if the server had just begun and nothing was seen yet. */
 const fresh = () => { for (const [name, lane] of Object.entries(lanes)) Object.assign(lane.pace, { starts: [], models: new Map(), first: paceOf[name]().first }); };
 before(async () => { await until('the server looks after its line', () => lanes.server.work); });
-afterEach(async () => { fresh(); await until('the slot is free', () => !lanes.server.working); });
+afterEach(async () => { fresh(); await until('the slot is free', () => !lanes.server.jobs.length); });
 
 const often = (times, ...run) => { for (let i = 0; i < times; i++) pace.learn(...run); };
 /** Two runs of the test model that took so many times the usual pace: from now on it is known. */
@@ -22,7 +22,7 @@ const stepsFor = (ms, model = 'test-slow') => (ms - pace.start) / pace.of(model)
 /** What the server says to an order. A run that was let in is stopped at once. */
 async function ask(order, me = browser()) {
   const a = await me.post('/runs', { where: 'server', data: null, ...order });
-  if (a.http === 202) { await me.post(`/runs/${a.data.run.id}/stop`); await me.ends(a.data.run.id, 10_000); await until('the slot is free', () => !lanes.server.working); }
+  if (a.http === 202) { await me.post(`/runs/${a.data.run.id}/stop`); await me.ends(a.data.run.id, 10_000); await until('the slot is free', () => !lanes.server.jobs.length); }
   return a;
 }
 const yes = async (ops, why) => { const a = await ask(sized(ops)); assert.equal(a.http, 202, `${why}: ${a.text}`); };

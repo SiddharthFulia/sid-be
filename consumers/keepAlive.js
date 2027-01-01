@@ -31,6 +31,7 @@ export default {
   dlx:      'keep_alive.dlx',
   failed:   'keep_alive_failed_queue',
   prefetch: 1,
+  work:     ({ requestId }) => ['check', requestId ?? 'now'],
 
   async handle(payload) {
     const startedAt = new Date().toISOString();

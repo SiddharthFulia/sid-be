@@ -14,6 +14,7 @@ import { readLike, readPlayed } from './controllers/games/counts.js';
 import { readers as playerReaders } from './controllers/player/index.js';
 import { smallBodies } from './services/limits/bodies.js';
 import { door, playerDoor } from './services/player/door.js';
+import { countOpen } from './services/care/work/requests.js';
 
 const app = express();
 
@@ -49,6 +50,7 @@ const NO_COMPRESSION_PATHS = [
   /^\/api\/agents\/[^/]+\/stream$/,                // SSE — agent output stream
   /^\/api\/swarm\/runs\/[^/]+\/events$/,            // SSE — agent chat
   /^\/api\/ml\/runs\/[^/]+\/events$/,               // SSE — training
+  /^\/api\/admin\/care\/work\/live$/,               // SSE — what the server works on
   /^\/api\/city-graphs\/[^/]+\/graph\.json\.gz$/,  // pre-gzipped BLOB (manual header)
   /^\/api\/qr-saves\/[^/]+$/,                      // base64 png_data_url — poor ratio
   /^\/api\/job-logs\//,                            // polled at 500 ms — keep raw
@@ -103,6 +105,8 @@ app.use('/generated-videos', express.static(path.join(process.cwd(), 'public', '
 // every /api/* response fires the finish listener. Recording failures
 // are swallowed inside the middleware; the request path is untouched.
 app.use(apiMetricsMiddleware);
+// What is open right now. A restart in order waits for it.
+app.use('/api', countOpen);
 
 // Routes
 app.use('/api', routes);

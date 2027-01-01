@@ -56,6 +56,8 @@ export const OF_SERVER = {
   waiting: `SELECT * FROM ml_runs WHERE lane = @lane AND ${ACTIVE} AND status <> 'running' ORDER BY queuedAt, id`,
   working: `SELECT * FROM ml_runs WHERE lane = @lane AND ${ACTIVE} AND status = 'running' ORDER BY queuedAt, id`,
   countWaiting: `SELECT COUNT(*) FROM ml_runs WHERE lane = @lane AND ${ACTIVE} AND status <> 'running'`,
+  // The numbers that came with the orders of those who wait or work.
+  waitingBytes: `SELECT COALESCE(SUM(bytes), 0) FROM ml_runs WHERE lane IN ('server', 'gpu') AND ${ACTIVE} AND kind = 'own'`,
   activeFrom: `SELECT COUNT(*) FROM ml_runs WHERE ipHash = @ipHash AND ${ACTIVE}`,
   setStatus: 'UPDATE ml_runs SET status = @status WHERE id = @id AND status = @from',
   start: `UPDATE ml_runs SET status = 'running', attempt = attempt + 1, startedAt = coalesce(startedAt, @at), workerId = @workerId WHERE id = @id`,
@@ -63,7 +65,8 @@ export const OF_SERVER = {
   kept: 'UPDATE ml_runs SET pass = @pass, part = @part, bytes = @bytes WHERE id = @id',
   // Back into the line: what it has is kept. late and attempt are counted by whoever asks for it.
   again: `UPDATE ml_runs SET status = 'queued', queuedAt = @at, late = @late, attempt = @attempt, pauses = pauses + @pauses, workerId = NULL, why = NULL, until = NULL WHERE id = @id`,
-  pause: `UPDATE ml_runs SET status = 'paused', why = @why, until = @until, late = 0, pauses = pauses + 1, workerId = NULL WHERE id = @id`,
+  // queuedAt: who was only away when it was their turn keeps their place, see resume() in runs.js.
+  pause: `UPDATE ml_runs SET status = 'paused', why = @why, until = @until, queuedAt = @at, late = 0, pauses = pauses + 1, workerId = NULL WHERE id = @id`,
   move: `UPDATE ml_runs SET lane = @lane, status = 'queued', queuedAt = @at, late = 0, attempt = 0, pass = 0, part = 0, passes = @passes, ops = @ops, bytes = @bytes, look = @look, startedAt = NULL, phase = NULL, step = 0, steps = 0, ms = 0, memory = 0, temperature = NULL, why = NULL, until = NULL WHERE id = @id`,
   stopping: "UPDATE ml_runs SET why = 'stop' WHERE id = @id AND status = 'running'",
   finish: `UPDATE ml_runs SET status = @status, code = @code, scores = @scores, step = @step, ms = @ms, memory = max(memory, @memory), temperature = max(coalesce(temperature, @temperature), coalesce(@temperature, temperature)), bytes = @bytes, finishedAt = @at, endsAt = @endsAt, ipHash = NULL, workerId = NULL, why = @early, until = NULL WHERE id = @id`,

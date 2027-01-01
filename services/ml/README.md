@@ -6,14 +6,16 @@ here is asked then), on this server, or on the graphics card of the PC.
 ```
 browser ── POST /api/ml/runs ──► API ── a line in SQLite, a place in the line
                                   │
-          server ─────────────────┤ one child process, lowest priority, 300 MB, the same model.js as the page
+          server ─────────────────┤ a child process for each run, lowest priority, 300 MB, the same model.js as the page
           graphics card ──────────┤ ml_queue ──► worker on the PC ──► /api/gpu-worker/ml-*
                                   ▼
 browser ◄── SSE /runs/:id/events ── every event has a number, so a dropped stream goes on where it stopped
+   ◄── SSE /live ── how full the places are and how the own runs stand, one stream for a tab
    └── PUT /runs/:id/pieces/:pass/:part ── a large file, piece by piece, when the run asks for it
 ```
 
-One run at a time on the server, one on the card. Everybody else stands in a line, one for each of the two.
+Up to two runs at a time on the server and up to two on the card, the second one only while there is room (*Several at once*). Everybody else stands in a line, one for each of the two places, with
+150 places each. Whoever doesn't mind where it happens orders with `where: 'auto'`.
 
 ## Who is asking
 
@@ -46,6 +48,9 @@ and `message` is a sentence for the visitor. Times are milliseconds since 1970, 
 | | Path | Body → data |
 |---|---|---|
 | GET | `/status` | → `Status` |
+| GET | `/live` | SSE: the same, and after that only what changes, with the own runs. See *The live state* |
+| GET | `/mine` | → `{ runs, datasets, models, bytes, maxBytes, atWork, most: { runs, datasets, models } }`: how much there is of the visitor here. `atWork`: how many of the runs wait or train |
+| DELETE | `/mine` | `{ sure: true }` → `{ deleted: { runs, datasets, models, bytes } }`: everything at once. Runs that train are ended first. Without `sure` 400 `VALIDATION`. What counts for the limits of the day stays counted |
 | GET | `/sets` | → `{ items: [{ id, title, task, rows, features, classes, most: { server, gpu }, only? }] }`: the sample sets that can be made here. `rows`: how many there are usually, `most`: how many can be asked for. Real ones have as many as they have, whatever is asked. `only: 'gpu'`: no other place has it |
 | POST | `/runs` | `NewRun` as JSON, or a pack (see below) → **202** `{ run }` |
 | GET | `/runs?model=&dataset=&status=&after=&limit=` | → `{ items: [Run], next }`, newest first. `next` goes into `after`, null at the end. `limit` 1 to 50, usually 20 |
@@ -55,7 +60,7 @@ and `message` is a sentence for the visitor. Times are milliseconds since 1970, 
 | POST | `/runs/:id/stop` | → `{ run }`. Waiting: ends at once. Running: the training ends at once and `run.stopping` is true; the scores and the model of what was learned so far come within five seconds (card: six), with `run.stopped` |
 | POST | `/runs/:id/pause` | → `{ run }`. Only a run with a file: it gives back the slot or its place and keeps what it has learned |
 | POST | `/runs/:id/resume` | `{ print? }` → `{ run }`: back into the line. With a file `print` must be the same as at the start, else 409 `OTHER_FILE` |
-| POST | `/runs/:id/move` | `{ where }` → `{ run }`: to the line of the other place, for a run that waits or pauses. What it had learned begins anew there |
+| POST | `/runs/:id/move` | `{ where }` → `{ run }`: to the line of the other place, for a run that waits or pauses. What it had learned begins anew there. The visitor chose, so `run.auto` is false from then on |
 | PUT | `/runs/:id/pieces/:pass/:part` | one piece of the file, see *A large file* |
 | PATCH | `/runs/:id` | `{ name }` → `{ run }` |
 | DELETE | `/runs/:id` | → `{ deleted: true }`, with its events and its model. A running one ends at once, also while it is stopping |
@@ -71,7 +76,7 @@ and `message` is a sentence for the visitor. Times are milliseconds since 1970, 
 | DELETE | `/datasets/:id` | → `{ deleted: true, runs, models }`. Its rows, all runs on it and their models go at once. Say so before |
 
 ```
-NewRun   { model, way?, params?, seed?, where: 'server' | 'gpu', name?, look?, passes?, request?, data }
+NewRun   { model, way?, params?, seed?, where: 'server' | 'gpu' | 'auto', name?, look?, passes?, request?, data }
   data     { set: 'id', rows?, seed?, noise? }                  a sample set, made here
          | { dataset: 'id', recipe? }                           own data that is saved. Without a recipe: the saved one
          | { d, x: [n × d numbers], y?: [n numbers], classes?, columns?, target?, from? }    small own data inside the JSON: up to 40,000 numbers
@@ -85,7 +90,7 @@ NewRun   { model, way?, params?, seed?, where: 'server' | 'gpu', name?, look?, p
   What is missing gets the model's own defaults. Every setting is brought into the limits of model.params here again:
   run.params is what really runs.
 
-Run      { id, name, model, way, params, seed, where, look,
+Run      { id, name, model, way, params, seed, where: 'server' | 'gpu', auto, look,                     where: the place it has now. auto: it was ordered with 'auto' and may still move by itself
            status: 'queued' | 'feeding' | 'running' | 'paused' | 'done' | 'failed' | 'stopped',
            position, inLine, estimateMs,                         position 1 = next, 0 when it doesn't wait. inLine: how many wait there. estimateMs: until it begins, null when unknown
            data: { kind: 'set' | 'dataset' | 'own' | 'file' | 'none', id, rows, features, classes, from },     id is null for 'own' and 'file'
@@ -100,10 +105,11 @@ Model    { id, runId, name, model, way, params, data, scores, bytes, createdAt }
 Dataset  { id, name, source, rows, columns: [Column], bytes, createdAt, updatedAt }
 Column   { name, kind: 'number' | 'class', classes?: ['red', …], missing? }            as in src/ml/data/shape.js
 Status   { you: { signedIn, runsLeft, secondsLeft: { server, gpu }, bytesLeft, waiting, bytes, maxBytes, datasets, runs, models, left: null | { datasets, runs, models, bytes } },
-           server: { on, running, waiting, estimateMs, pace },   estimateMs: how long a new run would wait now
+           server: { on, running, slots, waiting, estimateMs, pace, closed? },   estimateMs: how long a new run would wait now, null when nobody can say. running: how many are at work.
+                                                                       slots: how many may be at work at the same time right now. closed: true when the owner switched the place off (`on` is false then)
            pace: { startMs, stepMs, mostMs, models: { slug: { stepMs, mostMs } } }      how long a run takes there: startMs + cost().ops × stepMs. Above mostMs it is refused (`Limits`).
                                                                        Both numbers from models[slug], when it is there: the models that two runs have shown
-           gpu: { on, busy: null | 'ml' | 'other', waiting, estimateMs, pace, temperature, warm, memoryFree, memoryTotal, models: [slug] | null, seenAt },
+           gpu: { on, busy: null | 'ml' | 'other', running, slots, waiting, estimateMs, pace, closed?, temperature, warm, memoryFree, memoryTotal, models: [slug] | null, seenAt },
            limits: { the numbers of the tables below that are yours } }    you is null without key and cookie. warm: it cools down and takes nothing right now
 ```
 
@@ -113,6 +119,19 @@ Ids are 22 random characters (128 bits). Nobody's rows are in an address, a log 
 `k = ceil(rows × width / 100000)`, width = 3 + the number of classes if there is `proba`, every k-th is kept, from the first: `held.every = k`, and
 `held.predictions`, `held.proba`, `held.y` (their true answers) and `rows.test` have only those. `held.rows`, `held.confusion` and the scores are
 of all. `seen` has its `confusion` and `rows` only. Numbers have 6 digits. What is still larger than 1 MB comes without `held.proba`.
+
+### Where it trains: `where: 'auto'`
+
+This server takes the place that is expected to be done first: the wait there, then the pieces of a file, then the training, by the pace of the two (`status.server.pace`, `status.gpu.pace`). A place that can't take the run doesn't
+count: it is off or switched off, its line is full or longer than 6 hours, the time of the day is used up, it doesn't have the model, or the run is too large for it. When neither can, the refusal is that of the place that comes closer
+to it. Whether the browser itself is the best place is decided by the page before it orders.
+
+- `run.auto` is true. `run.where`, and `where` in `run.queued`, always tell the place of now.
+- **It moves over by itself** while it waits and has learned nothing, when the other place would be done clearly sooner: by a third of the time that is left, and by 20 seconds at least. A place that is off or switched off is never done.
+  A run whose pieces are being asked for already stays, unless its place is gone. No run moves more than twice, so nobody is sent to and fro. It keeps its turn: in the other line it stands where it would stand had it come there at once.
+  The event is `run.queued` with `why: 'moved'`.
+- `request` works as ever: the same order twice is one run, wherever it is by then.
+- A server from before this answers `VALIDATION` with `field: 'where'`: then order again with `server` or `gpu`.
 
 ### The pack: numbers as bytes
 
@@ -199,16 +218,19 @@ Feed     { want: [[pass, part], …], pass, passes, part, parts, window: { bytes
 
 - **Pull, never push.** `want` is what should be sent now, in this order; the newest `run.feed` replaces the one before, and a piece stays in it until it is here. After a lost
   connection `GET /runs/:id` has the same. Send at most 4 at the same time.
-- **The window.** For a run that works at most 64 MB are kept or on their way, for the next in line 16 MB (status `feeding`), for nobody else anything. They are in memory, never on the disk.
+- **The window.** For a run that works at most 32 MB are kept or on their way, for the next in line 16 MB (status `feeding`), for nobody else anything. They are in memory, never on the disk.
   A piece has its place before its first byte is read, and is thrown away when it was learned.
 - **The line** is fair: one run of everybody, then the second one of everybody. Who comes new stands before the second run of others. A run with a file gets the slot only when its next piece is here.
+  A new key costs nothing, so the 21st run of one address counts as a second one and the 41st as a third: a school keeps its own order, and somebody from elsewhere doesn't stand behind all of it.
 - **Time.** While others wait, a run with a file gives back the slot after 2 minutes (server) or 3 (card), at the next piece. What it has learned is kept, and it stands in the line again. That
   costs it nothing: it goes on with exactly the state it had.
 - **Late.** When the next piece doesn't come within 20 s, the slot goes to somebody else, and so it does while that piece is still on its way: a slow line costs nobody else their time. An empty slot
   waits 5 s for the first byte. The run goes back into the line, and the third time in a row it pauses (`why: 'late'`); one that never sent anything pauses the first time.
-- **Away.** When nobody listens to the events of a run with a file for 10 s and it would be its turn, it pauses (`why: 'away'`). The page opens again, the visitor picks the same file, `resume`.
+- **Away.** When nobody listens to the events of a run with a file for 10 s and it would be its turn, it pauses (`why: 'away'`). The page opens again, the visitor picks the same file, `resume`. `/live` doesn't count as listening: it can't ask for pieces.
+  Whoever hasn't listened for a minute when the turn comes isn't asked for pieces first, so the next one begins without waiting for that.
 - A paused run is kept for 3 days with all it has learned, then it ends with `LEFT`.
-- A restart of the server: the run goes on from what was last kept (every 30 s, and at an orderly end at the last piece). Its pieces after that are asked for again.
+- A restart of the server: the run goes on from what was last kept (every 30 s, and at an orderly end at the last piece). Its pieces after that are asked for again. Whoever wants to restart can let the server rest first
+  (`restMl()` in `index.js`): orders are still taken and nobody is ended, but nobody new begins, until the restart or `restMl(false)`.
 - One run may work for 15 minutes in all on the server, 30 on the card, and its daily time counts as for any other. When the day's time is used up in the middle of it, it pauses (`why: 'time'`);
   when the card is off or does something else for 10 minutes, too (`why: 'card'`).
 - What all its pieces weigh is asked at the order already: more than is left for today is refused with `PIECES_USED` then, and not in the middle.
@@ -219,6 +241,24 @@ Feed     { want: [[pass, part], …], pass, passes, part, parts, window: { bytes
 when there is none now, then the run ends with `result.paused = { at: [pass, part], keep }` and goes on with `resume: { at, keep }`; `run.pause()` does the same from outside at the next
 border of a piece. `passesOf(model, params, way)` tells how many passes there will be, with the one for the scores if there is one: the line has to know before the run begins.
 
+## The live state: `GET /live`
+
+One stream for a tab, in place of asking `/status` and `/runs` again and again. `text/event-stream`, read with `fetch` like the other one, with the same door and the same two ways to say who is asking; without key and cookie it
+works too and tells no runs. The events have no `seq` and there is nothing to catch up: whoever comes back gets the state.
+
+| type | fields | |
+|---|---|---|
+| `live.status` | `{ you?, server?, gpu?, limits? }` | the first one comes at once and is the whole `Status`. After that only the **fields** that changed, so lay them over those you have: `server = { ...server, ...e.server }`, the same for `gpu` and `you`. At most one a second. `limits` only comes with the first |
+| `live.run` | `{ run }` or `{ id, gone: true }` | one of the visitor's own runs changed its place, state, step, name or end: the whole `Run`, as in lists (no `result`, no `curves`). When the stream opens one comes for each run that isn't over. At most one a second for each run, and a change after a quiet second comes at once |
+
+- Runs that ended while nobody listened stand in `GET /runs`: ask for it once after each opening.
+- A wait is told again when it changed by more than about a twentieth (5 s at least), not each time a second has passed.
+- `: hb` every 15 s. Whoever reads nothing for 30 s is cut off. What a slow reader had no room for isn't kept: the next event has the state of then.
+- The stream ends when the browser logs in, or when the account is gone or logged out (looked at every minute). Open it again with what is true then.
+- One state is made for everybody, once a second at most, and only while somebody listens. Nobody's tab costs a question to the database by itself, only what changes for its visitor does.
+- Listening is cheap, so an address may have 400 streams open (a school, an office) and a visitor 12. Above that 429 `RATE_MINUTE`.
+- A browser on HTTP/1.1 has six connections for a server. With this stream and that of a run open, four are left for pieces and questions together.
+
 ## Event stream
 
 `text/event-stream`. Read it with `fetch` and a stream reader, because `EventSource` can't send the key. Each event is
@@ -227,12 +267,13 @@ event. Come back with `?after=<last seq>` (or `Last-Event-ID`); nothing is misse
 
 | type | fields | |
 |---|---|---|
-| `run.queued` | `position`, `inLine`, `estimateMs`, `where`, `why: 'new' \| 'slice' \| 'late' \| 'restart' \| 'busy' \| 'resumed' \| 'moved'` | it stands in the line. `busy`: the server was too busy to begin, once more. `estimateMs` is null while nobody can say: the card is off, or a file stands before it and none came here yet, so the speed of the lines isn't known |
-| `run.place` | `position`, `inLine`, `estimateMs` | **without `seq`**, only the newest counts: each time the place changes, and when the stream opens |
+| `run.queued` | `position`, `inLine`, `estimateMs`, `where`, `why: 'new' \| 'slice' \| 'late' \| 'restart' \| 'busy' \| 'resumed' \| 'moved'` | it stands in the line. `busy`: the server was too busy to begin, once more. `estimateMs` is null while nobody can say: the place is off or switched off, or the card does something else or cools down |
+| `run.place` | `position`, `inLine`, `estimateMs` | **without `seq`**, only the newest counts: each time the place changes, or the wait by about a twentieth (5 s at least), and when the stream opens |
 | `run.started` | `attempt`, `goesOn`, `rows`, `features` | `goesOn: false` with `attempt` > 1: it begins anew, clear what was drawn. `true`: it goes on after a pause |
 | `run.feed` | the fields of `Feed` | **without `seq`**, only the newest counts. It comes when the stream opens, when `want` changes (also to nothing), and every 5 s while something is missing |
 | `run.progress` | `phase`, `step`, `of`, `frames?` or `say?`, `eq?`, `put?`, `views?`, `points: [{ step, loss, … }]`, `pieces?: [[pass, part], …]`, `ms`, `memory`, `temperature?` | at most four a second, fewer later; a quick run that is watched can send up to 16 at once. The frame is the newest one, `points` has the values of all since the last event (thinned out when there are thousands), `views` everything that changed since then, `pieces` what was learned and let go since then. `frames`: see below |
 | `run.paused` | `why: 'late' \| 'away' \| 'visitor' \| 'time' \| 'card'`, `until` | it needs `resume` |
+| `run.log` | `lines: [{ at, what, … }]` | what happened, as facts, always as a list. See *The log of a run* |
 | `run.stopping` | `within` | it was told to stop: say so now. `run.stopped` follows within so many ms, with the scores and the model if it had learned something and was quick enough |
 | `run.done` | `run`, `result`, `notKept?: 'FULL' \| 'TOO_LARGE' \| 'DISK_FULL'` | terminal. Then `GET /runs/:id/model`, unless `notKept` says why there is none |
 | `run.failed` | `run`, `code`, `message` | terminal |
@@ -246,6 +287,28 @@ is left at each moment, all of it at the end. What is too much for one event (12
 frame again, with `views` as the sum of all changes, and has no `frames`. `points` has the values of the same frames in both. `field.v` and `field.p` of a plane are rounded to a thousandth of
 their span, all other numbers to 6 digits.
 
+### The log of a run
+
+`run.log` is written down with the other events, so the whole log comes again after `?after=0`, as long as the run has its events. Facts and numbers, never a sentence: the page finds the words. Never a value, a name of a file or a
+name of a column. A line has its own `at`, and the lines stand in order. A `what` or a field that isn't known yet is to be skipped. The browser's own engine gives the same lines.
+
+| `what` | fields | when |
+|---|---|---|
+| `ordered` | `where`, `auto` | the order was taken. `where`: the place that was picked |
+| `line` | `position`, `inLine` | it stands there. Again when the position changed, every 20 s at most |
+| `moved` | `from`, `to` | into the other line |
+| `slot` | `attempt` | its turn, from 1. Above 1 it begins anew or goes on, as `run.started.goesOn` says; the log goes on in either case |
+| `loaded` | `rows`, `columns`, `bytes`, `ms` | the numbers are where the training is. `bytes`: as they are in memory there. Not for a file, which comes in pieces |
+| `piece` | `pass`, `passes`, `part`, `parts`, `rows`, `bytes`, `ms`, `count?` | a piece was learned. `pass` and `part` count from 1. `bytes`: not zipped. `ms`: since the one before. Several within a second are one line: `count` of them, `part` of the last, the rest as sums |
+| `phase` | `phase` | a phase that comes for the first time in this run, with the id of the frames |
+| `round` | `step`, `of`, `loss?`, `score?` | the first at once, then one a second at most and fewer in long runs, and always the last. `loss` and `score` are `loss` and `accuracy` of the points, when the model has them |
+| `use` | `memory`, `temperature?`, `load?`, `speed?` | every 5 s. Bytes; °C and only on the card; percent, 100 is one whole core or the whole card; rows a second and only where they can be counted |
+| `kept` | `bytes` | what it has learned was put aside: a restart goes on from here |
+| `gave` | `why` | it gave its slot back. The words of `run.queued.why` and `run.paused.why` |
+| `test` | `rows` | scored on so many rows it had not seen |
+| `saved` | `bytes` | the trained model was written down |
+| `end` | `status`, `ms`, `code?` | the last line, before `run.done`, `run.failed` or `run.stopped`. `ms`: time at work. `code`: one of *Codes*, or `time` or `memory` of a run that ended early with a result |
+
 A stream that is read slowly misses nothing: what it has no room for now comes from what is written down, one event after the other. Of `run.place` and `run.feed` only the newest waits.
 Whoever reads nothing for 30 seconds is cut off and goes on with `?after=`.
 
@@ -257,19 +320,23 @@ All in `config.js`, each can be changed with an environment variable, `GET /stat
 
 | | guest | signed in | for everybody |
 |---|---|---|---|
-| runs started in a minute | 6 | 6 | 30 |
-| runs in a day (UTC) | 60 | 120 | 2,000 |
-| time at work in a day, server | 20 min | 40 min | 8 h |
-| time at work in a day, card | 15 min | 30 min | 3 h |
-| pieces in a day | 8 GB | 24 GB | 150 GB |
-| waiting, running or feeding at once | 2 | 3 | server 20, card 10 |
+| runs started in a minute | 6 | 6 | 240 |
+| runs in a day (UTC) | 60 | 120 | 5,000 |
+| time at work in a day, server | 20 min | 40 min | 16 h |
+| time at work in a day, card | 15 min | 30 min | 6 h |
+| pieces in a day | 8 GB | 24 GB | 300 GB |
+| new data in a day (data sets, numbers that come with an order) | 200 MB | 200 MB | |
+| waiting, running or feeding at once | 2 | 3 | 150 places in each of the two lines |
+| numbers that came with orders and wait on the disk | | | 1,280 MB, and never more than a quarter of what is free on the disk above its floor |
 | paused at once | 2 | 5 | |
 | room for data sets, runs and models | 40 MB | 120 MB | 768 MB, and never more than a quarter of what is free on the disk above its floor |
 | data sets / runs / models kept | 10 / 60 / 20 | 60 / 400 / 100 | |
 | kept after the last use | 14 days | 365 days | |
-| pieces on their way | 4 a run | 4 a run | 16 |
+| pieces on their way | 4 a run | 4 a run | |
+| requests in a minute, open streams | 300, 12 | 300, 12 | |
 
-An address counts too: runs and time twice those of a guest, pieces as many as somebody signed in (24 GB), new data 200 MB a day, 300 requests, 30 orders (also refused ones) and 1,200 pieces a minute, 12 open streams.
+An address counts too, but it can be a school or an office with a hundred people behind it. So what it may do is wide, and only keeps one address from filling a line or using up everybody's day: 100 runs in line or at work at once,
+120 runs and 200 orders (also refused ones) a minute, 1,000 runs, a quarter of everybody's time (4 h on the server, 90 min on the card), 75 GB of pieces and 1 GB of new data a day, 3,000 requests and 6,000 pieces a minute, 400 open streams.
 A piece counts as a piece only. Runs that pause count for what may be paused, and a new run is refused (`TOO_MANY`) while that is full.
 
 | | server | card |
@@ -278,10 +345,32 @@ A piece counts as a piece only. Runs that pause count for what may be paused, an
 | memory | 200 MB planned (`cost().bytes` and the data), ended at 300 MB | 3 GB |
 | expected to take at most, without a file | 4 min 15 s: the 5 min without the 45 s for the scores. Twice as long for a model that was not seen here twice | 100 min: ten times the 10 min, see below |
 | steps of arithmetic, `cost().ops`: only an outer wall | 10¹² | 10¹⁴ |
-| how long the line may be when somebody comes | 30 min, else `QUEUE_FULL` with `data.estimateMs` | the same |
-| waits for its first start at most | 90 min | 120 min, and 10 min while the card does something else or is off |
+| at work at the same time | 2 | 2 |
+| how long the line may be when somebody comes | 6 hours, else `QUEUE_FULL` with `data.estimateMs` | the same |
+| waits for its first start at most | 8 hours | 8 hours, and 10 min while the card does something else or is off |
 | rows × features | 20,000,000 from sample sets | 200,000,000 |
 | rows of a sample set | what the set allows (`sets[].rows.server`) and the model takes (`needs.rows[1]`, what a browser can carry) | what the set allows (`sets[].rows.gpu`, up to 10,000,000); t-SNE 50,000 |
+
+### Several at once
+
+Each place has slots, `ML_SERVER_SLOTS` and `ML_GPU_SLOTS`, two each. A slot is a process of its own with the limits above. There is one line for each place, and whoever's turn it is takes the slot that is free.
+The first slot is always there. The second one only takes a run
+
+- on the server: with at least 2 GB of memory free, and while the API answers quickly (its event loop was late by 50 ms or more in less than one of a hundred moments of the last 10 seconds)
+- on the card: as the PC says with its beat. It needs 4 GB free for each run, at most 70 °C, and no pictures or videos in the making
+
+When that ends nobody is thrown out: the run goes on, and that slot takes no new one. `status.server.slots` and `status.gpu.slots` are the number of now, and every wait is told with it.
+The trainings have the lowest priority of the system, so however many there are, the API and everything else on the machine goes first.
+
+### What a long line costs
+
+- **A file**: nothing of it is here while it waits, only a line in the table and what the browser told of it (some KB). Only the next one in each line sends ahead.
+- **Numbers that came with the order** (a sample of a file is that too) lie on the disk until their run is over, up to 8 MB each. All of them together may have 1,280 MB, that is 160 of the largest, and never more than a quarter of
+  what is free above the floor of 3 GB. Above that `DISK_FULL`. They don't take from the 768 MB for what people keep, but when those are full too an order is refused: its result would find no room.
+- **Memory**: nothing that grows with the line but its rows, about 1 KB each.
+- **Who comes at the same moment**: at most 12 large bodies are read at once, the others wait for their turn up to 50 s before the first byte is read, then `BUSY`. `BUSY` never says that something is wrong: ask again by yourself
+  after `retryAfterMs`, and tell the visitor only when that went on for two minutes.
+- A run that paused as `away` while it stood in the line keeps its turn: after `resume` it stands where it was. Waiting for hours isn't lost because a computer fell asleep.
 
 **How long a run is expected to take** decides whether it is let in: `cost().ops`, counted for the four fifths of the rows that are learned from, times what one step takes here (`pace.js`). That is
 learned from the runs that are done. So that no strange run shuts a model out: the middle one of the last five runs of a model counts, one alone changes nothing, two have to agree; a run of less than 5 s can
@@ -318,7 +407,7 @@ A trained model: 8 MB as JSON. What a pause keeps, the model and the rows for it
 | 413 | `TOO_LARGE` (the body), `TOO_BIG` (too much memory or time for this place; `data: { rows }` = how many rows would fit, 0 when fewer rows don't help, `data.where` = a place that can do it) | |
 | 422 | `SUM` | a damaged piece |
 | 429 | `RATE_MINUTE`, `RATE_DAY`, `TIME_USED`, `PIECES_USED`, `TOO_MANY` (waiting or paused already). With `retryAfterMs` | |
-| 503 | `GPU_OFF` (`data: { server: true \| false }`: can the server take it instead?), `QUEUE_FULL` (`retryAfterMs`: when a place gets free, about), `BUSY` (with `retryAfterMs`), `NOT_AVAILABLE` (the tables wait for a copy of the database) | |
+| 503 | `GPU_OFF` (`data: { server: true \| false }`: can the server take it instead?), `PLACE_OFF` (the owner switched it off; `data: { where }` = the other place when that can take it, else null), `QUEUE_FULL` (`retryAfterMs`: when a place gets free, about), `BUSY` (with `retryAfterMs`), `NOT_AVAILABLE` (the tables wait for a copy of the database) | |
 | 507 | `FULL` (own room, or too many kept), `DISK_FULL` (everybody's room) | |
 | 500 | `FAILED` | |
 
@@ -328,19 +417,21 @@ Codes of a run that failed: `MEMORY`, `TIMEOUT`, `BAD_NUMBERS` (the training ran
 ## The worker of the graphics card (`/api/gpu-worker/ml-*`, owner GPU)
 
 All with `Authorization: Bearer <GPU_WORKER_TOKEN>`, else 401. The line is here, not in the queue: `ml_queue` (durable, dead letters to `ml.dlx` → `ml_failed_queue`) only ever gets
-the one run whose turn it is, `{ "runId": "…", "enqueuedAt": … }`, when the card has nothing of ours. Prefetch 1. Ack when the run is over or was given back; nack without requeue only
-when the message itself can't be read.
+the one run whose turn it is, `{ "runId": "…", "enqueuedAt": … }`, when the card has a slot for it. Prefetch as many as the PC has slots. Ack when the run is over or was given back; nack without requeue only
+when the message itself can't be read. A message for which there is no slot after all can be acked and forgotten: the run is called again a minute later, or given by `/ml-next`.
+
+One PC has one `workerId`, whatever number of processes it uses: the beat speaks for all of them, and up to two runs are out at the same `workerId`.
 
 | | Path | |
 |---|---|---|
-| POST | `/ml-beat` | every 20 s, also without work: `{ workerId, temperature, memoryFree, memoryTotal, busy: null \| 'ml' \| 'other', warm?: true, models: [slug], sets?: [id] }` → `{ ok: true }`. The card counts as on for 60 s after it. `{ workerId, off: true }` when the worker closes |
-| GET | `/ml-next` | without the broker: → `{ runId }` of the one whose turn it is, or `{ runId: null }` |
+| POST | `/ml-beat` | every 20 s, also without work, and at once when `slots` or `running` change: `{ workerId, temperature, memoryFree, memoryTotal, busy: null \| 'ml' \| 'other', warm?: true, slots?, running?: [runId], models: [slug], sets?: [id] }` → `{ ok: true }`. `slots`: how many runs it can have at work right now, those that are at work counted too; 0 = no new one. Without it: 1. The card counts as on for 60 s after it. `{ workerId, off: true }` when the worker closes |
+| GET | `/ml-next` | without the broker, when a slot is free: → `{ runId }` of the one whose turn it is, or `{ runId: null }` |
 | GET | `/ml-job/:runId?workerId=` | takes the run and → its pack. 410 `OVER` when it was stopped, deleted, or isn't waiting: ack and forget it |
 | GET | `/ml-piece/:runId/:pass/:part?workerId=` | a piece of a file. 200 with the pack and `X-Piece-Sum`, 204 after 10 s without one, and at once when the visitor has stopped the run (ask again: `stop: true` is in the answer to `/ml-progress`, and then the scores are still wanted), 409 `GIVE_BACK` (send `ml-keep` with `release`), 410 `OVER`. Asking for a piece says that all before it were learned |
 | POST | `/ml-keep` | `{ runId, workerId, at: [pass, part], keep, release? }` → `{ ok: true, stop }`. Every 30 s without `release`, so that a crash costs little. With `release: true` the slot is given back. `at`: the next piece to learn, `keep` 24 MB at most. Above 2 MB in the binary form, see below |
-| POST | `/ml-progress` | `{ runId, workerId, phase, step, of, frames? or say?, eq?, put?, views?, points: [{ step, … }], temperature, memory }` → `{ ok: true, stop: false, giveBack: false }`. At least every 10 s, at most four a second |
+| POST | `/ml-progress` | `{ runId, workerId, phase, step, of, frames? or say?, eq?, put?, views?, points: [{ step, … }], temperature, memory, log?, now? }` → `{ ok: true, stop: false, giveBack: false }`. At least every 10 s, at most four a second |
 | POST | `/ml-complete` | `{ runId, workerId, result, state, ms, temperature, memory }` → `{ ok: true }`, also when it comes twice. 410 when the run is gone. Above 2 MB in the binary form |
-| POST | `/ml-failed` | `{ runId, workerId, code: 'MEMORY' \| 'HOT' \| 'TIMEOUT' \| 'BAD_NUMBERS' \| 'UNFIT' \| 'FAILED', message? }`. The visitor reads our sentence for the code; only with `UNFIT` they read `message`, which names no value of the data |
+| POST | `/ml-failed` | `{ runId, workerId, code: 'MEMORY' \| 'HOT' \| 'TIMEOUT' \| 'BAD_NUMBERS' \| 'UNFIT' \| 'FAILED' \| 'CLOSED', message? }`. The visitor reads our sentence for the code; only with `UNFIT` they read `message`, which names no value of the data. `CLOSED`: the PC closes and nothing was wrong with the run. It goes back to its old turn in the line (`why: 'restart'`) and begins again, twice at most, then it ends as `GPU_LOST` |
 | POST | `/ml-stopped` | `{ runId, workerId }`, after `stop: true` when there is nothing to keep. Else `/ml-complete` with `result.stopped: 'user'`, within five seconds: after six the server ends the run without it |
 
 - Head of the job's pack: `{ runId, model, way, params, seed, look, task, n, d, type: 'f32' | 'f64', y, classes, columns, target, budget: { ms, memory, temperature }, data: { kind, set?, make? } }`.
@@ -348,8 +439,11 @@ when the message itself can't be read.
   Sample sets over 40 MB, and those that only the PC has (`sets` of its beat), come without numbers: `data: { kind: 'set', set: { id, rows, seed, noise }, make: true }`, n = rows, `noise` always a number.
 - With a file: n and d of one pass, no numbers, `data: { kind: 'file', rows, parts, passes, stats, resume: { at, keep } | null }`. `giveBack: true` in the answer to a progress means the same as 409 `GIVE_BACK`.
 - `stop: true` means that the visitor stopped it: end the training now, and send `/ml-complete` with what was learned. The server waits six seconds from the visitor's click, and the worker hears of it up to a second later.
-- 410 `OVER`, from any of these, means that nobody wants anything of it any more: the run was deleted, has ended, or was taken from this worker because it was silent for 45 s (it ends as `GPU_LOST` then; one with a file goes back into the line). End the job at once.
+- 410 `OVER`, from any of these, means that nobody wants anything of it any more: the run was deleted, has ended, or was taken from this worker because it was silent for 45 s (it goes back into the line then, as after `CLOSED`). End the job at once.
 - `result`, `state`, `points` and `views` have the shapes of the browser: what core/worker.js posts and what `model.save()` of the same model gives, so that `model.load(state)` predicts in the page.
+- `log`, in a progress and in the last report of a run (`/ml-complete`, `/ml-failed`, `/ml-stopped`, `/ml-keep`): `[{ at, what, … }]`, up to 50 lines as in *The log of a run*, `at` on the clock of the PC, and `now` the same clock when it was sent:
+  the server puts them on its own. From the PC only what nobody else can know: `loaded`, `use` (every 5 s, `load` of the card in percent) and `test`. `piece`, `phase`, `round`, `slot`, `kept`, `gave`, `saved` and `end` are made here from what the PC
+  sends anyway, for both places by the same rule; should they come too, they are dropped. Without any `use` from the PC the server writes its own from `memory` and `temperature`.
 - `frames` in a progress, when `head.look` is true: all frames since the last one, as in the event stream. This server chooses which pictures have room and makes events of them, so leave none of the words out; of the pictures 1 MB in one progress is plenty.
 - No NaN and no Infinity in JSON: null. `memory` and `memoryFree` in bytes, `temperature` in °C. `state` 8 MB, `result` 1 MB after thinning, one progress 256 KB, with `frames` 1 MB.
 - **Binary form** of `/ml-keep` and `/ml-complete`, `application/octet-stream`: the bytes `MLP1`, the length of the head as uint32 LE, the head (the same JSON without `keep` or `state`, UTF-8), zeros up to a multiple of
@@ -388,7 +482,7 @@ only. The view of the database in the settings doesn't open the tables of this s
 - nginx, for `api.siddharthfulia.com`: bodies of this section have to come through as they come in, and the events at once.
   ```
   location ~ ^/api/ml/runs/[^/]+/pieces/ { client_max_body_size 9m; proxy_request_buffering off; proxy_pass …; }
-  location ~ ^/api/ml/runs/[^/]+/events$ { proxy_buffering off; proxy_read_timeout 1h; proxy_pass …; }
+  location ~ ^/api/ml/(live|runs/[^/]+/events)$ { proxy_buffering off; proxy_read_timeout 1h; proxy_pass …; }
   location /api/ml/                      { client_max_body_size 9m; proxy_pass …; }
   ```
   `/api/gpu-worker/` needs 50 MB, as it has for the other work of the PC. Without the first rule everything works, but nginx writes each piece to the disk on its way.
@@ -407,6 +501,8 @@ only. The view of the database in the settings doesn't open the tables of this s
 | `thin.js`, `frames.js`, `curves.js`, `stream.js`, `pictures.js` | large results, what an event holds, the curves, the event stream, how long events stay |
 | `models.js`, `plan.js`, `helper.js` | which models there are; what an order will cost, asked of the model in a short child process |
 | `line.js`, `pace.js`, `job.js` | the two lines: who is next, how long it takes, and one run at work |
+| `place.js`, `slots.js` | where a run with `auto` goes, and when it moves over; how many may be at work on the server right now |
+| `live.js`, `facts.js`, `mine.js` | the live state of everything for who listens; the log of a run; all that one visitor has |
 | `window.js`, `feed.js` | the pieces in memory, taking one in |
 | `lane.js`, `child.js`, `../../workers/mlRun.js`, `mlWatch.js` | the server: one child, memory, time, stop |
 | `card.js` | the graphics card: queue, beat, lost workers |

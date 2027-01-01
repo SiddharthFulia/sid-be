@@ -78,7 +78,7 @@ test('out of the line by the visitor, and the line closes up', async () => {
   assert.equal((await you.run(b.id)).position, 1);
   assert.equal((await you.del(`/runs/${b.id}`)).http, 200);
   await me.post(`/runs/${block.id}/stop`);
-  await until('nobody is left', () => !lanes.server.working && !lanes.server.rows().length);
+  await until('nobody is left', () => !lanes.server.jobs.length && !lanes.server.rows().length);
 });
 
 test('full: it says when a place gets free', async () => {
