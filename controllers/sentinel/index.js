@@ -31,7 +31,8 @@ import {
   FACES_DIR, VIDEO_TYPES,
   chunksDir, countChunks, assembleChunks, dropChunks, findSourceFile, removeSessionFiles, uploadedBytes,
 } from '../../services/sentinel/uploads.js';
-import { publishLiveProcess } from '../../services/sentinel/queue.js';
+import { startWatching } from '../../services/sentinel/queue.js';
+import { alive, settle } from '../../services/queues/messages.js';
 import { tryWakeWorker } from '../../services/aiVideo/wakeWorker.js';
 import { destroyRecordingAssets } from '../../services/sentinel/cloudinary.js';
 
@@ -275,11 +276,12 @@ export const postStart = async (req, res) => {
     const sourcePath = findSourceFile(sid);
     if (!sourcePath) return error(res, 'Source video not uploaded yet', 400);
     const videoUrl = `${publicBase(req)}/api/sentinel/sessions/${sid}/video`;
-    const published = await publishLiveProcess({
+    // Started twice, by two presses or a repeat: it is in the line already.
+    if (['queued', 'processing'].includes(session.status)) return res.json({ ok: true });
+    const published = await startWatching(session, {
       sessionId: sid, mode: 'upload', preset, budgetMs, detect, custom, videoUrl, faces, vault: vaulted,
     });
     if (!published) return error(res, 'Queue unavailable — try again shortly', 503);
-    updateSession(sid, { status: 'queued' });
     tryWakeWorker({ reason: 'sentinel-upload', sessionId: sid }).catch(() => {});
     logger.info(`[sentinel] upload job queued sid=${sid} preset=${preset}`);
     return res.json({ ok: true });
@@ -488,10 +490,11 @@ export const patchWorkerSession = (req, res) => {
   const now = new Date().toISOString();
   if ((status === 'processing' || status === 'live') && !session.started_at) patch.started_at = now;
   if (status === 'done' || status === 'error') patch.ended_at = now;
-  updateSession(sid, patch);
 
   let recordingRow = null;
-  if (status === 'done' && recording && typeof recording === 'object') {
+  const write = () => {
+    updateSession(sid, patch);
+    if (status !== 'done' || !recording || typeof recording !== 'object') return;
     recordingRow = insertRecording({
       sessionId: sid,
       rawUrl: recording.rawUrl,
@@ -502,7 +505,14 @@ export const patchWorkerSession = (req, res) => {
       eventsPublicId: recording.eventsPublicId,
       stats: recording.stats || {},
     });
-  }
+  };
+  // A result counts once: told twice, it would leave two recordings (services/queues).
+  const ends = status === 'done' || status === 'error', attempt = Number.isInteger(req.body.attempt) && req.body.attempt > 0 ? req.body.attempt : null;
+  const counts = session.mode !== 'upload' ? session.status !== 'done' || !ends
+    : ends ? settle('live', sid, { attempt, state: status === 'done' ? 'finished' : 'failed', error: patch.error ?? null }, write).taken
+      : status === 'queued' || alive('live', sid, attempt, write);
+  if (!counts) return res.json({ ok: true, taken: false, over: true, recordingId: listRecordingsBySession(sid)[0]?.id || null });
+  if (session.mode !== 'upload') write();
   logger.info(`[sentinel] worker patch sid=${sid} → ${status}${recordingRow ? ` (recording ${recordingRow.id})` : ''}`);
   res.json({ ok: true, recordingId: recordingRow?.id || null });
 };
