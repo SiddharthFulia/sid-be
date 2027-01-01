@@ -33,6 +33,7 @@ jobs:
           - { name: Twice and then by force,   run: 'stress.mjs --normal 0 --force 0 --scenes twice,forced --seed linux-s1' }
           - { name: No broker and no room,     run: 'stress.mjs --normal 0 --force 0 --scenes quiet,broker,disk --seed linux-s2' }
           - { name: A bad job and a deploy,    run: 'stress.mjs --normal 0 --force 0 --scenes poison,half,deploy --seed linux-s3' }
+          - { name: The owner looks on,        run: 'stress.mjs --normal 0 --force 0 --scenes watched,pc --only video,picture,lipsync,audio,mesh,download --seed linux-s5' }
           - { name: How long it is away,       run: 'stress.mjs --normal 0 --force 0 --scenes away,page,streams,match --seed linux-s4' }
     env:
       STRESS_PM2: 'yes'
