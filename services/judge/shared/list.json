@@ -51,7 +51,7 @@
   "bag-when-one-thing-is-missing": {"section":"dp-grids","level":"very hard","core":"ch3sn87o0w","sections":["offline-methods"]},
   "bag-with-two-limits": {"section":"dp-grids","level":"medium","core":"g1tbl1tzx5"},
   "balance-number-of-every-node": {"section":"search-trees","level":"easy","core":"1rt8fvsgqar","sections":["binary-trees"]},
-  "balance-point-of-a-tree": {"section":"tree-techniques","level":"medium","core":"5hatff40go"},
+  "balance-point-of-a-tree": {"section":"tree-techniques","level":"medium","core":"27oibm2f032"},
   "balanced-search-tree-from-a-sorted-list": {"section":"search-trees","level":"easy","core":"2decb01l9iu"},
   "beginnings-of-the-form-a-b-a-b-and-a-again": {"section":"strings","level":"very hard","core":"2893llkbogh","sections":["advanced-strings"]},
   "best-average-of-a-connected-part": {"section":"tree-techniques","level":"very hard","core":"23zohxipc53","sections":["binary-search","dp-advanced"]},
