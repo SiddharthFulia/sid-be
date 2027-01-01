@@ -16,7 +16,6 @@ import * as store from './store.js';
 import { callApi } from './wire.js';
 
 const LOOK_MS = 1000;                                  // nobody has to say that there is work: it is found within this time
-const AGAIN_MS = 30_000;                               // a room that isn't right is looked at again after this
 const TIDY_MS = 20_000;
 const isRoomy = () => os.freemem() / MB > ROOM.freeMb;
 
@@ -192,9 +191,10 @@ export function startJudge({ rooms, languages, slots: many = PRESS.slots, exitMs
         if (!fit) logger.error(`[judge] no room, nothing runs: ${missing.map((m) => `${m.wall} ${String(m.detail ?? '').slice(0, 300)}`).join(', ') || state.why}`);
         broke = 0;
       } catch (err) { fit = false; why = 'The place where programs run is not ready.'; logger.error('[judge] the room could not be checked', err.code ?? err.message); }
-      beat();
       clearTimeout(again);
-      if (!fit && !stopping) { again = setTimeout(lookAtRoom, AGAIN_MS); again.unref(); }
+      if (!fit && !stopping) { again = setTimeout(lookAtRoom, ROOM.againMs); again.unref(); }
+      // When that can't be written down right now the next beat says it.
+      try { beat(); } catch (err) { logger.error('[judge] ', err.code ?? err.message); }
     })().finally(() => { checking = null; look(); });
     return checking;
   }
