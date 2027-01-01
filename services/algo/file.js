@@ -21,7 +21,7 @@ export const TABLES = {
   // stars, solved: what everybody sees. tried: people with a run. done: those of them who solved it, wherever it was checked.
   algo_questions: `id INTEGER PRIMARY KEY, slug TEXT NOT NULL UNIQUE CHECK (length(slug) BETWEEN 1 AND 120), ${['stars', 'solved', 'tried', 'done', 'runs', 'accepted'].map(COUNT).join(', ')}`,
   // One person and one question. star, solved: since when. lang, ms: of the last right one. langs: one bit for each language.
-  // runs: how many ever, tried: the last one. counted: stands in the number for everybody.
+  // runs: how many ever, tried: the last one. counted: the day since which it stands in the number for everybody, or 0.
   algo_marks: `person INTEGER NOT NULL, question INTEGER NOT NULL, star INTEGER, solved INTEGER, lang INTEGER, langs INTEGER NOT NULL DEFAULT 0, ms INTEGER,
     tried INTEGER, runs INTEGER NOT NULL DEFAULT 0, counted INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (person, question)) WITHOUT ROWID`,
   // at is the id of a run too: one person has no two with the same. code, error: where the texts are, NULL when they are not kept.
