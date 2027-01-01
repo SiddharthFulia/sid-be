@@ -1,0 +1,95 @@
+// Loaded before every process of the server in the stress test (`node --import`). The code of
+// the server stays as it is; what lies around it is made up, so a run costs nothing and
+// touches nothing outside:
+//
+//   - whatever goes to another computer is answered by outside.mjs, which keeps a list of it
+//   - the broker is tests/swarm/broker.mjs, unless RABBITMQ_REAL says that there is a real one
+//   - a file says how much room the disk has
+//   - signals, which Windows can't deliver, come through a file (hands.mjs)
+//
+// The settings stand in the address of this file, because some children of the server get an
+// environment of their own: ?outside=<port>&run=<folder>&app=<name>
+
+import childProcess from 'node:child_process';
+import fs from 'node:fs';
+import http from 'node:http';
+import https from 'node:https';
+import { registerHooks, syncBuiltinESMExports } from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
+import { isMainThread } from 'node:worker_threads';
+
+const { outside, run, app } = Object.fromEntries(new URL(import.meta.url).searchParams);
+const local = (host) => /^(127\.0\.0\.1|localhost|\[?::1\]?)(:\d+)?$/.test(host);
+
+// ── Everything outside ──────────────────────────────────────────
+
+const swap = { cloudinary: './fake-cloudinary.mjs', ...(process.env.RABBITMQ_REAL ? {} : { amqplib: '../swarm/fake-amqplib.mjs' }) };
+registerHooks({ resolve: (name, context, next) => (swap[name] ? { url: new URL(swap[name], import.meta.url).href, shortCircuit: true } : next(name, context)) });
+
+const realFetch = globalThis.fetch, door = `http://127.0.0.1:${outside}/`;
+const { fakeFetch } = await import('../swarm/fake-models.mjs');
+// Work that takes its process down with it, every time: whoever touches one of these words dies.
+const poison = path.join(run, 'poison');
+const taste = (...things) => {
+  let words; try { words = fs.readFileSync(poison, 'utf8').split('\n').filter(Boolean); } catch { return; }
+  const text = things.map(String).join(' '), word = words.find((w) => text.includes(w));
+  if (!word) return;
+  fs.appendFileSync(path.join(run, 'died'), `${word} ${app}\n`);
+  process.kill(process.pid, 'SIGKILL');
+};
+const headersOf = (init, url) => { const h = new Headers(init.headers); h.set('x-outside', url); h.set('x-app', app); return h; };
+globalThis.fetch = async (to, init = {}) => {
+  const url = String(to?.url ?? to);
+  taste(url, typeof init.body === 'string' ? init.body : '');
+  if (local(new URL(url).host)) return realFetch(to, init);
+  // The agents of the chat stream: the scripted models of tests/swarm know how.
+  const talk = /chat\/completions/.test(url) && /"stream":true/.test(String(init.body));
+  if (talk) { await realFetch(door, { method: 'POST', headers: headersOf({}, 'https://told.test/stream'), body: String(init.body).slice(-2000) }).catch(() => {}); const res = await fakeFetch(to, init);
+    // "take your time": an answer of about 15 s, so that a restart is sure to find it unfinished.
+    return /take your time/.test(String(init.body)) && res.body ? new Response(res.body.pipeThrough(new TransformStream({ async transform(part, c) { await new Promise((r) => { setTimeout(r, 90); }); c.enqueue(part); } })), { status: res.status, headers: res.headers }) : res; }
+  return realFetch(door, { ...init, headers: headersOf(init, url) });
+};
+globalThis.outsideFetch = async (url, init = {}) => { taste(url); return realFetch(door, { ...init, headers: headersOf(init, url) }); };
+const get = http.get;
+for (const mod of [http, https]) {
+  const real = mod.get;
+  mod.get = (url, options, done) => {
+    const host = url?.host ?? url?.hostname ?? '';
+    if (!host || local(host)) return real(url, options, done);
+    return get({ host: '127.0.0.1', port: outside, path: '/', agent: false, signal: options?.signal, headers: { ...options?.headers, 'accept-encoding': 'identity', 'x-outside': String(url.href ?? url), 'x-app': app } }, done);
+  };
+}
+
+// ── The machine ─────────────────────────────────────────────────
+
+// A process below the others gets next to no time on a busy PC.
+os.setPriority = () => {};
+const full = path.join(run, 'free-bytes'), statfs = fs.statfsSync;
+const room = () => { try { return Number(fs.readFileSync(full, 'utf8')); } catch { return 500 * 1024 ** 3; } };
+if (process.platform === 'win32') fs.statfsSync = () => ({ bavail: room(), bfree: room(), blocks: 1024 ** 4, bsize: 1 });
+else fs.statfsSync = (...args) => (fs.existsSync(full) ? { ...statfs(...args), bavail: room(), bsize: 1 } : statfs(...args));
+
+// Who was started by whom, so that hands.mjs can do to all of them what PM2 does.
+const pids = path.join(run, 'pids');
+const note = (child, what) => {
+  if (!child?.pid) return child;
+  const file = path.join(pids, `${child.pid}`);
+  try { fs.writeFileSync(file, `${app} ${what}`); } catch { /* the test is over */ }
+  child.once('exit', () => { try { fs.rmSync(file, { force: true }); } catch { /* on its way out */ } });
+  return child;
+};
+if (isMainThread) {
+  const { spawn, fork } = childProcess;
+  childProcess.spawn = (...args) => { taste(args[0], args[1]); return note(spawn(...args), /ff(mpeg|probe)/.test(String(args[0])) ? 'tool' : 'other'); };
+  childProcess.fork = (file, ...rest) => note(fork(file, ...rest), /mlRun/.test(String(file)) ? 'deaf' : 'node');
+  // Signals by file: <run>/signals/<pid> holds the name of one.
+  const mine = path.join(run, 'signals', String(process.pid));
+  if (process.platform === 'win32') {
+    setInterval(() => {
+      let name; try { name = fs.readFileSync(mine, 'utf8'); fs.rmSync(mine, { force: true }); } catch { return; }
+      if (name && !process.emit(name, name)) process.exit(1);
+    }, 25).unref();
+  }
+}
+syncBuiltinESMExports();

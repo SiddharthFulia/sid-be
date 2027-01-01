@@ -96,5 +96,7 @@ export function startBroker(port = 0) {
     inject: (name, content) => enqueue(name, { content: Buffer.from(content).toString('base64'), props: {} }),
     dropConnections: () => { for (const s of sockets) s.destroy(); },
     close: () => new Promise((r) => { for (const s of sockets) s.destroy(); server.close(r); }),
+    /** Gone for a while: the work in the queues stays, as in a broker that writes it to the disk. */
+    async away() { const { port: was } = server.address(); await this.close(); return () => new Promise((r) => { server.listen(was, '127.0.0.1', r); }); },
   })));
 }
