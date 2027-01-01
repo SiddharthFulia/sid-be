@@ -8,7 +8,7 @@ import { DATA_DIR, DAY, LIMITS } from './config.js';
 import { KINDS, names } from './large.js';
 import { lanes } from './line.js';
 import { available, tables } from './schema.js';
-import { roomOf, totalCap } from './store.js';
+import { roomOf, totalCap, waitingBytes, waitingCap } from './store.js';
 import { openNow } from './stream.js';
 import { comingNow, heldNow } from './window.js';
 
@@ -24,16 +24,17 @@ export async function overview(days = 30, now = Date.now()) {
   if (!available()) return { on: false };
   const { q } = tables(), { datasets, runs, models, bytes } = roomOf('');
   const line = (lane) => {
-    const rows = lane.rows(), { working } = lane;
+    const rows = lane.rows();
+    const shown = (job) => ({ model: job.run.model, kind: job.run.kind, rows: job.run.rows, columns: job.run.columns, ms: Math.round(job.ms()), memory: job.memory ?? 0, temperature: job.temperature ?? null });
     return {
       waiting: rows.length, longestMs: rows.reduce((most, r) => Math.max(most, now - r.createdAt), 0), estimateMs: lane.estimateFor(''),
-      running: working && { model: working.run.model, kind: working.run.kind, rows: working.run.rows, columns: working.run.columns, ms: Math.round(working.ms()), memory: working.memory ?? 0, temperature: working.temperature ?? null },
+      slots: lane.slots(), running: lane.jobs.length ? shown(lane.jobs[0]) : null, jobs: lane.jobs.map(shown),
     };
   };
   return {
     on: true, server: line(lanes.server), gpu: { ...card(), ...line(lanes.gpu) },
     days: q.days.all({ from: new Date(now - (days - 1) * DAY).toISOString().slice(0, 10) }),
-    room: { datasets, runs, models, bytes, most: LIMITS.totalBytes, mostNow: Math.round(totalCap()), onDisk: await sizeOnDisk() },
+    room: { datasets, runs, models, bytes, most: LIMITS.totalBytes, mostNow: Math.round(totalCap()), waiting: waitingBytes(), waitingMost: Math.round(waitingCap()), onDisk: await sizeOnDisk() },
     pieces: { held: heldNow(), coming: comingNow() }, streams: openNow(),
   };
 }

@@ -8,6 +8,7 @@ import { holdMemory } from '../../services/limits/atOnce.js';
 import { NoRoom } from '../../services/diskRoom.js';
 import { readAway, readBody, sizeFor } from '../../services/ml/body.js';
 import { LIMITS, PIECES } from '../../services/ml/config.js';
+import { turnFor } from '../../services/ml/gate.js';
 import * as datasets from '../../services/ml/datasets.js';
 import { MlError, invalid } from '../../services/ml/errors.js';
 import { idIn, named, runIn, runInPack } from '../../services/ml/input.js';
@@ -17,7 +18,7 @@ import { checkNumbers, unpack } from '../../services/ml/pack.js';
 import * as runs from '../../services/ml/runs.js';
 import { shownOf } from '../../services/ml/line.js';
 import { runOf } from '../../services/ml/store.js';
-import { eventsAfter, frame, isEnd, listen } from '../../services/ml/stream.js';
+import { eventsAfter, frame, isEnd, listen, openFor } from '../../services/ml/stream.js';
 import { mustBe, person } from '../../services/ml/who.js';
 import { tables } from '../../services/ml/schema.js';
 
@@ -43,7 +44,7 @@ async function fault(err, req, res) {
 
 // ── Before the body is read ─────────────────────────────────────
 
-const knownBy = (take) => safely((req, res, next) => { const who = mustBe(req, res); take(who.ip); tables(); res.locals.who = who; next(); });
+const knownBy = (take) => safely((req, res, next) => { const who = mustBe(req, res); take(who); tables(); res.locals.who = who; next(); });
 export const known = knownBy(takeCall);
 /** A piece counts as a piece, not as a question: there can be many in a minute. */
 export const knownForPiece = knownBy(takePieceCall);
@@ -60,8 +61,8 @@ async function json(req, most) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw invalid('body', 'The order could not be read.');
   return value;
 }
-/** Large bodies ask for their memory first (services/limits/atOnce.js). */
-export const holdPack = (req, res, next) => (isPack(req) ? holdMemory(datasets.MOST)(req, res, next) : next());
+/** Large bodies wait for their turn and ask for their memory first (services/ml/gate.js, services/limits/atOnce.js). Until then nothing of them is read. */
+export const holdPack = safely(async (req, res, next) => { if (!isPack(req)) return next(); await turnFor(res.locals.who.ip, res); return holdMemory(datasets.MOST)(req, res, next); });
 
 const answer = (what) => safely((req, res) => what(req, res, res.locals.who));
 const small = (what) => answer(async (req, res, who) => what(req, res, who, await json(req, 64 * 1024)));
@@ -69,7 +70,7 @@ const runId = (req) => idIn(req.params.id, 'This run'), dataId = (req) => idIn(r
 
 // ── Status and sample sets: for everybody ───────────────────────
 
-export const getStatus = safely((req, res) => { const who = person(req, res); if (who) takeCall(who.ip); return ok(res, runs.status(who)); });
+export const getStatus = safely((req, res) => { const who = person(req, res); if (who) takeCall(who); return ok(res, runs.status(who)); });
 export const getSets = safely(async (_req, res) => {
   const { SETS } = await samples();
   res.setHeader('Cache-Control', 'private, max-age=3600');
@@ -95,7 +96,7 @@ export const patchRun = small((req, res, who, body) => ok(res, { run: runs.name(
 export const deleteRun = answer((req, res, who) => { runs.remove(who, runId(req)); return ok(res, { deleted: true }); });
 export const postStop = answer((req, res, who) => ok(res, { run: runs.stop(who, runId(req)) }));
 export const postPause = answer((req, res, who) => ok(res, { run: runs.pause(who, runId(req)) }));
-export const postResume = small((req, res, who, body) => ok(res, { run: runs.resume(who, runId(req), body) }));
+export const postResume = small(async (req, res, who, body) => ok(res, { run: await runs.resume(who, runId(req), body) }));
 export const postMove = small(async (req, res, who, body) => ok(res, { run: await runs.move(who, runId(req), body.where) }));
 const count = (v) => (/^\d{1,7}$/.test(v) ? Number(v) : NaN);
 export const putPiece = answer(async (req, res, who) => {
@@ -127,15 +128,13 @@ export const deleteDataset = answer((req, res, who) => ok(res, { deleted: true, 
 // ── Events ──────────────────────────────────────────────────────
 
 const BEAT_MS = 15_000, STILL_MS = LIMITS.stillMs;
-const open = new Map(), streams = new Set();                           // address -> how many
+const streams = new Set();
 export function closeStreams() { for (const end of [...streams]) end(); }
 
 export const getEvents = answer(async (req, res, who) => {
   const id = runId(req);
   runOf(who.owner, id);
-  const { ip } = who, now = open.get(ip) ?? 0;
-  if (now >= LIMITS.streamsPerIp) throw new MlError(429, 'RATE_MINUTE', 'Too many open tabs are listening. Close one and try again.', { retryAfterMs: 5000 });
-  open.set(ip, now + 1);
+  const left = openFor(who);
   let deaf = null, timer = null;
   // The end, once. cut: the other side doesn't read, so what waits for it is thrown away and doesn't stay in memory.
   const over = (cut = false) => {
@@ -149,7 +148,7 @@ export const getEvents = answer(async (req, res, who) => {
     res.once('close', () => clearTimeout(late));
   };
   streams.add(over);
-  res.once('close', () => { over(true); const left = open.get(ip) - 1; if (left > 0) open.set(ip, left); else open.delete(ip); });
+  res.once('close', () => { over(true); left(); });
   res.on('error', () => over(true));                                   // without this a write that fails would end the whole server
   res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
   res.write(': hello\n\n');

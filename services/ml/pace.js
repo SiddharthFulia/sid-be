@@ -57,12 +57,15 @@ export class Pace {
     return { startMs: this.start, ...numbers(''), models: Object.fromEntries([...this.models.keys()].filter((model) => this.knows(model)).sort().map((model) => [model, numbers(model)])) };
   }
 }
-/** How fast the numbers of files came in lately, over whatever lines the visitors had. Nothing is said before one did. */
+/**
+ * How fast the numbers of files came in lately, over whatever lines the visitors had. Until one did it is a guess: a
+ * million a second, that is 20 Mbit of a home line. It counts for one second of sending, so the first file corrects it.
+ */
 export class Arrivals {
-  constructor() { Object.assign(this, { numbers: 0, ms: 0 }); }
+  constructor() { Object.assign(this, { numbers: 1e6, ms: 1000 }); }
   learn(numbers, ms) { if (numbers > 0 && ms > 0) Object.assign(this, { numbers: this.numbers * 0.5 + numbers, ms: this.ms * 0.5 + ms }); }
-  /** ms for so many, or null. */
-  guess(numbers) { return this.numbers ? (numbers * this.ms) / this.numbers : null; }
+  /** ms for so many. */
+  guess(numbers) { return (numbers * this.ms) / this.numbers; }
 }
 // The first values. Server: on an ARM machine of GitHub the runs of tests/ml/speed.mjs that took over 1.5 s needed 0.61 to
 // 2.54 ns a step, the middle one 0.86 (1 Jan 2027). Ours is likely slower, an older core that has the rest of the API to do

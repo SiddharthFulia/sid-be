@@ -53,7 +53,7 @@ test('a keep of 24 MB and a model of 8 MB from the PC: as bytes, and the same wh
 });
 test('a small one may come either way, and a run without a model ends as well', async () => {
   const me = browser(), result = { scores: { test: { r2: 0.9 } }, values: { loss: 0.1 }, steps: 3 }, set = { model: 'linear-regression', where: 'gpu', data: { set: 'line', rows: 200 } };
-  for (const one of [...Object.values(lanes)]) if (one.working) { await pc.post('/ml-failed', { runId: one.working.run.id, code: 'FAILED' }); await until('free', () => !one.working); }
+  for (const one of [...Object.values(lanes)]) if (one.jobs[0]) { await pc.post('/ml-failed', { runId: one.jobs[0].run.id, code: 'FAILED' }); await until('free', () => !one.jobs[0]); }
   const state = { w: [1, 2], much: numbers(7) };
   for (const [how, kept] of [[(runId) => pc.post('/ml-complete', { runId, result, state: { w: [1, 2] } }), { w: [1, 2] }], [(runId) => send('/ml-complete', { runId, result }, zlib.gzipSync(JSON.stringify(state))), state], [(runId) => send('/ml-complete', { runId, result }, Buffer.alloc(0)), null]]) {
     const { id } = await me.order(set);

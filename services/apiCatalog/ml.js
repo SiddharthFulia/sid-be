@@ -4,7 +4,7 @@ import { entry } from './entry.js';
 import { CARD, LIMITS, PIECES, SERVER } from '../ml/config.js';
 
 const MB = 1024 * 1024, GB = 1024 * MB, MINUTE = 60_000, both = ({ guest, account }, as = (v) => v.toLocaleString('en')) => `${as(guest)} for a guest, ${as(account)} for an account`;
-const PAGES = ['/ml/studio', '/ml/:slug'], CALLS = `${LIMITS.callsPerMinute} a minute for one address`, PACK = `${LIMITS.packBytes / MB} MB and ${LIMITS.rows.toLocaleString('en')} rows at once`;
+const PAGES = ['/ml/studio', '/ml/:slug'], CALLS = `${LIMITS.callsPerMinute.guest} a minute`, PACK = `${LIMITS.packBytes / MB} MB and ${LIMITS.rows.toLocaleString('en')} rows at once`;
 const RUNS = `${LIMITS.runsPerMinute.guest} a minute; a day ${both(LIMITS.runsPerDay)}, with ${both(LIMITS.serverSeconds, (s) => s / 60)} minutes of work on the server and ${both(LIMITS.gpuSeconds, (s) => s / 60)} on the graphics card`;
 const ROOM = `all a browser or an account keeps: ${both(LIMITS.bytes, (b) => `${b / MB} MB`)}`, KEPT = `${both(LIMITS.keepDays)} days after the last use`;
 
@@ -27,7 +27,7 @@ const runs = [
     what: 'Gives a run a name.' },
   { at: 'DELETE /api/ml/runs/:id', limit: CALLS,
     what: 'Deletes a run with everything that was kept of it, and ends it first if it still works.' },
-  { at: 'GET /api/ml/runs/:id/events', limit: `${LIMITS.streamsPerIp} open at once for one address`, query: ['after:number=0'],
+  { at: 'GET /api/ml/runs/:id/events', limit: `${LIMITS.streams.guest} open at once`, query: ['after:number=0'],
     what: 'Tells live how a run is going: its place in the line, its curves, its pictures and its end. After a break it goes on where it was.' },
   { at: 'POST /api/ml/runs/:id/stop', limit: CALLS,
     what: 'Ends a run within a second and keeps what was learned up to then.' },

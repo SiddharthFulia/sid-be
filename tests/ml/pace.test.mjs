@@ -96,12 +96,12 @@ test('odd numbers change nothing', () => {
   for (const [ops, ms] of [[0, 5], [NaN, 5], [5, NaN], [-1, 5], [1e9, 0], [undefined, undefined]]) pace.learn('x', ops, ms);
   assert.equal(JSON.stringify([pace.guess('x', 1e9), pace.start]), before);
 });
-test('files: nothing is said before one came, and then what the last ones say', () => {
+test('files: a guess before one came, and then what the last ones say', () => {
   const lines = new Arrivals();
-  assert.equal(lines.guess(1e6), null);
-  lines.learn(1e6, 20_000);
-  assert.equal(lines.guess(2e6), 40_000);
-  for (let i = 0; i < 6; i++) lines.learn(1e6, 5000);
+  assert.equal(lines.guess(20e6), 20_000);
+  lines.learn(20e6, 400_000);
+  assert.ok(Math.abs(lines.guess(2e6) / 40_000 - 1) < 0.05, `${lines.guess(2e6)}`);
+  for (let i = 0; i < 9; i++) lines.learn(20e6, 100_000);
   assert.ok(lines.guess(1e6) > 5000 && lines.guess(1e6) < 7000, `${lines.guess(1e6)}`);
   for (const [n, ms] of [[0, 5], [NaN, 5], [5, 0]]) lines.learn(n, ms);
   assert.ok(Number.isFinite(lines.guess(1)));
