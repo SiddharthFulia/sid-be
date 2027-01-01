@@ -31,6 +31,7 @@ const chatDocument = { limit: letters(CHAT.docChars), says: `That document is to
 const chessGame = { limit: letters(CHESS.pgn, 200 * KB), says: `That game is too long. ${CHESS.pgn.toLocaleString('en-US')} characters are the most.` };
 
 // `files`: what is long in it is a file as a data address. The controller gets it unpacked (readLarge.js).
+// `keeps`: of a large body the controller only gets these, because the rest would be copied for nothing.
 export const LARGE = {
   'POST /ai-video/upload-image': { ...picture(25), files: true },
   'POST /image-enhance': { ...picture(8), files: true },
@@ -54,7 +55,7 @@ export const LARGE = {
   'POST /summarize': { limit: 2 * MB, says: 'That text is too long. 2 MB is the most.', brings: '2 MB of text at most' },
   'POST /agents/system/stream': { limit: 2 * MB, says: 'This conversation is too long. Start a new one.' },
   // Signed by the PC with the graphics card. A result that is refused is lost there, so nothing here is made smaller.
-  'PATCH /sentinel/worker/sessions/:id': { limit: MOST, says: 'That result is too large. 50 MB is the most.', trusted: true },
+  'PATCH /sentinel/worker/sessions/:id': { limit: MOST, says: 'That result is too large. 50 MB is the most.', trusted: true, keeps: ['status', 'error', 'recording', 'attempt'] },
 };
 const WORKER = '/gpu-worker';              // all of it: workerBody
 
@@ -82,9 +83,9 @@ export const smallBodies = [(req, res, next) => (readsItself(req) ? next() : rea
 
 /** The steps of a route in LARGE. `at` is the route as it stands there. Now what was ordered is known: the same one again ends here (orderKey). */
 export function largeBody(at) {
-  const { limit, says, trusted, files } = LARGE[at];
+  const { limit, says, trusted, files, keeps } = LARGE[at];
   const [small, refuse] = jsonBody(limit, says, undefined, trusted ? undefined : fewBrackets);
-  const read = readLarge(small, { limit, files, shape: trusted ? undefined : SHAPE });
+  const read = readLarge(small, { limit, files, keeps, shape: trusted ? undefined : SHAPE });
   const own = Object.assign((req, res, next) => read(req, res, next), { body: at });
   return trusted ? [own, refuse] : [holdMemory(limit, { line: true }), own, refuse, sameOrder];
 }

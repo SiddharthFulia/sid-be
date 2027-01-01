@@ -493,7 +493,8 @@ export const patchWorkerSession = (req, res) => {
   const session = getSession(sid);
   if (!session) return error(res, 'Session not found', 404);
 
-  const { status, error: errMsg, recording } = req.body || {};
+  // A new field needs its name in `keeps` too: services/limits/bodies.js
+  const { status, error: errMsg, recording, attempt: said } = req.body || {};
   if (!WORKER_STATUSES.has(status)) return error(res, 'Invalid status', 400);
 
   const patch = { status };
@@ -518,7 +519,7 @@ export const patchWorkerSession = (req, res) => {
     });
   };
   // A result counts once: told twice, it would leave two recordings (services/queues).
-  const ends = status === 'done' || status === 'error', attempt = Number.isInteger(req.body.attempt) && req.body.attempt > 0 ? req.body.attempt : null;
+  const ends = status === 'done' || status === 'error', attempt = Number.isInteger(said) && said > 0 ? said : null;
   const counts = session.mode !== 'upload' ? session.status !== 'done' || !ends
     : ends ? settle('live', sid, { attempt, state: status === 'done' ? 'finished' : 'failed', error: patch.error ?? null }, write).taken
       : status === 'queued' || alive('live', sid, attempt, write);
