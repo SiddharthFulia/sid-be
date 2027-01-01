@@ -1,6 +1,7 @@
 // A room without walls, for the tests: it runs JavaScript and Python of this computer as they are. The programs in the
 // tests are our own. It has the same call as services/judge/room.js, and can be told to fail: a file `trouble.json`
-// beside the data says how ({ open, state, compiles, dies }), and is read anew every time.
+// beside the data says how ({ open, state, compiles, dies, built }), and is read anew every time.
+// compiled.txt beside it has a line for every time something was compiled.
 //
 // A program with the line `// straw 150` is not run at all. The room answers in its place, every test right and after 150 ms,
 // or with `// straw 150 slow` every test too slow. `// straw 9000 asleep` does nothing meanwhile.
@@ -26,6 +27,8 @@ const trouble = () => { try { return JSON.parse(fs.readFileSync(path.join(DATA_D
 export const state = () => (trouble().state ? { ok: false, why: 'The place where programs run is not ready.', languages: {}, startMs: {} } : { ok: true, why: null, languages: { js: ['24', '22'], python: ['3.14'], cpp: [] }, startMs: {} });
 export const check = async () => (trouble().state ? { ok: false, missing: [{ wall: 'all', why: 'a test says so' }] } : { ok: true, missing: [] });
 export async function sweep() {}
+export const builtKey = ({ lang, version, files, who }) => JSON.stringify([lang, version, files, who]);
+const compiled = () => fs.appendFileSync(path.join(DATA_DIR, 'compiled.txt'), 'once\n');
 
 const inside = (env = {}) => ({ PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, PYTHONIOENCODING: 'utf-8', ...env });
 const ms = (from) => Math.round((performance.now() - from) * 10) / 10;
@@ -50,14 +53,16 @@ function straw(wait, how, { onOut }) {
   };
 }
 
-export async function open({ lang, files, signal }) {
-  const { open: bad } = trouble();
+export async function open({ lang, files, built, signal }) {
+  const { open: bad, built: wrong } = trouble();
+  if (built && (wrong === 'bad' || String(built) !== Object.values(files).join())) throw Object.assign(new Error('not of this program'), { code: 'BAD_BUILT' });
   if (bad) throw Object.assign(new Error('no room'), { code: bad });
   if (signal?.aborted) throw new Error('stopped');
   const [, wait, how] = /^\/\/ straw (\d+)(?: (slow|asleep))?/m.exec(Object.values(files).join('\n')) ?? [];
   if (wait !== undefined) {
     let played = null;
-    return { compile: async () => ({ ok: true, ms: 1, cpuMs: 1, memory: 0, text: '', end: 'exit' }), start: (o) => (played = straw(+wait, how, o)), close: async () => { played?.kill(); } };
+    const answer = () => (wrong === 'never' ? new Promise(() => {}) : Promise.resolve(Buffer.from(Object.values(files).join())));
+    return { built: answer, compile: async () => (built && wrong === 'broken' ? { ok: false, end: 'broken', ms: 0, cpuMs: 0 } : built ? null : compiled()) ?? ({ ok: true, ms: 1, cpuMs: 1, memory: 0, text: '', end: 'exit' }), start: (o) => (played = straw(+wait, how, o)), close: async () => { played?.kill(); } };
   }
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sid-judge-room-')), main = path.join(dir, LANGUAGES.find((l) => l.id === lang).file);
   for (const [name, text] of Object.entries(files)) fs.writeFileSync(path.join(dir, name), text);
