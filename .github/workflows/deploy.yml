@@ -14,7 +14,7 @@ concurrency:
 jobs:
   deploy-prod:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
 
     steps:
       - name: Setup SSH agent
@@ -44,6 +44,7 @@ jobs:
           host: ${{ secrets.ORACLE_HOST }}
           username: ${{ secrets.ORACLE_USER }}
           key: ${{ secrets.ORACLE_SSH_KEY }}
+          command_timeout: 20m
           script: |
             set -e
 
@@ -52,7 +53,22 @@ jobs:
 
             cd /home/ubuntu/sid-be
 
-            git fetch origin
+            # One at a time with the buttons in the settings: scripts/care.sh holds the
+            # same lock. This waits 6 minutes for it. A lock older than an hour hangs
+            # and stops nobody. Without flock there is no lock. No commas in here: the
+            # action may take one for the end of a line.
+            if command -v flock >/dev/null && mkdir -p data/care && exec 9>>data/care/lock; then
+              flock -w 360 9 || [ -z "$(find data/care/lock -mmin -60)" ] || {
+                echo "The server is still at work on a job from the settings. Run this deploy again in a few minutes."; exit 1; }
+              touch data/care/lock || true
+              rm -f data/care/at-work.* || true
+            fi
+
+            # On a full disk a restart may not come back. What runs now goes on.
+            if [ "$(df -Pk . | awk 'END { print $4 }')" -lt 512000 ]; then
+              echo "There is too little room on the disk. Clean it in the settings and run this deploy again."; exit 1; fi
+
+            git fetch origin 9>&-
             git reset --hard origin/${{ github.ref_name }}
 
             npm install --omit=dev --no-audit --no-fund
@@ -60,8 +76,14 @@ jobs:
             # startOrRestart picks up new apps from ecosystem.config.cjs
             # (consumers) and restarts existing ones. face-service is
             # managed independently — not in this file — so it's untouched.
-            pm2 startOrRestart ecosystem.config.cjs --update-env
-            pm2 save
+            # PM2 reports a fault for a program that fell and waits up to 15 s for its
+            # next start although it comes by itself. So what runs then decides. Only
+            # the deploy in the settings goes back by itself to the version before.
+            pm2 startOrRestart ecosystem.config.cjs --update-env 9>&- || {
+              sleep 16; pm2 startOrRestart ecosystem.config.cjs --update-env 9>&- || true; }
+            bash scripts/care.sh runs 9>&-
+            pm2 save 9>&-
+            rm -rf data/care/deploying data/care/before data/care/broken || true
 
       - name: Summary
         if: always()
