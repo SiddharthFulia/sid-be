@@ -32,11 +32,14 @@ jobs:
           node-version: 22.22.2
       - run: npm ci --no-audit --no-fund
       - run: bash scripts/judge-setup.sh install small
-      - name: Two cores, like the server
-        run: |
-          for c in 2 3; do echo 0 | sudo tee "/sys/devices/system/cpu/cpu$c/online" > /dev/null || true; done
-          nproc; free -m
-      - run: timeout 900 node tests/judge/measure.mjs
+      # The server has two cores for everything: the API, the judge and its rooms. What asks them runs on the other two.
+      - name: The rooms stay on two cores
+        run: sudo systemctl set-property --runtime sidjudge.slice AllowedCPUs=0-1 && systemctl show sidjudge.slice -p AllowedCPUs -p EffectiveCPUs; free -m
+      - run: timeout 900 taskset -c 2,3 node tests/judge/measure.mjs
+        env:
+          JUDGE_TEST_CORES: 0,1
+      - name: Where the rooms were
+        run: systemctl show sidjudge.slice -p AllowedCPUs -p EffectiveCPUs
       - name: What the services said
         if: always()
         run: sudo journalctl --no-pager -o cat -u 'sid-judge@*' | sort | uniq -c | sort -rn | head -40
@@ -53,7 +56,8 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: bash scripts/judge-setup.sh install small
       # The server has two cores. What asks it runs on the other two.
-      - run: timeout 900 node tests/judge/neighbours.mjs
+      - run: sudo systemctl set-property --runtime sidjudge.slice AllowedCPUs=0-1 && systemctl show sidjudge.slice -p AllowedCPUs -p EffectiveCPUs
+      - run: timeout 900 taskset -c 2,3 node tests/judge/neighbours.mjs
         env:
           JUDGE_TEST_ROOM: ''
           JUDGE_TEST_SECONDS: 300
