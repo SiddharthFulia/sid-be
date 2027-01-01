@@ -274,6 +274,8 @@ test('the room for programs: not in every version, and then with its state and i
   assert.deepEqual([data.supported, data.root, data.state, data.busy], [true, true, { ready: false, why: null }, null]);
   assert.deepEqual(data.tools, [{ id: 'gcc15', label: 'C and C++: GCC 15.2', sets: ['small', 'all'], bytes: 640 * 1_048_576, loadBytes: 66 * 1_048_576 }]);
   assert.ok(data.disk.freeBytes > 0);
+  b.put(`${b.app}/scripts/judge-setup.sh`, "echo '{\"ready\":true,\"daily\":true}'\n");
+  assert.deepEqual((await call('/judge')).data.state, { ready: true, daily: true });      // at once, not after a while
   assert.equal((await call('/jobs', { body: { kind: 'judge', ids: ['plan'] } })).status, 403);
   assert.equal((await call('/jobs', { body: { kind: 'judge', ids: ['clock'] }, key })).status, 400);
 });

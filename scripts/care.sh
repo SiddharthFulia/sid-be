@@ -20,6 +20,7 @@
 #          NOT_READY, NO_ROOM, NOT_FETCHED      a deploy or a restart that changed nothing
 #          WENT_BACK, NOT_UP, DOWN              the version before runs; a program didn't come up; the API doesn't answer
 #          GONE, REFUSED                        the key fits nothing any more; in use, a link, another disk
+#          WALL, MISSING                        the room for programs: a wall doesn't hold; something isn't on the server
 #          TOO_LONG, STOPPED, BROKE             over 40 minutes; somebody ended it; the script itself failed
 #
 # For the tests: there is no switch. The script takes its root from where it lies,
