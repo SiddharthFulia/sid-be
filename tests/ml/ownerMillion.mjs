@@ -1,5 +1,5 @@
 // The owner's lists on a table with a million runs: how long the indexes take, every question with its plan, and times.
-//   node tests/ml/million.mjs [--runs 1000000] [--padding 0]      padding: MB of something else in the same file, as on the real server
+//   node tests/ml/ownerMillion.mjs [--runs 1000000] [--padding 0]      padding: MB of something else in the same file, as on the real server
 // Nothing of it knows the real server. It writes about 1 GB into the folder for temporary files and removes it at the end.
 import './stand.mjs';
 import crypto from 'node:crypto';
