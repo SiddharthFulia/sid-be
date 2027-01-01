@@ -31,14 +31,14 @@ export default {
   dlx:      'keep_alive.dlx',
   failed:   'keep_alive_failed_queue',
   prefetch: 1,
-  work:     ({ requestId }) => ['check', requestId ?? 'now'],
+  work:     ({ requestId }) => (typeof requestId === 'string' && /^[\w-]{1,100}$/.test(requestId) ? ['check', requestId] : null),
 
   async handle(payload) {
     const startedAt = new Date().toISOString();
     const probes = await runHealthProbes();
     const finishedAt = new Date().toISOString();
     recordKeepAliveRun({
-      requestId:   payload.requestId || `ka-${Date.now()}`,
+      requestId:   payload.requestId,
       reason:      payload.reason || 'unknown',
       triggeredAt: payload.triggeredAt || null,
       startedAt,

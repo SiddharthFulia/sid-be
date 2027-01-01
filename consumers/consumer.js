@@ -15,7 +15,8 @@
 //      setup(channel) for extra queues and shutdown() to wind work down.
 //      handle(payload, ctx) may return { ack: false } to leave a message
 //      unacknowledged so the broker delivers it again. work(payload) says what
-//      that is for the owner's list: [a kind of services/care/work/kinds.js, ref].
+//      that is for the owner's list: [a kind of services/care/work/kinds.js, ref],
+//      or null when it is no message for it. Then it is laid aside.
 //   2. Add it to the HANDLERS array below
 //   3. Push. PM2 picks up the change on the next deploy.
 //
@@ -42,8 +43,8 @@ if (!URL) {
   process.exit(1);
 }
 
-// Throw this from a handler's `handle` to nack-without-requeue (DLQ).
-// Anything else = transient → requeue for retry.
+// Throw this from a handler's `handle` when another try makes no sense: the message goes
+// to the handler's `failed` queue. After anything else it is tried again, a little later each time.
 export class PermanentError extends Error {
   constructor(message) { super(message); this.name = 'PermanentError'; }
 }
@@ -58,7 +59,7 @@ let line = null, shuttingDown = false, leave = null;
 const leaving = new Promise((r) => { leave = r; });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /** Twice as long after each try: 1 s, 2 s, 4 s ... A shutdown doesn't wait for it. */
-const pause = (tries, most) => Promise.race([sleep(Math.min(1000 * 2 ** tries, most)), leaving]);
+const pause = (tries, most, first = 1000) => Promise.race([sleep(Math.min(first * 2 ** tries, most)), leaving]);
 
 async function open() {
   const connection = await amqplib.connect(URL, { heartbeat: 30, timeout: 15_000 });      // the heartbeat only begins after the greeting
@@ -89,7 +90,7 @@ const subscribe = (me) => inTurn(me, async () => {
   for (const h of HANDLERS) {
     if (me.tags.has(h) || shuttingDown || ending()) continue;
     await me.channel.prefetch(h.prefetch || 1);
-    const { consumerTag } = await me.channel.consume(h.queue, (msg) => (msg ? onMessage(h, msg, me.channel) : me.end(`${h.queue} was taken away`)), { noAck: false });
+    const { consumerTag } = await me.channel.consume(h.queue, (msg) => (msg ? onMessage(h, msg, me) : me.end(`${h.queue} was taken away`)), { noAck: false });
     me.tags.set(h, consumerTag);
   }
 });
@@ -127,40 +128,60 @@ async function keep(first) {
 
 const inFlight = new Set();
 
-// Publishing uses whatever channel is open now; acks must go to `from`, the
-// channel that delivered the message, which may be gone after a reconnect.
+// Publishing uses whatever line is open now; acks must go to the one that
+// delivered the message, which may be gone after a reconnect.
 const publish = (queue, content, options) => line.channel.sendToQueue(queue, content, options);
 
-function onMessage(handler, msg, from) {
+function onMessage(handler, msg, me) {
   // It was on its way when we stopped taking any.
-  if (shuttingDown || ending()) { try { from.nack(msg, false, true); } catch { /* the broker has it anyway */ } return; }
-  const work = run(handler, msg, from).finally(() => inFlight.delete(work));
+  if (shuttingDown || ending()) { try { me.channel.nack(msg, false, true); } catch { /* the broker has it anyway */ } return; }
+  const work = run(handler, msg, me).finally(() => inFlight.delete(work));
   inFlight.add(work);
 }
 
-async function run(handler, msg, from) {
-  const started = Date.now();
-  let payload = {}, me = null;
+/** What the message says, and what it is for the owner's list. Null: nobody understands it. */
+function read(handler, msg) {
   try {
-    payload = JSON.parse(msg.content.toString() || '{}');
-  } catch {
-    logger.warn(`[consumer/${handler.queue}] unparseable — DLQ`);
-    try { from.nack(msg, false, false); } catch {}
-    return;
-  }
+    const payload = JSON.parse(msg.content.toString()), work = payload && handler.work(payload);
+    return work ? { payload, kind: work[0], ref: work[1] } : null;
+  } catch { return null; }
+}
+/** Into the queue of those that did not work out, with the reason. */
+function layAside(handler, msg, me, why) {
+  logger.error(`[consumer/${handler.queue}] laid aside: ${why}`);
+  try {
+    me.channel.sendToQueue(handler.failed, msg.content, { ...msg.properties, expiration: undefined, persistent: true, headers: { ...msg.properties.headers, 'x-why': why.slice(0, 300) } });
+    me.channel.ack(msg);
+  } catch { /* the line is down, so the broker has it still and sends it again */ }
+}
 
+const MOST_TRIES = 8;               // about two minutes
+const FIRST_MS = Number(process.env.CONSUMER_PAUSE_MS ?? 1000);
+const wrong = new Map();            // kind:ref → how often it went wrong here
+
+async function run(handler, msg, me) {
+  const started = Date.now(), it = read(handler, msg);
+  if (!it) { layAside(handler, msg, me, 'nobody understands it'); return; }
+  const id = `${it.kind}:${it.ref}`, work = signIn(it.kind, it.ref);
+  let failed = null;
   try {
-    const [kind, ref] = handler.work(payload);
-    me = signIn(kind, ref);
-    const result = await handler.handle(payload, { publish, replyTo: msg.properties.replyTo, redelivered: msg.fields.redelivered });
+    const result = await handler.handle(it.payload, { publish, replyTo: msg.properties.replyTo, redelivered: msg.fields.redelivered });
+    wrong.delete(id);
     if (result?.ack === false) return;
-    try { from.ack(msg); } catch {}
-    logger.info(`[consumer/${handler.queue}] handled id=${payload.requestId || '-'} in ${Date.now() - started}ms`);
-  } catch (err) {
-    const permanent = err instanceof PermanentError;
-    logger.error(`[consumer/${handler.queue}] ${permanent ? 'permanent' : 'transient'} error: ${err.message}`);
-    try { from.nack(msg, false, !permanent); } catch {}
-  } finally { me?.signOut(); }
+    try { me.channel.ack(msg); } catch { /* the line is down. It comes once more, and then there is nothing left to do */ }
+    logger.info(`[consumer/${handler.queue}] handled ${it.ref} in ${Date.now() - started}ms`);
+  } catch (err) { failed = err; } finally { work.signOut(); }
+  if (!failed) return;
+
+  const tries = (wrong.get(id) ?? 0) + 1;
+  if (failed instanceof PermanentError || tries >= MOST_TRIES) { wrong.delete(id); layAside(handler, msg, me, failed.message); return; }
+  if (wrong.size > 1000) wrong.clear();
+  wrong.set(id, tries);
+  logger.error(`[consumer/${handler.queue}] try ${tries} went wrong: ${failed.message}`);
+  // Given back at once it would be here again at once. And whatever refuses this one, a full disk for
+  // example, refuses the next one too: so its place stays taken for as long.
+  await pause(tries - 1, 60_000, FIRST_MS);
+  try { me.channel.nack(msg, false, true); } catch { /* the broker has it anyway */ }
 }
 
 // ── Shutdown ───────────────────────────────────────────────────
