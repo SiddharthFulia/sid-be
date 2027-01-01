@@ -22,6 +22,10 @@ const field = (source) => (words) => {
   return { name, type, required: must === '!', source, ...(example !== undefined && { example: type === 'number' ? Number(example) : example }) };
 };
 const PLACE = /:(\w+)/g;
+/** An order with a key can be sent again: the same one twice is made once (orderKey in services/queues/keys.js). */
+const ORDERS = new Set(['/ai-video/generate', '/image-enhance', '/lipsync', '/audio', '/music/generate', '/mesh/generate', '/room/analyze', '/room/render', '/deepfake/generate', '/yt-dl', '/combine', '/combine/:id/again',
+  '/edit/upload', '/edit/process', '/realism/save-from-url', '/cinema', '/cinema/:projectId/render', '/cinema/render/:renderId/resume', '/sentinel/sessions', '/sentinel/sessions/:id/start',
+  '/swarm/messages', '/editor/projects/:id/renders', '/editor/media/:id/clean', '/toolbox/jobs'].map((path) => `POST /api${path}`));
 const AUTH = { vault: 'vault', worker: 'worker-token' };
 
 export const entry = (section) => ({ at, what, page = null, who = 'everyone', limit: said = null, service = null, kind, query = [], body = [], header = [], example, keep = 0, from = null, tags, ...more }) => {
@@ -31,7 +35,7 @@ export const entry = (section) => ({ at, what, page = null, who = 'everyone', li
     endpoint, method, section, what, page, who, limit, service,
     // From before there were sections. Older pages and the System Oracle read these.
     category, subcategory, description: what, upstream: from, upstream_name: service, auth_required: AUTH[who] || false, rate_limit: limit, cache_ttl_sec: keep,
-    params: [...[...endpoint.matchAll(PLACE)].map(([, name]) => field('path')(`${name}!`)), ...query.map(field('query')), ...body.map(field('body')), ...header.map(field('header'))],
+    params: [...[...endpoint.matchAll(PLACE)].map(([, name]) => field('path')(`${name}!`)), ...query.map(field('query')), ...body.map(field('body')), ...[...header, ...(ORDERS.has(at) ? ['Idempotency-Key'] : [])].map(field('header'))],
     example_url: example ?? endpoint, tags: tags || [category, subcategory].filter(Boolean),
     ...more,
   };
