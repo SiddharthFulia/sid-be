@@ -1,6 +1,8 @@
 // The guide's sections, by what they are for. `order` is the order on the page.
 // An entry belongs to exactly one of them (its `section`).
 
+import { ABOUT as ML } from './ml.js';
+
 export const SECTIONS = [
   { id: 'people', title: 'With other people', about: 'The games of /play, where several people are in one room. The server works out every match itself, 128 steps a second, and sends each player the pictures.' },
   { id: 'games', title: 'Chess, scoreboards and accounts', about: 'The chess page with its engine, openings, puzzles and saved games, the lists of best scores of the other games, what is liked and played, and the accounts of players.' },
@@ -15,6 +17,7 @@ export const SECTIONS = [
   { id: 'lookups', title: 'Lookups', about: 'The questions of /osint to public sources: addresses, domains, numbers, places. The server asks and passes the answer on.' },
   { id: 'world', title: 'Space and the world', about: 'What the Science and Explore pages show. The server fetches it from public sources, keeps it for a while and hides the key for NASA.' },
   { id: 'lab', title: 'Lab, maps and lessons', about: 'Simulations, the maps of whole cities for route finding, and running the code of the lessons.' },
+  { id: 'ml', title: 'Machine learning', about: ML },
   { id: 'worker', title: 'The PC with the graphics card', about: 'How that PC gets its work and reports back. Pages never call these, and every call needs the secret of the PC.' },
   { id: 'site', title: 'The site itself', about: 'Signs of life, the login of the vault, and news about running jobs.' },
   { id: 'owner', title: 'Settings', about: 'Everything behind Settings, only for the owner. These calls are counted here and not as use by visitors.' },

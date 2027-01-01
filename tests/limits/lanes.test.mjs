@@ -31,7 +31,7 @@ const REASONS = {
   'a piece of a video, for which a session was counted': ['POST /sentinel/sessions/:id/upload-chunk'],
   'its agents say for themselves who may ask': ['POST /agents/:id'],
 };
-const FAMILIES = /^\w+ \/(gpu-worker|chats|memory|messages|documents|runs|media|projects|renders|jobs|work|help|player)\b/;       // the PC, and what counts for itself: agent chat, video editor, tools, accounts of players
+const FAMILIES = /^\w+ \/(gpu-worker|chats|memory|messages|documents|runs|media|projects|renders|jobs|work|help|player|ml)\b/;       // the PC, and what counts for itself: agent chat, video editor, tools, accounts of players, machine learning
 
 test('every open route that takes something in has a limit, or a reason why not', () => {
   const counted = new Set(['countVisitor', 'limitAssist']), closed = new Set(['requireVault', 'requireWorkerHmac']);
