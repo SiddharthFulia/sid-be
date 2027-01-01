@@ -60,6 +60,9 @@ export async function startSmall({ port, env: more = {}, broker: withBroker = tr
     return child;
   };
   S.signal = (name, signal) => { S.children[name].send({ signal }); };
+  S.affected = (order) => new Promise((r) => { const child = S.children['sid-be']; child.once('message', (m) => r(m.affected)); child.send({ affected: order }); });
+  /** What the script does for a restart in order: the order in a file, then the signal. */
+  S.drain = (job, ms, names = Object.keys(S.children)) => { S.writeCare('restart.json', { job, mode: 'normal', at: new Date().toISOString(), until: new Date(Date.now() + ms).toISOString() }); for (const name of names) S.signal(name, 'SIGUSR2'); };
   /** As PM2: SIGINT, and the end comes by itself. */
   S.stop = async (name = 'sid-be') => { const at = Date.now(), child = S.children[name]; S.signal(name, 'SIGINT'); const code = await Promise.race([ended(child), sleep(25_000).then(() => 'late')]); return { code, ms: Date.now() - at }; };
   /** As a restart by force: nobody gets a word in. The programs of these tests are ended too. */
@@ -78,15 +81,19 @@ export async function startSmall({ port, env: more = {}, broker: withBroker = tr
   S.owner = async () => { S.token ??= (await S.call('POST', '/auth/vault-login', { password: PASS })).data.token; return { headers: { authorization: `Bearer ${S.token}` } }; };
   S.worker = { headers: { authorization: `Bearer ${TOKEN}` } };
   S.work = async () => (await S.call('GET', '/admin/care/work', undefined, await S.owner())).data;
-  /** Begins what the page does with two videos of a visitor: both come up, then they are joined. */
-  S.join = async () => {
+  /** Two videos of a visitor come up. */
+  S.twoVideos = async () => {
     const ids = [];
     for (const name of ['a.mp4', 'b.mp4']) {
       const form = new FormData(); form.append('file', new Blob([Buffer.alloc(5000, 7)], { type: 'video/mp4' }), name);
       const r = await S.call('POST', '/combine/upload', form); if (!r.data?.uploadId) throw new Error(JSON.stringify(r));
       ids.push({ uploadId: r.data.uploadId });
     }
-    const r = await S.call('POST', '/combine', { sources: ids, title: 'Two' });
+    return ids;
+  };
+  /** They are joined, as the page does it. */
+  S.join = async (sources) => {
+    const r = await S.call('POST', '/combine', { sources: sources ?? await S.twoVideos(), title: 'Two' });
     if (r.http !== 200) throw new Error(JSON.stringify(r));
     return r.data.jobId;
   };
