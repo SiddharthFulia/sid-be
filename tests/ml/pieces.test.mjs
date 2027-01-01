@@ -59,8 +59,12 @@ test('whoever lost the window hears that nothing is wanted, and every refusal sa
   const again = a.listen(first, 1e6);
   await until('the stream says so', () => again.of('feed').length > 0);
   assert.deepEqual(again.of('feed')[0].want, []);
-  for (const [me, id] of [[b, second], [c, third]]) { const g = feeder(me, id, file); assert.equal((await me.ends(id)).status, 'done'); g.stop(); }
-  const g = feeder(a, first, file); assert.equal((await a.ends(first)).status, 'done'); g.stop();
+  // One page after the other sends. On a slow computer the runs of the others pause meanwhile, as away or late, and go on when their page is back.
+  for (const [me, id] of [[b, second], [c, third], [a, first]]) {
+    const g = feeder(me, id, file);
+    const run = await until('the end of a run', async () => { const r = await me.run(id); if (r.status === 'paused') await me.post(`/runs/${id}/resume`, { print: file.print }); return r.finishedAt ? r : null; });
+    assert.equal(run.status, 'done'); g.stop();
+  }
   await same(a, first, file);
 });
 test('one address with as many large files as it may have: whoever comes from elsewhere has a turn soon', async () => {

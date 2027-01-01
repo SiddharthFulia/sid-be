@@ -25,8 +25,8 @@ test('runs: a minute, a day, at the same time, and the whole address', async () 
   no(await go(me), 429, 'RATE_MINUTE');
   const { you, limits } = (await me.get('/status')).data;
   assert.deepEqual([you.runsLeft, limits.runsPerMinute, limits.runsPerDay], [1, 3, 4]);
-  // The minute is over.
-  db.prepare("DELETE FROM swarm_rate WHERE bucket LIKE 'ml:run:%:60000:%'").run();
+  // The minute is over, also for the questions: on a slow computer those about the three runs have used it up.
+  db.prepare("DELETE FROM swarm_rate WHERE bucket LIKE 'ml:%:60000:%'").run();
   assert.equal((await go(me)).http, 202);
   no(await go(me), 429, 'RATE_DAY');
   // New keys don't help: an address has twice what a guest has.

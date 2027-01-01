@@ -42,6 +42,8 @@ test('with many rows the triggers and the joins stay small as well', () => {
   assert.ok(performance.now() - u < 500);
   assert.equal(store.roomOf('k:many7').runs, 0);
   store.inOne(() => db.prepare("DELETE FROM ml_runs WHERE owner LIKE 'k:many%'").run());
+  // They never had anything in the other database. 20,000 of them would stand before what the next test deletes.
+  db.prepare('DELETE FROM ml_gone').run();
 });
 test('every question a visitor can cause has the owner in it, and nothing else is asked for them', () => {
   for (const [name, sql] of Object.entries(OF_VISITORS)) assert.match(sql, /owner = @owner|\(id, owner,/, name);
