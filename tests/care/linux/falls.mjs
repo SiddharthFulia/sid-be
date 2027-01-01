@@ -34,9 +34,9 @@ const FLUSH = 'pm2 flush >/dev/null 2>&1', setAside = (files) => `for f in ${fil
 const clean = async (most) => { user(`head -c $(($(df -B1 --output=avail ~ | tail -1) - ${most})) /dev/zero > ~/filler-2`); const r = await job('clean', ['site-logs'], { wants: null }); if (r.end !== 'done') say('it ended as', r.end, r.last); kept(); };
 /** Each log PM2 has open takes a megabyte more on the disk than is written in it. */
 const bare = []; let counted = 0;
+const openLogs = () => { const pid = who().pm2[0]; return [...new Set(fs.readdirSync(`/proc/${pid}/fd`).map((n) => { try { return fs.readlinkSync(`/proc/${pid}/fd/${n}`); } catch { return ''; } }).filter((f) => f.endsWith('.log')))]; };
 function kept() {
-  const pid = who().pm2[0], logs = [...new Set(fs.readdirSync(`/proc/${pid}/fd`).map((n) => { try { return fs.readlinkSync(`/proc/${pid}/fd/${n}`); } catch { return ''; } }).filter((f) => f.endsWith('.log')))];
-  const all = logs.map((f) => { const { size: written, blocks } = fs.statSync(f); return { f: f.replace(`${H}/.pm2/`, ''), written, more: blocks * 512 - written }; });
+  const all = openLogs().map((f) => { const { size: written, blocks } = fs.statSync(f); return { f: f.replace(`${H}/.pm2/`, ''), written, more: blocks * 512 - written }; });
   if (!counted) for (const a of all) console.log(`             ${a.f}: ${a.written} bytes written, ${a.more} more are kept`);
   counted = Math.max(counted, all.length); bare.push(...all.filter((a) => a.more < 1_000_000));
 }
@@ -117,6 +117,17 @@ note('begins');
       await bringUp();
     }
   }],
+  ...(mode === 'ours' ? [['A log that found no room is opened again after the job that made some', async () => {
+    if (!whole() && !await bringUp()) throw new Error(names());
+    const TALK = `${H}/.pm2/logs/talker-out.log`, heard = () => openLogs().includes(TALK);
+    root(`rm -f ${H}/filler ${H}/filler-2; mkdir -p ${H}/.cache/pip/http && head -c 300000000 /dev/zero > ${H}/.cache/pip/http/more && chown -R ubuntu:ubuntu ${H}/.cache`);
+    await job('clean', ['site-logs']); check(heard(), 'its log is open', openLogs());
+    user(`: > ${TALK}`); fill();      // emptied by somebody else, so without its megabyte
+    for (let i = 0; i < 40 && heard(); i += 1) await sleep(500);
+    check(!heard() && whole(), 'on the full disk its log closes, and PM2 stands', [freeBytes(), size(TALK), names()]);
+    const r = await job('clean', ['pip-cache']); check(r.freed > 250e6, 'the cleaning makes room', r.last); await sleep(4000);
+    const then = size(TALK); await sleep(2000); check(heard() && size(TALK) > then, 'its log is open again and goes on', [then, size(TALK), openLogs()]); kept();
+  }]] : []),
   ['What it comes to', async () => {
     for (const way of Object.keys(WAYS)) { const all = rounds.filter((r) => r.way === way), fell = all.filter((r) => r.fell !== null); say(`${way}: ${fell.length} of ${all.length} times PM2 fell`, fell.map((r) => `${r.fell.toFixed(1)} s`).join(', ')); check(all.length >= Math.floor(ROUNDS / 2) - 1, 'enough rounds of it', all.length); }
     const reports = root(`ls ${W}/reports | wc -l; f=$(ls -t ${W}/reports/*.json 2>/dev/null | tail -1); [ -n "$f" ] && python3 -c "import json,sys; r=json.load(open(sys.argv[1])); print(r['header']['trigger'], r['header']['commandLine'][:3]); print(json.dumps(r['javascriptStack'], indent=1)[:3000])" "$f"`).out; say('reports of Node:'); console.log(reports);
