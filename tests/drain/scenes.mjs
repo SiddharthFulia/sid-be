@@ -92,6 +92,19 @@ export const scenes = {
     return bad;
   },
 
+  /** The broker is gone for five seconds and nobody restarts anything: what was ordered meanwhile? */
+  async quiet(S, t) {
+    if (!S.broker && !S.rabbit) return ['no broker to take away'];
+    const { bad } = await around(S, t, 'qu', ['video', 'chat'], 800, async (b) => {
+      const back = S.broker ? await S.broker.away() : await S.rabbit.away();
+      await sleep(600);
+      for (const k of ['video', 'picture', 'lipsync', 'audio', 'mesh', 'download', 'chat']) b.give(k);
+      await sleep(4500);
+      await back();
+    });
+    return bad;
+  },
+
   /** The disk is full for a while, and the server restarts meanwhile. */
   async disk(S, t) {
     const { bad, orders } = await around(S, t, 'di', ['join', 'cobalt', 'tool', 'prepare', 'chat'], 1200, async (b) => {

@@ -111,7 +111,7 @@ export async function startStand({ port, name = `run-${process.pid}`, say = () =
     if (drained) {
       const job = `stress${jobs += 1}${Date.now().toString(36)}`, until = from + hold, names = only ?? NAMES;
       entry.job = job;
-      fs.writeFileSync(path.join(S.home, 'data', 'care', 'restart.json'), JSON.stringify({ job, mode: 'normal', at: from, until }));
+      fs.writeFileSync(path.join(S.home, 'data', 'care', 'restart.json'), JSON.stringify({ job, mode: 'normal', at: new Date(from).toISOString(), until: new Date(until).toISOString() }));
       for (const n of names) S.hands.signal(n, 'SIGUSR2');
       await sleep(300);
       while (Date.now() < until && !force?.now && !names.every((n) => { const c = card(n); return c?.ending && c.left === 0; })) await sleep(100);

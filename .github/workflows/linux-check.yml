@@ -28,7 +28,7 @@ jobs:
           - { name: Restarts by force 2,     run: 'stress.mjs --normal 0 --force 17 --scenes none --seed linux-f2' }
           - { name: Restarts by force 3,     run: 'stress.mjs --normal 0 --force 17 --scenes none --seed linux-f3' }
           - { name: Twice and then by force, run: 'stress.mjs --normal 0 --force 0 --scenes twice,forced --seed linux-s1' }
-          - { name: No broker and no room,   run: 'stress.mjs --normal 0 --force 0 --scenes broker,disk --seed linux-s2' }
+          - { name: No broker and no room,   run: 'stress.mjs --normal 0 --force 0 --scenes quiet,broker,disk --seed linux-s2' }
           - { name: A bad job and a deploy,  run: 'stress.mjs --normal 0 --force 0 --scenes poison,half,deploy --seed linux-s3' }
           - { name: How long it is away,     run: 'stress.mjs --normal 0 --force 0 --scenes away,page,streams,match --seed linux-s4' }
     env:
