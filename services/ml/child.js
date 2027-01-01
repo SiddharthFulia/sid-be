@@ -6,10 +6,10 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { SERVER, TEST_MODELS } from './config.js';
+import { GIVES_WAY, SERVER, TEST_MODELS } from './config.js';
 
 const RUN = fileURLToPath(new URL('../../workers/mlRun.js', import.meta.url)), HOME = path.resolve(path.dirname(RUN), '..');
-const NICE = os.platform() === 'linux' ? ['/usr/bin/nice', '/bin/nice'].find((f) => fs.existsSync(f)) : null;
+const NICE = GIVES_WAY && os.platform() === 'linux' ? ['/usr/bin/nice', '/bin/nice'].find((f) => fs.existsSync(f)) : null;
 
 /** What the child may read: this section, and nothing that holds a secret. Only where this Node knows how to forbid the rest. */
 const may = () => {
@@ -21,9 +21,9 @@ const may = () => {
 const FLAGS = [`--max-old-space-size=${SERVER.heapMb}`, '--max-semi-space-size=8', '--disallow-code-generation-from-strings', '--no-warnings', ...may()];
 /** A fresh process that waits for its order. */
 export function startChild() {
-  const env = { NODE_ENV: process.env.NODE_ENV ?? '', ...(process.env.SystemRoot && { SystemRoot: process.env.SystemRoot }), ...(TEST_MODELS && { ML_TEST_MODELS: TEST_MODELS }) };
+  const env = { NODE_ENV: process.env.NODE_ENV ?? '', ...(process.env.SystemRoot && { SystemRoot: process.env.SystemRoot }), ...(TEST_MODELS && { ML_TEST_MODELS: TEST_MODELS }), ...(!GIVES_WAY && { ML_GIVES_WAY: 'no' }) };
   // Through `nice`, so that every thread of it has the lowest priority from its first moment.
   const child = fork(RUN, [], { execPath: NICE ?? process.execPath, execArgv: NICE ? ['-n', '19', process.execPath, ...FLAGS] : FLAGS, env, serialization: 'advanced', stdio: ['ignore', 'ignore', 'pipe', 'ipc'], cwd: HOME, windowsHide: true });
-  if (!NICE) try { os.setPriority(child.pid, os.constants.priority.PRIORITY_LOW); } catch { /* then as it is */ }
+  if (!NICE && GIVES_WAY) try { os.setPriority(child.pid, os.constants.priority.PRIORITY_LOW); } catch { /* then as it is */ }
   return child;
 }

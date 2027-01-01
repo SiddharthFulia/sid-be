@@ -2,12 +2,15 @@
 // there besides the real ones. Every time a visitor would wait for is short here; give others with `ML_…` before the
 // import, like ML_SERVER_RUN_MS. Nothing of it knows the real server.
 import '../ownFolder.mjs';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 
 const usual = {
-  NODE_ENV: 'test', CRONS: 'off', ROOMS: 'off', RABBITMQ_URL: '', VAULT_PASSWORD: 'a test password', VAULT_JWT_SECRET: 'a test session secret', GPU_WORKER_TOKEN: 'a test token',
+  NODE_ENV: 'test', CRONS: 'off', ROOMS: 'off', RABBITMQ_URL: '', ML_GIVES_WAY: 'no', VAULT_PASSWORD: 'a test password', VAULT_JWT_SECRET: 'a test session secret', GPU_WORKER_TOKEN: 'a test token',
   ML_TEST_MODELS: fileURLToPath(new URL('./models/', import.meta.url)), ML_DATA_DIR: path.resolve('data/ml'),
   ML_ALL_RUNS_PER_MINUTE: '1000', ML_GUEST_RUNS_PER_MINUTE: '100', ML_ACCOUNT_RUNS_PER_MINUTE: '100', ML_IP_TRIES_PER_MINUTE: '1000', ML_IP_CALLS_PER_MINUTE: '100000', ML_IP_PIECES_PER_MINUTE: '100000',
 };
@@ -49,12 +52,12 @@ export const sumOf = (buf) => zlib.crc32(buf).toString(16).padStart(8, '0');
 
 /** Somebody at a browser of their own, with a key and a cookie jar. */
 export function browser(more = {}) {
-  const me = { cookie: null, key: newKey(), from: address(), ...more };
+  const me = { base, cookie: null, key: newKey(), from: address(), ...more };
   me.ask = async (method, url, body, { headers = {}, origin = PAGE, signal } = {}) => {
     const raw = Buffer.isBuffer(body);
     const all = { origin, 'x-real-ip': me.from, ...(method === 'GET' ? {} : { 'content-type': raw ? 'application/octet-stream' : 'application/json', 'x-player': '1' }), ...(me.cookie ? { cookie: `sid_player=${me.cookie}` } : {}), 'x-client-key': me.key, ...headers };
     for (const name of Object.keys(all)) if (all[name] === null) delete all[name];
-    const res = await fetch(base + url, { method, headers: all, body: raw ? body : body === undefined ? undefined : JSON.stringify(body), signal });
+    const res = await fetch(me.base + url, { method, headers: all, body: raw ? body : body === undefined ? undefined : JSON.stringify(body), signal });
     const [, token, age] = /^sid_player=([^;]*); Max-Age=(\d+)/.exec(res.headers.get('set-cookie') ?? '') ?? [];
     if (age !== undefined) me.cookie = age === '0' ? null : token;
     const buf = Buffer.from(await res.arrayBuffer()), text = buf.toString('utf8');
@@ -84,7 +87,7 @@ export function browser(more = {}) {
 export function listen(me, id, after = 0, { onEvent = () => {} } = {}) {
   const stop = new AbortController(), out = { events: [], ended: false, http: null, close: () => stop.abort() };
   out.done = (async () => {
-    const res = await fetch(`${base}/ml/runs/${id}/events?after=${after}`, { headers: { origin: PAGE, 'x-real-ip': me.from, 'x-client-key': me.key, ...(me.cookie ? { cookie: `sid_player=${me.cookie}` } : {}) }, signal: stop.signal });
+    const res = await fetch(`${me.base}/ml/runs/${id}/events?after=${after}`, { headers: { origin: PAGE, 'x-real-ip': me.from, 'x-client-key': me.key, ...(me.cookie ? { cookie: `sid_player=${me.cookie}` } : {}) }, signal: stop.signal });
     out.http = res.status;
     if (res.status !== 200) { out.text = await res.text(); return; }
     let text = '';
@@ -97,6 +100,22 @@ export function listen(me, id, after = 0, { onEvent = () => {} } = {}) {
     }
   })().catch((err) => { if (!stop.signal.aborted) out.error = err; }).finally(() => { out.ended = true; });
   out.of = (type) => out.events.filter((e) => e.type === `run.${type}`);
+  return out;
+}
+/** Another server in a process of its own, which may die. folder: that of one before, to go on with its files. */
+export async function second({ folder = fs.mkdtempSync(path.join(os.tmpdir(), 'sid-be-test-')), env = {} } = {}) {
+  const child = spawn(process.execPath, [fileURLToPath(new URL('./server.mjs', import.meta.url)), folder], { env: { ...process.env, ...env, ML_DATA_DIR: path.join(folder, 'data', 'ml') }, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe', 'ipc'] });
+  const out = { folder, said: '', child: null }, asked = [];
+  for (const from of [child.stdout, child.stderr]) from.on('data', (t) => { out.said += t; });
+  const ready = new Promise((resolve, reject) => { child.on('message', (m) => { if (m.base) resolve(m.base); else asked.shift()?.(m); }); child.once('exit', () => reject(new Error(out.said))); });
+  out.base = await ready;
+  /** Runs `return …` in there, with { db, lanes, ml, tables, window }. */
+  out.in = (code) => new Promise((r) => { asked.push((m) => r(m.value)); child.send({ code }); });
+  out.child = () => until('a child works there', () => out.in('return lanes.server.working?.hand?.pid'));
+  const gone = new Promise((r) => { child.once('exit', r); });
+  out.kill = () => { child.kill('SIGKILL'); return gone; };
+  out.stop = () => { child.send({ stop: true }); return gone; };
+  process.once('exit', () => child.kill('SIGKILL'));
   return out;
 }
 /** The PC with the graphics card. */

@@ -136,5 +136,7 @@ export const PIECES = {
 export const AGED_MS = int('ML_AGED_MS', 10 * MINUTE);
 
 export const DATA_DIR = path.resolve(process.env.ML_DATA_DIR || path.join(process.cwd(), 'data', 'ml'));
+/** Training gives way to everything else on the computer. Only the tests may say no, or they stand still while others work on theirs. */
+export const GIVES_WAY = process.env.NODE_ENV === 'production' || process.env.ML_GIVES_WAY !== 'no';
 /** Models of the tests, never on the live server. Every folder in there has a model.js, as in shared/models. */
 export const TEST_MODELS = process.env.NODE_ENV !== 'production' && process.env.ML_TEST_MODELS ? path.resolve(process.env.ML_TEST_MODELS) : null;

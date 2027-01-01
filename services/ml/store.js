@@ -92,9 +92,9 @@ export function clear() {
         }
         if (n) await emptyFile();
       } while (again);
-    } catch (err) { logger.error('Machine learning: what was deleted could not be cleared, the next sweep does it', err.code ?? err.message); } finally { clearing = null; }
+    } catch (err) { logger.error('Machine learning: what was deleted could not be cleared, the next sweep does it', err.code ?? err.message); }
     return n;
-  })();
+  })().finally(() => { clearing = null; });                       // not inside: with nothing to clear that would come before `clearing` is set
   return clearing;
 }
 export const clearSoon = () => { setImmediate(() => clear()); };

@@ -8,10 +8,11 @@
 import os from 'node:os';
 import zlib from 'node:zlib';
 import { Worker } from 'node:worker_threads';
+import { GIVES_WAY } from '../services/ml/config.js';
 import { pack, unpack } from '../services/ml/pack.js';
 import { plain, thin } from '../services/ml/thin.js';
 
-try { os.setPriority(os.constants.priority.PRIORITY_LOW); } catch { /* then as it is */ }
+if (GIVES_WAY) try { os.setPriority(os.constants.priority.PRIORITY_LOW); } catch { /* then as it is */ }
 const send = (message) => new Promise((done) => { process.send(message, done); });
 const wide = (X) => (X instanceof Float64Array ? X : Float64Array.from(X));
 const MOST_POINTS = 100;

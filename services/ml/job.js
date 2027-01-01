@@ -50,7 +50,7 @@ export class Job {
   /** At work so far, in ms. */
   ms() { return this.before + (this.ended ? 0 : Date.now() - this.since); }
   /** How long it may still work. */
-  left() { return Math.max(1000, Math.min((this.file ? this.numbers.streamMs : this.numbers.runMs) - this.before, Math.max(30_000, timeLeft(this.run.owner, this.lane.name)))); }
+  left() { return Math.max(1000, Math.min((this.file ? this.numbers.streamMs : this.numbers.runMs) - this.before, Math.max(30_000, timeLeft(this.run.owner, this.lane.name) * 1000))); }
 
   /** After a pause or a restart the curves go on: their points stand in the events. One that begins anew leaves them behind. */
   remember(goesOn) {

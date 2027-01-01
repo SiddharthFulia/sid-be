@@ -36,6 +36,7 @@ function work(job) {
   const within = (ms, then) => { clearTimeout(out); out = setTimeout(() => { child.kill('SIGKILL'); then(); }, ms); };
 
   job.hand = {
+    pid: child.pid,
     stop() { send({ type: 'stop' }); within(SERVER.stopMs, () => job.stopped()); },
     // What was learned since it was last kept is lost when it doesn't answer, and only that.
     pause() { if (kept) return; kept = true; send({ type: 'pause' }); within(PIECES.stillMs, () => job.letGo()); },
