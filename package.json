@@ -16,6 +16,7 @@
     "test:judge": "node --test --test-concurrency=1 \"tests/judge/*.test.mjs\"",
     "test:toolbox": "node --test \"tests/toolbox/*.test.mjs\"",
     "test:code": "node --test \"tests/codeRun/*.test.mjs\"",
+    "test:cage": "node --test --test-concurrency=1 \"tests/judge/room/*.test.mjs\"",
     "test:copies": "node --test \"tests/dbCopies/*.test.mjs\""
   },
   "dependencies": {
