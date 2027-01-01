@@ -1,0 +1,213 @@
+// A run that has the slot, in either place. The child process (lane.js) and the worker of the graphics card
+// (card.js) tell it what happens; it writes that down, hands out the pieces of a file, watches the time, and
+// ends in exactly one of these ways: done, failed, stopped, or back in the line with what it has learned.
+
+import logger from '../../helpers/logger.js';
+import { LIMITS, PIECES } from './config.js';
+import { Curves } from './curves.js';
+import { ENDS } from './errors.js';
+import { addTime, roomLeft, timeLeft } from './limits.js';
+import { tables } from './schema.js';
+import { Diary, addModel, endsAt, eventsAfter, inOne, modelIdOf, showRun, sizeOf } from './store.js';
+import { note, quietFor, say } from './stream.js';
+import { asJson } from './thin.js';
+
+const day = (at = Date.now()) => new Date(at).toISOString().slice(0, 10);
+const PAUSES = new Set(['late', 'away', 'visitor', 'time', 'card']);
+
+/** The last line of a run, from wherever it ends. Everything a visitor may still ask for is in place before the event goes out. */
+export function close(run, { status, code = null, note: why = null, result = null, curves = null, state = null, tooLarge = false, scores = null, step = run.step, ms = run.ms, memory = run.memory, temperature = run.temperature, diary = new Diary(run.id) }) {
+  const { q, p } = tables(), at = Date.now();
+  let notKept = tooLarge ? 'TOO_LARGE' : null;
+  // What it was given and what a pause needs have done their work.
+  for (const table of ['inputs', 'keeps']) p[`drop_${table}`].run({ id: run.id });
+  p.setResult.run({ id: run.id, result, curves: curves && JSON.stringify(curves), note: why });
+  if (state) {
+    notKept = state.length > LIMITS.stateBytes ? 'TOO_LARGE' : roomLeft(run.owner, 'models', state.length);
+    if (!notKept) addModel(run.id, state);
+  }
+  inOne(() => {
+    q.finish.run({ id: run.id, status, code, scores: scores && JSON.stringify(scores), step, ms: Math.round(ms), bytes: sizeOf(run.id), at, endsAt: endsAt(run.owner, at) });
+    q.addDay.run({ day: day(at), model: run.model, lane: run.lane, ending: code ?? status, ms: Math.round(ms), waitedMs: Math.max(0, (run.startedAt ?? at) - run.createdAt), memory: Math.round(memory ?? 0), temperature: temperature ?? null });
+  });
+  const line = q.runById.get({ id: run.id });
+  if (!line) return;
+  const shown = showRun(line, { modelId: modelIdOf(line) });
+  if (status === 'failed') note(diary, 'run.failed', { run: shown, code, message: why ?? ENDS[code] ?? ENDS.FAILED });
+  else note(diary, `run.${status}`, { run: shown, result: result ? JSON.parse(result) : null, ...(notKept && { notKept }) });
+}
+
+export class Job {
+  /** lane: line.js. window: of a run with a file. adopted: the PC goes on with it while this server was restarted. numbers: SERVER or CARD. hand: { stop(), pause(), kill() } of whoever does the work. */
+  constructor(lane, run, numbers, window = null, { adopted = false } = {}) {
+    Object.assign(this, { lane, run, numbers, window, hand: null, ended: false, leaving: null, stopping: false, asking: null, waitingSince: null, learned: [], given: null });
+    Object.assign(this, { before: run.ms, since: Date.now(), diary: new Diary(run.id), curves: new Curves(), written: 0, feedAt: 0, fresh: 0, lates: run.late });
+    Object.assign(this, { memory: run.memory, temperature: run.temperature, step: run.step, goesOn: run.kind === 'file' && run.pass + run.part > 0 });
+    if (this.goesOn || adopted || run.attempt > 1) this.remember(this.goesOn || adopted);
+    if (window) { window.changed = () => this.moved(); window.resize(PIECES.windowBytes); }
+  }
+  get file() { return this.run.kind === 'file'; }
+  /** At work so far, in ms. */
+  ms() { return this.before + (this.ended ? 0 : Date.now() - this.since); }
+  /** How long it may still work. */
+  left() { return Math.max(1000, Math.min((this.file ? this.numbers.streamMs : this.numbers.runMs) - this.before, Math.max(30_000, timeLeft(this.run.owner, this.lane.name)))); }
+
+  /** After a pause or a restart the curves go on: their points stand in the events. One that begins anew leaves them behind. */
+  remember(goesOn) {
+    if (!goesOn) { tables().p.dropProgress.run({ id: this.run.id }); return; }
+    for (let after = 0, list; (list = eventsAfter(this.run.id, after)).length; after = list.at(-1).seq) for (const e of list) if (e.type === 'run.progress') { try { this.curves.add(JSON.parse(e.body).points); } catch { /* one picture less */ } }
+  }
+  started({ rows = this.run.rows, features = this.run.columns } = {}) {
+    if (this.ended) return;
+    note(this.diary, 'run.started', { attempt: this.run.attempt, goesOn: this.goesOn, rows, features });
+    if (this.window) this.feed();
+  }
+  progress({ phase = null, step = 0, of = 0, points = [], memory = 0, temperature = null, views, say: words, eq, put }) {
+    if (this.ended) return;
+    this.curves.add(points);
+    this.step = step;
+    this.memory = Math.max(this.memory ?? 0, memory || 0);
+    if (Number.isFinite(temperature)) this.temperature = Math.max(this.temperature ?? -99, temperature);
+    const pieces = this.learned.splice(0);
+    note(this.diary, 'run.progress', { phase, step, of, ...(words && { say: words }), ...(eq && { eq }), ...(put && { put }), points, ...(views && { views }), ...(pieces.length && { pieces }), ms: Math.round(this.ms()), memory: Math.round(memory || 0), ...(Number.isFinite(temperature) && { temperature }) });
+    if (Date.now() - this.written < 2000) return;                        // the line in the big database: not with each event
+    this.written = Date.now();
+    tables().q.progress.run({ id: this.run.id, phase, step, steps: of, ms: Math.round(this.ms()), memory: Math.round(this.memory), temperature: this.temperature });
+  }
+
+  // ── The pieces of a file ──
+
+  /** The next piece, for whoever learns: a pack, or null when the slot is to be given back (this.leaving says why). `ms`: gives undefined after so long without one. */
+  next(pass, part, ms = Infinity) {
+    const k = this.window.number(pass, part);
+    if (this.given?.k === k) return Promise.resolve(this.given.pack);             // the answer got lost on its way to the PC
+    if (k !== this.window.next) this.window.back([pass, part]);          // after a restart of this server the PC may be further than what is known here
+    this.given = null;
+    this.learnedTo(k);
+    this.asking?.(undefined);
+    if (!this.leaving && this.sliceIsOver()) this.leaving = 'slice';
+    if (this.leaving) return Promise.resolve(null);
+    const now = this.window.next === k ? this.window.take() : null;
+    if (now) { this.waitingSince = null; return Promise.resolve(this.hold(k, now.pack)); }
+    this.waitingSince ??= Date.now();
+    return new Promise((resolve) => {
+      const timer = Number.isFinite(ms) ? setTimeout(() => answer(undefined), ms) : null;
+      const answer = (pack) => { clearTimeout(timer); if (this.asking === answer) this.asking = null; resolve(pack); };
+      this.asking = answer;
+      this.feed();
+    });
+  }
+  hold(k, pack) { this.given = { k, pack: this.lane.resends ? pack : null }; if (!this.lane.resends) this.given = null; this.last = k; return pack; }
+  learnedTo(k) {
+    if (this.last === undefined || k <= this.last) return;
+    this.learned.push(this.window.pair(this.last));
+    if (this.learned.length > 64) this.learned.shift();
+    this.fresh += 1;
+    if (this.fresh >= PIECES.forgiven) this.lates = 0;
+    this.last = undefined;
+  }
+  /** Something came into the window or went out of it. */
+  moved() {
+    if (this.ended) return;
+    const answer = this.asking;
+    if (answer && this.window.here.has(this.window.next)) {
+      this.asking = null;                                                // first: taking a piece calls this again
+      const { pass, part, pack } = this.window.take();
+      this.waitingSince = null;
+      answer(this.hold(this.window.number(pass, part), pack));
+    }
+    clearImmediate(this.soon);
+    this.soon = setImmediate(() => this.feed());
+  }
+  shownFeed() { return this.window && !this.window.closed ? { ...this.window.shown(), until: this.waitingSince ? this.waitingSince + PIECES.lateMs : null } : null; }
+  /** Said when the wish changes, and again every few seconds while something is missing. */
+  feed() {
+    if (this.ended || !this.window || this.window.closed) return;
+    const shown = this.shownFeed(), wish = JSON.stringify([shown.want, shown.until]);
+    if (wish === this.wish && Date.now() - this.feedAt < PIECES.feedMs) return;
+    Object.assign(this, { wish, feedAt: Date.now() });
+    say(this.run.id, 'run.feed', shown);
+  }
+  sliceIsOver() { return this.file && Date.now() - this.since > this.numbers.sliceMs && this.lane.othersReady(); }
+
+  // ── Looked at every second ──
+
+  beat() {
+    if (this.ended) return;
+    const now = Date.now();
+    if (this.file) {
+      if (this.window.want().length && now - this.feedAt > PIECES.feedMs) this.feed();
+      if (this.waitingSince && !this.leaving) {
+        const waits = now - this.waitingSince, comes = this.window.arriving();
+        // While a piece is visibly arriving and nobody else could go, there is nothing to win by letting go.
+        if (waits > PIECES.lateMs && (!comes || this.lane.othersReady())) this.leave(comes ? 'slow' : 'late');
+        else if (waits > PIECES.awayMs && !comes && quietFor(this.run.id, this.since) > PIECES.awayMs) this.leave('away');
+      }
+      if (!this.leaving && timeLeft(this.run.owner, this.lane.name) <= (now - this.since) / 1000) this.leave('time');
+    }
+    this.hand?.beat?.(now);
+  }
+  /** Give the slot back at the next border of a piece. */
+  leave(why) {
+    if (this.ended || this.stopping || !this.file) return;
+    this.leaving ??= why;
+    if (this.asking) this.asking(null);
+    this.hand?.pause?.();
+  }
+  stop() { if (this.ended || this.stopping) return; this.stopping = true; if (this.asking) this.asking(null); this.hand.stop(); }
+
+  // ── How it ends ──
+
+  /** What a pause needs. body: packed JSON. */
+  kept([pass, part], body) {
+    if (this.ended || body.length > LIMITS.keepBytes) return false;
+    try { tables().p.setKeep.run({ id: this.run.id, pass, part, body }); } catch (err) { logger.warn('Machine learning: a run could not be kept', err.code ?? err.message); return false; }
+    Object.assign(this.run, { pass, part });
+    tables().q.kept.run({ id: this.run.id, pass, part, bytes: sizeOf(this.run.id) });
+    return true;
+  }
+  over() {
+    if (this.ended) return false;
+    const ms = this.ms();
+    addTime(this.run.owner, this.run.ipHash, this.lane.name, (Date.now() - this.since) / 1000);
+    this.ended = true;
+    this.before = ms;
+    clearImmediate(this.soon);
+    if (this.asking) this.asking(null);
+    this.hand?.kill?.();
+    return true;
+  }
+  /** Back into the line, or a pause. What was kept last is what it goes on with. */
+  letGo(why = this.leaving ?? 'slice') {
+    if (!this.over()) return;
+    const { q } = tables(), { id } = this.run, at = Date.now();
+    q.progress.run({ id, phase: null, step: this.step, steps: this.run.steps, ms: Math.round(this.before), memory: Math.round(this.memory ?? 0), temperature: this.temperature ?? null });
+    const late = why === 'late' ? this.lates + 1 : this.lates;
+    if (PAUSES.has(why) && (why !== 'late' || late >= PIECES.lates)) { this.lane.pause(this.run, why, this.diary); this.window?.close(); } else {
+      // After a restart of the server it has the place it had. Everybody else goes to the end.
+      q.again.run({ id, at: why === 'restart' ? this.run.queuedAt : at, late, attempt: why === 'restart' ? this.run.attempt : 0, pauses: why === 'restart' ? 0 : 1 });
+      note(this.diary, 'run.queued', { ...this.lane.placeOf(id), where: this.lane.name, why: why === 'slow' ? 'late' : why });
+      if (this.window) { this.window.changed = null; this.window.resize(PIECES.aheadBytes); this.window.back([this.run.pass, this.run.part]); this.lane.hand(id, this.window); }
+    }
+    this.lane.free(this);
+  }
+  end(how) {
+    if (!this.over()) return;
+    this.window?.close();
+    try { close(this.run, { curves: this.curves.shown(), step: this.step, ms: this.before, memory: this.memory, temperature: this.temperature, diary: this.diary, ...how }); } catch (err) {
+      logger.error('Machine learning: the end of a run could not be written down', err.code ?? err.message);
+    }
+    this.lane.free(this, how.status);
+  }
+  /** result: thinned already. state: packed JSON or null. */
+  done({ result, state = null, tooLarge = false }) {
+    const scores = result.scores ? { test: result.scores.test ?? null, train: result.scores.train ?? null } : null;
+    const user = this.stopping || result.stopped === 'user';
+    this.end({ status: user ? 'stopped' : 'done', result: asJson(result, LIMITS.resultBytes), state, tooLarge, scores });
+  }
+  /** note: a sentence that may be shown, only for UNFIT. */
+  failed(code, words = null) { if (this.stopping) this.end({ status: 'stopped' }); else this.end({ status: 'failed', code: ENDS[code] ? code : 'FAILED', note: code === 'UNFIT' && words ? String(words).slice(0, 300) : null }); }
+  stopped() { this.end({ status: 'stopped' }); }
+  /** The run was deleted: nothing of it is written down any more. */
+  gone() { if (this.over()) { this.window?.close(); this.lane.free(this); } }
+}
