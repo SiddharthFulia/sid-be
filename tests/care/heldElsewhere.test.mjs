@@ -43,6 +43,37 @@ test('home folder: a container that is stopped has written down what it takes', 
   assert.deepEqual([at(items, 'n8n').can, at(items, 'n8n-old').can], [false, true]);
 });
 
+/** A stopped container as Docker writes it down, on a server where grep can read nothing of what the kernel shows. */
+const stopped = (b, folder) => {
+  const id = '/var/lib/docker/containers/0a1b';
+  b.put(`${id}/config.v2.json`, `{"State":{"Running":false,"Pid":0},"ID":"0a1b","Path":"docker-entrypoint.sh","Args":["node"],"Config":{"Env":["PATH=/usr/local/bin:/usr/bin"],"WorkingDir":"/home/node"},"HostnamePath":"${id}/hostname","LogPath":"${id}/0a1b-json.log","MountPoints":{"/home/node/.n8n":{"Source":"${folder}","Destination":"/home/node/.n8n","RW":true,"Type":"bind"}}}`);
+  b.put(`${id}/hostconfig.json`, `{"Binds":["${folder}:/home/node/.n8n"],"NetworkMode":"bridge","RestartPolicy":{"Name":"no","MaximumRetryCount":0},"MaskedPaths":["/proc/asound","/proc/acpi","/proc/interrupts","/proc/kcore","/proc/keys","/proc/latency_stats","/proc/timer_list","/proc/timer_stats","/proc/sched_debug","/proc/scsi","/sys/firmware","/sys/devices/virtual/powercap"],"ReadonlyPaths":["/proc/bus","/proc/fs","/proc/irq","/proc/sys","/proc/sysrq-trigger"]}`);
+  b.put(`${id}/hostname`, '0a1b\n'); b.put(`${id}/resolv.conf`, 'nameserver 127.0.0.53\n'); b.put(`${id}/0a1b-json.log`, '{"log":"hello"}\n');
+  for (const f of ['/proc/interrupts', '/proc/kcore', '/proc/keys', '/proc/sysrq-trigger', '/sys/firmware/acpi/tables']) b.put(f, 'x\n');
+  b.put('/bin/grep', `#!/usr/bin/env bash\nrc=0; /usr/bin/grep "$@" || rc=$?\nfor a in "$@"; do if [[ $a == "${b.R}"/@(proc|sys)/* ]]; then echo "grep: $a: Input/output error" >&2; rc=2; fi; done\nexit "$rc"\n`, { mode: 0o755 });
+};
+test('home folder and its trash: a stopped container with all its files holds its own folder and not the one beside it', async () => {
+  const b = box();
+  b.pm2();
+  own(b);
+  for (const n of ['n8n', 'nobody']) b.put(`${b.home}/${n}/x`, 'x');
+  stopped(b, `${b.home}/n8n`);
+  const { items } = home(b);
+  // both of Docker's files name it, and which one comes first is up to the disk
+  assert.match(at(items, 'n8n').why, /^\/var\/lib\/docker\/containers\/0a1b\/(config\.v2|hostconfig)\.json names it\.$/);
+  assert.deepEqual([at(items, 'n8n').can, at(items, 'nobody').why, at(items, 'nobody').can], [false, null, true]);
+  assert.equal((await b.job('trash', at(items, 'nobody').key)).end, 'done');
+  const job = await b.job('empty-trash');
+  assert.deepEqual([job.end, home(b).trash], ['done', []], JSON.stringify(job.lines));
+});
+test('Ollama goes: a stopped container beside it has nothing to do with it', () => {
+  const b = furnish();
+  own(b);
+  stopped(b, `${b.home}/n8n`);
+  const item = b.item('ollama');
+  assert.deepEqual([item.can, item.why], [true, null]);
+});
+
 test('home folder on a disk of its own: its names begin further down there', () => {
   const b = box();
   b.pm2();

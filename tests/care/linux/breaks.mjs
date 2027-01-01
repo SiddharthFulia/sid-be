@@ -29,6 +29,7 @@ const CASES = [
   ['a helper that saw something vanish has said nothing', 'heldElsewhere', (s) => s.replace(/^just_gone\(\) \{.*$/m, 'just_gone() {\n  return 1')],
   ['it does not see a second mount without a container', 'heldElsewhere', (s) => s.replace('hung self "$R/proc/self/mountinfo" "$1"; fi', 'fi')],
   ['it does not see a file that is mounted as a disk', 'heldElsewhere', (s) => s.replace('"$R"/sys/block/loop*/loop/backing_file', '"$R"/sys/nothing*')],
+  ['what the kernel shows is read like a script', 'heldElsewhere', (s) => s.replace('if [[ $t == "$R"/@(proc|sys|dev)/* ]]; then continue; fi', ':')],
   ['it does not ask where links and named paths lead', 'heldElsewhere', (s) => s.replace('near "$@" && far "$@" || rc=1', 'near "$@" || rc=1')],
   ['it does not read the settings that services are given', 'heldElsewhere', (s) => s.replace('if (( ${#PLACES[@]} )); then\n', 'if false; then\n')],
   ['what is in use may go into the trash', 'home', (s) => s.replace("  WHY=${HELD[\"$1\"]-}\n  [[ -z $WHY ]] || return 1", "  WHY=''")],

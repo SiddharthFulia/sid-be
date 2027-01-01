@@ -717,7 +717,11 @@ settings() {
       t=${BASH_REMATCH[0]}; l=${l#*"$t"}; t=${t//$'\2'/ }
       case $t in \~/*) t=$HOME/${t:2} ;; '%h/'*) t=$HOME/${t:3} ;; '$HOME/'*) t=$HOME/${t:6} ;; '${HOME}/'*) t=$HOME/${t:8} ;; esac
       case $t in
-        /*) t=$R${t#"$R"}; if [[ -d $t ]]; then dirs+=("${t%/}"); else names+=("$t"); fi ;;
+        /*)
+          t=$R${t#"$R"}
+          # What the kernel shows is no script, and some of it can't be read. Docker names it beside each container.
+          if [[ $t == "$R"/@(proc|sys|dev)/* ]]; then continue; fi
+          if [[ -d $t ]]; then dirs+=("${t%/}"); else names+=("$t"); fi ;;
         ./*|*.sh|*.py|*.js|*.mjs|*.cjs|*.pl|*.rb) names+=("${t#./}") ;;
       esac
     done
