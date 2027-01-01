@@ -164,6 +164,17 @@ test('somebody presses and deletes again and again, and the rooms are slow to go
   assert.equal(stack.ask('SELECT MAX(attempt) AS n FROM runs')[0].n, 1, 'and it costs nobody an attempt');
 }));
 
+test('too many rooms at the same moment: the press waits for its turn, and nobody hears that there is no room', () => at({}, async (stack) => {
+  stack.trouble({ open: 'TOO_MANY', after: 700 });
+  const me = stack.person(), { id } = await me.post(quick()), events = later(me.watch(id));
+  await stack.until('it was sent away twice', () => (stack.judge.log.match(/TOO_MANY/g) ?? []).length >= 2);
+  assert.equal((await me.call('GET', '/languages')).data.ready, true);
+  stack.trouble({});
+  fine(last(await events));
+  assert.equal(stack.ask('SELECT attempt FROM runs')[0].attempt, 1);
+  assert.ok(!/no room, nothing runs/.test(stack.judge.log));
+}));
+
 test('the room breaks while the file is out of reach: it is looked at again all the same, and the line goes on', () => at({ env: { JUDGE_AGAIN_MS: '1000' } }, async (stack) => {
   const file = new Database(path.join(stack.cwd, 'data', 'judge', 'judge.db')), ready = async () => (await stack.person().call('GET', '/languages')).data.ready;
   file.exec('BEGIN IMMEDIATE');
