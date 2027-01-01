@@ -1,0 +1,59 @@
+name: The room for programs, ordered from the settings
+
+# Runs on the kind of computer the server has, for branches of this name only. It deploys nothing and
+# knows no secret: each job makes its own machine look like the server (tests/care/linux/machine.sh)
+# and presses the buttons through the API as the page does, with the real setup behind them.
+on:
+  push:
+    branches: ['linux-judge-setup*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  room:
+    name: ${{ matrix.part }}
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { part: with root, run: system, sudo: sudo }
+          - { part: without root, run: user, sudo: password }
+          - { part: every compiler, run: all, sudo: sudo }
+          - { part: a disk that is too small, run: small, sudo: password, size: small }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Make it look like the server
+        timeout-minutes: 8
+        run: sudo --preserve-env=GITHUB_ACTIONS bash tests/care/linux/machine.sh ${{ matrix.sudo }} ${{ matrix.size }}
+      - name: ${{ matrix.part }}
+        run: sudo /home/ubuntu/.nvm/versions/node/v22.22.2/bin/node tests/care/linux/judge.mjs ${{ matrix.run }}
+      - name: What was said last
+        if: failure()
+        run: |
+          sudo sh -c 'for f in $(ls -t /home/ubuntu/sid-be/data/care/*-judge-*.jsonl 2>/dev/null | head -4); do echo "$f"; tail -n 25 "$f" | cut -c1-400; done' || true
+          sudo sh -c 'tail -n 25 /home/ubuntu/.pm2/logs/sid-be*-error*.log' || true
+          sudo journalctl --no-pager -o cat -u 'sid-judge@*' | sort | uniq -c | sort -rn | head -40 || true
+          sudo journalctl --no-pager -o cat _UID="$(id -u ubuntu)" | sort | uniq -c | sort -rn | head -40 || true
+          sudo journalctl --no-pager -k | grep -iE 'audit|seccomp|apparmor|oom' | tail -20 || true
+
+  # Both parts in one version, as they are checked on any computer, and the script read by shellcheck.
+  tests:
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - run: npm ci --no-audit --no-fund
+      - run: shellcheck --version | head -2; shellcheck -S warning scripts/care.sh
+      - name: Orders, the page and the real list of tools
+        if: always()
+        run: node --test --test-concurrency=2 tests/care/judge.test.mjs tests/care/api.test.mjs tests/routes/catalog.test.mjs tests/scripts/byHand.test.mjs
