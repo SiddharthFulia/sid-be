@@ -31,8 +31,7 @@ import { HIDDEN_RE, HIDDEN_REASON } from './dbTables.js';
 // ── The thread ──────────────────────────────────────────────────
 const LONGEST = 60_000;       // ms for one question, then its thread is ended
 const ask = (what, ...args) => owning.run('tables', [what, ...args], { longest: LONGEST }).catch((err) => {
-  const why = { TOO_LONG: 'That takes longer than a minute. Ask for less.', TOO_MUCH: 'That is more than fits into memory. Ask for fewer rows.' }[err.code];
-  throw why ? Object.assign(new Error(why), { status: 400 }) : err;
+  throw err.code === 'TOO_LONG' ? Object.assign(new Error('That takes longer than a minute. Ask for less.'), { status: 400 }) : err;
 });
 
 /** `/tables`. Without the sample rows, which only Groq gets. */
