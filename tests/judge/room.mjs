@@ -5,6 +5,7 @@
 //
 // A program with the line `// straw 150` is not run at all. The room answers in its place, every test right and after 150 ms,
 // or with `// straw 150 slow` every test too slow. `// straw 9000 asleep` does nothing meanwhile.
+// With `// late 600` its room is ready that much later.
 // So the line can be tested with hundreds of presses, and a computer that is busy with other things doesn't decide the test.
 
 import fs from 'node:fs';
@@ -58,6 +59,8 @@ export async function open({ lang, files, built, signal }) {
   if (built && (wrong === 'bad' || String(built) !== Object.values(files).join())) throw Object.assign(new Error('not of this program'), { code: 'BAD_BUILT' });
   if (bad) throw Object.assign(new Error('no room'), { code: bad });
   if (signal?.aborted) throw new Error('stopped');
+  const [, late] = /^\/\/ late (\d+)/m.exec(Object.values(files).join('\n')) ?? [];
+  if (late) await new Promise((ok) => setTimeout(ok, +late));
   const [, wait, how] = /^\/\/ straw (\d+)(?: (slow|asleep))?/m.exec(Object.values(files).join('\n')) ?? [];
   if (wait !== undefined) {
     let played = null;
