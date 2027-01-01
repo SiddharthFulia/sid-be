@@ -136,12 +136,11 @@ async function streamToDisk(downloadUrl, finalPath, jobId, progress) {
 // Sanitise the filename Cobalt returns so it's safe on every FS we care
 // about. We DON'T restrict to ASCII — Cobalt's 'pretty' style produces
 // readable Unicode titles which we want to keep for the FE display.
-function safeFilename(name) {
-  return String(name || '')
-    .replace(/[\/\\:*?"<>|\x00-\x1f]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 160);
+// A name may have 255 bytes, and a letter of many languages has three, so it is cut by bytes.
+export function safeFilename(name) {
+  const plain = String(name || '').replace(/[/\\:*?"<>|\x00-\x1f\x7f]/g, ' ').replace(/\s+/g, ' ').trim();
+  const ending = plain.match(/(?<=.)\.[a-z0-9]{1,8}$/i)?.[0] ?? '';
+  return Buffer.from(plain.slice(0, plain.length - ending.length)).subarray(0, 200).toString('utf8').replace(/\uFFFD+$/, '').trim() + ending;
 }
 
 const isOver = (row) => !row || row.status === 'completed' || row.status === 'failed';
