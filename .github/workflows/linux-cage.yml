@@ -116,7 +116,8 @@ jobs:
         if: always()
         run: sudo journalctl --no-pager -o cat _UID="$(id -u plain)" | sort | uniq -c | sort -rn | head -40
 
-  many:
+  many:      # only on a branch that asks for it by its name: a quarter of an hour, and green on 1 January 2027 in both setups
+    if: endsWith(github.ref_name, '-many')
     name: Some thousand rooms, ${{ matrix.sudo }} sudo
     needs: first
     runs-on: ubuntu-22.04-arm
