@@ -30,8 +30,13 @@ jobs:
         if: always()
         run: |
           bash scripts/judge-setup.sh install small
-          bash scripts/judge-setup.sh renew
+          bash scripts/judge-setup.sh clock | tee "$HOME/clock"; grep -q 'switched off' "$HOME/clock"
           bash scripts/judge-setup.sh state
+          bash scripts/judge-setup.sh switch on
+          bash scripts/judge-setup.sh clock
+          bash scripts/judge-setup.sh renew
+          bash scripts/judge-setup.sh state | tee "$HOME/state"; grep -q '"end":"renewed"' "$HOME/state"; grep -q '"daily":true' "$HOME/state"
+          bash scripts/judge-setup.sh switch off
       - name: Away again, while a program runs in a room
         if: always()
         run: timeout 60 node tests/judge/room/undo.mjs
