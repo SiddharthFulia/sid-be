@@ -3,13 +3,12 @@ import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 
 Object.assign(process.env, { ML_ACCOUNT_DATASETS: '5' });
-const { PASS, browser, close, config, db, sleep, tables, until } = await import('./stand.mjs');
+const { PASS, browser, bytes, close, config, db, remains, sleep, tables, until } = await import('./stand.mjs');
 const { roomOf } = await import('../../services/ml/store.js');
 
 after(close);
 const mine = async (me) => Object.fromEntries(await Promise.all(['datasets', 'runs', 'models'].map(async (w) => [w, (await me.get(`/${w}?limit=50`)).data.items.map((i) => i.id).sort()])));
 const work = async (me, name = 'Mine') => { const set = (await me.save(name)).id, run = await me.ends((await me.order({ model: 'k-means', data: { dataset: set } })).id); return { datasets: [set], runs: [run.id], models: [run.modelId] }; };
-const numbers = (id) => ['rows', 'events', 'results', 'states', 'inputs', 'keeps'].reduce((n, t) => n + tables().own.prepare(`SELECT COUNT(*) FROM ${t} WHERE id = ?`).pluck().get(id), 0);
 
 test('joining takes everything along, and it is kept longer', async () => {
   const me = browser(), had = await work(me), end = db.prepare('SELECT endsAt FROM ml_datasets WHERE id = ?').pluck().get(had.datasets[0]);
@@ -72,13 +71,21 @@ test('deleting the account deletes all of it at once, also a run at work and its
   const ids = [...had.datasets, ...had.runs, ...had.models, id];
   for (const t of ['ml_datasets', 'ml_runs', 'ml_models']) assert.equal(db.prepare(`SELECT COUNT(*) FROM ${t} WHERE id IN (SELECT value FROM json_each(?))`).pluck().get(JSON.stringify(ids)), 0, t);
   await until('the stream ends', () => ears.ended, 3000);
-  await until('the numbers are gone', () => ids.every((one) => numbers(one) === 0), 5000);
+  await until('the numbers are gone', () => ids.every((one) => remains(one) === 0), 5000);
   // The line goes on, and somebody who takes the name later finds nothing.
   const next = browser(); assert.equal((await next.ends((await next.slow({ steps: 1 })).id)).status, 'done');
   await sleep(50);
   const same = browser();
   const again = await same.ask('POST', '/player/join', { id: 'hal', name: 'Another', password: PASS });
   if (again.http === 201) assert.deepEqual(await mine(same), { datasets: [], runs: [], models: [] });
+});
+test('an account that is deleted while something is on its way gets nothing any more', async () => {
+  const me = browser(); await me.join('ivy');
+  const X = Float64Array.from({ length: 400_000 }, (_, i) => i), ways = [() => me.post('/datasets', bytes({ columns: [{ name: 'late', kind: 'number' }], name: 'late' }, X)), () => me.post('/runs', bytes({ run: { model: 'test-slow', where: 'server', params: { steps: 1 } }, d: 1, columns: [{ name: 'late', kind: 'number' }] }, X))];
+  const sent = Promise.all([...ways, ...ways].map((go) => go())), gone = await me.ask('DELETE', '/player/me', { password: PASS });
+  assert.equal(gone.http, 200);
+  await sent;
+  assert.equal(db.prepare("SELECT COUNT(*) FROM ml_room WHERE owner LIKE 'a:%' AND NOT EXISTS (SELECT 1 FROM player_accounts a WHERE 'a:' || a.id = ml_room.owner) AND datasets + runs > 0").pluck().get(), 0);
 });
 test('a data set goes with its runs and their models, a run with its model, and the answer says how many', async () => {
   const me = browser(), had = await work(me), a = await me.del(`/datasets/${had.datasets[0]}`);
