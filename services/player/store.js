@@ -223,7 +223,7 @@ const hasDisk = () => { try { assertRoom(0); return true; } catch { return false
 
 // ── Accounts ────────────────────────────────────────────────────
 
-const isFull = () => q.totals.get().accounts >= LIMITS.accounts;
+export const isFull = () => !!q && q.totals.get().accounts >= LIMITS.accounts;
 /** Also asks: is there a place at all? Before a password is hashed, and again when the account is made. */
 export function assertPlace(handle) {
   need();
@@ -303,7 +303,8 @@ export const removeByOwner = (id) => { const gone = dropAny(id); if (gone) empty
 const before = (now) => new Date(now - LIMITS.unusedDays * DAY).toISOString();
 // A like stands under a hash of the number, which SQL can't work out, so each one is asked
 // for. Whoever likes something or trained something has used the account: that is noted, and the next search
-// doesn't come across it again. Without the tables of the likes nobody can tell, and nobody goes.
+// doesn't come across it again. Without the tables of the likes, or before the stars and runs are open, nobody can tell: that
+// is an error, so nobody goes and nothing is noted.
 const dropUnused = change((now) => {
   let gone = 0;
   for (let round = 0; round < 10 && !gone; round++) {
