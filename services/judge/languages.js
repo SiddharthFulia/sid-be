@@ -129,7 +129,8 @@ export function commandsOf(v, memory = 256) {
   const l = v.lang
   const env = [...ENV, ...(l.id === 'csharp' ? DOTNET : [])], need = v.base ? Math.ceil(v.base.held / 1048576) : 300      // not measured yet: only while the setup does that
   return {
-    compile: v.compile ? { argv: v.compile, env, memory: l.memory, cpuMs: l.timeMs, wallMs: l.timeMs * 3, processes: Math.max(64, l.processes), stack: 256 } : null,
+    // Nothing of a visitor runs yet when it compiles. With 64 threads the TypeScript compiler, a Go program, did not start now and then.
+    compile: v.compile ? { argv: v.compile, env, memory: l.memory, cpuMs: l.timeMs, wallMs: l.timeMs * 3, processes: Math.max(128, l.processes), stack: 256 } : null,
     run: { argv: v.run(memory), env: [...ENV, ...(v.env ? v.env(memory) : [])], memory: memory + need + (v.reserve ?? l.reserve), base: v.base ? need : null, processes: l.processes, stack: stackOf(memory) },
   }
 }
