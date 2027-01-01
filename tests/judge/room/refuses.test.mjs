@@ -2,7 +2,7 @@
 // Only for a computer that is thrown away afterwards (JUDGE_TEST_BREAK=1), never on the server.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { copyFileSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdtempSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { _openRaw, check, open } from '../../../services/judge/room.js'
@@ -49,6 +49,13 @@ test('the setup has not finished, or its note is broken: refused', { skip: no },
       assert.equal((await open({ lang: 'python', files }).catch((x) => x)).code, 'NO_ROOM', note)
     }
   } finally { if (was === undefined) delete process.env.JUDGE_HOME; else process.env.JUDGE_HOME = was; rmSync(dir, { recursive: true }) }
+  await new Promise((yes) => setTimeout(yes, 2100))
+})
+
+test('nobody has renewed the walls for 90 days: refused', { skip: no }, async () => {
+  const file = join(home, 'looked'), old = Date.now() / 1000 - 91 * 86400
+  utimesSync(file, old, old); await new Promise((yes) => setTimeout(yes, 2100))
+  try { const e = await open({ lang: 'python', files }).catch((x) => x); assert.equal(e.code, 'NO_ROOM'); assert.match(e.message, /90 days/) } finally { utimesSync(file, new Date(), new Date()) }
   await new Promise((yes) => setTimeout(yes, 2100))
 })
 
