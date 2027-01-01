@@ -249,7 +249,8 @@ export const postSaveFromUrl = async (req, res) => {
   const vault = req.vault ? 1 : 0;
 
   try {
-    await downloadPublic(url, dest, { kind: 'video', maxBytes: 300 * 1024 * 1024 });
+    await downloadPublic(url, `${dest}.tmp`, { kind: 'video', maxBytes: 300 * 1024 * 1024 });
+    fs.renameSync(`${dest}.tmp`, dest);
     const stat = fs.statSync(dest);
     const meta = {
       id, ext: '.mp4',
@@ -262,7 +263,7 @@ export const postSaveFromUrl = async (req, res) => {
     logger.info(`[realism/save-from-url] ${id} · ${title} · ${(stat.size / (1024 * 1024)).toFixed(1)} MB`);
     return success(res, { ...meta, ...links(meta) });
   } catch (e) {
-    try { fs.unlinkSync(dest); } catch (_) {}
+    fs.rmSync(`${dest}.tmp`, { force: true });
     logger.error(`[realism/save-from-url] ${id} failed: ${e.message}`);
     if (e instanceof NoRoom) return refuse(res, e.status, e.code, e.message);
     return error(res, e.message, 502);

@@ -313,6 +313,7 @@ export const postUpload = (req, res) => {
 try {
   const files = fs.readdirSync(COMBINE_UPLOADS_DIR);
   for (const f of files) {
+    if (f.endsWith('.tmp')) continue;          // half of one (services/care/work/leftovers.js)
     const uploadId = path.basename(f, path.extname(f));
     uploadRegistry.set(uploadId, path.join(COMBINE_UPLOADS_DIR, f));
   }
