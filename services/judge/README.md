@@ -126,7 +126,7 @@ Stops it. The stream ends with `done`, `verdict: 'stopped'`.
 - **No room, no program.** When a wall of the room is missing nothing runs, and the page says so.
 - **Nothing of a visitor** is in a log. A program is deleted as soon as the history has it, everything else after an hour.
   With an account everything of it goes at once, also what waits or runs (`account.js`, asked by `services/player`), and with
-  `forgetVisitor(owner)` what a browser has here. Only the time a program had the place stays for the hour, at its address and
+  `forgetVisitor(owner)` what a browser has here. `forgetRun(owner, name)` takes one run that was deleted from the history. Only the time a program had the place stays for the hour, at its address and
   without a name, and it counts for the limits of the day. The log beside the file is emptied too.
 
 ## The problems
