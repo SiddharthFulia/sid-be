@@ -31,8 +31,8 @@ const siteCors = cors(corsOptions);
 app.use('/api/player', playerDoor);
 // Training on the server knows the same accounts. It also takes numbers as bytes, and pieces with a checksum.
 app.use('/api/ml', door({ types: /^application\/(json|octet-stream)\s*(;|$)/i, headers: ', Content-Encoding, X-Request-Id, X-Piece-Sum' }));
-// Stars, solved questions and runs of the algorithms section, for the same accounts.
-app.use('/api/algo', playerDoor);
+// So does running a visitor's program.
+app.use('/api/judge', door());
 app.use((req, res, next) => (res.locals.ownCors ? next() : siteCors(req, res, next)));
 
 // Gzip / deflate response compression. Browsers send `Accept-Encoding: gzip,
@@ -54,9 +54,7 @@ const NO_COMPRESSION_PATHS = [
   /^\/api\/agents\/[^/]+\/stream$/,                // SSE — agent output stream
   /^\/api\/swarm\/runs\/[^/]+\/events$/,            // SSE — agent chat
   /^\/api\/ml\/runs\/[^/]+\/events$/,               // SSE — training
-  /^\/api\/admin\/care\//,                         // SSE: the jobs on the server
-  /^\/api\/ml\/live$/,                             // SSE — how the training places are doing
-  /^\/api\/admin\/ml\/live$/,                       // SSE — training, for the owner
+  /^\/api\/judge\/runs\/[^/]+\/events$/,            // SSE — a program at work
   /^\/api\/city-graphs\/[^/]+\/graph\.json\.gz$/,  // pre-gzipped BLOB (manual header)
   /^\/api\/qr-saves\/[^/]+$/,                      // base64 png_data_url — poor ratio
   /^\/api\/job-logs\//,                            // polled at 500 ms — keep raw
