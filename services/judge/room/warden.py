@@ -31,12 +31,14 @@ VERSION = 1
 HOME = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SLOTS = 24            # programs one after the other in one sandbox; after that a new one is made
 TICK = 0.01           # how often time and memory are looked at
-QUICK, FIRST = 0.003, 0.06      # and in the first moments of a program, and while its memory grows, so that a short one is seen at its highest as well
+QUICK, FIRST = 0.003, 0.06      # and in the first moments of a program or a lap, so that a short one is seen at its highest as well
+STEP = 0.001          # and while its memory grows: a program may give back what it took a moment later
 GATHER = 0.001        # a program that prints piece by piece: how long its pieces gather before they are fetched
 CALM = 4 << 20        # what may be left of the last program when the next one starts
 REST = 0.15           # how long that may take before a new sandbox is made instead
 TIGHT = 5             # looks in a row at which the room stands above the line where the kernel slows it down, then the program has too much memory
 PACKED = 96 << 20     # what a compiler may leave behind
+BUILT = 16 << 20      # and how much of it may be given out for another room with the same program
 MEASURED = ('--directfs=true', '--overlay2=all:memory', '--file-access=shared')     # other ways to read files, only for tests/judge/room/measure.mjs
 SPARE = 48            # MB above the limit before the kernel ends the room: what gVisor itself needs more with a large program, its own heap
 MOST = 5000           # files a compiler may leave behind
@@ -145,6 +147,33 @@ def number_of(path):
 
 # ── the connection ──────────────────────────────────────────────────────────
 
+def plain(name):
+    """The name of a file below /box, with nothing in it that leads out of there."""
+    return bool(name) and len(name) <= 400 and b'\0' not in name and not {b'', b'.', b'..'} & set(name.split(b'/'))
+
+
+def wrap(files):
+    index = json.dumps([[name.hex(), mode, len(content)] for name, (mode, content) in files.items()]).encode()
+    return struct.pack('>I', len(index)) + index + b''.join(content for mode, content in files.values())
+
+
+def unwrap(blob):
+    """What another room built. It comes from the judge, not from a program; it is looked at all the same."""
+    try:
+        at = 4 + struct.unpack('>I', blob[:4])[0]
+        rows, files = json.loads(blob[4:at]), {}
+        for name, mode, size in rows:
+            name = bytes.fromhex(name)
+            if not plain(name) or size < 0 or len(files) >= MOST or at + size > len(blob):
+                raise ValueError(name)
+            files[name], at = (mode & 0o755, blob[at:at + size]), at + size
+        if at != len(blob) or not files:
+            raise ValueError(at)
+    except (struct.error, ValueError, TypeError) as e:
+        raise Broken('what was built before cannot be read') from e
+    return files
+
+
 class Line:
     def __init__(self):
         self.inn, self.out, self.buf = 0, 1, b''
@@ -183,6 +212,8 @@ def groups():
     write(GROUP + '/warden/cgroup.procs', os.getpid())
     write(GROUP + '/cgroup.subtree_control', '+memory +pids')
     os.makedirs(ROOM, exist_ok=True)
+    for place in (GROUP + '/warden', ROOM):       # to be seen by everybody, like all the others: who looks for what is left must not be told "nothing"
+        os.chmod(place, 0o755)
     write(ROOM + '/memory.oom.group', 1)
 
 
@@ -383,7 +414,7 @@ class Sandbox:
             if len(row) != 4 or row[0] != 'file':
                 raise Broken('the room packs something else')
             name, more = bytes.fromhex(row[1]), int(row[3])
-            if not name or len(name) > 400 or b'\0' in name or {b'', b'.', b'..'} & set(name.split(b'/')) or more < 0:
+            if not plain(name) or more < 0:
                 raise Broken('the room packs something else')
             size += more
             if size > PACKED or len(files) >= MOST:
@@ -537,7 +568,7 @@ class Program:
                 raise Broken('the program did not end')
             return
         self.looked, was, now = time.monotonic(), self.last, self.seen()
-        self.last, self.rising = now, now - was > CALM >> 1
+        self.last, self.rising = now, now - was > CALM >> 2
         cpu, wall = self.times()
         self.tight = self.tight + 1 if self.box.crowded() else 0
         if now > int(self.job['memory']) << 20 or self.tight >= TIGHT:
@@ -647,7 +678,7 @@ class Warden:
                 for kind, content in self.line.frames():
                     self.during(kind, content)
                 now = time.monotonic()
-                due = p.looked + (QUICK if p.rising or now - p.born < FIRST else TICK)
+                due = p.looked + (STEP if p.rising else QUICK if now - p.at0 < FIRST else TICK)
                 held = [t for t in p.hold.values() if t > now]
                 reads = [self.line.inn, box.answers] + [getattr(p, x) for x in ('stdout', 'stderr') if getattr(p, x) is not None and p.hold.get(x, 0) <= now]
                 writes = [p.stdin] if p.stdin is not None and p.waiting else []
@@ -760,6 +791,20 @@ class Warden:
         done['text'] = base64.b64encode(words).decode()
         self.line.send('C', done)
 
+    def again(self, blob):
+        """Instead of compiling: the files that the compiler left in another room, for exactly the same text. A new sandbox gets them in the same way."""
+        begun, self.files = time.monotonic(), unwrap(blob)
+        box = self.sandbox()
+        box.put(self.files)
+        box.seal()
+        self.sealed = True
+        self.line.send('C', {'end': 'exit', 'code': 0, 'signal': None, 'cpuMs': 0, 'wallMs': round((time.monotonic() - begun) * 1000, 1), 'totalCpuMs': 0, 'memory': 0, 'text': '', 'stderr': '', 'stderrCut': False})
+
+    def built(self):
+        """The files the compiler left, as the warden took them out before any program ran. The warden's own copy: no program comes near it."""
+        blob = wrap(self.files) if self.sealed else b''
+        self.line.send('B', blob if len(blob) <= BUILT else b'')
+
     def run(self):
         try:
             groups()
@@ -775,6 +820,10 @@ class Warden:
                         self.open(json.loads(content))
                     elif kind == 'c' and opened and not self.sealed:
                         self.compile(json.loads(content))
+                    elif kind == 'g' and opened and not self.sealed:
+                        self.again(content)
+                    elif kind == 'b' and opened:
+                        self.built()
                     elif kind == 's' and opened:
                         if not self.sealed:
                             self.sandbox().seal()
