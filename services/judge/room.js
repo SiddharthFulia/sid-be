@@ -11,7 +11,7 @@
 // why it is built like that in room/README.md. If a wall is missing nothing runs: open() fails with the code NO_ROOM, never "without it for now".
 import { connect } from 'node:net'
 import { existsSync, readFileSync, statSync } from 'node:fs'
-import { homedir, cpus } from 'node:os'
+import { availableParallelism, homedir } from 'node:os'
 import { join } from 'node:path'
 import { LANGUAGES, findVersion, commandsOf } from './languages.js'
 
@@ -55,7 +55,7 @@ export function state() {
       const value = told.version !== VERSION ? no('The room is of another version than the server. The setup has to run once more.')
         : !told.ready ? no(told.why || 'The setup of the room is not finished.')
           : Date.now() - looked > OLD ? no('The walls of the room have not been renewed for 90 days, so nothing runs in it. "judge-setup.sh renew" does that.')
-          : hide({ ok: true, why: null, languages, startMs: told.startMs || {}, mode: told.mode, gvisor: told.gvisor, at: told.at, looked }, { socket: told.socket, base: told.base })
+          : hide({ ok: true, why: null, languages, startMs: told.startMs || {}, speed: told.speed || null, mode: told.mode, gvisor: told.gvisor, at: told.at, looked }, { socket: told.socket, base: told.base })
       kept = { path, at, looked: Date.now(), value }
       return value
     } catch (e) { if (e.code !== 'ENOENT') return no('What the setup wrote down cannot be read.') }
@@ -108,7 +108,15 @@ class Wire {
 
 // ── a room ──────────────────────────────────────────────────────────────────
 
-const cores = new Set()          // which processor cores have a room of ours: two rooms never share one as long as there are enough
+// A room gets two processor cores: one for the program and one for gVisor, which answers it. On a single one every line a program prints costs 30 µs,
+// with two it is 5. Two rooms never share a core as long as there are enough; on a server with two cores they share both.
+const taken = new Set()
+function pair() {
+  const n = availableParallelism()
+  if (n < 4) return null
+  for (let i = n - 2; i >= 0; i -= 2) if (!taken.has(i)) { taken.add(i); return [i, i + 1] }
+  return null
+}
 const number = (x, least, most, name) => { const n = Number(x); if (!Number.isFinite(n) || n < least || n > most) throw new RoomError(`${name} has to be between ${least} and ${most}.`, 'BAD_LIMIT'); return n }
 
 /** A new, empty, locked room. Fails with NO_ROOM when a wall is missing, with NO_LANGUAGE when the version isn't installed. */
@@ -125,19 +133,18 @@ export async function open({ lang, version, files, signal }) {
 
 async function openRaw({ socket, v, files, signal, flags, talk, pin = true }) {
   signal?.throwIfAborted()
-  let core = null
-  for (let i = cpus().length - 1; pin && i >= 0; i--) if (!cores.has(i)) { core = i; cores.add(i); break }
+  let cores = pin === true ? pair() : pin || null      // a list of cores or none at all: only to be measured
   const wire = new Wire(socket)
-  const give = () => { if (core !== null) { cores.delete(core); core = null } }
+  const give = () => { if (pin === true && cores) taken.delete(cores[0]); cores = null }
   const stop = () => { give(); wire.end() }
   try {
     const ready = await new Promise((yes, fail) => {
-      const late = setTimeout(() => fail(new RoomError('The room did not open in time.')), 20000)
+      const late = setTimeout(() => fail(new RoomError('The room did not open in time.', 'NO_ROOM', { detail: 'no answer within 20 seconds' })), 20000)
       const over = (fn) => (x) => { clearTimeout(late); signal?.removeEventListener('abort', gone); fn(x) }
       const gone = () => over(fail)(signal.reason)
       signal?.addEventListener('abort', gone, { once: true })
       wire.on = { r: over(yes), '!': over((x) => fail(new RoomError('The room could not be locked, so nothing runs.', 'NO_ROOM', { detail: x.why, log: x.log }))), gone: over((e) => fail(new RoomError('The room cannot be reached.', 'NO_ROOM', { detail: e.message }))) }
-      wire.send('o', { v: VERSION, files, core, ...(flags ? { flags } : {}), ...(talk ? { talk } : {}) })
+      wire.send('o', { v: VERSION, files, cores, ...(flags ? { flags } : {}), ...(talk ? { talk } : {}) })
     })
     const missing = WALLS.filter((w) => ready.walls?.[w] !== true)
     if (ready.v !== VERSION || missing.length) throw new RoomError('The room could not be locked, so nothing runs.', 'NO_ROOM', { detail: 'missing: ' + missing.join(', ') })
@@ -197,8 +204,8 @@ class Room {
 class Proc {
   constructor(room, job, limit, onOut) {
     // What belongs to the program: all that is held, less what the empty program of this version holds. A program that is faster than the look of the
-    // warden is asked by gVisor's own count, where that is exact: a runtime gets its memory in pieces of 2 MB and touches little of them.
-    const base = room.v.base || { held: 0, rss: 0 }, exact = !(room.v.reserve ?? room.v.lang.reserve)
+    // warden is asked by gVisor's own count, where that is exact: a large runtime gets its memory in pieces of 2 MB and touches little of them.
+    const base = room.v.base || { held: 0, rss: 0 }, exact = (room.v.reserve ?? room.v.lang.reserve) <= 16
     const own = (held, rss = 0) => Math.min(limit, Math.max(0, held - base.held, exact ? rss - base.rss : 0))
     this.room = room; this.wire = room.wire; this.taken = 0; this.sent = 0; this.queue = []; this.asked = { L: [], U: [] }; this.finished = false
     const { on } = this.wire
@@ -216,7 +223,7 @@ class Proc {
         // A language that hits its own wall says so and ends by itself. That is no crash, its memory was full.
         const full = (x.end === 'exit' && x.code !== 0 || x.end === 'signal') && room.v.lang.full?.test(stderr)
         const end = full ? 'memory' : x.end
-        finish(hide({ end, code: x.code, signal: x.signal, cpuMs: x.cpuMs, wallMs: x.wallMs, totalCpuMs: x.totalCpuMs, memory: end === 'memory' ? limit : own(x.memory, x.rss), whole: x.memory, rss: x.rss, rested: x.rested, stderr: clean(stderr), stderrCut: x.stderrCut }, { detail: x.why }))
+        finish(hide({ end, code: x.code, signal: x.signal, cpuMs: x.cpuMs, wallMs: x.wallMs, totalCpuMs: x.totalCpuMs, memory: end === 'memory' ? limit : own(x.memory, x.rss), whole: x.memory, rss: x.rss, rested: x.rested, kernel: x.kernel, heap: x.heap, stderr: clean(stderr), stderrCut: x.stderrCut }, { detail: x.why }))
       }
       on.w = (piece) => { try { onOut?.(piece) } catch { /* the fault of the listener is not the program's */ } }
       on.a = (n) => { this.taken += n.readUInt32BE(0); while (this.queue.length && this.queue[0].until <= this.taken) this.queue.shift().yes() }

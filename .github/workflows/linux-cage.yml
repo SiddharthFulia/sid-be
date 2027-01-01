@@ -100,11 +100,8 @@ jobs:
           sudo useradd -m -s /bin/bash plain
           sudo cp -r "$PWD" /home/plain/repo && sudo chown -R plain: /home/plain/repo
           printf '#!/bin/bash\ncd /home/plain/repo && exec sudo -u plain env HOME=/home/plain PATH="%s" JUDGE_TEST_MUST=1 "$@"\n' "$PATH" > "$HOME/as" && chmod +x "$HOME/as"
-      - name: Before the system lets its services run
-        run: |
-          "$HOME/as" bash scripts/judge-setup.sh plan small
-          "$HOME/as" bash scripts/judge-setup.sh install small && exit 1 || echo "said no with $?"
-          sudo loginctl enable-linger plain
+      # Nobody helps: a user may switch on services without a login for itself, and the setup does that.
+      - run: '"$HOME/as" bash scripts/judge-setup.sh plan small'
       - run: '"$HOME/as" bash scripts/judge-setup.sh install small'
       - name: What must not work
         if: always()
@@ -129,8 +126,31 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22.22.2
-      - run: bash scripts/judge-setup.sh install small
-      - run: timeout 420 node tests/judge/room/measure.mjs
+      - run: bash scripts/judge-setup.sh install small go127 dotnet10
+      - run: timeout 480 node tests/judge/room/measure.mjs
+      # The server has two cores for everything: the rooms, their wardens and the judge itself.
+      - name: The same on two cores, as on the server
+        if: always()
+        run: |
+          sudo systemctl set-property --runtime sidjudge.slice AllowedCPUs=2-3
+          timeout 300 taskset -c 2,3 node tests/judge/room/measure.mjs server
+
+  shapes:
+    name: The start of every problem, in nine languages
+    needs: first
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - if: hashFiles('tests/judge/programs.mjs') != ''
+        run: bash scripts/judge-setup.sh install small rust go127 dotnet10 kotlin
+      # C++ has the same shapes in its own job; here it would take as long as all the others together.
+      - if: hashFiles('tests/judge/programs.mjs') != ''
+        env: { ROOM: services/judge/room.js, STARTERS: tests/judge/shapes.json, LANES: '2' }
+        run: timeout 1200 node tests/judge/programs.mjs c,java,python,js,ts,rust,go,csharp,kotlin --starters --only=empty
 
   languages:
     name: ${{ matrix.of }}
@@ -141,7 +161,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { of: C and C++, tools: gcc15 gcc13 gcc11, run: c cpp }
+          - { of: C, tools: gcc15 gcc13 gcc11, run: c }
+          - { of: C++, tools: gcc15 gcc13 gcc11, run: cpp }
           - { of: Java and Kotlin, tools: jdk8 jdk11 jdk17 jdk21 jdk25 kotlin, run: java kotlin }
           - { of: Python, tools: py310 py311 py312 py313 py314 py315 pypy312, run: python }
           - { of: JavaScript and TypeScript, tools: node20 node22 node24 node26 ts71 ts59, run: js ts }
@@ -151,15 +172,19 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22.22.2
+      - name: Which computer it is
+        run: |
+          uname -r; lscpu | grep -iE 'model name|vendor|mhz|^cpu\(s\)'; cat /sys/kernel/mm/transparent_hugepage/enabled
+          bash scripts/judge-setup.sh plan
       - run: bash scripts/judge-setup.sh install ${{ matrix.tools }}
       - name: Every version does the same things
         run: timeout 900 node tests/judge/room/languages.mjs ${{ matrix.run }}
       - name: The judge's own programs
         if: always() && hashFiles('tests/judge/programs.mjs') != ''
         env: { ROOM: services/judge/room.js, STARTERS: tests/judge/shapes.json, LANES: '2', RUN: '${{ matrix.run }}' }
-        run: timeout 500 node tests/judge/programs.mjs "${RUN// /,}" --versions
+        run: timeout 900 node tests/judge/programs.mjs "${RUN// /,}" --versions
       - name: How large
         if: always()
         run: |
-          for d in /opt/sid-judge /opt/sid-judge/base /opt/sid-judge/gvisor /opt/sid-judge/lang/*; do du -sm "$d"; done
+          for d in /opt/sid-judge /opt/sid-judge/base /opt/sid-judge/gvisor /opt/sid-judge/lang/*; do [ ! -e "$d" ] || du -sm "$d"; done
           find /opt/sid-judge/base -name '*.gch' -type f -exec du -m {} +

@@ -31,12 +31,14 @@ VERSION = 1
 HOME = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SLOTS = 24            # programs one after the other in one sandbox; after that a new one is made
 TICK = 0.01           # how often time and memory are looked at
-QUICK, FIRST = 0.003, 0.06      # and in the first moments of a program, so that a short one is seen at its highest as well
+QUICK, FIRST = 0.003, 0.06      # and in the first moments of a program, and while its memory grows, so that a short one is seen at its highest as well
+GATHER = 0.001        # a program that prints piece by piece: how long its pieces gather before they are fetched
 CALM = 4 << 20        # what may be left of the last program when the next one starts
 REST = 0.15           # how long that may take before a new sandbox is made instead
+TIGHT = 5             # looks in a row at which the room stands above the line where the kernel slows it down, then the program has too much memory
 PACKED = 96 << 20     # what a compiler may leave behind
 MEASURED = ('--directfs=true', '--overlay2=all:memory', '--file-access=shared')     # other ways to read files, only for tests/judge/room/measure.mjs
-SPARE = 16            # MB above the limit before the kernel ends the room: what gVisor itself needs more with a large program
+SPARE = 48            # MB above the limit before the kernel ends the room: what gVisor itself needs more with a large program, its own heap
 MOST = 5000           # files a compiler may leave behind
 BEHIND = 128 << 20    # from the limit at which the kernel slows the room down to the one at which it ends it
 NAME = re.compile(r'^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$')
@@ -50,6 +52,10 @@ ROOM = GROUP + '/room'
 class Broken(Exception):
     """The room itself failed, not the visitor's program."""
     log = None
+
+
+class Stays(Broken):
+    """Something of the room can't be ended from here. The warden goes, and systemd ends everything of the service."""
 
 
 class Leaves(Exception):
@@ -106,6 +112,14 @@ def refuses():
     return libc.syscall(ctypes.c_long(219 if os.uname().machine == 'aarch64' else 250), 0, ctypes.c_long(-3), 0) == -1 and ctypes.get_errno() == errno.EPERM
 
 
+def own_user():
+    """Where the setup may use sudo, systemd makes a user for this room alone and says its name; it ends with the number of the room.
+    Without sudo every room is the user of the server, and only the namespaces keep them apart."""
+    if HOME != '/opt/sid-judge':
+        return os.getuid() != 0
+    return os.getuid() not in (0, os.stat(HOME).st_uid) and os.environ.get('USER') == 'sj-' + os.path.basename(GROUP)[len('sid-judge@'):-len('.service')]
+
+
 def service():
     """What systemd put around the warden and everything it starts. Gives what is missing."""
     me, around = facts('self'), os.path.dirname(GROUP)
@@ -114,7 +128,7 @@ def service():
         'limits': all(below(GROUP + '/' + k, v) for k, v in SERVICE.items()),
         'together': os.path.basename(around) == 'sidjudge.slice' and all(below(around + '/' + k, v) for k, v in SLICE.items()),
         'calls': me.get('Seccomp') == '2' and refuses(), 'rights': me.get('NoNewPrivs') == '1',
-        'network': nets == ['lo'], 'user': os.getuid() != 0 and (HOME != '/opt/sid-judge' or os.stat(HOME).st_uid != os.getuid()),
+        'network': nets == ['lo'], 'files': os.statvfs(HOME).f_flag & os.ST_RDONLY, 'user': own_user(),
     }.items() if not v]
 
 
@@ -123,6 +137,10 @@ def number(path, key):
         if row.startswith(key + ' '):
             return int(row.split()[1])
     return 0
+
+
+def number_of(path):
+    return int(read(path))
 
 
 # ── the connection ──────────────────────────────────────────────────────────
@@ -195,7 +213,7 @@ def bwrap():
 
 
 class Sandbox:
-    def __init__(self, core, more, talk):
+    def __init__(self, cores, more, talk):
         self.pipes, keep, passed = [], [], []
         self.talk = tempfile.mkdtemp(prefix='talk-') if talk else None
 
@@ -222,7 +240,7 @@ class Sandbox:
         os.write(bundle, json.dumps(spec()).encode())
         os.lseek(bundle, 0, 0)
         keep.append(bundle)
-        self.slot, self.buf, self.dead = 0, b'', False
+        self.slot, self.buf, self.dead, self.pid = 0, b'', False, None
         self.killed, self.full = (number(ROOM + '/memory.events', x) for x in ('oom_kill', 'oom'))
         self.limit('max', 'max')
         args = [
@@ -240,8 +258,8 @@ class Sandbox:
 
         def first():
             write(ROOM + '/cgroup.procs', os.getpid())
-            if core is not None:
-                os.sched_setaffinity(0, {core})
+            if cores:
+                os.sched_setaffinity(0, cores)
 
         self.process = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                         pass_fds=keep, preexec_fn=first, start_new_session=True)
@@ -249,11 +267,13 @@ class Sandbox:
             os.close(fd)
         try:
             self.walls = self.look(self.line(15))
-        except Broken as e:
-            self.end()
+        except Exception as e:
+            why = e if isinstance(e, Broken) else Broken('%s: %s' % (type(e).__name__, e))
+            if not self.end():
+                why = Stays('%s; and the room does not end' % why)
             if talk:
-                e.log = self.told()
-            raise
+                why.log = self.told()
+            raise why
         self.base, self.fixed, self.last = self.memory(), self.held(), 0
 
     def told(self):
@@ -279,6 +299,8 @@ class Sandbox:
             try:
                 s = facts(pid)
                 seen.append((read('/proc/%s/cmdline' % pid).split('\0')[0] or s['Name'], s))
+                if seen[-1][0] == 'runsc-sandbox':
+                    self.pid = pid
             except OSError:
                 continue
         walls = {
@@ -373,15 +395,18 @@ class Sandbox:
     def cpu(self):
         return number(ROOM + '/cpu.stat', 'usage_usec') / 1000
 
-    def memory(self):
-        got = {}
-        for row in read(ROOM + '/memory.stat').splitlines():
-            k, v = row.split()
-            if k in ('anon', 'shmem'):
-                got[k] = int(v)
-                if len(got) == 2:
-                    break
-        return sum(got.values())
+    def memory(self, kind='shmem'):
+        """What the programs in the room hold. gVisor keeps all of their memory, and the files they write, in one file in memory ("shmem"). Its own heap
+        ("anon") isn't counted here: it grows by eight megabytes and falls again when gVisor sweeps, whatever the program does. The kernel's limit holds both."""
+        return number(ROOM + '/memory.stat', kind)
+
+    def kernel(self):
+        """What gVisor itself did so far: its processor time in ms, and how often it read from and wrote to the server. Only to be measured, nothing hangs on it."""
+        try:
+            io = dict(x.split(': ') for x in read('/proc/%s/io' % self.pid).splitlines())
+            return time.clock_gettime((~int(self.pid) << 3) | 2) * 1000, int(io['syscr']), int(io['syscw'])
+        except (OSError, KeyError, ValueError, TypeError):
+            return None
 
     def rest(self, need):
         """gVisor gives back what a program held a moment after its end. The next one waits for that, else it would be told as its own.
@@ -404,8 +429,14 @@ class Sandbox:
 
     def limit(self, high, most):
         """At the first one the kernel slows the room down, so that the next tick ends the program. The second ends the room."""
+        self.high = high
         write(ROOM + '/memory.max', most)
         write(ROOM + '/memory.high', high)
+
+    def crowded(self):
+        """Has the kernel begun to slow the room down? A program can also make gVisor itself large, with thousands of full pipes for example. That isn't
+        counted as its memory, and without this look it would crawl on at that line until its time is up."""
+        return number_of(ROOM + '/memory.current') > self.high and self.held() > self.high
 
     def ran_over(self):
         return number(ROOM + '/memory.events', 'oom') > self.full
@@ -415,27 +446,31 @@ class Sandbox:
         return number(ROOM + '/memory.events', 'oom_kill') > self.killed and not self.ran_over()
 
     def end(self):
+        """Ends everything of the room, also when it never came into its group: bubblewrap takes what it started along. False when something stays."""
         self.dead = True
-        for _ in range(100):
+        until, gone = time.monotonic() + 3, False
+        while not gone and time.monotonic() < until:
             left = read(ROOM + '/cgroup.procs').split()
-            if not left:
-                break
-            try:
-                write(ROOM + '/cgroup.kill', 1)
-            except OSError:
-                for pid in left:
-                    try:
-                        os.kill(int(pid), signal.SIGKILL)
-                    except OSError:
-                        pass
-            time.sleep(0.005)
-        self.process.wait()
+            gone = not left and self.process.poll() is not None
+            if left:
+                try:
+                    write(ROOM + '/cgroup.kill', 1)
+                except OSError:
+                    for pid in left:
+                        try:
+                            os.kill(int(pid), signal.SIGKILL)
+                        except OSError:
+                            pass
+            if not gone:
+                self.process.kill()
+                time.sleep(0.005)
         self.process.stdout.close()
         for fd in [self.orders, self.answers, self.status] + [x for three in self.pipes for x in three if x is not None]:
             try:
                 os.close(fd)
             except OSError:
                 pass
+        return gone
 
 
 # ── one program ─────────────────────────────────────────────────────────────
@@ -454,8 +489,10 @@ class Program:
         box.limit(most, most + BEHIND)
         block = b''.join(x.encode() + b'\0' for x in job['argv'] + job['env'])
         self.waiting, self.closing, self.err, self.err_all = [], False, b'', 0
-        self.peak = self.top = 0
-        self.born = time.monotonic()
+        self.peak = self.top = self.last = 0
+        self.rising, self.tight = False, 0
+        self.heard, self.hold = {}, {}
+        self.born = self.looked = time.monotonic()
         self.first_cpu = box.cpu()
         self.lap(job)
         box.order(b'run %d %d %d %d %d %d %d\n' % (slot, uid, int(job['processes']), int(job.get('fileBytes', 64 << 20)), int(job['stack']) << 20, len(job['argv']), len(block)) + block)
@@ -464,9 +501,16 @@ class Program:
         self.cpu0, self.at0, self.peak, self.out = self.box.cpu(), time.monotonic(), 0, 0
         self.cpu_limit, self.wall_limit = float(limits['cpuMs']), float(limits['wallMs'])
 
+    def times(self):
+        """What counts as the time of a program, and the time on the clock. gVisor waits busily on one core for what the program does on the other, so
+        the processor time of a program that prints a lot is twice what it needs; and a busy server makes the clock run on. The smaller one is free of both."""
+        wall = (time.monotonic() - self.at0) * 1000
+        return min(self.box.cpu() - self.cpu0, wall), wall
+
     def used(self):
         self.seen()
-        return {'cpuMs': round(self.box.cpu() - self.cpu0, 1), 'wallMs': round((time.monotonic() - self.at0) * 1000, 1), 'memory': self.peak}
+        cpu, wall = self.times()
+        return {'cpuMs': round(cpu, 1), 'wallMs': round(wall, 1), 'memory': self.peak}
 
     def seen(self):
         now = max(0, self.box.memory() - self.box.base)
@@ -492,10 +536,13 @@ class Program:
             if time.monotonic() - self.stopped_at > 1.5:
                 raise Broken('the program did not end')
             return
-        now = self.seen()
-        if now > int(self.job['memory']) << 20:
+        self.looked, was, now = time.monotonic(), self.last, self.seen()
+        self.last, self.rising = now, now - was > CALM >> 1
+        cpu, wall = self.times()
+        self.tight = self.tight + 1 if self.box.crowded() else 0
+        if now > int(self.job['memory']) << 20 or self.tight >= TIGHT:
             self.stop('memory')
-        elif self.box.cpu() - self.cpu0 > self.cpu_limit or (time.monotonic() - self.at0) * 1000 > self.wall_limit:
+        elif cpu > self.cpu_limit or wall > self.wall_limit:
             self.stop('time')
 
     def feed(self, data):
@@ -535,6 +582,10 @@ class Program:
             os.close(fd)
             setattr(self, which, None)
             return False
+        # The first piece goes on at once. When the next ones follow at its heels, each of them would wake this process, which costs more than the printing.
+        now = time.monotonic()
+        self.hold[which] = now + GATHER if now - self.heard.get(which, 0) < 2 * GATHER and len(got) < 1 << 14 else 0
+        self.heard[which] = now
         if which == 'stderr':
             self.err_all += len(got)
             if len(self.err) < self.keep:
@@ -562,41 +613,45 @@ class Program:
 
 class Warden:
     def __init__(self):
-        self.line, self.box, self.files, self.sealed, self.program, self.core, self.extra = Line(), None, {}, False, None, None, []
+        self.line, self.box, self.files, self.sealed, self.program, self.cores, self.extra = Line(), None, {}, False, None, None, []
         self.talk, self.unfit = False, None
 
     def sandbox(self):
         if self.box and (self.box.dead or self.box.slot >= SLOTS):
-            self.box.end()
-            self.box = None
+            self.drop()
         if not self.box:
-            self.box = Sandbox(self.core, self.extra, self.talk)
+            self.box = Sandbox(self.cores, self.extra, self.talk)
             self.box.put(self.files)
             if self.sealed:
                 self.box.seal()
         return self.box
 
     def drop(self):
-        if self.box:
-            self.box.end()
-            self.box = None
+        box, self.box = self.box, None
+        if box and not box.end():
+            raise Stays('the room does not end')
 
     def go(self, job, uid, keep_first, pass_on):
         """Runs one program to its end and says how it ended."""
         box = self.sandbox()
         rested = box.rest(None if job.get('base') is None else int(job['base']) << 20) if box.last else 0
-        if rested is None:
+        # What gVisor itself still holds after the last program is missing for the next one. Half of what is meant for it gone: a new sandbox.
+        if rested is None or box.last and box.held() > box.fixed + (int(job.get('base') or 0) + SPARE // 2 << 20):
             self.drop()
             box, rested = self.sandbox(), -1
+        before = box.kernel() if os.path.exists(HOME + '/measure') else None
         p = self.program = Program(box, job, uid, keep_first)
         broken = None
         try:
             while not p.ended:
                 for kind, content in self.line.frames():
                     self.during(kind, content)
-                reads = [self.line.inn, box.answers] + [fd for fd in (p.stdout, p.stderr) if fd is not None]
+                now = time.monotonic()
+                due = p.looked + (QUICK if p.rising or now - p.born < FIRST else TICK)
+                held = [t for t in p.hold.values() if t > now]
+                reads = [self.line.inn, box.answers] + [getattr(p, x) for x in ('stdout', 'stderr') if getattr(p, x) is not None and p.hold.get(x, 0) <= now]
                 writes = [p.stdin] if p.stdin is not None and p.waiting else []
-                r, w, _ = select.select(reads, writes, [], QUICK if time.monotonic() - p.born < FIRST else TICK)
+                r, w, _ = select.select(reads, writes, [], max(0, min([due, *held]) - now))
                 if p.stdout in r:
                     p.drain('stdout', self.line, pass_on)
                 if p.stderr in r:
@@ -610,7 +665,7 @@ class Warden:
                     if row[0] != 'end':
                         raise Broken('the room says something else')
                     p.ended = [int(x) for x in row[1:4]]
-                else:
+                elif time.monotonic() >= due or p.reason:
                     p.watch()
         except Broken as e:
             broken = str(e)
@@ -620,6 +675,10 @@ class Warden:
             while getattr(p, which) is not None and p.drain(which, self.line, pass_on):
                 pass
         last['totalCpuMs'] = round(box.cpu() - p.first_cpu, 1)
+        after = before and box.kernel()
+        if after:
+            last['kernel'] = [round(b - a, 1) for a, b in zip(before, after)]
+            last['heap'] = box.memory('anon')
         code, sig, rss = p.ended or (None, 0, 0)
         if p.reason:
             end = p.reason
@@ -646,6 +705,8 @@ class Warden:
     def during(self, kind, content):
         """Orders while a program runs."""
         p = self.program
+        if kind in 'il':      # somebody speaks with the program, so its next word goes on at once
+            p.heard, p.hold = {}, {}
         if kind == 'i':
             if p.stdin is None or p.ended:
                 self.line.send('a', struct.pack('>I', len(content)))
@@ -671,8 +732,8 @@ class Warden:
             raise Broken('the room is set to measuring, so it takes no program of a visitor')
         if self.unfit:
             raise Broken('no group of its own with limits: ' + self.unfit)
-        cores = sorted(os.sched_getaffinity(0))
-        self.core = cores[job['core'] % len(cores)] if isinstance(job.get('core'), int) else None
+        have = sorted(os.sched_getaffinity(0))
+        self.cores = {have[int(i) % len(have)] for i in job.get('cores') or []}
         self.extra = [x for x in MEASURED if x in job.get('flags', [])] if os.path.exists(HOME + '/measure') else []
         self.talk = job.get('talk') is True
         self.files = {}
@@ -681,7 +742,7 @@ class Warden:
                 raise Broken('a file with that name is not taken')
             self.files[name.encode()] = (0o644, text.encode())
         box = self.sandbox()
-        self.line.send('r', {'v': VERSION, 'walls': box.walls, 'own': os.getuid(), 'base': box.base, 'core': self.core, **({'seen': box.seen, 'call': box.call} if self.talk else {})})
+        self.line.send('r', {'v': VERSION, 'walls': box.walls, 'own': os.getuid(), 'base': box.base, 'cores': sorted(self.cores), **({'seen': box.seen, 'call': box.call} if self.talk else {})})
 
     def compile(self, job):
         words = []
@@ -725,9 +786,15 @@ class Warden:
                         self.line.send('a', struct.pack('>I', len(content)))
                     elif kind not in 'ek':
                         raise Broken('an order out of turn')
-                except (Broken, OSError, ValueError, KeyError) as e:
-                    self.drop()
+                except (Broken, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as e:
+                    stays = isinstance(e, Stays)
+                    try:
+                        self.drop()
+                    except Stays:
+                        stays = True
                     self.line.send('!', {'why': '%s: %s' % (type(e).__name__, e), **({'log': e.log} if getattr(e, 'log', None) else {})})
+                    if stays:
+                        raise SystemExit(1)
 
 
 if __name__ == '__main__':
