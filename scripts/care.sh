@@ -34,7 +34,7 @@ unset CDPATH GLOBIGNORE BASH_ENV ENV
 
 readonly IDS=(pip-cache npm-cache apt-cache journal old-logs site-logs join-uploads ollama old-snaps)
 readonly NAMES=(sid-be-consumer sid-be-editor face-service sid-be)     # the API last
-readonly MOST=2400                                                     # seconds for a whole job
+MOST=2400                                                              # seconds for a whole job
 readonly KEEP_JOBS=50
 readonly JOURNAL_KEEPS=$(( 200 * 1024 * 1024 ))
 readonly NO_RIGHTS='This needs administrator rights, and the server does not give them to the site.'
@@ -225,6 +225,7 @@ line() {   # step, words, bytes, true|false
 first_line() {   # words of the order: kind and ids
   local kind=$1 ids='' i
   shift
+  if [[ $kind == deploy ]]; then set --; fi
   for i in "$@"; do js "$i"; ids+=${ids:+,}$J; done
   js "$(says "$kind" "$@")"
   now
@@ -328,18 +329,28 @@ running() {   # pip | npm | apt | joining
 
 pattern() { local s=$1 c i; Q=''; for (( i = 0; i < ${#s}; i++ )); do c=${s:i:1}; case $c in [\*\?\[\\]) Q+="\\$c" ;; *) Q+=$c ;; esac; done; }
 
-# Everything that is open, loaded, run or stood in at a path or below it, as `/proc/<pid>/… <target>`.
+# Links of processes that lead to something, as `/proc/<pid>/… <target>`, into USES: places, `--`, what
+# find should look for. Processes vanish all the time, so how find ends says little. It says `/proc` itself
+# as its very last place, and only if that came it has seen everything. Else nobody can tell, and WHY says so.
+links() {
+  local -a at=()
+  while [[ $1 != -- ]]; do at+=("$1"); shift; done
+  shift
+  limit 60
+  local -a how=(timeout -k 5 "$LIMIT")
+  if has_root; then how=(sudo -n "${how[@]}"); fi
+  mapfile -d '' -t USES < <("${how[@]}" find "${at[@]}" "$R/proc" -maxdepth 1 \( -path "$R/proc" -printf 'all\0' -prune \) -o \( -type l \( "$@" \) -printf '%p %l\0' \) 2>/dev/null </dev/null || true)
+  if (( ${#USES[@]} )) && [[ ${USES[-1]} == all ]]; then unset 'USES[-1]'; return 0; fi
+  WHY='Who uses it could not be looked at, so it stays.'
+  return 1
+}
+# Everything that is open, loaded, run or stood in at a path or below it.
 uses() {
   local -a at=()
   local d
   pattern "$1"
   for d in "$R"/proc/[0-9]*; do at+=("$d/fd" "$d/map_files" "$d/cwd" "$d/exe"); done
-  USES=()
-  (( ${#at[@]} )) || return 0
-  limit 60
-  local -a how=(timeout -k 5 "$LIMIT")
-  if has_root; then how=(sudo -n "${how[@]}"); fi
-  mapfile -d '' -t USES < <("${how[@]}" find "${at[@]}" -maxdepth 1 -type l \( -lname "$Q" -o -lname "$Q/*" \) -printf '%p %l\0' 2>/dev/null </dev/null || true)
+  links "${at[@]}" -- -lname "$Q" -o -lname "$Q/*"
 }
 pid_of() { PID=${1#"$R/proc/"}; PID=${PID%%/*}; }
 
@@ -347,14 +358,17 @@ pid_of() { PID=${1#"$R/proc/"}; PID=${PID%%/*}; }
 # log that was put aside until it is told.
 not_open() {
   local i
-  uses "$1"
   INODES=()
-  local -a links=() found=()
-  for i in "${USES[@]}"; do if [[ ${i%% *} == */fd/* ]]; then links+=("${i%% *}"); fi; done
-  (( ${#links[@]} )) || return 0
+  uses "$1" || return 1
+  local -a open=() found=()
+  for i in "${USES[@]}"; do if [[ ${i%% *} == */fd/* ]]; then open+=("${i%% *}"); fi; done
+  (( ${#open[@]} )) || return 0
   local -a how=()
   if has_root; then how=(sudo -n); fi
-  mapfile -t found < <("${how[@]}" stat -L -c %i -- "${links[@]}" 2>/dev/null </dev/null || true)
+  # The app comes last: then it was told about all of them.
+  mapfile -t found < <("${how[@]}" stat -L -c %i -- "${open[@]}" "$APP" 2>/dev/null </dev/null || true)
+  if (( ${#found[@]} == 0 )) || [[ ${found[-1]} != "$(stat -c %i -- "$APP")" ]]; then WHY='Who uses it could not be looked at, so it stays.'; return 1; fi
+  unset 'found[-1]'
   for i in "${found[@]}"; do if [[ $i =~ ^[0-9]+$ ]]; then INODES+=(! -inum "$i"); fi; done
 }
 
@@ -366,6 +380,7 @@ targets() {
     pip-cache) T=("$HOME/.cache/pip") ;;
     npm-cache) T=("$HOME/.npm/_cacache" "$HOME/.nvm/.cache") ;;
     ollama) T=("$R/usr/share/ollama" "$R/usr/local/lib/ollama" "$R/usr/local/bin/ollama" "$HOME/.ollama" "$UNITS/ollama.service" "$UNITS/ollama.service.d") ;;
+    packages) T=("$CARE/before" "$CARE/part" "$CARE/broken") ;;
     *) T=() ;;
   esac
 }
@@ -461,7 +476,7 @@ look_old_logs() {
   local log=$R/var/log b total=0
   logs_in_place || { WHY=${WHY:-'The logs are not where they should be.'}; return; }
   WHY=''
-  not_open "$log"
+  not_open "$log" || return 0
   limit 60
   local -a how=(timeout -k 5 "$LIMIT")
   if has_root; then how=(sudo -n "${how[@]}"); fi
@@ -493,8 +508,8 @@ site_logs() { local f; LOGS=(); [[ ! -L $PM2DIR && ! -L $PM2DIR/logs ]] || retur
 # three hours was left behind by a restart. When the table can't be asked, nobody knows.
 joining() {
   local n i
+  uses "$APP/data/combine-uploads" || return 0
   WHY='Videos are being joined right now.'
-  uses "$APP/data/combine-uploads"
   scan
   for i in "${USES[@]}"; do pid_of "$i"; if [[ ${NAME[$PID]-} == ff* ]]; then return 0; fi; done
   [[ -f $APP/data/sid.db ]] || return 1
@@ -516,7 +531,7 @@ look_join_uploads() {
   local at=$APP/data/combine-uploads b total=0
   if [[ ! -e $at && ! -L $at ]]; then nothing; return; fi
   in_place "$at" || return 0
-  not_open "$at"
+  not_open "$at" || return 0
   while read -r b; do total=$(( total + b * 512 )); done < <(find "$at" "${old_uploads[@]}" "${INODES[@]}" -printf '%b\n' 2>/dev/null || true)
   BYTES=$total
   if (( total == 0 )); then nothing; return; fi
@@ -535,6 +550,7 @@ ollama_used() {
   fi
   printf -v hex ':%04X' "$port"
   scan
+  if [[ ! -r $R/proc/net/tcp ]]; then WHY='Who is connected to it could not be looked at, so it stays.'; return 0; fi
   for f in "$R/proc/net/tcp" "$R/proc/net/tcp6"; do
     [[ -r $f ]] || continue
     while read -r _ here there_ state _ _ _ _ _ inode _; do
@@ -544,18 +560,16 @@ ollama_used() {
     done <"$f"
   done
   if (( ${#clients[@]} )); then
-    limit 60
-    words=''
-    while read -r -d '' i; do
+    links "$R"/proc/[0-9]*/fd -- "${clients[@]:1}" || return 0
+    for i in "${USES[@]}"; do
       pid_of "$i"
-      words=found
       if ! is_ollama "$PID"; then i=${NAME[$PID]-a program}; WHY="${i%% *} is connected to it right now."; return 0; fi
-    done < <(sudo -n timeout -k 5 "$LIMIT" find "$R"/proc/[0-9]*/fd -maxdepth 1 -type l \( "${clients[@]:1}" \) -printf '%p\0' 2>/dev/null </dev/null || true)
-    if [[ -z $words ]]; then WHY='Something is connected to it right now.'; return 0; fi
+    done
+    if (( ${#USES[@]} == 0 )); then WHY='Something is connected to it right now.'; return 0; fi
   fi
   for f in "${THERE[@]}"; do
     [[ -d $f && $f != "$UNITS"/* ]] || continue
-    uses "$f"
+    uses "$f" || return 0
     for i in "${USES[@]}"; do
       pid_of "$i"
       if ! is_ollama "$PID"; then i=${NAME[$PID]-a program}; WHY="${i%% *} uses its files right now."; return 0; fi
@@ -635,9 +649,9 @@ clean_journal() {
 }
 clean_old_logs() {
   local log=$R/var/log b total=0
-  not_open "$log"
-  limit 600
   GOT=0
+  not_open "$log" || return 1
+  limit 600
   while read -r b; do if [[ $b =~ ^[0-9]+$ ]]; then total=$(( total + b * 512 )); fi; done < <(sudo -n timeout -k 10 "$LIMIT" find "$log" "${old_logs[@]}" ! -path "$log/journal/*" "${INODES[@]}" -delete -printf '%b\n' 2>/dev/null </dev/null || true)
   GOT=$total
   look_old_logs
@@ -656,7 +670,7 @@ clean_site_logs() {
 }
 clean_join_uploads() {
   local at=$APP/data/combine-uploads b total=0
-  not_open "$at"
+  not_open "$at" || return 1
   while read -r b; do total=$(( total + b * 512 )); done < <(find "$at" "${old_uploads[@]}" "${INODES[@]}" -delete -printf '%b\n' 2>/dev/null || true)
   GOT=$total
   look_join_uploads
@@ -735,6 +749,7 @@ do_clean() {
       continue
     fi
     WHY=''
+    line "$id" 'It is being cleaned.'
     if "clean_${id//-/_}"; then human "$GOT"; line "$id" "Done: $SIZE." "$GOT" true; good=$(( good + 1 ))
     else line "$id" "$WHY" "$GOT" false; bad=$(( bad + 1 )); fi
     sum=$(( sum + GOT ))
@@ -751,6 +766,253 @@ do_clean() {
   else finish failed "${CODE:-NOT_ALL}" "Not everything could be cleaned. $words" "$FREED"; fi
 }
 
+# ── Restarting ──────────────────────────────────────────────────
+
+stop() { finish failed "$1" "$2"; }
+
+row() {   # a program in the list of PM2: STATUS, PID and how often it was started, TIMES
+  local r name
+  STATUS='' PID='' TIMES=''
+  for r in "${ROWS[@]}"; do
+    read -r name STATUS _ TIMES _ _ PID _ <<<"$r"
+    if [[ $name == "$1" ]]; then return 0; fi
+  done
+  STATUS='' PID='' TIMES=''
+  return 1
+}
+
+ask_api() {   # a path: what the API on this machine answers, into OUT
+  limit 6
+  OUT=$(timeout -k 1 "$LIMIT" bash -c 'exec 3<>"/dev/tcp/127.0.0.1/$0" && printf "GET %s HTTP/1.0\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n" "$1" >&3 && cat <&3' "$PORT" "$1" </dev/null 2>/dev/null 9>&-) || return 1
+  [[ $OUT == HTTP/1.?' 200 '* ]]
+}
+# An answer alone says little: the old process may still have the port. Its age has to fit as well.
+answers() {   # the second it was restarted
+  ask_api /api/health || return 1
+  [[ $OUT =~ \"uptime\":([0-9]+) ]] && (( BASH_REMATCH[1] <= SECONDS - $1 + 1 ))
+}
+
+# Is a program up again? A new process, online, and after a while still the same one. The API has to
+# answer as well, in the end with something out of the database. AFTER is how long that took.
+up() {   # name, number of the process before, the second it was restarted
+  local name=$1 was=$2 from=$3 until=$(( SECONDS + 90 )) watch=8 pause=2 pid times since
+  if [[ $name == sid-be ]]; then watch=15; fi
+  if [[ -n $R ]]; then until=$(( SECONDS + 9 )) watch=2 pause=0.5; fi
+  while (( SECONDS < until )); do
+    sleep "$pause"
+    processes && row "$name" || continue
+    [[ $STATUS == online && $PID != "$was" && $PID != 0 ]] || continue
+    [[ $name != sid-be ]] || answers "$from" || continue
+    pid=$PID times=$TIMES since=$SECONDS
+    AFTER=$(( SECONDS - from ))
+    while (( SECONDS < since + watch )); do
+      sleep "$pause"
+      processes && row "$name" || continue 2
+      [[ $STATUS == online && $PID == "$pid" && $TIMES == "$times" ]] || continue 2
+    done
+    [[ $name != sid-be ]] || { answers "$from" && ask_api /api/stats; } || continue
+    return 0
+  done
+  return 1
+}
+seconds() { if (( $1 == 1 )); then J='1 second'; else J="$1 seconds"; fi; }
+
+do_restart() {
+  local what=$1 name was from bad='' down=''
+  local -a names=()
+  if ! pm2_lives || ! processes; then stop NOT_READY 'PM2 is not running, so nothing could be restarted.'; return; fi
+  for name in "${NAMES[@]}"; do
+    [[ $what == all || $what == "$name" ]] || continue
+    if ! row "$name"; then
+      if [[ $what != all ]]; then stop NOT_DONE "PM2 knows no $name on this server."; return; fi
+    elif [[ $what == all && $STATUS == stopped ]]; then line "$name" 'It was stopped on purpose, so it stays that way.'
+    else names+=("$name"); fi
+  done
+  if (( ${#names[@]} == 0 )); then stop NOT_DONE 'There is nothing PM2 could restart.'; return; fi
+  for name in "${names[@]}"; do
+    row "$name" || true
+    was=$PID from=$SECONDS
+    line "$name" 'It is being restarted.'
+    pm2 120 restart "$name" || true
+    if up "$name" "$was" "$from"; then
+      if [[ $name == sid-be ]]; then seconds "$AFTER"; line "$name" "It answers again, after $J." '' true; else line "$name" 'It runs again.' '' true; fi
+    elif [[ $name == sid-be ]] && ! ask_api /api/health; then down=yes; line "$name" 'It does not answer.' '' false
+    else bad+="${bad:+, }$name"; line "$name" 'It does not stay up.' '' false; fi
+    processes || true
+  done
+  if [[ -n $down ]]; then stop DOWN 'The API does not answer. Over SSH, this shows why: pm2 logs sid-be --lines 50'
+  elif [[ -n $bad ]]; then stop NOT_UP "Not everything came up again: $bad."
+  elif [[ $what == all ]]; then finish done '' 'Everything runs again.'
+  else finish done '' "$what runs again."; fi
+}
+
+# ── A new version ───────────────────────────────────────────────
+
+# Until the new version has proved itself, the one before waits whole beside it: its commit in the
+# file `deploying`, its packages as a copy in `before`. Going back is a git reset and two renames and
+# needs neither the network nor npm. The database is never touched on the way back.
+DEPLOY='' RESTARTED='' OLD=''
+declare -a HAD=()
+
+do_deploy() {
+  local again=${1-} target title half='' need r name was from i
+  local -A before=() online=()
+  if [[ -z $NODE || -z $NPM ]] || ! has git; then stop NOT_READY 'Node, npm or git could not be found, so nothing was changed.'; return; fi
+  if ! pm2_lives || ! processes; then stop NOT_READY 'PM2 is not running, so nothing was changed.'; return; fi
+  if ! in_git 20 rev-parse --verify 'HEAD^{commit}'; then stop NOT_READY 'git does not know which version lies here, so nothing was changed.'; return; fi
+  OLD=$OUT
+  if [[ -e $APP/.git/index.lock ]]; then stop NOT_READY 'git was cut off earlier and has left its lock behind, .git/index.lock. Nothing was changed.'; return; fi
+  if [[ -L $APP/node_modules ]]; then stop NOT_READY 'The folder with the packages is a link, so nothing was changed.'; return; fi
+  if ! in_git 120 fetch --quiet origin +refs/heads/main:refs/remotes/origin/main || ! in_git 20 rev-parse --verify 'refs/remotes/origin/main^{commit}'; then
+    stop NOT_FETCHED 'GitHub could not be reached, so nothing was changed.'; return
+  fi
+  target=$OUT
+  # An earlier one died in the middle, in a power cut for example: what it kept is the good version, not what lies there now.
+  if [[ -d $CARE/before && $(cat -- "$CARE/deploying" 2>/dev/null || true) =~ ^([0-9a-f]{40})$ ]] && in_git 20 cat-file -e "${BASH_REMATCH[1]}^{commit}"; then
+    OLD=${BASH_REMATCH[1]} half=yes
+    line look 'An earlier try broke off in the middle. This one goes on from the version before it.'
+  fi
+  running_version || VERSION=''
+  if [[ -z $again && -z $half && $target == "$OLD" && $target == "$VERSION" ]]; then finish done NOTHING_NEW 'The newest version runs already.'; return; fi
+  in_git 20 log -1 --format=%s "$target" -- || true
+  title=${OUT:0:200}
+  line version "It is this one: $title"
+
+  need=$(( 300 * 1024 * 1024 ))
+  if [[ -z $half && -d $APP/node_modules ]]; then size_of me "$APP/node_modules"; need=$(( need + ${BYTES:-0} )); fi
+  if free_room "$APP" && (( FREE < need )); then
+    human "$FREE"; r=$SIZE; human "$need"
+    stop NO_ROOM "There is too little room: $r are free, and $SIZE are needed. Clean the disk first. Nothing was changed."; return
+  fi
+
+  if [[ -z $half ]]; then
+    line keep 'The version that runs now is put aside.'
+    for r in "$CARE/before" "$CARE/part" "$CARE/broken"; do
+      if [[ -e $r || -L $r ]] && ! delete packages "$r" me; then stop NOT_READY 'What an earlier deploy left behind could not be deleted. Nothing was changed.'; return; fi
+    done
+    if [[ -d $APP/node_modules ]] && ! { me 400 cp -a -- "$APP/node_modules" "$CARE/part" && mv -T -- "$CARE/part" "$CARE/before"; }; then
+      delete packages "$CARE/part" me || true
+      stop NOT_READY 'The packages could not be copied. Nothing was changed.'; return
+    fi
+    if ! { (umask 077; printf '%s\n' "$OLD" >"$CARE/deploying"); } 2>/dev/null; then
+      delete packages "$CARE/before" me || true
+      stop NO_ROOM 'The disk is full. Nothing was changed.'; return
+    fi
+  fi
+  HAD=("${ROWS[@]}")
+  DEPLOY=yes
+
+  line files 'The new files come.'
+  if ! in_git 60 reset --hard --quiet "$target"; then go_back 'The new files could not be put in place.'; return; fi
+  line packages 'The packages are installed. This can take some minutes.'
+  if ! install; then
+    if late; then go_back 'Installing the packages took too long.'; else go_back "The packages could not be installed${NPM_SAID:+ ($NPM_SAID)}."; fi
+    return
+  fi
+
+  for r in "${HAD[@]}"; do name=${r%% *}; row "$name" || true; before[$name]=$PID; if [[ $STATUS == online ]]; then online[$name]=yes; fi; done
+  line programs 'The programs are restarted.'
+  RESTARTED=yes
+  from=$SECONDS
+  pm2 240 startOrRestart ecosystem.config.cjs --update-env || true
+  if ! up sid-be "${before[sid-be]:-0}" "$from"; then go_back 'The new version does not answer.'; return; fi
+  seconds "$AFTER"; line sid-be "It answers, after $J." '' true
+  # The others count too, if they ran before.
+  for name in sid-be-consumer sid-be-editor; do
+    [[ -n ${online[$name]-} ]] || continue
+    if ! up "$name" "${before[$name]}" "$from"; then go_back "$name does not stay up with the new version."; return; fi
+    line "$name" 'It runs.' '' true
+  done
+  DEPLOY=''
+  rm -f -- "$CARE/deploying"
+  save_list
+  delete packages "$CARE/before" me || true
+  finish done '' "The newest version runs: $title"
+}
+
+install() {
+  local l rc=1
+  NPM_SAID=''
+  limit 720
+  while IFS= read -r l; do
+    l=${l%$'\r'}
+    case $l in
+      'care rc '*) rc=${l##* }; break ;;
+      *'[database copy] '*) line copy "Copy of the database: ${l#*'[database copy] '}" ;;
+      'npm error code '*|'npm ERR! code '*) if [[ ${l##* } =~ ^[A-Z0-9_]{2,30}$ ]]; then NPM_SAID=${l##* }; fi ;;
+    esac
+  done < <(umask 022; cd -- "$APP"; x=0; timeout -k 10 "$LIMIT" "${RUN[@]}" "$NPM" install --omit=dev --no-audit --no-fund </dev/null 2>&1 || x=$?; printf '\ncare rc %s\n' "$x")
+  RC=$rc
+  return "$rc"
+}
+
+# What PM2 starts after the whole server was off. Never a shorter list than the one it has.
+save_list() {
+  local n
+  n=$(timeout -k 5 20 "$NODE" -e 'console.log(JSON.parse(require("fs").readFileSync(0, "utf8")).length)' <"$PM2DIR/dump.pm2" 2>/dev/null) || n=0
+  n=${n%$'\r'}
+  if ! processes || (( ${#ROWS[@]} < n )); then line programs 'PM2 knows fewer programs now than it has written down, so its list stays as it was.'
+  else pm2 60 save || line programs 'PM2 could not write down its list.'; fi
+}
+
+go_back() {   # why
+  local why=$1 name r was from bad=''
+  trap '' TERM INT
+  DEPLOY=back
+  MOST=$(( SECONDS + 900 ))                          # it has its own time
+  line back "$why The version before is put back." '' false
+  in_git 60 reset --hard --quiet "$OLD" || bad=yes
+  if [[ -d $CARE/before ]]; then
+    if [[ -e $CARE/broken ]]; then delete packages "$CARE/broken" me || true; fi
+    if [[ -e $APP/node_modules ]]; then mv -T -- "$APP/node_modules" "$CARE/broken" 2>/dev/null || bad=yes; fi
+    if [[ -e $APP/node_modules ]] || ! mv -T -- "$CARE/before" "$APP/node_modules" 2>/dev/null; then bad=yes; fi
+  fi
+  if [[ -n $bad ]]; then
+    DEPLOY=''
+    stop "$(if [[ -n $RESTARTED ]]; then printf DOWN; else printf BROKE; fi)" "$why The version before could not be put back whole. Over SSH: cd ~/${APP##*/} && git reset --hard ${OLD:0:12} && npm install --omit=dev && pm2 restart all"
+    return
+  fi
+  rm -f -- "$CARE/deploying"
+  if [[ -z $RESTARTED ]]; then
+    DEPLOY=''
+    delete packages "$CARE/broken" me || true
+    finish failed WENT_BACK "$why The version before runs on, it was never stopped."
+    return
+  fi
+  processes || true
+  for r in "${ROWS[@]}"; do      # what only the new version has
+    name=${r%% *}
+    if [[ $name == sid-be* && " ${HAD[*]%% *} " != *" $name "* ]]; then pm2 60 delete "$name" || true; fi
+  done
+  row sid-be || true
+  was=${PID:-0} from=$SECONDS
+  pm2 240 startOrRestart ecosystem.config.cjs --update-env || true
+  DEPLOY=''
+  if up sid-be "$was" "$from"; then
+    delete packages "$CARE/broken" me || true
+    finish failed WENT_BACK "$why The version before runs again. The database stays as it is."
+  else
+    stop DOWN "$why The version before does not answer either. Over SSH, this shows why: pm2 logs sid-be --lines 50"
+  fi
+}
+
+# What lies on GitHub, for the page: { id, title, at, behind }, or null when it can't be found out.
+newest() {
+  local id
+  J=null
+  runtime
+  processes || true
+  if has git && running_version && in_git 20 ls-remote --exit-code origin refs/heads/main && [[ $OUT =~ ^([0-9a-f]{40})[[:space:]] ]]; then
+    id=${BASH_REMATCH[1]}
+    # The commits are fetched, but no branch moves and nothing is unpacked.
+    if in_git 10 cat-file -e "$id^{commit}" || in_git 60 -c gc.auto=0 -c maintenance.auto=false fetch --quiet --no-tags --no-write-fetch-head --refmap= origin refs/heads/main; then
+      version_json "$id"
+      if [[ $J != null ]]; then if in_git 20 rev-list --count "$VERSION..$id" && [[ $OUT =~ ^[0-9]+$ ]]; then J+=",\"behind\":$OUT}"; else J=null; fi; fi
+    fi
+  fi
+  printf '{"newest":%s}\n' "$J"
+}
+
 # ── One job at a time ───────────────────────────────────────────
 
 # Nobody waits for a job: whoever pressed second hears so at once. Only somebody who just looks at the
@@ -762,7 +1024,7 @@ lock() {
     if flock -n 9; then return 0; fi
     if at_work; then return 1; fi
   done
-  return 1
+  return 2
 }
 at_work() {   # who holds the lock? BUSY is its job, empty for the deploy of GitHub; fails when nobody does
   local f
@@ -788,6 +1050,12 @@ order() {
         for j in "${IDS[@]}"; do if [[ $i == "$j" ]]; then known=yes; fi; done
         [[ -n $known ]] || { WHY='That is not on the list of what can be cleaned.'; return 1; }
       done ;;
+    restart)
+      (( $# == 1 )) || { WHY="Which one? ${NAMES[*]} all"; return 1; }
+      if [[ $1 == all ]]; then return 0; fi
+      for j in "${NAMES[@]}"; do if [[ $1 == "$j" ]]; then return 0; fi; done
+      WHY='That is not one of the programs of this site.'; return 1 ;;
+    deploy) (( $# == 0 )) || [[ $# == 1 && $1 == again ]] || { WHY='A deploy takes the newest version, or that one again: `deploy again`.'; return 1; } ;;
     *) WHY='That is not one of its orders. `bash scripts/care.sh help` lists them.'; return 1 ;;
   esac
 }
@@ -801,7 +1069,9 @@ start() {
   missing
   if (( ${#LACKS[@]} )); then js "This is missing on the server: ${LACKS[*]}"; printf '{"refused":%s}\n' "$J"; return 64; fi
   if ! care_folder 2>/dev/null; then printf '{"refused":"The folder for the jobs could not be made."}\n'; return 64; fi
-  if ! lock; then
+  lock || i=$?
+  if (( ${i:-0} == 2 )); then printf '{"refused":"The server could not be asked just now. Please try again."}\n'; return 64; fi
+  if (( ${i:-0} )); then
     or_null "$BUSY"; printf '{"busy":%s}\n' "$J"
     return 75
   fi
@@ -845,6 +1115,10 @@ work() {
 }
 broke() {
   trap '' TERM INT
+  set +e
+  if [[ -z $ENDED && $DEPLOY == yes ]]; then
+    go_back "$(if [[ $CODE == STOPPED ]]; then printf 'Somebody ended this before it was done.'; else printf 'This broke off in the middle.'; fi)"
+  fi
   if [[ $CODE == STOPPED ]]; then finish failed STOPPED 'Somebody ended this before it was done.'
   else finish failed "${CODE:-BROKE}" 'This broke off in the middle. What is written above was done.'; fi
 }
@@ -955,6 +1229,8 @@ help() {
 care.sh looks after this server.
   state                    what can be done now, as JSON. Changes nothing
   clean <id> [<id> ...]    pip-cache npm-cache apt-cache journal old-logs site-logs join-uploads ollama old-snaps
+  restart <name> | all     sid-be sid-be-consumer sid-be-editor face-service
+  deploy [again]           the newest version of GitHub, and back to the one before if it doesn't answer
 One job runs at a time. It goes on when the line breaks off; data/care has what each one did.
 WORDS
 }
@@ -967,6 +1243,7 @@ main() {
   where
   case $1 in
     state) case ${2-} in quick|busy) state "$2" ;; *) state all ;; esac ;;
+    newest) newest ;;
     start) shift; start "$@" ;;
     work) shift; work "$@" ;;
     *)

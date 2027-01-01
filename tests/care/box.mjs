@@ -111,7 +111,7 @@ exec perl -MFcntl=:flock -e 'my ($fd, $wait) = @ARGV; open(my $f, "<&=", $fd) or
     throw new Error(`no end: ${fs.readFileSync(file(id), 'utf8')}`);
   };
   /** Everything that is there, as `<type> <size> <path>`, without what the script writes for itself. */
-  const all = () => sh('cd "$R" && find . \\( -path ./proc -o -path ./home/ubuntu/sid-be/data/care -o -path ./calls -o -path ./pm2-env -o -name sid.db-shm -o -name sid.db-wal \\) -prune -o \\( -type d -printf "d 0 %P\\0" -o -printf "%y %s %P\\0" \\)').split('\0').filter(Boolean).sort();
+  const all = () => sh('cd "$R" && find . \\( -path ./proc -o -path ./home/ubuntu/sid-be/data/care -o -path ./bin -o -path ./calls -o -path ./pm2-env -o -name sid.db-shm -o -name sid.db-wal \\) -prune -o \\( -type d -printf "d 0 %P\\0" -o -printf "%y %s %P\\0" \\)').split('\0').filter(Boolean).sort();
   const calls = () => (fs.existsSync(at('/calls')) ? fs.readFileSync(at('/calls'), 'utf8').split('\n').filter(Boolean) : []);
   return { R, root, home, app, at, real, env, put, folder, link, sh, there, tool, process: process_, gone, pm2, care, state, item, start, job, lines, file, calls, all, spawn: (args, options) => spawn(BASH, [`${app}/scripts/care.sh`, ...args], { cwd: root, env, ...options }) };
 }

@@ -169,3 +169,33 @@ test('outside of a made-up server it only works in /home/<user>', () => {
   assert.equal(code, 64);
   assert.match(err, /has to lie in \/home/);
 });
+
+test('when the look at who uses it is cut off, it stays', async () => {
+  const b = furnish();
+  films(b);
+  // the look at links in /proc ends before it has said anything, or in the middle: one that is ended, and a sudo that refuses
+  b.put('/var/log/held.1', 90 * KB);
+  b.put(`${b.app}/data/combine-uploads/open.mp4`, MB, { days: 2 });
+  b.process(42, ['/usr/sbin/somed'], { open: ['/var/log/held.1', '/home/ubuntu/sid-be/data/combine-uploads/open.mp4'] });
+  const before = b.all();
+  for (const how of ['exit 1', '"$@" | head -c 40; exit 124']) {
+    b.tool('sudo', `[[ $1 == -n ]] && shift\nif [[ "$*" == *find*-lname* ]]; then ${how}; fi\nexec "$@"`);
+    const items = Object.fromEntries(b.state().items.map((i) => [i.id, i]));
+    for (const id of ['old-logs', 'join-uploads', 'ollama']) assert.deepEqual([items[id].can, /could not be looked at/.test(items[id].why)], [false, true], `${id}, ${how}: ${items[id].why}`);
+    const job = await b.job('clean', 'old-logs', 'join-uploads', 'ollama');      // eslint-disable-line no-await-in-loop
+    assert.equal(job.code, 'NOT_DONE');
+    assert.deepEqual(b.all(), before);
+  }
+  // the second look, at the numbers of the files that are open, is refused
+  b.tool('sudo', `[[ $1 == -n ]] && shift\nif [[ $1 == stat ]]; then exit 1; fi\nexec "$@"`);
+  const second = Object.fromEntries(b.state().items.map((i) => [i.id, i]));
+  for (const id of ['old-logs', 'join-uploads']) assert.match(second[id].why, /could not be looked at/);
+  assert.equal((await b.job('clean', 'old-logs', 'join-uploads')).code, 'NOT_DONE');
+  assert.deepEqual(b.all(), before);
+  // and when it is cut off only after the service was stopped, it runs again
+  b.tool('sudo', `[[ $1 == -n ]] && shift\nif [[ "$*" == *find*-lname* && ! -e "${b.R}/proc/500" ]]; then exit 124; fi\nexec "$@"`);
+  const job = await b.job('clean', 'ollama');
+  assert.match(said(job, 'ollama').say, /could not be looked at.* Nothing was deleted\.$/);
+  assert.deepEqual(b.all(), before);
+  assert.ok(b.calls().includes('systemctl start ollama.service'));
+});
