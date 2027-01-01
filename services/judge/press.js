@@ -64,7 +64,7 @@ const WAITS = { cpuMs: PRESS.fence.startMs, wallMs: PRESS.makeMs + 5000 };
 /** The messages of the thread as promises. Every one of them is heard once, whether somebody waits for it already or not. */
 function mailbox(maker, order, spent) {
   const waiting = new Map(), here = new Map();
-  let trouble = null;
+  let trouble = null, over = false;
   const fail = (err) => { trouble ??= err; for (const w of waiting.values()) { clearTimeout(w.timer); w.no(err); } waiting.clear(); };
   const hear = (m) => {
     if (m.t === 'spent') return spent(m.ms);
@@ -78,13 +78,15 @@ function mailbox(maker, order, spent) {
   };
   return {
     begin: () => maker.begin(order, hear, fail),
-    send: (m) => maker.send(m),
+    // After the end the thread belongs to the next press. What this one still wanted to ask must not reach it, and no clock of
+    // this one may run on.
+    send: (m) => { if (!over) maker.send(m); },
     /** The next message of this kind. With `ms` the thread hangs when it takes longer than that. */
     next(t, ms = 0) {
       const [first, ...rest] = here.get(t) ?? [];
       if (first) { here.set(t, rest); return Promise.resolve(first); }
       const p = new Promise((yes, no) => {
-        if (trouble) { no(trouble); return; }
+        if (trouble || over) { no(trouble ?? new Stopped()); return; }
         waiting.set(t, { yes, no, timer: ms ? setTimeout(() => { maker.drop(); fail(new MakerError(`no ${t} after ${ms} ms`)); }, ms) : null });
       });
       p.catch(() => {});                               // whoever waits for it hears it anyway
@@ -92,7 +94,7 @@ function mailbox(maker, order, spent) {
     },
     /** A new process begins: nothing that the one before it said is waited for any more. */
     fresh() { for (const t of ['ready', 'answer', 'broken']) { waiting.delete(t); here.delete(t); } },
-    end() { for (const w of waiting.values()) clearTimeout(w.timer); waiting.clear(); maker.end(); },
+    end() { over = true; for (const w of waiting.values()) clearTimeout(w.timer); waiting.clear(); maker.end(); },
   };
 }
 
@@ -263,7 +265,7 @@ export async function press({ order, rooms, maker, tell, signal, gate = async ()
           p.write(line).catch(() => {});
           mail.send({ t: 'right', n });
           if (n + 1 < total) input(n + 1);             // made while the program works
-          const over = lookAfter(p), a = await Promise.race([answer, gone]);
+          const over = lookAfter(p), a = await Promise.race([answer, gone]).finally(over);
           slept = over();
           if (!a) { alive = false; break; }
           answer = null;
