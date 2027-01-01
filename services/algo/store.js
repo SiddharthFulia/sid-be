@@ -2,18 +2,21 @@
 // that comes while it is at work goes together in the next step. Reading is done here, on a connection that can only
 // read: every question is about one person and takes less than a few ms.
 
+import fs from 'fs';
 import zlib from 'zlib';
 import { Side } from '../../helpers/side.js';
 import { etagOf } from '../../helpers/asBytes.js';
 import logger from '../../helpers/logger.js';
 import { NoRoom } from '../diskRoom.js';
-import { LIMITS } from './config.js';
+import { FILE, LIMITS } from './config.js';
 import { AlgoError, busy, notYet } from './errors.js';
 import { openToRead, ready as prepared } from './file.js';
 import { questions } from './list.js';
 import { READS, runsSql } from './sql.js';
 
 const side = new Side('../services/algo/write.js', { idle: Infinity, heap: 96 });
+const log = new Side('../services/algo/settle.js', { idle: 60_000, heap: 32, nice: 5 });
+const sizeOf = (file) => { try { return fs.statSync(file).size; } catch { return 0; } };
 const AGAIN = 60_000, FRESH = 60_000, CUT = 250;
 const say = (what, err) => logger.error(`Algorithms: ${what}`, err.code ?? err.message);
 
@@ -50,7 +53,9 @@ export const slugFor = (id) => slugs.get(id) ?? null;
 
 // ── Writing ─────────────────────────────────────────────────────
 
-let line = [], going = false, cutting = null;
+let line = [], going = false, cutting = null, since = 0, settling = null;
+const SETTLE = 300;                   // writes, then the log is taken into the file (settle.js)
+const LONGEST = 64 * 1024 * 1024;     // with more in it the log is emptied, and who writes waits for that
 /** Does one deed of deeds.js. The promise is kept when it is on the disk. */
 export async function write(deed, given) {
   await ready();
@@ -70,6 +75,8 @@ async function go() {
     try {
       const { answers, ...more } = await side.run('batch', [some.map(({ deed, given }) => [deed, given])]);
       hear(more);
+      line.unshift(...some.splice(answers.length));
+      since += answers.length;
       some.forEach(({ deed, done, fail }, i) => {
         const { ok, no } = answers[i];
         if (!no) done(ok);
@@ -80,6 +87,11 @@ async function go() {
       say(`${some.length} changes could not be written`, err);
       const why = /^SQLITE_FULL/.test(err.code) ? new NoRoom('The server is short of room and can\'t keep anything new right now.') : busy();
       for (const { fail } of some) fail(why);
+    }
+    if (since >= SETTLE && !settling) {
+      since = 0;
+      settling = log.run('settle').catch((err) => { say('the log could not be taken into the file', err); }).finally(() => { settling = null; });
+      if (sizeOf(`${FILE}-wal`) > LONGEST) await side.run('cut').catch((err) => { say('the log could not be emptied', err); });
     }
   }
   going = false;
@@ -110,6 +122,7 @@ export async function close() {
   clearTimeout(cutting); cutting = null;
   if (!db) return;
   db.close(); db = null; q = null;
+  await settling; log.end();
   await side.run('end').catch(() => {});
   side.end();
 }
