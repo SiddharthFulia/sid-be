@@ -129,7 +129,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22.22.2
-      - run: bash scripts/judge-setup.sh install small go127
+      - run: bash scripts/judge-setup.sh install small go127 dotnet10
       - run: timeout 480 node tests/judge/room/measure.mjs
       # The server has two cores for everything: the rooms, their wardens and the judge itself.
       - name: The same on two cores, as on the server
@@ -178,7 +178,7 @@ jobs:
       - name: Which computer it is
         run: |
           uname -r; lscpu | grep -iE 'model name|vendor|mhz|^cpu\(s\)'; cat /sys/kernel/mm/transparent_hugepage/enabled
-          grep . /sys/devices/system/cpu/vulnerabilities/{meltdown,spectre_v1,spectre_v2,spec_store_bypass}
+          bash scripts/judge-setup.sh plan
       - run: bash scripts/judge-setup.sh install ${{ matrix.tools }}
       - name: Every version does the same things
         run: timeout 900 node tests/judge/room/languages.mjs ${{ matrix.run }}
