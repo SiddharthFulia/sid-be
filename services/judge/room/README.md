@@ -22,6 +22,14 @@ A visitor's program is compiled and run on this server. It sees its own input an
 The warden looks at both for every room before anything of a visitor gets in. If one is missing, `open()` fails with `NO_ROOM` and nothing runs. There
 is no switch to go on without. A room also ends with its connection: when the judge stops or crashes, systemd ends everything in it.
 
+What it looks at, each time: gVisor answers as the kernel (`kernel`), nothing can be reached (`network`), every folder of the compilers is read only,
+from the inside and in the list of the server's kernel (`readonly`), seven namespaces of its own (`apart`), both parts of gVisor have their own list of
+system calls (`locked`), all processes are in the group that is measured (`held`), the group has its limits (`limits`), and the service around all of it has
+its own limits, its list of system calls, no network and, where the setup may use sudo, a user of its own (`service`).
+
+A change that makes a wall stronger raises `VERSION` in `warden.py` and `room.js`: then nothing runs until the setup has run again. Any other difference
+between the installed room and this folder is told as `behind` by `judge-setup.sh state`.
+
 Walls need renewing. `judge-setup.sh renew` takes the newest gVisor from the list its makers sign, tries everything again and keeps the old one when
 something differs. Nothing does that by itself: the owner presses it in the Server tab, or switches the daily clock on there (`switch on`, off after
 the setup). After 90 days without a look at that list, no room opens.
