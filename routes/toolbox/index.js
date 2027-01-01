@@ -38,6 +38,7 @@
 import { Router } from 'express';
 import { requireKey } from '../../services/toolbox/key.js';
 import { editorErrors } from '../../controllers/editor/index.js';
+import { orderKey } from '../../services/queues/keys.js';
 import * as c from '../../controllers/toolbox/index.js';
 
 const toolbox = Router();
@@ -52,7 +53,7 @@ toolbox.get('/work/:id', c.getWork);
 toolbox.put('/work/:id', c.putWork);
 toolbox.delete('/work/:id', c.deleteWork);
 
-toolbox.post('/jobs', c.postJob);
+toolbox.post('/jobs', orderKey, c.postJob);
 toolbox.get('/jobs', c.listJobs);
 toolbox.get('/jobs/:id', c.getJob);
 toolbox.delete('/jobs/:id', c.deleteJob);

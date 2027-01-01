@@ -6,12 +6,13 @@ import { maybeVault } from '../../services/auth/vault.js';
 import { requireWorkspace } from '../../services/swarm/workspace.js';
 import * as c from '../../controllers/swarm/index.js';
 import { largeBody } from '../../services/limits/bodies.js';
+import { orderKey } from '../../services/queues/keys.js';
 
 const swarm = Router();
 swarm.use(requireWorkspace, maybeVault, c.countApiCall);
 
 swarm.get('/status', c.getStatus);
-swarm.post('/messages', largeBody('POST /swarm/messages'), c.postMessage);
+swarm.post('/messages', orderKey, largeBody('POST /swarm/messages'), c.postMessage);
 
 swarm.get('/chats', c.getChats);
 swarm.get('/chats/:chatId', c.getChat);

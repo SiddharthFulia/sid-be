@@ -2,7 +2,7 @@ import { success, error } from '../../helpers/res_helper.js';
 import { generateZskyVideo } from '../../services/aiVideo/zsky.js';
 import { generateGroqCaption } from '../../services/aiVideo/caption.js';
 import {
-  newVideoId, createInflightJob, getInflightJob, listInflightJobs, removeInflightJob,
+  newVideoId, addInflightJob, getInflightJob, listInflightJobs, removeInflightJob,
   setInflightVault, removeInflightJobs,
 } from '../../services/aiVideo/storage.js';
 import { isLeftover } from '../../services/aiVideo/leftovers.js';
@@ -35,7 +35,8 @@ import {
 } from '../../services/aiVideo/cloudinaryStore.js';
 import { classifyPrompt as classifyNsfw } from '../../services/auth/nsfwFilter.js';
 import { liesInVault } from '../../services/auth/vaultOnly.js';
-import { forgetMaker, noteMaker, seesAll } from '../../services/auth/madeBy.js';
+import { forgetMaker, seesAll } from '../../services/auth/madeBy.js';
+import { place } from '../../services/queues/keys.js';
 import { openRow } from '../../helpers/withoutPaths.js';
 import { isWorker } from '../../services/auth/workerKey.js';
 import { SentFile, isFile } from '../../services/limits/readLarge.js';
@@ -201,6 +202,7 @@ async function handleZsky(req, res, opts) {
 
   const elapsedMs = Date.now() - start;
   logger.info(`ZSKY RES | ${videoId} | ${elapsedMs}ms`);
+  place(req, 'video', () => ({ videoId }));
   return success(res, {
     success: true,
     videoId,
@@ -221,7 +223,7 @@ async function handleAsyncWorker(req, res, opts, role, originalProvider) {
   // so the Library and Cloudinary tags can distinguish 5090 Optimized vs
   // 5090 Beast even though both run on the same physical worker (role='local').
   const tagProvider = originalProvider || role;
-  const job = await createInflightJob({
+  const job = place(req, 'video', () => addInflightJob({
     provider: role,           // workers index by role; don't break that
     originalProvider: tagProvider,   // FE label, persisted on the job
     prompt: opts.prompt,
@@ -247,8 +249,7 @@ async function handleAsyncWorker(req, res, opts, role, originalProvider) {
     motionStrength: Number.isFinite(opts.motionStrength) ? Number(opts.motionStrength) : null,
     negativePrompt: typeof opts.negativePrompt === 'string' ? opts.negativePrompt.slice(0, 2000) : null,
     vault: opts.vault ? 1 : 0,
-  });
-  noteMaker(req, 'video', job.videoId);
+  }));
 
   const ws = await getWorkerStatus(role);
   const online = isWorkerOnline(ws);
@@ -664,7 +665,7 @@ export const postImageEnhance = async (req, res) => {
       sourceUrl = upload.url;
     }
 
-    const job = createImage({
+    const job = place(req, 'image', () => createImage({
       status: eng === 'cloud' ? 'processing' : 'queued',
       type, engine: eng, presetId: presetId || null,
       prompt, sourceUrl,
@@ -678,8 +679,7 @@ export const postImageEnhance = async (req, res) => {
       negativePrompt: typeof negativePrompt === 'string' && negativePrompt.trim() ? negativePrompt.trim() : null,
       vault: vaultFlag ? 1 : 0,
       startedAt: eng === 'cloud' ? new Date().toISOString() : null,
-    });
-    noteMaker(req, 'image', job.imageId);
+    }));
 
     if (eng === 'cloud') {
       startPicture(job.imageId);          // the page asks /status how far it is
