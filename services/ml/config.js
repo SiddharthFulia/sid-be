@@ -150,6 +150,7 @@ export const CARD = {
   slots:          int('ML_GPU_SLOTS', 4),                                // the most. How many it is the PC says with each beat
   lostMs:         int('ML_GPU_LOST_MS', 12 * SECOND),                    // a run the PC doesn't name among those at work, and of which it said nothing for so long
   busyMs:         int('ML_GPU_BUSY_MS', 10 * MINUTE),                    // waiting for a card that does something else, or is off
+  roomMs:         int('ML_GPU_ROOM_MS', 2 * HOUR),                       // waiting for a PC that only has no memory for it right now
   rooms:          9,                                                     // so often the PC may give one run back because its memory is needed, then the run ends or rests
   attempts:       3,                                                     // a PC that is closed or goes away in the middle of it is one
   rows:           { 't-sne': 50_000 },                                   // it compares all rows with each other. Every other model takes what a set has and `cells` allow

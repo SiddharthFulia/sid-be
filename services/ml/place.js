@@ -16,8 +16,8 @@ import { note } from './stream.js';
 const MINUTE = 60_000;
 export const PLACES = ['server', 'gpu'];
 export const otherThan = (lane) => (lane === 'gpu' ? 'server' : 'gpu');
-/** A place that is busy for now is counted as so much later. One that is off is never done. */
-const LATER = { busy: 5 * MINUTE, warm: 2 * MINUTE, rests: MINUTE, off: Infinity, closed: Infinity };
+/** A place that is busy for now is counted as so much later, and one without memory, which can last for hours, as later still. One that is off is never done. */
+const LATER = { busy: 5 * MINUTE, memory: 30 * MINUTE, warm: 2 * MINUTE, rests: MINUTE, off: Infinity, closed: Infinity };
 const GAIN = { ms: 20_000, part: 1 / 3, moves: 2 };
 
 // ── When it would be done ───────────────────────────────────────

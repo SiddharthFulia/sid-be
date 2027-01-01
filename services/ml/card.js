@@ -36,7 +36,7 @@ export const card = () => (isOn() ? { on: true, busy: gpu.jobs.length ? 'ml' : p
   : { on: false, busy: null, waits: null, temperature: null, warm: false, memoryFree: null, memoryTotal: null, models: pc.models, seenAt: pc.at || null });
 
 gpu.work = {
-  free: () => (!isOn() ? 'off' : pc.busy === 'other' || pc.waits ? 'busy' : pc.warm ? 'warm' : null),
+  free: () => (!isOn() ? 'off' : pc.busy === 'other' ? 'busy' : pc.waits ? 'memory' : pc.warm ? 'warm' : null),
   slots: () => Math.max(0, pc.slots - apart),
   /** It was lost to us, but the PC says that it still works on it: then nobody else gets it, and the next one goes first. */
   holds: (run) => run.workerId !== null && run.workerId === pc.workerId && pc.running.includes(run.id),

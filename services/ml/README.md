@@ -240,7 +240,7 @@ Feed     { want: [[pass, part], …], pass, passes, part, parts, window: { bytes
   A restart costs nobody the turn. Everybody stands where they stood before: who was served last is read from the table. For the first 60 s a run from before it is neither late nor away while nothing of it comes.
   Whoever isn't back yet, or listens and can't send yet, is passed over and asked again a few seconds later. And no run with `where: 'auto'` leaves the card's line in the first 30 s only because the PC hasn't spoken yet.
 - One run may work for 15 minutes in all on the server, 30 on the card, and its daily time counts as for any other. When the day's time is used up in the middle of it, it pauses (`why: 'time'`);
-  when the card is off or does something else for 10 minutes, too (`why: 'card'`).
+  when the card is off or does something else for 10 minutes, or the PC has no memory for it for 2 hours, too (`why: 'card'`).
 - What all its pieces weigh is asked at the order already: more than is left for today is refused with `PIECES_USED` then, and not in the middle.
 
 ### What the child needs from `src/ml/core/stream.js` (owner STREAM)
@@ -423,7 +423,7 @@ A trained model: 8 MB as JSON. What a pause keeps, the model and the rows for it
 | 507 | `FULL` (own room, or too many kept), `DISK_FULL` (everybody's room) | |
 | 500 | `FAILED` | |
 
-Codes of a run that failed: `MEMORY`, `TIMEOUT`, `BAD_NUMBERS` (the training ran away: NaN or infinite), `UNFIT`, `HOT`, `GPU_LOST`, `WAITED` (waited too long), `BUSY` (could not begin, twice),
+Codes of a run that failed: `MEMORY`, `TIMEOUT`, `BAD_NUMBERS` (the training ran away: NaN or infinite), `UNFIT`, `HOT`, `GPU_LOST`, `WAITED` (waited too long: 8 hours for a first start, 10 minutes for a card that is off or does something else, 2 hours for one whose PC only has no memory for it right now), `BUSY` (could not begin, twice),
 `LEFT` (paused for 3 days), `INTERRUPTED`, `FAILED`. Each has its sentence in `error`.
 
 ## The worker of the graphics card (`/api/gpu-worker/ml-*`, owner GPU)
@@ -436,7 +436,7 @@ One PC has one `workerId`, whatever number of processes it uses: the beat speaks
 
 | | Path | |
 |---|---|---|
-| POST | `/ml-beat` | every 20 s, also without work, and at once when `slots` or `running` change: `{ workerId, temperature, memoryFree, memoryTotal, busy: null \| 'ml' \| 'other', waits?: 'memory', warm?: true, slots?, running?: [runId], models: [slug], sets?: [id] }` → `{ ok: true, knows: ['ROOM'] }`. `knows`: the codes of `/ml-failed` that an older server would take for an end. `waits: 'memory'`: nobody new is sent, as with `busy: 'other'`. `slots`: how many runs it can have at work right now, those that are at work counted too; 0 = no new one. Without it: 1. A run in `running` that was lost here takes one of them until the PC has read 410 `LOST` for it or its result has come: after that `slots` is to come without it. The card counts as on for 60 s after it. `{ workerId, off: true }` when the worker closes |
+| POST | `/ml-beat` | every 20 s, also without work, and at once when `slots` or `running` change: `{ workerId, temperature, memoryFree, memoryTotal, busy: null \| 'ml' \| 'other', waits?: 'memory', warm?: true, slots?, running?: [runId], models: [slug], sets?: [id] }` → `{ ok: true, knows: ['ROOM'] }`. `knows`: the codes of `/ml-failed` that an older server would take for an end. `waits: 'memory'`: nobody new is sent, as with `busy: 'other'`, but who waits keeps the turn for up to 2 hours instead of 10 minutes. `slots`: how many runs it can have at work right now, those that are at work counted too; 0 = no new one. Without it: 1. A run in `running` that was lost here takes one of them until the PC has read 410 `LOST` for it or its result has come: after that `slots` is to come without it. The card counts as on for 60 s after it. `{ workerId, off: true }` when the worker closes |
 | GET | `/ml-next` | without the broker, when a slot is free: → `{ runId }` of the one whose turn it is, or `{ runId: null }` |
 | GET | `/ml-job/:runId?workerId=` | takes the run and → its pack. 410 `OVER` when it was stopped, deleted, or isn't waiting: ack and forget it |
 | GET | `/ml-piece/:runId/:pass/:part?workerId=` | a piece of a file. 200 with the pack and `X-Piece-Sum`, 204 after 10 s without one, and at once when the visitor has stopped the run (ask again: `stop: true` is in the answer to `/ml-progress`, and then the scores are still wanted), 409 `GIVE_BACK` (send `ml-keep` with `release`), 410 `OVER`. Asking for a piece says that all before it were learned |

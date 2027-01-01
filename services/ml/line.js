@@ -49,7 +49,7 @@ export class Lane {
    * jobs: who is at work. ahead: [{ id, window, … }] who sends pieces while they wait. slow: run → since when it makes room for others while its pieces come.
    * closed: { why, at } when the owner of the site switched the place off: nobody new begins, and nobody is ended for it.
    */
-  constructor(name, numbers) { Object.assign(this, { name, numbers, work: null, jobs: [], ahead: [], slow: new Map(), served: new Map(), aside: new Map(), pace: paces[name], places: new Map(), logged: new Map(), blockedSince: null, called: null, resends: false, closed: null, seen: null }); }
+  constructor(name, numbers) { Object.assign(this, { name, numbers, work: null, jobs: [], ahead: [], slow: new Map(), served: new Map(), aside: new Map(), pace: paces[name], places: new Map(), logged: new Map(), blockedSince: null, shutSince: null, called: null, resends: false, closed: null, seen: null }); }
 
   slots() { return this.work?.slots?.() ?? 1; }
   hasSlot() { return this.jobs.length < this.slots(); }
@@ -57,7 +57,7 @@ export class Lane {
   windowBytes() { return Math.floor(PIECES.windowBytes * Math.min(1, 2 / Math.max(1, this.slots()))); }
   jobOf(id) { return this.jobs.find((job) => job.run.id === id) ?? null; }
   aheadOf(id) { return this.ahead.find((one) => one.id === id) ?? null; }
-  /** null, or why nobody can begin: 'closed', 'off', 'busy', 'warm'. */
+  /** null, or why nobody can begin: 'closed', 'off', 'busy', 'memory', 'warm'. */
   blocked() { return this.closed ? 'closed' : this.work?.free() ?? null; }
 
   // ── Who stands there ──
@@ -192,15 +192,17 @@ export class Lane {
       for (const job of [...this.jobs]) job.beat();
       const blocked = this.blocked(), now = Date.now();
       this.blockedSince = blocked === 'off' || blocked === 'busy' ? this.blockedSince ?? now : null;
+      this.shutSince = blocked === 'memory' || this.blockedSince !== null ? this.shutSince ?? now : null;
       if (this.closed) { for (const { id } of [...this.ahead]) this.forget(id); this.called = null; } else { this.tooLong(this.look().list, now); this.lookAhead(this.look().list, now); }
       if (!blocked) this.fill();
       this.tellPlaces();
     } catch (err) { logger.error(`Machine learning: the line of the ${this.name}`, err.code ?? err.message); } finally { this.inTick = false; }
   }
-  /** Whoever waited too long for a first start, or for a card that is busy with something else. */
+  /** Whoever waited too long for a first start, or for a card that is off or busy with something else. When only its memory is missing it is there and comes back, so that may last far longer. */
   tooLong(list, now) {
+    const { busyMs = Infinity, roomMs = Infinity } = this.numbers, longer = (since, most, run) => since !== null && now - Math.max(since, run.queuedAt) > most;
     for (const run of list) {
-      const begun = run.startedAt !== null, blocked = this.blockedSince !== null && now - Math.max(this.blockedSince, run.queuedAt) > (this.numbers.busyMs ?? Infinity);
+      const begun = run.startedAt !== null, blocked = longer(this.blockedSince, busyMs, run) || longer(this.shutSince, roomMs, run);
       if (!blocked && (begun || now - run.createdAt < this.numbers.waitMs)) continue;
       if (blocked && run.kind === 'file' && run.pass + run.part > 0) this.pause(run, 'card'); else { close(run, { status: 'failed', code: 'WAITED' }); if (run.workerId) tables().q.awaits.run({ id: run.id, workerId: run.workerId }); }
       this.forget(run.id);
