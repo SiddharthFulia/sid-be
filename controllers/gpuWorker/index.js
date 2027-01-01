@@ -4,8 +4,11 @@ import {
   recordWorkerHeartbeat,
 } from '../../services/aiVideo/jobStore.js';
 import {
-  getInflightJob, updateInflightJob, removeInflightJob, getNextQueuedForRole,
+  getInflightJob, updateJobNow, removeInflightNow, nextQueuedNow,
 } from '../../services/aiVideo/storage.js';
+import { LANES, laneOf } from '../../services/queues/lanes.js';
+import { alive, claim, giveBack, settle } from '../../services/queues/messages.js';
+import { onGivenUp } from '../../services/queues/send.js';
 
 const VALID_ROLES = new Set(['worker', 'local']);
 function normalizeRole(role) {
@@ -34,6 +37,54 @@ import { isWorker } from '../../services/auth/workerKey.js';
 // Without a token set, only a computer for development lets everybody in.
 const checkAuth = (req) => (GPU_WORKER_TOKEN ? isWorker(req) : NODE_ENV !== 'production');
 
+// ─── Who has what (services/queues) ───────────────────────────────
+// A result counts once, and only from whoever has the work. What comes too late or twice gets a 200 with
+// `taken: false` and changes nothing: a 4xx would make the worker say that the job failed.
+
+/** Which attempt speaks. An older worker doesn't say. */
+const attemptOf = (req) => { const n = Number(req.body?.attempt ?? req.query?.attempt); return Number.isInteger(n) && n > 0 ? n : null; };
+/** The end of a job. Its row as it is now, or null when the answer is out already. */
+function end(req, res, [queue, key, state], missing, write) {
+  const why = state === 'finished' ? null : String(req.body?.error || 'unknown').split('\n')[0].slice(0, 200);
+  const r = settle(queue, key, { attempt: attemptOf(req), state, error: why }, write);
+  if (r.taken) return { ...r.row, taken: true };
+  if (r.there) { logger.info(`${LANES[queue].label}: ${key} was over already, or somebody else has it. Nothing changed`); success(res, { ok: true, taken: false }); } else error(res, missing, 404);
+  return null;
+}
+/** What a sign of life says, for the log of the order. */
+function heard(req) {
+  const { message, logLine, step, total, totalSteps, percent } = req.body ?? {}, all = Number(total ?? totalSteps);
+  const part = percent !== undefined ? Number(percent) / 100 : all > 0 ? Number(step) / all : NaN;
+  return { say: [message, logLine].find((s) => typeof s === 'string' && s), part: part >= 0 ? Math.min(part, 1) : null };
+}
+const lives = (req, queue, key, write) => alive(queue, key, attemptOf(req), write, heard(req));
+const notWanted = (res) => success(res, { ok: true, over: true });
+
+const NAME = /^[\w.:-]{1,80}$/, KEY = /^[\w.:-]{1,100}$/;
+/** { queue, key, worker }, or null when that is no question. */
+function asked(req) {
+  const { queue: name, jobId, worker } = req.body ?? {}, queue = laneOf(name);
+  const key = typeof jobId === 'string' || Number.isSafeInteger(jobId) ? String(jobId) : '';
+  return queue && LANES[queue].where === 'PC' && KEY.test(key) && typeof worker === 'string' && NAME.test(worker) ? { queue, key, worker } : null;
+}
+const NO_QUESTION = 'queue, jobId and worker are needed: 1 to 80 letters, digits or . : _ -';
+
+export const postClaim = (req, res) => {
+  if (!checkAuth(req)) return error(res, 'Invalid worker token', 401);
+  const q = asked(req);
+  if (!q) return error(res, NO_QUESTION, 400);
+  const answer = claim(q.queue, q.key, q.worker);
+  if (answer === undefined) return error(res, 'Nobody can claim anything yet', 404);      // without a code: go on as with a server that doesn't know this
+  if (!answer) return res.status(404).json({ status: false, message: 'There is no such job any more', code: 'NO_JOB' });
+  return success(res, answer);
+};
+export const postGiveBack = (req, res) => {
+  if (!checkAuth(req)) return error(res, 'Invalid worker token', 401);
+  const q = asked(req), attempt = attemptOf(req);
+  if (!q || !attempt) return error(res, `${NO_QUESTION}. And the attempt`, 400);
+  return success(res, { back: giveBack(q.queue, q.key, attempt, q.worker) });
+};
+
 export const postRegister = async (req, res) => {
   if (!checkAuth(req)) return error(res, 'Invalid worker token', 401);
   const { workerId, role } = req.body || {};
@@ -51,19 +102,16 @@ export const getNextJob = async (req, res) => {
   const role = normalizeRole(req.query.role || req.headers['x-worker-role']);
   await recordWorkerHeartbeat(workerId, role);
 
-  const job = await getNextQueuedForRole(role);
-  if (!job) return success(res, null);
-
-  await updateInflightJob(job.videoId, {
-    status: 'processing',
-    startedAt: new Date().toISOString(),
-    workerId,
-    attemptCount: (job.attemptCount || 0) + 1,
-  });
+  // An older worker doesn't say by what name it claims (`worker`), and then doesn't name its attempt either.
+  const name = NAME.test(req.query.worker ?? '') ? req.query.worker : null;
+  const job = nextQueuedNow(role), mine = job && claim('video', job.videoId, name);
+  if (!job || mine === null || mine?.claim === 'drop') return success(res, null);
+  updateJobNow(job.videoId, { status: 'processing', startedAt: new Date().toISOString(), workerId, attemptCount: (job.attemptCount || 0) + 1 });
 
   logger.info(`Dispatched ${job.videoId} → ${workerId} (${role})`);
   return success(res, {
     jobId: job.videoId,
+    ...(mine && { attempt: mine.attempt }),
     prompt: job.prompt,
     model: job.model || 'ltx-video',
     duration: job.duration,
@@ -98,14 +146,14 @@ export const postJobComplete = async (req, res) => {
 
   // Worker has already uploaded to Cloudinary. We just clear the in-flight record.
   const job = await getInflightJob(jobId);
-  if (!job) return error(res, 'Job not found', 404);
+  if (!job && !LANES.video.own(jobId)) return error(res, 'Job not found', 404);
 
   // Caption generation — the worker doesn't have the Groq key, so the BE
   // does it here using the job's original prompt. ZSky already does this
   // sync; for the 5090/Lightning lanes this fills the gap.
   // Fast (~200ms via Groq llama-3.1-8b-instant) so we run it inline.
   let caption = req.body?.caption ?? null;
-  if (!caption && job.generateCaption !== false) {
+  if (job && !caption && job.generateCaption !== false) {
     try {
       caption = await generateGroqCaption(job.prompt);
     } catch (e) {
@@ -116,33 +164,21 @@ export const postJobComplete = async (req, res) => {
   // Mirror the completed video into our local SQLite cache so the Library
   // tab can paginate / filter without paying the Cloudinary Search-API tax.
   // Failures here are non-fatal — Cloudinary remains the source of truth.
-  try {
-    recordVideo({
-      videoId: jobId,
-      publicId: jobId,
-      videoUrl,
-      prompt: job.prompt,
-      provider: job.originalProvider || job.provider,
-      model: job.model,
-      duration: job.duration,
-      aspectRatio: job.aspectRatio,
-      resolution: job.resolution,
-      style: job.style,
-      audio: !!job.audio,
-      caption,
-      bytes: req.body?.bytes ?? null,
-      createdAt: job.createdAt,
-      cloudinaryContext: {
-        prompt: job.prompt,
-        provider: job.originalProvider || job.provider,
-        caption: caption || '',
-      },
-    });
-  } catch (e) {
-    logger.error('recordVideo failed (non-fatal)', e.message);
-  }
-
-  await removeInflightJob(jobId);
+  // While the caption was written the same result may have come once more, so here it is decided.
+  const row = end(req, res, ['video', jobId, 'finished'], 'Job not found', () => {
+    try {
+      const provider = job.originalProvider || job.provider;
+      recordVideo({
+        videoId: jobId, publicId: jobId, videoUrl, prompt: job.prompt, provider, model: job.model, duration: job.duration,
+        aspectRatio: job.aspectRatio, resolution: job.resolution, style: job.style, audio: !!job.audio, caption,
+        bytes: req.body?.bytes ?? null, createdAt: job.createdAt, cloudinaryContext: { prompt: job.prompt, provider, caption: caption || '' },
+      });
+    } catch (e) {
+      logger.error('recordVideo failed (non-fatal)', e.message);
+    }
+    removeInflightNow(jobId);
+  });
+  if (!row) return undefined;
   logger.info(`Job ${jobId} completed by worker → ${videoUrl}${caption ? ' (with caption)' : ''}`);
 
   broadcastJobEvent(jobId, 'complete', {
@@ -160,8 +196,22 @@ export const postJobComplete = async (req, res) => {
   // render, so this is safe for every video completion.
   notifyCinemaChainOfCompletion(jobId);
 
-  return success(res, { ok: true, videoId: jobId, videoUrl, caption });
+  return success(res, { ok: true, videoId: jobId, videoUrl, caption, taken: true });
 };
+
+function videoFailed(job, errMsg) {
+  try {
+    recordFailure({ job, error: errMsg, workerId: job.workerId });
+  } catch (e) {
+    logger.error('Failed to record failure audit row', e.message);
+  }
+  // Cinema chain hook: if a job in an active render terminally
+  // failed, flip the render to failed so the page can show the
+  // error + the Resume button.
+  notifyCinemaChainOfFailure(job.videoId, errMsg);
+}
+// One whose time was over too often was failed by the server itself.
+onGivenUp(({ queue, key }) => { if (queue === 'video') getInflightJob(key).then((job) => job && videoFailed(job, job.error)).catch((err) => logger.warn(`Video ${key}: ${err.message}`)); });
 
 export const postJobFailed = async (req, res) => {
   if (!checkAuth(req)) return error(res, 'Invalid worker token', 401);
@@ -169,33 +219,24 @@ export const postJobFailed = async (req, res) => {
   if (!jobId) return error(res, 'jobId required', 400);
 
   const existing = await getInflightJob(jobId);
-  if (!existing) return error(res, 'Job not found', 404);
+  if (!existing) return LANES.video.own(jobId) ? success(res, { ok: true, taken: false }) : error(res, 'Job not found', 404);
 
   const attemptCount = existing.attemptCount || 0;
   const shouldRequeue = requeue && attemptCount < 2;
 
-  const job = await updateInflightJob(jobId, {
+  const job = end(req, res, ['video', jobId, shouldRequeue ? 'queued' : 'failed'], 'Job not found', () => updateJobNow(jobId, {
     status: shouldRequeue ? 'queued' : 'failed',
     error: errMsg || 'unknown error',
     attemptCount: attemptCount + 1,
     completedAt: shouldRequeue ? null : new Date().toISOString(),
     workerId: shouldRequeue ? null : existing.workerId,
     startedAt: shouldRequeue ? null : existing.startedAt,
-  });
+  }));
+  if (!job) return undefined;
 
   // Permanent failures land in the audit table so the FE Failures tab can
   // show them (and we keep history even if the job row is later evicted).
-  if (!shouldRequeue) {
-    try {
-      recordFailure({ job: existing, error: errMsg, workerId: existing.workerId });
-    } catch (e) {
-      logger.error('Failed to record failure audit row', e.message);
-    }
-    // Cinema chain hook: if a job in an active render terminally
-    // failed, flip the render to failed so the page can show the
-    // error + the Resume button.
-    notifyCinemaChainOfFailure(jobId, errMsg);
-  }
+  if (!shouldRequeue) videoFailed(existing, errMsg);
 
   logger.warn(`Job ${jobId} failed (attempt ${attemptCount + 1}/3): ${errMsg}. ${shouldRequeue ? 'Requeued.' : 'Final.'}`);
 
@@ -222,18 +263,8 @@ export const postJobProgress = async (req, res) => {
   if (typeof step === 'number') updates.progressStep = step;
   if (typeof totalSteps === 'number') updates.progressTotal = totalSteps;
 
-  // Auto-promote queued → processing on first progress ping. The HTTP-polling
-  // path (getNextJob) sets this when handing the job to the worker, but the
-  // broker-push path doesn't — worker just yanks from RabbitMQ and starts
-  // work. Without this, the FE card stays stuck on 'Queued' until completion.
-  // Same auto-promote behaviour as postImageProgress / postLipsyncProgress.
-  try {
-    const existing = await getInflightJob(jobId);
-    if (existing && existing.status === 'queued') {
-      updates.status = 'processing';
-      if (!existing.startedAt) updates.startedAt = new Date().toISOString();
-    }
-  } catch { /* lookup failure → skip promote, non-fatal */ }
+  // The first sign of life also says that somebody has begun: alive() writes that down.
+  if (!lives(req, 'video', jobId)) return LANES.video.own(jobId) ? notWanted(res) : error(res, 'Job not found', 404);
 
   // Log lines route through the shared job_logs table (logStore) so the
   // `jobs` row itself stays lean. Worker streams human-readable lines
@@ -244,7 +275,7 @@ export const postJobProgress = async (req, res) => {
 
   if (!Object.keys(updates).length) return success(res, { ok: true });
 
-  const job = await updateInflightJob(jobId, updates);
+  const job = updateJobNow(jobId, updates);
   if (!job) return error(res, 'Job not found', 404);
   broadcastJobEvent(jobId, 'progress', {
     status: job.status,
@@ -264,21 +295,9 @@ export const postJobProgress = async (req, res) => {
 export const postImageProgress = async (req, res) => {
   if (!checkAuth(req)) return error(res, 'Invalid worker token', 401);
   const { imageId, logLine, status } = req.body || {};
-  if (!imageId) return error(res, 'imageId required', 400);
+  // The first word says that somebody has begun. A picture that is finished stays finished.
+  if ((logLine || status === 'processing') && !lives(req, 'image', imageId)) return notWanted(res);
   if (logLine) appendImageLog(imageId, String(logLine));
-
-  // Promote queued → processing on first log (worker has the job in hand).
-  // Explicit status field from the worker still wins if provided.
-  if (status === 'processing') {
-    updateImage(imageId, { status: 'processing', startedAt: new Date().toISOString() });
-  } else if (logLine) {
-    // Read current row; if still queued, flip.
-    const { getImage } = await import('../../services/aiVideo/enhancedImageStore.js');
-    const row = getImage(imageId);
-    if (row && row.status === 'queued') {
-      updateImage(imageId, { status: 'processing', startedAt: new Date().toISOString() });
-    }
-  }
   return success(res, { ok: true });
 };
 
@@ -287,12 +306,12 @@ export const postImageComplete = (req, res) => {
   if (!checkAuth(req)) return error(res, 'Invalid worker token', 401);
   const { imageId, outputUrl } = req.body || {};
   if (!imageId || !outputUrl) return error(res, 'imageId and outputUrl required', 400);
-  const row = updateImage(imageId, {
+  const row = end(req, res, ['image', imageId, 'finished'], 'Image not found', () => updateImage(imageId, {
     status: 'completed',
     outputUrl,
     completedAt: new Date().toISOString(),
-  });
-  if (!row) return error(res, 'Image not found', 404);
+  }));
+  if (!row) return undefined;
   logger.info(`Image ${imageId} completed by worker → ${outputUrl}`);
   return success(res, row);
 };
@@ -301,12 +320,12 @@ export const postImageFailed = (req, res) => {
   if (!checkAuth(req)) return error(res, 'Invalid worker token', 401);
   const { imageId, error: errMsg } = req.body || {};
   if (!imageId) return error(res, 'imageId required', 400);
-  const row = updateImage(imageId, {
+  const row = end(req, res, ['image', imageId, 'failed'], 'Image not found', () => updateImage(imageId, {
     status: 'failed',
     error: String(errMsg || 'unknown').slice(0, 800),
     completedAt: new Date().toISOString(),
-  });
-  if (!row) return error(res, 'Image not found', 404);
+  }));
+  if (!row) return undefined;
   logger.warn(`Image ${imageId} failed: ${errMsg}`);
   return success(res, row);
 };
@@ -316,12 +335,7 @@ export const postLipsyncProgress = (req, res) => {
   if (!checkAuth(req)) return error(res, 'Invalid worker token', 401);
   const { jobId, logLine } = req.body || {};
   if (!jobId || !logLine) return error(res, 'jobId + logLine required', 400);
-  // Auto-flip queued→processing on first log
-  const existing = updateLipsyncJob(jobId, {});
-  if (existing && existing.status === 'queued') {
-    updateLipsyncJob(jobId, { status: 'processing', startedAt: new Date().toISOString() });
-  }
-  appendLipsyncLog(jobId, logLine);
+  if (!lives(req, 'lipsync', jobId, () => appendLipsyncLog(jobId, logLine))) return notWanted(res);
   return success(res, { ok: true });
 };
 
@@ -329,12 +343,12 @@ export const postLipsyncComplete = (req, res) => {
   if (!checkAuth(req)) return error(res, 'Invalid worker token', 401);
   const { jobId, outputUrl, durationMs, bytes } = req.body || {};
   if (!jobId || !outputUrl) return error(res, 'jobId + outputUrl required', 400);
-  const row = updateLipsyncJob(jobId, {
+  const row = end(req, res, ['lipsync', jobId, 'finished'], 'Lipsync job not found', () => updateLipsyncJob(jobId, {
     status: 'completed', outputUrl,
     durationMs: durationMs || null, bytes: bytes || null,
     completedAt: new Date().toISOString(),
-  });
-  if (!row) return error(res, 'Lipsync job not found', 404);
+  }));
+  if (!row) return undefined;
   logger.info(`Lipsync ${jobId} completed → ${outputUrl}`);
   return success(res, row);
 };
@@ -343,11 +357,11 @@ export const postLipsyncFailed = (req, res) => {
   if (!checkAuth(req)) return error(res, 'Invalid worker token', 401);
   const { jobId, error: errMsg } = req.body || {};
   if (!jobId) return error(res, 'jobId required', 400);
-  const row = updateLipsyncJob(jobId, {
+  const row = end(req, res, ['lipsync', jobId, 'failed'], 'Lipsync job not found', () => updateLipsyncJob(jobId, {
     status: 'failed', error: String(errMsg || 'unknown').slice(0, 800),
     completedAt: new Date().toISOString(),
-  });
-  if (!row) return error(res, 'Lipsync job not found', 404);
+  }));
+  if (!row) return undefined;
   logger.warn(`Lipsync ${jobId} failed: ${errMsg}`);
   return success(res, row);
 };
@@ -357,11 +371,7 @@ export const postAudioProgress = (req, res) => {
   if (!checkAuth(req)) return error(res, 'Invalid worker token', 401);
   const { jobId, logLine } = req.body || {};
   if (!jobId || !logLine) return error(res, 'jobId + logLine required', 400);
-  const existing = updateAudioJob(jobId, {});
-  if (existing && existing.status === 'queued') {
-    updateAudioJob(jobId, { status: 'processing', startedAt: new Date().toISOString() });
-  }
-  appendAudioLog(jobId, logLine);
+  if (!lives(req, 'audio', jobId, () => appendAudioLog(jobId, logLine))) return notWanted(res);
   return success(res, { ok: true });
 };
 
@@ -388,8 +398,8 @@ export const postAudioComplete = (req, res) => {
   // Pass through unchanged so the FE can JSON.parse on read.
   if (typeof analysis === 'string') patch.analysis = analysis;
   else if (analysis && typeof analysis === 'object') patch.analysis = JSON.stringify(analysis);
-  const row = updateAudioJob(jobId, patch);
-  if (!row) return error(res, 'Audio job not found', 404);
+  const row = end(req, res, ['audio', jobId, 'finished'], 'Audio job not found', () => updateAudioJob(jobId, patch));
+  if (!row) return undefined;
   logger.info(`Audio ${jobId} completed → ${
     outputUrl ? outputUrl
     : stems ? `${Object.keys(stems).length} stems`
@@ -402,11 +412,11 @@ export const postAudioFailed = (req, res) => {
   if (!checkAuth(req)) return error(res, 'Invalid worker token', 401);
   const { jobId, error: errMsg } = req.body || {};
   if (!jobId) return error(res, 'jobId required', 400);
-  const row = updateAudioJob(jobId, {
+  const row = end(req, res, ['audio', jobId, 'failed'], 'Audio job not found', () => updateAudioJob(jobId, {
     status: 'failed', error: String(errMsg || 'unknown').slice(0, 800),
     completedAt: new Date().toISOString(),
-  });
-  if (!row) return error(res, 'Audio job not found', 404);
+  }));
+  if (!row) return undefined;
   logger.warn(`Audio ${jobId} failed: ${errMsg}`);
   return success(res, row);
 };
@@ -435,12 +445,7 @@ export const postMeshProgress = (req, res) => {
   // poller sees the status transition.
   const existing = getMeshJob(jobId);
   if (!existing) return error(res, 'Mesh job not found', 404);
-  if (existing.status === 'queued') {
-    updateMeshJob(jobId, {
-      status: 'processing',
-      startedAt: new Date().toISOString(),
-    });
-  }
+  if (!lives(req, 'mesh', jobId)) return notWanted(res);
 
   // Build a human-readable log line: prefer message, fall back to step/total.
   let logLine = '';
@@ -461,15 +466,15 @@ export const postMeshComplete = (req, res) => {
   if (!checkAuth(req)) return error(res, 'Invalid worker token', 401);
   const { jobId, glbUrl, publicId, bytes, elapsedMs } = req.body || {};
   if (!jobId || !glbUrl) return error(res, 'jobId + glbUrl required', 400);
-  const row = updateMeshJob(jobId, {
+  const row = end(req, res, ['mesh', jobId, 'finished'], 'Mesh job not found', () => updateMeshJob(jobId, {
     status: 'completed',
     glbUrl,
     publicId: publicId || null,
     bytes: typeof bytes === 'number' ? bytes : null,
     elapsedMs: typeof elapsedMs === 'number' ? elapsedMs : null,
     completedAt: new Date().toISOString(),
-  });
-  if (!row) return error(res, 'Mesh job not found', 404);
+  }));
+  if (!row) return undefined;
   logger.info(`Mesh ${jobId} completed in ${elapsedMs ?? '?'}ms → ${glbUrl}`);
   return success(res, row);
 };
@@ -490,6 +495,7 @@ export const postMeshComplete = (req, res) => {
 // Multer is wrapped in the controller so the route layer needs no extra
 // middleware (mirrors the yt-complete pattern noted in routes/index.js).
 import multerMod from 'multer';
+import { halfOf } from '../../helpers/half.js';
 import { drain, refuse } from '../../helpers/refuse.js';
 import { endingOf, roomStorage, withRoom } from '../../middlewares/uploads.js';
 import { WORKER_FLOOR, assertRoom } from '../../services/diskRoom.js';
@@ -516,7 +522,7 @@ export const postMeshCompleteBinary = [
 
     // SQLite writes it twice: into its log, then into the database.
     try { assertRoom(req.file.size * 2, { floor: WORKER_FLOOR, message: 'The server has no room for new 3D models right now. Your model was not saved.' }); } catch (err) {
-      if (getMeshJob(jobId)?.status !== 'completed') updateMeshJob(jobId, { status: 'failed', error: err.message, completedAt: new Date().toISOString() });
+      settle('mesh', jobId, { attempt: attemptOf(req), state: 'failed', error: err.message }, () => updateMeshJob(jobId, { status: 'failed', error: err.message, completedAt: new Date().toISOString() }));
       logger.warn(`Mesh ${jobId} refused: ${err.code}`);
       return refuse(res, err.status, err.code, err.message);
     }
@@ -525,7 +531,7 @@ export const postMeshCompleteBinary = [
     const elapsedMs = Number.isFinite(parseInt(elapsedRaw, 10))
       ? parseInt(elapsedRaw, 10) : null;
 
-    const row = updateMeshJob(jobId, {
+    const row = end(req, res, ['mesh', jobId, 'finished'], 'Mesh job not found', () => updateMeshJob(jobId, {
       status: 'completed',
       glbBlob: req.file.buffer,
       // glbUrl is a relative path — the FE prepends VITE_BE_URL so drei
@@ -535,8 +541,8 @@ export const postMeshCompleteBinary = [
       bytes: req.file.buffer.length,
       elapsedMs,
       completedAt: new Date().toISOString(),
-    });
-    if (!row) return error(res, 'Mesh job not found', 404);
+    }));
+    if (!row) return undefined;
     logger.info(`Mesh ${jobId} completed (BLOB, ${(req.file.buffer.length / 1024 / 1024).toFixed(1)}MB) in ${elapsedMs ?? '?'}ms`);
     return success(res, row);
   },
@@ -546,12 +552,12 @@ export const postMeshFailed = (req, res) => {
   if (!checkAuth(req)) return error(res, 'Invalid worker token', 401);
   const { jobId, error: errMsg } = req.body || {};
   if (!jobId) return error(res, 'jobId required', 400);
-  const row = updateMeshJob(jobId, {
+  const row = end(req, res, ['mesh', jobId, 'failed'], 'Mesh job not found', () => updateMeshJob(jobId, {
     status: 'failed',
     error: String(errMsg || 'unknown').slice(0, 800),
     completedAt: new Date().toISOString(),
-  });
-  if (!row) return error(res, 'Mesh job not found', 404);
+  }));
+  if (!row) return undefined;
   logger.warn(`Mesh ${jobId} failed: ${errMsg}`);
   return success(res, row);
 };
@@ -576,9 +582,7 @@ export const postDeepfakeProgress = (req, res) => {
   if (!jobId) return error(res, 'jobId required', 400);
   const existing = getDeepfakeJob(jobId);
   if (!existing) return error(res, 'Deepfake job not found', 404);
-  if (existing.status === 'queued') {
-    updateDeepfakeJob(jobId, { status: 'processing', startedAt: new Date().toISOString() });
-  }
+  if (!lives(req, 'deepfake', jobId)) return notWanted(res);
   let logLine = '';
   if (typeof message === 'string' && message.trim()) logLine = message.trim();
   else if (typeof step === 'number' && typeof total === 'number') logLine = `step ${step}/${total}`;
@@ -603,8 +607,8 @@ export const postDeepfakeComplete = (req, res) => {
   };
   if (typeof analysis === 'string') patch.analysis = analysis;
   else if (analysis && typeof analysis === 'object') patch.analysis = JSON.stringify(analysis);
-  const row = updateDeepfakeJob(jobId, patch);
-  if (!row) return error(res, 'Deepfake job not found', 404);
+  const row = end(req, res, ['deepfake', jobId, 'finished'], 'Deepfake job not found', () => updateDeepfakeJob(jobId, patch));
+  if (!row) return undefined;
   logger.info(`Deepfake ${jobId} completed in ${elapsedMs ?? '?'}ms → ${outputUrl}`);
   return success(res, row);
 };
@@ -613,12 +617,12 @@ export const postDeepfakeFailed = (req, res) => {
   if (!checkAuth(req)) return error(res, 'Invalid worker token', 401);
   const { jobId, error: errMsg } = req.body || {};
   if (!jobId) return error(res, 'jobId required', 400);
-  const row = updateDeepfakeJob(jobId, {
+  const row = end(req, res, ['deepfake', jobId, 'failed'], 'Deepfake job not found', () => updateDeepfakeJob(jobId, {
     status: 'failed',
     error: String(errMsg || 'unknown').slice(0, 800),
     completedAt: new Date().toISOString(),
-  });
-  if (!row) return error(res, 'Deepfake job not found', 404);
+  }));
+  if (!row) return undefined;
   logger.warn(`Deepfake ${jobId} failed: ${errMsg}`);
   return success(res, row);
 };
@@ -647,7 +651,9 @@ const ytUpload = multer({
     destination: (_req, _file, cb) => cb(null, YT_DOWNLOADS_DIR),
     filename: (req, file, cb) => {
       const jobId = req.params.jobId || req.body?.jobId || 'noid';
-      cb(null, `${jobId}-${safeFilename(pathNode.parse(file.originalname).name) || `yt-${jobId}`}${endingOf(file.originalname, '.bin')}`);
+      req.ytName = `${jobId}-${safeFilename(pathNode.parse(file.originalname).name) || `yt-${jobId}`}${endingOf(file.originalname, '.bin')}`;
+      // A name of its own until it counts, or a second one would write over the first.
+      cb(null, pathNode.basename(halfOf(req.ytName)));
     },
   }),
   limits: { fileSize: 5 * 1024 * 1024 * 1024 },     // 5 GB hard cap
@@ -666,9 +672,7 @@ export const postYtProgress = (req, res) => {
   if (!jobId) return error(res, 'jobId required', 400);
   const existing = getYtJob(jobId);
   if (!existing) return error(res, 'YT job not found', 404);
-  if (existing.status === 'queued') {
-    updateYtJob(jobId, { status: 'processing' });
-  }
+  if (!lives(req, 'download', jobId)) return notWanted(res);
   const patch = {};
   if (typeof percent === 'number') patch.progress = Math.max(0, Math.min(100, Math.floor(percent)));
   if (Object.keys(patch).length) updateYtJob(jobId, patch);
@@ -685,11 +689,17 @@ export const postYtProgress = (req, res) => {
 // duration so the row reflects the same metadata Cobalt provides.
 export const postYtComplete = [
   tokenFirst,
+  // Up to 5 GB come now, so what doesn't count is refused before.
+  async (req, res, next) => {
+    if (LANES.download.own(req.params.jobId) !== 'finished') return next();
+    await drain(req);
+    return success(res, { ok: true, taken: false });
+  },
   withRoom(ytUpload.single('file'), {
     floor: WORKER_FLOOR, message: NO_ROOM_FOR_DOWNLOADS,
     refused: (req, err) => {
       const id = parseInt(req.params.jobId, 10);
-      if (getYtJob(id)?.status !== 'completed') updateYtJob(id, { status: 'failed', error: err.message, completedAt: new Date().toISOString() });
+      settle('download', id, { attempt: attemptOf(req), state: 'failed', error: err.message }, () => updateYtJob(id, { status: 'failed', error: err.message, completedAt: new Date().toISOString() }));
     },
   }),
   (req, res) => {
@@ -705,17 +715,20 @@ export const postYtComplete = [
     }
     const titleFromForm = (req.body?.title || '').toString().slice(0, 200) || null;
     const durationFromForm = parseInt(req.body?.duration, 10);
-    const updated = updateYtJob(jobId, {
+    const at = pathNode.join(YT_DOWNLOADS_DIR, req.ytName);
+    const drop = () => { try { fsNode.unlinkSync(req.file.path); } catch { /* it has its real name by now */ } };
+    const updated = end(req, res, ['download', jobId, 'finished'], 'YT job not found', () => { fsNode.renameSync(req.file.path, at); return updateYtJob(jobId, {
       status:      'completed',
       progress:    100,
       title:       titleFromForm || row.title || req.file.originalname.replace(/\.[^.]+$/, ''),
       duration:    Number.isFinite(durationFromForm) ? durationFromForm : row.duration || null,
-      filePath:    req.file.path,
-      fileName:    req.file.filename,
+      filePath:    at,
+      fileName:    req.ytName,
       fileSize:    req.file.size,
       completedAt: new Date().toISOString(),
-    });
-    logger.info(`yt-dl (home) complete jobId=${jobId} size=${req.file.size} file=${req.file.filename}`);
+    }); });
+    if (!updated) return drop();
+    logger.info(`yt-dl (home) complete jobId=${jobId} size=${req.file.size} file=${req.ytName}`);
     return success(res, updated);
   },
 ];
@@ -724,12 +737,12 @@ export const postYtFailed = (req, res) => {
   if (!checkAuth(req)) return error(res, 'Invalid worker token', 401);
   const { jobId, error: errMsg } = req.body || {};
   if (!jobId) return error(res, 'jobId required', 400);
-  const row = updateYtJob(jobId, {
+  const row = end(req, res, ['download', jobId, 'failed'], 'YT job not found', () => updateYtJob(jobId, {
     status:      'failed',
     error:       String(errMsg || 'unknown').slice(0, 800),
     completedAt: new Date().toISOString(),
-  });
-  if (!row) return error(res, 'YT job not found', 404);
+  }));
+  if (!row) return undefined;
   logger.warn(`yt-dl (home) failed jobId=${jobId}: ${errMsg}`);
   return success(res, row);
 };
@@ -740,7 +753,8 @@ export const postRoomProgress = (req, res) => {
   const { jobId, message, workerId } = req.body || {};
   if (!jobId) return error(res, 'jobId required', 400);
   try {
-    updateRoomProgress(jobId, message || '', workerId || null);
+    const on = lives(req, 'room', jobId, () => updateRoomProgress(jobId, message || '', workerId || null));
+    if (!on) return notWanted(res);
     if (message) appendJobLog(jobId, 'room', String(message).slice(0, 240));
   } catch (e) { logger.warn(`[room/progress] ${e.message}`); }
   return success(res, { ok: true });
@@ -750,22 +764,20 @@ export const postRoomComplete = (req, res) => {
   if (!checkAuth(req)) return error(res, 'Invalid worker token', 401);
   const { jobId, mp4Url, mp4PublicId, elapsedMs } = req.body || {};
   if (!jobId || !mp4Url) return error(res, 'jobId + mp4Url required', 400);
-  try {
-    markRoomRenderComplete(jobId, { mp4Url, mp4PublicId, elapsedMs });
-    appendJobLog(jobId, 'room', `Render completed in ${elapsedMs ?? '?'}ms → ${mp4Url}`);
-    logger.info(`Room ${jobId} render completed in ${elapsedMs ?? '?'}ms`);
-  } catch (e) { logger.warn(`[room/complete] ${e.message}`); }
-  return success(res, { ok: true });
+  const row = end(req, res, ['room', jobId, 'finished'], 'Room job not found', () => { markRoomRenderComplete(jobId, { mp4Url, mp4PublicId, elapsedMs }); });
+  if (!row) return undefined;
+  appendJobLog(jobId, 'room', `Render completed in ${elapsedMs ?? '?'}ms → ${mp4Url}`);
+  logger.info(`Room ${jobId} render completed in ${elapsedMs ?? '?'}ms`);
+  return success(res, { ok: true, taken: true });
 };
 
 export const postRoomFailed = (req, res) => {
   if (!checkAuth(req)) return error(res, 'Invalid worker token', 401);
   const { jobId, error: errMsg } = req.body || {};
   if (!jobId) return error(res, 'jobId required', 400);
-  try {
-    markRoomFailed(jobId, errMsg || 'unknown worker error');
-    appendJobLog(jobId, 'room', `Render failed: ${String(errMsg).slice(0, 200)}`);
-    logger.warn(`Room ${jobId} render failed: ${errMsg}`);
-  } catch (e) { logger.warn(`[room/failed] ${e.message}`); }
-  return success(res, { ok: true });
+  const row = end(req, res, ['room', jobId, 'failed'], 'Room job not found', () => { markRoomFailed(jobId, errMsg || 'unknown worker error'); });
+  if (!row) return undefined;
+  appendJobLog(jobId, 'room', `Render failed: ${String(errMsg).slice(0, 200)}`);
+  logger.warn(`Room ${jobId} render failed: ${errMsg}`);
+  return success(res, { ok: true, taken: true });
 };

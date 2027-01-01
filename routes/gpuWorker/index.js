@@ -8,7 +8,7 @@ import { fromWorker, workerBody } from '../../services/limits/bodies.js';
 import { readSign } from '../../services/pc/signs.js';
 import { openLine } from '../../helpers/withoutPaths.js';
 import {
-  postRegister, getNextJob, postJobComplete, postJobFailed, postJobProgress,
+  postRegister, postClaim, postGiveBack, getNextJob, postJobComplete, postJobFailed, postJobProgress,
   postImageComplete, postImageFailed, postImageProgress,
   postLipsyncProgress, postLipsyncComplete, postLipsyncFailed,
   postAudioProgress, postAudioComplete, postAudioFailed,
@@ -33,6 +33,9 @@ router.use('/gpu-worker', workerBody, (req, _res, next) => {
 
 router.post('/gpu-worker/register',         postRegister);
 router.get( '/gpu-worker/next-job',         getNextJob);
+// Before it begins: is that still to be done, and by me? (services/queues)
+router.post('/gpu-worker/claim',            postClaim);
+router.post('/gpu-worker/give-back',        postGiveBack);
 router.post('/gpu-worker/job-complete',     postJobComplete);
 router.post('/gpu-worker/job-failed',       postJobFailed);
 router.post('/gpu-worker/job-progress',     postJobProgress);
