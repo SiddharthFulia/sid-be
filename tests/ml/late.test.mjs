@@ -59,8 +59,10 @@ test('twice, from another PC, for another start, late as failed: nothing changes
   same((await pc.post('/ml-complete', result(id, undefined))).http, 410, 'a worker of before says nothing of its start');
   same((await pc.post('/ml-failed', { runId: id, attempt, code: 'MEMORY' })).http, 410);
   same(JSON.stringify(line(id)), was);
-  // Two at the same moment are one result with one model.
+  // Two at the same moment are one result with one model, told once and counted once.
+  const ears = ada.listen(id), counted = () => tables().q.days.all({ from: '' }).filter((d) => d.ending === 'done').reduce((n, d) => n + d.runs, 0), before = counted();
   same((await Promise.all([1, 2].map(() => pc.post('/ml-complete', result(id, attempt))))).map((a) => a.http), [200, 200]);
+  await ears.done; same([counted() - before, tables().p.events.all({ id, after: 0, limit: 1000 }).filter((e) => e.type === 'run.done').length], [1, 1]);
   const done = JSON.stringify(line(id));
   same((await pc.post('/ml-complete', result(id, attempt, { state: { w: [9] } }))).http, 200);
   same((await pc.post('/ml-failed', { runId: id, attempt, code: 'MEMORY' })).http, 200);
