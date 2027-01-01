@@ -4,7 +4,7 @@
 import logger from '../../helpers/logger.js';
 import { refuse } from '../../helpers/refuse.js';
 import { LIMITS, MB } from '../../services/judge/config.js';
-import { JudgeError, notFound } from '../../services/judge/errors.js';
+import { JudgeError, notFound, notReady } from '../../services/judge/errors.js';
 import { countBytes, takeCall } from '../../services/judge/limits.js';
 import * as line from '../../services/judge/line.js';
 import { inTurn } from '../../services/judge/turns.js';
@@ -24,16 +24,19 @@ export function countCall(req, res, next) {
   return next();
 }
 
+// The file can't be written for a moment: the disk is full, or somebody else holds it.
+const OUT_OF_REACH = /^SQLITE_(BUSY|LOCKED|FULL|IOERR)/;
 const safely = (what) => (req, res) => inTurn(() => {
   if (res.destroyed) return;                           // gone by now
   try {
     // Without the door and the counting in front (app.js) anybody could ask, and without end: then nothing works.
     if (!res.locals.playerDoor || !res.locals.judgeCounted) throw new Error('the door is missing');
     what(req, res);
-  } catch (err) {
+  } catch (trouble) {
     if (res.headersSent) { res.destroy(); return; }
+    const err = OUT_OF_REACH.test(trouble.code) ? notReady() : trouble;
+    if (err !== trouble || !(err instanceof JudgeError)) logger.error(`judge: ${req.method} ${req.route?.path ?? ''}`, trouble.code ?? trouble.message);
     if (err instanceof JudgeError) { refuse(res, err.status, err.code, err.message, err.more); return; }
-    logger.error(`judge: ${req.method} ${req.route?.path ?? ''}`, err.code ?? err.message);
     refuse(res, 500, 'FAILED', 'That did not work. Try again in a minute.');
   }
 }, { press: req.method === 'POST' });
