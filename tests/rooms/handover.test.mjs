@@ -234,7 +234,7 @@ test('two hundred who ask for such an address and never hang up do not hold up a
     S.api.signal();
     assert.equal(await S.api.ended, 0, S.log.slice(-600));
     assert.ok(performance.now() - from < 6000, `${Math.round(performance.now() - from)} ms`);
-    assert.match(S.log, /HTTP server closed/);
+    assert.match(S.log, /The server has ended after/);
   } finally { for (const s of lines) s.destroy(); await S.stop(); }
 });
 
