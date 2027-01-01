@@ -4,7 +4,7 @@
 
 import { Router } from 'express';
 import {
-  deleteDataset, deleteModel, deleteRun, getCompare, getDataset, getDatasets, getEvents, getModel, getModels, getRows, getRun, getRunModel, getRuns, getSets, getStatus,
+  deleteDataset, deleteMine, deleteModel, deleteRun, getCompare, getDataset, getDatasets, getEvents, getLive, getMine, getModel, getModels, getRows, getRun, getRunModel, getRuns, getSets, getStatus,
   holdPack, known, knownForPiece, patchDataset, patchModel, patchRun, postDataset, postMove, postPause, postResume, postRun, postStop, putPiece,
 } from '../../controllers/ml/index.js';
 
@@ -12,6 +12,10 @@ const router = Router();
 
 router.get( '/ml/status', getStatus);
 router.get( '/ml/sets',   getSets);
+router.get( '/ml/live',   getLive);
+
+router.get(   '/ml/mine',             known, getMine);
+router.delete('/ml/mine',             known, deleteMine);
 
 router.post(  '/ml/runs',             known, holdPack, postRun);
 router.get(   '/ml/runs',             known, getRuns);

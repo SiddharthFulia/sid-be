@@ -8,9 +8,11 @@ import { clearSoon, endsAt, inOne, kindOf, roomOf } from './store.js';
 
 export const accountOwner = (id) => `a:${id}`;
 const WHAT = ['datasets', 'runs', 'models'];
-const hooks = { moved: [], gone: [] };
-/** moved(from, to): work changed hands. gone(): lines were deleted from outside. For line.js and stream.js. */
+const hooks = { moved: [], gone: [], left: [] };
+/** moved(from, to): work changed hands. gone(): lines were deleted from outside. left(owner): nobody asks with that name any more, because its browser logged in or its account was deleted. For line.js and live.js. */
 export const onWork = (what, hear) => { hooks[what].push(hear); };
+/** This browser has logged in: what listens with its key has to ask again. */
+export const keyLeft = (owner) => { for (const hear of hooks.left) hear(owner); };
 
 /** What a guest has: { datasets, runs, models, bytes }, or null. */
 export function workOf(owner) { const r = roomOf(owner); return WHAT.some((w) => r[w]) ? { datasets: r.datasets, runs: r.runs, models: r.models, bytes: r.bytes } : null; }
@@ -39,6 +41,7 @@ export const accountHasWork = (id) => !!lines()?.room.get({ owner: accountOwner(
  */
 export function forgetAccount(id) {
   const q = lines(), owner = accountOwner(id);
+  setImmediate(() => { for (const hear of hooks.left) hear(owner); });
   if (!q?.room.get({ owner })) return;
   q.dropRunsOf.run({ owner });
   q.dropDatasetsOf.run({ owner });

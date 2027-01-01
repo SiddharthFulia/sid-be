@@ -3,8 +3,8 @@
 
 import crypto from 'crypto';
 import logger from '../../helpers/logger.js';
-import { changeLine, clearSoon, Diary, addRun, dropEvents, endsAt, inOne, modelIdOf, modelRowOf, runOf, datasetOf, showModel, showRun, kindOf, withLarge } from './store.js';
-import { allowance, assertMayRun, assertRoom, shownLimits, takeBytes, takePieceBytes, takeRun, takeTry, timeLeft } from './limits.js';
+import { changeLine, clearSoon, Diary, addRun, dropEvents, endsAt, inOne, modelRowOf, runOf, datasetOf, showModel, kindOf, withLarge } from './store.js';
+import { allowance, assertMayRun, assertRoom, takeBytes, takePieceBytes, takeRun, takeTry, timeLeft } from './limits.js';
 import { DAY, LIMITS } from './config.js';
 import { MlError, invalid, notFound } from './errors.js';
 import { card } from './card.js';
@@ -13,12 +13,13 @@ import { idIn, nextOf, pageIn, slugIn } from './input.js';
 import { close } from './job.js';
 import { read, send } from './large.js';
 import { jobOf, lanes, letGoOfDeleted, look, lookSoon, shownOf } from './line.js';
+import { shown } from './live.js';
 import { aimOf } from './shared/core/run.js';
 import { modelOf } from './models.js';
 import { pack } from './pack.js';
 import { planFor, trainsAt } from './plan.js';
-import { available, tables } from './schema.js';
-import { isComing, note } from './stream.js';
+import { tables } from './schema.js';
+import { isComing, note, touched } from './stream.js';
 
 const WAITS = ['queued', 'feeding'], STATUSES = ['queued', 'feeding', 'running', 'paused', 'done', 'failed', 'stopped'];
 const json = (text) => (text ? JSON.parse(text) : null);
@@ -26,7 +27,6 @@ const notNow = (message) => new MlError(409, 'NOT_NOW', message);
 const nothing = Buffer.alloc(0);
 const printOf = ({ size, modified, sum }) => crypto.createHash('sha256').update(`${size}:${modified}:${sum}`).digest('hex');
 
-export const shown = (run) => showRun(run, { ...shownOf(run), ...(run.finishedAt && { modelId: modelIdOf(run) }) });
 const again = (who, id) => shown(runOf(who.owner, id));
 function full(run) {
   const { result, curves, note: why } = tables().p.result.get({ id: run.id }) ?? {}, out = shown(run);
@@ -112,7 +112,7 @@ export function compare({ owner }, ids) {
   const keys = [...new Set(facts.flatMap(Object.keys))];
   return { runs, differ: keys.filter((key) => facts.some((f) => JSON.stringify(f[key]) !== JSON.stringify(facts[0][key]))) };
 }
-export function name({ owner }, id, text) { runOf(owner, id); tables().q.nameRun.run({ id, owner, name: text }); return shown(runOf(owner, id)); }
+export function name({ owner }, id, text) { runOf(owner, id); tables().q.nameRun.run({ id, owner, name: text }); touched({ id }); return shown(runOf(owner, id)); }
 
 // ── Steering ────────────────────────────────────────────────────
 
@@ -190,6 +190,7 @@ export function remove({ owner }, id) {
   runOf(owner, id);
   inOne(() => tables().q.dropRun.run({ id, owner }));
   letGoOfDeleted();
+  touched({ owner, gone: [id] });
   clearSoon();
 }
 
@@ -235,15 +236,4 @@ export function models({ owner }, query) {
   return { items: rows.slice(0, limit).map(showModel), next: nextOf(rows, limit) };
 }
 export function nameModel({ owner }, id, text) { modelRowOf(owner, id); tables().q.nameModel.run({ id, owner, name: text }); return showModel(modelRowOf(owner, id)); }
-export function removeModel({ owner }, id) { modelRowOf(owner, id); inOne(() => tables().q.dropModel.run({ id, owner })); clearSoon(); }
-
-// ── What is going on ────────────────────────────────────────────
-
-export function status(who) {
-  const off = !available(), lane = (one) => ({ waiting: off ? 0 : one.rows().length, estimateMs: off ? null : one.estimateFor(who?.owner ?? '', who?.ip), running: one.jobs.length, slots: one.slots(), pace: one.pace.shown(), ...(one.closed && { on: false, closed: true }) });
-  return {
-    you: who && !off ? { signedIn: who.signedIn, ...allowance(who), left: who.left } : null,
-    server: { on: !off, ...lane(lanes.server) }, gpu: { ...card(), ...lane(lanes.gpu), ...(off && { on: false }) },
-    limits: shownLimits(who ? kindOf(who.owner) : 'guest'),
-  };
-}
+export function removeModel({ owner }, id) { modelRowOf(owner, id); inOne(() => tables().q.dropModel.run({ id, owner })); touched({ owner }); clearSoon(); }

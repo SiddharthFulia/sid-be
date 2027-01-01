@@ -21,6 +21,9 @@ export const OF_VISITORS = {
   countOfDataset: 'SELECT COUNT(*) AS runs, COUNT(m.id) AS models FROM ml_runs r LEFT JOIN ml_models m ON m.runId = r.id WHERE r.datasetId = @dataset AND r.owner = @owner',
   countActive: `SELECT COUNT(*) FROM ml_runs WHERE owner = @owner AND ${ACTIVE}`,
   countPaused: `SELECT COUNT(*) FROM ml_runs WHERE owner = @owner AND ${PAUSED}`,
+  activeOf: `SELECT * FROM ml_runs WHERE owner = @owner AND ${ACTIVE}`,
+  pausedOf: `SELECT * FROM ml_runs WHERE owner = @owner AND ${PAUSED}`,
+  idsOfDataset: 'SELECT id FROM ml_runs WHERE datasetId = @dataset AND owner = @owner',
   model: 'SELECT m.*, r.way, r.params, r.scores, r.kind, r.setId, r.datasetId, r.rows, r.columns, r.classes, r.fromRows FROM ml_models m JOIN ml_runs r ON r.id = m.runId WHERE m.id = @id AND m.owner = @owner',
   modelOfRun: 'SELECT m.*, r.way, r.params, r.scores, r.kind, r.setId, r.datasetId, r.rows, r.columns, r.classes, r.fromRows FROM ml_runs r JOIN ml_models m ON m.runId = r.id WHERE r.id = @id AND r.owner = @owner',
   models: `SELECT m.*, r.way, r.params, r.scores, r.kind, r.setId, r.datasetId, r.rows, r.columns, r.classes, r.fromRows FROM ml_models m JOIN ml_runs r ON r.id = m.runId
@@ -41,6 +44,10 @@ export const OF_VISITORS = {
   dropRun: 'DELETE FROM ml_runs WHERE id = @id AND owner = @owner',
   nameModel: 'UPDATE ml_models SET name = @name WHERE id = @id AND owner = @owner',
   dropModel: 'DELETE FROM ml_models WHERE id = @id AND owner = @owner',
+
+  // Everything of a visitor, a few at a time (mine.js).
+  someRunsOf: 'SELECT id FROM ml_runs WHERE owner = @owner AND createdAt <= @at ORDER BY createdAt, id LIMIT 20',
+  someDatasetsOf: 'SELECT id FROM ml_datasets WHERE owner = @owner AND createdAt <= @at ORDER BY createdAt, id LIMIT 20',
 
   // From the key of a browser to an account, and everything of an account.
   giveDatasets: 'UPDATE ml_datasets SET owner = @to, endsAt = max(endsAt, @endsAt) WHERE owner = @owner',
@@ -74,7 +81,7 @@ export const OF_SERVER = {
   addModel: 'INSERT INTO ml_models (id, runId, owner, name, model, bytes, createdAt) SELECT @id, r.id, r.owner, r.name, r.model, @bytes, @at FROM ml_runs r WHERE r.id = @runId ON CONFLICT (runId) DO NOTHING',
 
   addGone: 'INSERT INTO ml_gone (id, due) VALUES (@id, @due) ON CONFLICT (id) DO UPDATE SET due = @due',
-  gone: 'SELECT id FROM ml_gone WHERE due <= @now ORDER BY due LIMIT 200',
+  gone: 'SELECT id FROM ml_gone WHERE due <= @now ORDER BY due LIMIT 50',
   forgetGone: 'DELETE FROM ml_gone WHERE id = @id',
   isGone: 'SELECT 1 FROM ml_gone WHERE id = @id',
 
