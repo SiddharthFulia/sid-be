@@ -4,9 +4,7 @@ import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
-import { GB, SLUGS, atOnce, browser, close, config, disk, judged, keep, log, look, one, sleep, store, unlook, until, wrongNumbers } from './stand.mjs';
+import { GB, SLUGS, atOnce, browser, close, config, disk, judged, keep, log, look, one, second, sleep, store, unlook, until, wrongNumbers } from './stand.mjs';
 const { guestOwner } = await import('../../services/ml/who.js');
 
 after(close);
@@ -102,13 +100,8 @@ test('more than may wait in the line are told to come again, and are not counted
 
 test('a server that is killed in the middle: every star it answered is there after the restart, and so is the number', async () => {
   const folder = path.resolve('killed'); fs.mkdirSync(folder);
-  const env = { ...process.env, ALGO_DATA_DIR: folder }; delete env.NODE_TEST_CONTEXT; delete env.ALGO_PORT;
-  const begin = async () => {
-    const child = spawn(process.execPath, [fileURLToPath(new URL('./stand.mjs', import.meta.url))], { env, stdio: ['ignore', 'pipe', 'inherit'] });
-    let out = ''; child.stdout.on('data', (d) => { out += d; });
-    return { child, base: await until('the second server is up', () => /at (http\S+)\n/.exec(out)?.[1]) };
-  };
-  const ask = (base, key, from, method, url) => fetch(`${base}/algo${url}`, { method, headers: { origin: 'http://localhost:3170', 'x-player': '1', 'content-type': 'application/json', 'x-client-key': key, 'x-real-ip': from }, body: method === 'GET' ? undefined : '{}' }).then((r) => r.json(), () => null);
+  const env = { ALGO_DATA_DIR: folder };
+  const begin = () => second(env), ask = (base, key, from, method, url) => fetch(`${base}/algo${url}`, { method, headers: { origin: 'http://localhost:3170', 'x-player': '1', 'content-type': 'application/json', 'x-client-key': key, 'x-real-ip': from }, body: method === 'GET' ? undefined : '{}' }).then((r) => r.json(), () => null);
   const one1 = await begin(), answered = [];
   const people = Array.from({ length: 300 }, (_, i) => ({ key: `${i}`.padStart(48, 'a'), from: `10.66.${i >> 8}.${i & 255}` }));
   const end = new Promise((r) => { one1.child.once('exit', r); });
