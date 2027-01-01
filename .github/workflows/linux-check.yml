@@ -30,6 +30,8 @@ jobs:
           - { part: restarting, run: restart.mjs, sudo: sudo }
           - { part: without root, run: password.mjs, sudo: password }
           - { part: full disk, run: full.mjs, sudo: sudo, size: small }
+          - { part: full disk and PM2 by hand, run: alone.mjs hand, sudo: sudo, size: small }
+          - { part: full disk and PM2 by systemd, run: alone.mjs systemd, sudo: sudo, size: small }
           - { part: deploy, run: deploy.mjs good, sudo: sudo }
           - { part: deploy beside GitHub, run: deploy.mjs github, sudo: sudo }
           - { part: a version that does not start, run: deploy.mjs start, sudo: sudo }

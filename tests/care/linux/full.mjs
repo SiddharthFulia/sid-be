@@ -2,14 +2,18 @@
 // then, and a deploy has to stay away. The home folder lies on a small disk of its own here (machine.sh … small).
 
 import fs from 'node:fs';
-import { APP, H, check, freeBytes, healthy, job, look, noSecrets, onlyThis, picture, pids, press, ready, root, run, savedIsWhole, say, sha, sleep, there, user } from './stand.mjs';
+import { APP, H, check, freeBytes, healthy, job, ledger, look, noSecrets, onlyThis, picture, pids, press, processes, ready, root, run, savedIsWhole, say, scene, sha, sleep, there, unproved, user, who } from './stand.mjs';
 import { release } from './versions.mjs';
 
 /** Takes everything the user of the site may take. */
 const fill = () => { user("cat /dev/zero > ~/filler 2>/dev/null; for i in 1 2 3; do cat /dev/zero >> ~/filler 2>/dev/null; done; sync"); return freeBytes(); };
 const empty = () => { root(`rm -f ${H}/filler; sync`); };
+/** All five run. A full disk alone can bring the site down, and then the next part would say nothing about the buttons. */
+const standsAgain = async () => { const all = () => { const now = processes(); return now.length === 5 && now.every((p) => p.status === 'online'); }; if (await healthy(5000) && all()) return; say('the site is brought up again by hand first'); empty(); root('systemctl restart pm2-ubuntu'); await healthy(); await sleep(3000); if (!all()) throw new Error('the site does not come up again, with room too'); };
 const cache = (mb) => root(`mkdir -p ${H}/.cache/pip/http && head -c ${mb}000000 /dev/urandom > ${H}/.cache/pip/http/more && chown -R ubuntu:ubuntu ${H}/.cache/pip`);
 
+// What happens by itself on a full disk, without a press, is in alone.mjs.
+ledger();
 await run([
   ['Full', async () => {
     await ready(); const left = fill(); say(`${left} bytes free`); check(left < 100_000, 'the disk is full', left);
@@ -17,10 +21,11 @@ await run([
     check(await healthy(5000), 'the API answers');
   }],
   ['A deploy stays away', async () => {
+    await standsAgain(); fill();
     const state = () => user('git -C ~/sid-be status --porcelain').out, was = { sha: sha(), state: state(), pids: pids(), picture: picture() };
     release('B');
     const r = await job('deploy', [], { wants: 'failed', ms: 300_000 }); check(r.code === 'NO_ROOM', 'it says that there is too little room', r.last);
-    check(sha() === was.sha && JSON.stringify(pids()) === JSON.stringify(was.pids) && state() === was.state, 'the code is the one before, and nothing was restarted');
+    const now = pids(); check(sha() === was.sha && state() === was.state, 'the code is the one before', [was.sha, sha(), was.state, state()]); if (!check(JSON.stringify(now) === JSON.stringify(was.pids), 'and nothing was restarted', [was.pids, now])) scene();
     onlyThis('a deploy on a full disk', was.picture, picture(), { may: [new RegExp(`^${APP}/\\.git(/|$)`), new RegExp(`^${H}/filler$`)] });
   }],
   ['Cleaning goes', async () => {
@@ -39,15 +44,22 @@ await run([
     const old = data?.items?.find((i) => i.name === 'old backup.tar'); check(old?.can, 'it is offered', data);
     await job('trash', [old?.key]); const r = await job('empty-trash', []); check(r.freed > 5e6 && !there(`${H}/old backup.tar`), 'away, and its room is free', r.last);
   }],
-  ['Restarting', async () => { fill(); await job('restart', ['sid-be']); check(await healthy(), 'the API is there again'); }],
+  ['Restarting', async () => {
+    await standsAgain(); await ready(); const left = fill(), up = await healthy(3000); say(left, 'bytes free, the API answers:', !!up);
+    if (!up) { scene(); unproved('a restart on a full disk: the API had gone before it was pressed'); return; }
+    for (const one of ['sid-be', 'all']) {
+      const was = who(), r = await job('restart', [one], { wants: 'failed' }); check(r.code === 'NO_ROOM', `restart ${one}: it says that there is too little room for it`, r.last);
+      if (!check(JSON.stringify(was) === JSON.stringify(who()) && await healthy(5000), `restart ${one}: nothing was ended, and the API answers`, [was, who()])) scene();
+    }
+  }],
   ['Not one entry more fits into the folder of the jobs', async () => {
-    cache(30); empty(); await ready(); const folder = `${APP}/data/care`; root(`chmod 500 ${folder}; chattr +i ${folder} 2>/dev/null`);
+    empty(); cache(30); await standsAgain(); await ready(); const folder = `${APP}/data/care`; root(`chmod 500 ${folder}; chattr +i ${folder} 2>/dev/null`);
     const r = await press('clean', ['pip-cache']); say(r.status, r.text); await sleep(2500);
     check([202, 409, 500, 503].includes(r.status) && await healthy(5000), 'an honest answer, and the API goes on', r.text);
     root(`chattr -i ${folder} 2>/dev/null; chmod 700 ${folder}`);
   }],
   ['With room again', async () => {
-    empty(); await sleep(500); await ready(); const r = await job('deploy', [], { ms: 400_000 });
+    empty(); await sleep(500); await standsAgain(); await ready(); const r = await job('deploy', [], { ms: 400_000 });
     check(r.end === 'done' && (await healthy())?.json.message === 'B', 'the same deploy goes through', r.last);
     savedIsWhole('with room again'); noSecrets('with room again'); check(fs.statSync(APP).uid === fs.statSync(H).uid, 'the app belongs to its user');
   }],
