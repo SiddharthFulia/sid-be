@@ -33,8 +33,8 @@ export function diskGroups({ app, home }) {
 
     { id: 'app', kind: 'app', label: 'The app and its packages', paths: [inApp('node_modules'), app], note: 'Stays. The site runs from it.' },
     { id: 'python', kind: 'app', label: 'Python and its packages', paths: [inApp('python/venv'), inHome('.local/lib')], note: 'Stays. Face, object and text recognition run on it.' },
-    { id: 'models', kind: 'app', label: 'Downloaded models', paths: ['.cache/huggingface', '.cache/torch', '.insightface', '.paddleocr'].map((f) => inHome(f)), note: 'Stays. The picture analysis would have to load them again.' },
-    { id: 'node', kind: 'app', label: 'Node.js', paths: [inHome('.nvm')], note: 'Stays. The site runs on it. Versions that are no longer used can be removed with nvm.' },
+    { id: 'models', care: ['old-models'], kind: 'app', label: 'Downloaded models', paths: ['.cache/huggingface', '.cache/torch', '.insightface', '.paddleocr'].map((f) => inHome(f)), note: 'Stays. The picture analysis would have to load them again. Clean shows those the site does not name.' },
+    { id: 'node', care: ['old-node'], kind: 'app', label: 'Node.js', paths: [inHome('.nvm')], note: 'Stays. The site runs on it. Versions that nothing uses any more can go with Clean.' },
 
     { id: 'pm2-logs', care: ['site-logs'], kind: 'go', label: 'Logs of the site', paths: [inHome('.pm2/logs')], note: 'Can be deleted, with Clean. Nothing shortens them by itself.' },
     { id: 'system-logs', care: ['journal', 'old-logs'], kind: 'go', label: 'Logs of the system', paths: ['/var/log'], note: 'Old ones can be deleted, with Clean. The last 200 MB of the journal stay.' },
@@ -44,12 +44,12 @@ export function diskGroups({ app, home }) {
     { id: 'ollama', care: ['ollama'], kind: 'files', label: 'Ollama and its models', paths: [inHome('.ollama'), '/usr/share/ollama', '/usr/local/lib/ollama'], note: 'Look first. The site no longer uses it, so Clean can remove it if nothing else on the server does.' },
     { id: 'home', kind: 'files', label: 'Other files in the home folder', paths: [home], note: 'Look first. The site does not know what they are for. Home folder shows them by name, after the password, and can put them in a trash.' },
 
-    { id: 'docker', kind: 'system', label: 'Docker', paths: ['/var/lib/docker', '/var/lib/containerd'], note: 'Stays. Programs in containers keep their data here.' },
+    { id: 'docker', care: ['docker-unused'], kind: 'system', label: 'Docker', paths: ['/var/lib/docker', '/var/lib/containerd'], note: 'Stays. Programs in containers keep their data here. Images that no container uses can go with Clean.' },
     { id: 'snap', care: ['old-snaps'], kind: 'system', label: 'Snap packages', paths: ['/var/lib/snapd', inHome('snap')], note: 'Stays. The system looks after them and keeps older versions too, which Clean removes.' },
     { id: 'swap', kind: 'system', label: 'Swap file', paths: ['/swapfile', '/swap.img'], note: 'Stays. The server uses it when memory is short.' },
-    { id: 'kernels', kind: 'system', label: 'System kernels', paths: ['/boot', '/usr/lib/modules', '/usr/src'], note: 'Stays. The running one is needed, old ones go with the clean-up of the package system.' },
+    { id: 'kernels', care: ['old-packages'], kind: 'system', label: 'System kernels', paths: ['/boot', '/usr/lib/modules', '/usr/src'], note: 'Stays. The running one is needed, old ones can go with Clean.' },
     { id: 'programs', kind: 'system', label: 'System and programs', paths: ['/usr', '/opt'], note: 'Stays. Ubuntu and everything installed on it.' },
-    { id: 'system', kind: 'system', label: 'Other system folders', paths: ['/'], note: 'Stays. Settings and data of the system.' },
+    { id: 'system', care: ['crash-dumps'], kind: 'system', label: 'Other system folders', paths: ['/'], note: 'Stays. Settings and data of the system.' },
   ];
 }
 

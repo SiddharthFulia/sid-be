@@ -1,0 +1,890 @@
+#!/usr/bin/env bash
+# What nobody on this server uses: the second part of care.sh, which reads it in and works without it.
+#
+# Everything in here only looks. An answer is one of four:
+#
+#   remove   nothing uses it, and that was looked at
+#   fine     it can go without harm, and programs fill it again
+#   look     nothing was found that uses it, but that can't be told for sure
+#   keep     something uses it
+#
+# A doubt is never `remove`: a look that was refused, cut off or came to no end says so, and then it is
+# `look` at most. Whatever a program, a service, a timer, a web server, a container or the code of the
+# site names is in use, also while it isn't running. The times are those of files: folders get theirs by
+# being looked at. Names of files in the home folder and values of settings stay in this process.
+#
+# shellcheck shell=bash disable=SC2034
+
+readonly DAY=86400
+readonly LATELY=$(( 30 * DAY ))
+readonly SINCE_SITE=$(( 8 * DAY ))      # something that runs once a week has shown itself by then
+declare -a BY=() OLD=() PKGS=() CRASH=() MODELS=() TELLS=()
+declare -A VERSIONS=()
+LAST='' DOUBT='' VERDICT='' AGAIN='' NONE=''
+declare -a OTHERS=()
+
+date_of() { printf -v J '%(%d %B %Y)T' "$1"; J=${J#0}; }
+
+# The newest time at which a file at these paths was read or written, in seconds, into LAST. Empty when
+# the disk doesn't keep the time of reading, or when not every file could be looked at: then nobody knows, and
+# that is no reason to recommend anything. NONE says that there is no file at all.
+keeps_times() {   # path
+  local at how most=-1 all='' _
+  [[ -r $R/proc/self/mountinfo ]] || return 1
+  while read -r _ _ _ _ at how _; do
+    printf -v at '%b' "$at"
+    if [[ $at == / ]]; then at=$R; fi
+    # Of two at one place the later one is on top.
+    if [[ $1/ == "$at"/* ]] && (( ${#at} >= most )); then most=${#at} all=$how; fi
+  done <"$R/proc/self/mountinfo"
+  (( most >= 0 )) && [[ ,$all, != *,noatime,* && ,$all, != *,ro,* ]]
+}
+last_use() {   # seconds it may take, paths
+  local p n=$1 rc=0
+  shift
+  LAST='' NONE=''
+  for p in "$@"; do keeps_times "$p" || return 0; done
+  limit "$n"
+  local -a how=(timeout -k 2 "$LIMIT")
+  if has_root; then how=(sudo -n "${how[@]}"); fi
+  p=$("${how[@]}" find "$@" -ignore_readdir_race -type f -printf '%A@ %T@\n' 2>/dev/null </dev/null | awk '{ a = $1 > $2 ? $1 : $2; if (a > m) m = a } END { printf "%d", m }') || rc=$?
+  if (( rc )); then return 0; fi
+  if [[ $p == 0 ]]; then NONE=yes; elif [[ $p =~ ^[1-9][0-9]*$ ]]; then LAST=$p; fi
+}
+lately() { [[ -n $LAST ]] && (( EPOCHSECONDS - LAST < LATELY )); }
+
+# What the code of the site says. Not what looks after the server itself, nor its tests and papers.
+site_says() {   # extended pattern: FOUND are the files. Fails when it could not be read
+  local f rc=0
+  local -a all=() at=()
+  FOUND=()
+  for f in "$APP"/* "$APP/.nvmrc"; do
+    case ${f##*/} in node_modules|data|uploads|public|tests|venv|package-lock.json|*.md) ;; *) if [[ -e $f ]]; then at+=("$f"); fi ;; esac
+  done
+  limit 30
+  mapfile -d '' -t all < <(timeout -k 5 "$LIMIT" grep -rIliZE --exclude-dir={node_modules,venv,.venv,env,site-packages,data,__pycache__,tests,.git} --exclude='*.md' --exclude='.env*' -e "$1" -- "${at[@]}" 2>/dev/null </dev/null)
+  wait "$!" || rc=$?
+  if (( rc > 1 )); then WHY=$UNSEEN; return 1; fi
+  for f in "${all[@]}"; do
+    case ${f#"$APP/"} in scripts/care.sh|scripts/care-unused.sh|services/care/items.js|services/care/advice.js|services/admin/diskGroups.js) ;; *) FOUND+=("${f#"$APP/"}") ;; esac
+  done
+}
+# Scripts that lie about in the home folder, in /opt and among the programs of one's own, and name it, though
+# nothing was found that starts them. Of files with settings only the names of the lines count. Cut off counts as found.
+lying_scripts() {   # extended pattern, extended pattern for the name of a setting
+  local rc=0 found='' d
+  local -a at=()
+  for d in "$R/opt" "$R/srv" "$R/usr/local/bin"; do if [[ -d $d ]]; then at+=("$d"); fi; done
+  limit 20
+  found=$(timeout -k 2 "$LIMIT" find "$HOME" "${at[@]}" -maxdepth 4 \( -path "$APP" -o -path "$TRASH" -o -path "$HOME/.nvm" -o -path "$HOME/.cache" -o -path "$HOME/.pm2" -o -name node_modules -o -name .git -o -name venv \) -prune -o \
+    -type f -size -1000k \( \( \( -name '*.sh' -o -name '*.py' -o -name '*.js' -o -name '*.mjs' -o -name .bashrc -o -name .bash_aliases -o -name .profile -o -name .zshrc -o -name '*compose*.y*ml' -o -name 'Dockerfile*' -o -path '*/bin/*' ! -name ollama \) -exec grep -IliE -e "$1" -- {} + \) -o \
+    \( -name '.env*' -exec grep -IliE -e "^[[:space:]]*(export[[:space:]]+)?[A-Z0-9_]*($2)[A-Z0-9_]*[[:space:]]*=" -- {} + \) \) 2>/dev/null </dev/null | head -n 1) || rc=$?
+  [[ -n $found || $rc == 124 || $rc == 137 ]]
+}
+
+# Too much lies in these to belong to one program.
+wide() {
+  case ${1#"$R"} in
+    /usr/local/*/?*|/var/www/?*) ;;
+    ''|/|/home|/home/*/|/opt|/srv|/root|/data|/mnt|/media|/var|/var/*|/etc|/etc/*|/tmp|/tmp/*|/usr|/usr/*|/bin|/sbin|/lib|/lib/*|/lib64|/boot|/boot/*|/run|/run/*|/proc|/proc/*|/sys|/sys/*|/dev|/dev/*|/snap|/snap/*) return 0 ;;
+  esac
+  case $1/ in "$APP"/*|"$HOME"/.nvm/*|"$HOME"/.pm2/*|"$HOME"/.npm/*|"$HOME"/.cache/*|"$HOME"/.ollama/*) return 0 ;; esac
+  [[ "$HOME/" == "$1"/* || "$APP/" == "$1"/* ]]
+}
+# What a service or cron starts may read a file beside it. Does one in those folders say this? WHO starts it
+# then. `settings` has been asked before. Cut off or unreadable counts as yes, and WHY says so.
+folders_say() {   # extended pattern, extended pattern for the name of a setting
+  local i d f rc
+  local -A had=()
+  local -a how
+  for i in "${DIRS[@]}" "${STARTS[@]}"; do
+    d=${i%%$'\036'*}
+    if [[ ! -d $d ]]; then d=${d%/*}; fi
+    if wide "$d" || [[ -n ${had["$d"]-} || $d == "$R/usr/local/lib/ollama"* ]] || ! author "${i#*$'\036'}"; then continue; fi
+    had["$d"]=yes
+    if (( ${#had[@]} > 60 )); then WHY=$UNSEEN; return 0; fi
+    limit 20; rc=0
+    how=(timeout -k 5 "$LIMIT")
+    if has_root; then how=(sudo -n "${how[@]}"); fi
+    "${how[@]}" grep -rqIiE --exclude-dir={node_modules,venv,.venv,env,site-packages,__pycache__,.git} --exclude='*.md' --exclude='*.log' --exclude='.env*' -e "$1" -- "$d" 2>/dev/null </dev/null || rc=$?
+    if (( rc == 0 )); then return 0; fi
+    if (( rc > 1 )); then WHY=$UNSEEN; return 0; fi
+    for f in "$d"/.env*; do
+      [[ -f $f ]] || continue
+      if grep -qiE -e "^[[:space:]]*(export[[:space:]]+)?[A-Z0-9_]*($2)[A-Z0-9_]*[[:space:]]*=" -- "$f" 2>/dev/null; then return 0; fi
+      DOUBT="Nothing was found that uses it, but something that $WHO starts has settings that are not read here."
+    done
+  done
+  return 1
+}
+
+# ── Ollama ──────────────────────────────────────────────────────
+
+# The programs of PM2 that aren't of the site: `<script>\036<folder>` of each, into OTHERS.
+pm2_others() {
+  local said l
+  OTHERS=()
+  if [[ ! -e $PM2DIR/dump.pm2 ]] && ! pm2_lives; then return 0; fi
+  WHY=$UNSEEN
+  [[ -n $NODE ]] || return 1
+  said=$(pm2_lists | timeout -k 5 30 "$NODE" -e '
+    let said = ""; process.stdin.on("data", (d) => { said += d; }).on("end", () => {
+      const list = (text) => { for (const { index } of text.matchAll(/^\[/gm)) { try { return JSON.parse(text.slice(index)); } catch { /* words of PM2 come first */ } } throw new Error(); };
+      for (const p of said.split("\0").flatMap(list)) { const { pm_exec_path: at, pm_cwd: dir } = p.pm2_env ?? p; if (at) console.log([at, dir ?? ""].join("\x1e")); }
+      console.log("all");
+    });' 2>/dev/null) || return 1
+  said=${said//$'\r'/}
+  [[ ${said##*$'\n'} == all ]] || return 1
+  while IFS= read -r l; do
+    if [[ $l == /*$'\036'* && $R${l#"$R"} != "$APP"/* ]]; then OTHERS+=("$l"); fi
+  done < <(sort -u <<<"$said")
+  WHY=''
+}
+# Does the code of one of them say it? Its settings are only read by the names of the lines, so a file of
+# them is a DOUBT.
+pm2_says() {   # extended pattern, extended pattern for the name of a setting
+  local i d f rc
+  local -a at=()
+  pm2_others || return 0
+  for i in "${OTHERS[@]}"; do
+    at=()
+    f=${i%%$'\036'*}; f=$R${f#"$R"}; d=${i#*$'\036'}; d=$R${d#"$R"}
+    if [[ -f $f ]]; then at+=("$f"); fi
+    # A folder that holds the home folder or the site holds too much to belong to it.
+    for d in "$d" "${f%/*}"; do if [[ -n ${d#"$R"} && $d != / && -d $d && "$HOME/" != "${d%/}"/* && "$APP/" != "${d%/}"/* ]]; then at+=("$d"); fi; done
+    if (( ${#at[@]} == 0 )); then continue; fi
+    limit 20; rc=0
+    timeout -k 5 "$LIMIT" grep -rqIiE --exclude-dir={node_modules,venv,.venv,env,site-packages,__pycache__,.git} --exclude='*.md' --exclude='*.log' --exclude='.env*' -e "$1" -- "${at[@]}" 2>/dev/null </dev/null || rc=$?
+    if (( rc == 0 )); then by 'another program of PM2'; WHY='Another program of PM2 names it, so it stays.'; return 0; fi
+    if (( rc > 1 )); then WHY=$UNSEEN; return 0; fi
+    for d in "${at[@]}"; do
+      [[ -d $d ]] || continue
+      for f in "$d"/.env*; do
+        [[ -f $f ]] || continue
+        if grep -qiE -e "^[[:space:]]*(export[[:space:]]+)?[A-Z0-9_]*($2)[A-Z0-9_]*[[:space:]]*=" -- "$f" 2>/dev/null; then by 'another program of PM2'; WHY='Another program of PM2 names it, so it stays.'; return 0; fi
+        DOUBT='Nothing was found that uses it, but another program of PM2 has settings that are not read here.'
+      done
+    done
+  done
+  return 1
+}
+# The code of the site and of other programs, or one that has its address among its variables. The
+# second part of `ollama_used`, asked before anything of it goes.
+ollama_named() {
+  local i hit
+  site_says 'ollama|[^0-9]11434([^0-9]|$)' || return 0
+  if (( ${#FOUND[@]} )); then WHY='The code of the site names it, so it stays.'; by sid-be; return 0; fi
+  if pm2_says 'ollama|[^0-9]11434([^0-9]|$)' OLLAMA; then return 0; fi
+  WHY=''
+  if folders_say 'ollama|[^0-9]11434([^0-9]|$)' OLLAMA; then WHY=${WHY:-"$WHO starts a program that names it, so it stays."}; return 0; fi
+  scan
+  limit 20
+  local seen=''
+  local -a at=("$R"/proc/[0-9]*/environ) hits=() how=(timeout -k 2 "$LIMIT")
+  if has_root; then how=(sudo -n "${how[@]}"); fi
+  (( ${#at[@]} )) || return 1
+  # The last one is its own, which says it for certain: when that is missing, the look didn't come to its end.
+  mapfile -t hits < <("${how[@]}" env CARE_LOOKS=OLLAMA grep -alE 'OLLAMA|[^0-9]11434([^0-9]|$)' -- "${at[@]}" /proc/self/environ 2>/dev/null </dev/null || true)
+  for hit in "${hits[@]}"; do
+    if [[ $hit == /proc/self/environ ]]; then seen=yes; continue; fi
+    pid_of "$hit"
+    if is_ollama "$PID" || [[ ${NAME[$PID]-ollama} == ollama* || ${WORDS[$PID]-} == *"$APP"/* || ${WORDS[$PID]-} == PM2* ]]; then continue; fi
+    public "${NAME[$PID]}" || true
+    by "$P"
+    WHY="$WHOSE has its address in its settings, so it stays."
+    return 0
+  done
+  if [[ -z $seen ]]; then WHY=$UNSEEN; return 0; fi
+  return 1
+}
+# A line in the settings of the site that may be its address under another name. Only the names of the lines
+# are read, and one that no code reads means nothing.
+site_has_address() {
+  local f n names='' kind='(LLM|AI|MODELS?|OPENAI|CHAT|GPT|INFERENCE|COMPLETIONS?|EMBEDDINGS?)' what='(URL|URI|HOST|BASE|ENDPOINT|PORT|ADDRESS|SERVER)'
+  for f in "$APP"/.env* "$APP"/python/.env*; do
+    [[ -f $f ]] || continue
+    n=$(sed -nE "s/^[[:space:]]*(export[[:space:]]+)?(([A-Z0-9_]*_)?$kind(_[A-Z0-9_]*)?_$what(_[A-Z0-9_]*)?)[[:space:]]*=.*/\\2/Ip" -- "$f" 2>/dev/null) || return 0
+    while read -r n; do if [[ -n $n ]]; then names+="${names:+|}$n"; fi; done <<<"$n"
+  done
+  [[ -n $names ]] || return 1
+  site_says "(^|[^[:alnum:]_])($names)([^[:alnum:]_]|\$)" || return 0
+  (( ${#FOUND[@]} ))
+}
+# Until when did the site itself use it? The last change that took it out of its code, and when the
+# server had that. In seconds, into UNTIL; empty when git doesn't know.
+site_until() {
+  local gone id at first=''
+  UNTIL=''
+  has git || return 0
+  in_git 30 log -1 --since='90 days ago' --no-ext-diff --no-textconv '--format=%H %ct' '-Gollama|11434' -- . ':(exclude)scripts/care*' ':(exclude)services/care' ':(exclude)services/admin/diskGroups.js' ':(exclude)tests' ':(exclude).github' ':(exclude)*.md' || return 0
+  read -r gone at <<<"$OUT"
+  [[ $gone =~ ^[0-9a-f]{40}$ ]] || return 0
+  in_git 10 log -g -200 '--format=%H %gd' --date=unix HEAD || return 0
+  while read -r id at; do
+    [[ $id =~ ^[0-9a-f]{40}$ && $at =~ \{([0-9]+)\} ]] || continue
+    at=${BASH_REMATCH[1]}
+    if ! (cd -- "$APP" && timeout 5 git merge-base --is-ancestor "$gone" "$id") 2>/dev/null; then UNTIL=$first; return 0; fi
+    first=$at
+  done <<<"$OUT"
+}
+# The newest question to it in its own journal, in seconds, into ASKED.
+ollama_asked() {
+  ASKED=''
+  has journalctl && has_root || return 0
+  root 20 journalctl -u ollama.service --since=-30days -r -n 1 -o short-unix --no-pager -q -g '\[GIN\].*(POST|/v1/)' || return 0
+  if [[ $OUT =~ ^([0-9]{9,11})\. ]]; then ASKED=${BASH_REMATCH[1]}; fi
+}
+judge_ollama() {
+  local p f any=''
+  VERDICT=remove SAY='No program, service or timer on this server uses it.'
+  if ! has_root; then VERDICT=look SAY='Nothing was found that uses it, but without administrator rights not every program can be asked.'; return; fi
+  local -a at=()
+  # Its program and the lists of its models are read whenever its service starts. A model only for an answer.
+  for p in "$R/usr/share/ollama/.ollama/models/blobs" "$R/usr/share/ollama/.ollama/history" "$HOME/.ollama/models/blobs" "$HOME/.ollama/history"; do
+    if [[ -e $p ]] || root 10 test -e "$p"; then at+=("$p"); fi
+  done
+  LAST='' NONE=yes
+  if (( ${#at[@]} )); then last_use 30 "${at[@]}"; fi
+  any=$NONE
+  ollama_asked
+  if [[ -n $ASKED ]] && { [[ -z $LAST ]] || (( ASKED > LAST )); }; then LAST=$ASKED; fi
+  if lately; then
+    site_until
+    # The time of reading may be a day behind, never ahead.
+    if [[ -n $UNTIL ]] && (( LAST <= UNTIL )); then
+      date_of "$UNTIL"; SAY="The site itself used it until $J, since then nobody has."
+      if (( EPOCHSECONDS - UNTIL < SINCE_SITE )); then VERDICT=look; fi
+    else date_of "$LAST"; VERDICT=look SAY="No program or service names it, but something used it on $J."; fi
+  elif [[ -n $LAST ]]; then date_of "$LAST"; SAY="No program, service or timer uses it, and nobody has since $J."
+  elif [[ -z $any ]]; then VERDICT=look SAY='No program, service or timer on this server uses it. When somebody last asked it could not be told.'; fi
+  [[ $VERDICT == remove ]] || return 0
+  VERDICT=look
+  # Anything from here on is a sign, and a sign is no proof.
+  if [[ -n $DOUBT ]]; then SAY=$DOUBT; return; fi
+  if grep -qsE 'OLLAMA_MODELS=' -- "$UNITS/ollama.service" "$UNITS"/ollama.service.d/*.conf; then SAY='No program or service names it, but its models are in another folder. Who reads them was not looked at.'; return; fi
+  for f in "$APP"/.env* "$APP"/python/.env*; do
+    [[ -f $f ]] || continue
+    p=0; grep -qiE -e '^[[:space:]]*(export[[:space:]]+)?[A-Z0-9_]*OLLAMA[A-Z0-9_]*[[:space:]]*=' -- "$f" 2>/dev/null || p=$?
+    if (( p != 1 )); then SAY='No code of the site uses it, but a line in the settings of the site still names it.'; return; fi
+  done
+  if site_has_address; then SAY='Nothing names it, but the site has the address of a language model in its settings, and that is not read here.'; return; fi
+  if lying_scripts 'ollama|[^0-9]11434([^0-9]|$)' OLLAMA; then SAY='Nothing that runs by itself uses it, but a script or a file of settings in the home folder names it.'; return; fi
+  VERDICT=remove
+}
+
+# Without administrator rights its program can't go, but its models can, through Ollama itself.
+ollama_port() {
+  local words=''
+  OPORT=''
+  words=$(cat -- "$UNITS/ollama.service" "$UNITS"/ollama.service.d/*.conf 2>/dev/null) || true
+  if [[ $words =~ OLLAMA_HOST=[\"\']?[^[:space:]\"\']*:([0-9]{2,5}) ]]; then OPORT=${BASH_REMATCH[1]}
+  elif [[ -z $R ]]; then OPORT=11434; fi
+  [[ -n $OPORT ]]
+}
+ask_ollama() {   # seconds, GET|DELETE, path, body: what it answers, into OUT
+  limit "$1"
+  OUT=$(timeout -k 2 "$LIMIT" bash -c 'exec 3<>"/dev/tcp/127.0.0.1/$0" && printf "%s %s HTTP/1.0\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: %s\r\nConnection: close\r\n\r\n%s" "$1" "$2" "${#3}" "$3" >&3 && cat <&3' "$OPORT" "$2" "$3" "${4-}" </dev/null 2>/dev/null 9>&-) || return 1
+  [[ $OUT == HTTP/1.?' 200 '* ]] || return 1
+  OUT=${OUT#*$'\r\n\r\n'}
+}
+ollama_models() {   # into TELLS, and their size into BYTES
+  local rest
+  TELLS=() BYTES=0
+  ollama_port && ask_ollama 10 GET /api/tags && [[ $OUT == *'"models":'* ]] || return 1
+  rest=$OUT
+  while [[ $rest =~ \"name\":\"([A-Za-z0-9][A-Za-z0-9._:/-]{0,200})\" ]]; do TELLS+=("${BASH_REMATCH[1]}"); rest=${rest#*"${BASH_REMATCH[0]}"}; done
+  rest=$OUT
+  while [[ $rest =~ \"size\":([0-9]{1,15})[,\}] ]]; do BYTES=$(( BYTES + BASH_REMATCH[1] )); rest=${rest#*"${BASH_REMATCH[0]}"}; done
+}
+look_ollama_own() {
+  if ! ollama_models; then WHY=$NO_RIGHTS; BYTES=''; return; fi
+  local size=$BYTES
+  if (( ${#TELLS[@]} == 0 )); then WHY='It has no models any more. The rest of it needs administrator rights.' BYTES=0; return; fi
+  if ! ask_ollama 10 GET /api/ps; then WHY=$UNSEEN; BYTES=$size; return; fi
+  if [[ $OUT == *'"name":'* ]]; then WHY='It is answering somebody right now.'; BYTES=$size; return; fi
+  if ollama_used || ollama_named; then BYTES=$size; return; fi
+  BYTES=$size
+}
+clean_ollama_own() {
+  local m bad='' before
+  ollama_models || { WHY='It does not answer any more.'; return 1; }
+  before=$BYTES
+  local -a all=("${TELLS[@]}")
+  for m in "${all[@]}"; do ask_ollama 120 DELETE /api/delete "{\"model\":\"$m\",\"name\":\"$m\"}" || bad=yes; done
+  ollama_models || BYTES=$before
+  GOT=$(( before > BYTES ? before - BYTES : 0 ))
+  if [[ -n $bad ]]; then WHY='Some of its models could not be deleted.'; return 1; fi
+  line ollama 'Its models are gone. The program itself stays: removing it needs administrator rights.'
+}
+
+# ── Docker ──────────────────────────────────────────────────────
+
+# `docker ps` wakes a Docker that sleeps behind its socket, and that starts containers. So its daemon has
+# to run already, or nothing is asked.
+docker_runs() { local p; scan; for p in "${!NAME[@]}"; do if [[ ${NAME[$p]} == dockerd ]]; then return 0; fi; done; return 1; }
+docker_as() { if [[ -w $R/var/run/docker.sock ]]; then AS=me; elif has_root; then AS=root; else WHY=$NO_RIGHTS; return 1; fi; }
+in_docker() { local n=$1; shift; as "$AS" "$n" docker "$@"; }
+bytes_of() {   # `1.234GB (50%)` into N
+  local n=$1 whole part=''
+  N=0
+  [[ $n =~ ^([0-9]+)(\.([0-9]+))?([kMGT]?)B ]] || return 1
+  whole=${BASH_REMATCH[1]} part=${BASH_REMATCH[3]}000 n=${BASH_REMATCH[4]}
+  N=$(( 10#$whole * 1000 + 10#${part:0:3} ))
+  case $n in k) ;; M) N=$(( N * 1000 )) ;; G) N=$(( N * 1000000 )) ;; T) N=$(( N * 1000000000 )) ;; *) N=$(( N / 1000 )) ;; esac
+}
+look_docker_unused() {
+  local p f used images id name digest sum=0 names='' ids
+  DOUBT=''
+  if ! has docker || [[ ! -d $R/var/lib/docker ]]; then WHY='There is no Docker on this server.' BYTES=0; return; fi
+  if ! docker_runs; then WHY='Docker is switched off, so nobody can say what it still needs.'; return; fi
+  docker_as || return 0
+  for p in "${!NAME[@]}"; do if [[ ${NAME[$p]} =~ ^(docker|docker-compose|buildctl|docker-buildx)$ && ${WORDS[$p]} =~ \ (pull|build|buildx|compose|load|import|run|up|create)(\ |$) ]]; then WHY='Docker is at work right now.'; return; fi; done
+  in_docker 30 ps -aq --no-trunc || { WHY=$UNSEEN; return; }
+  used=$OUT
+  if [[ -n $used ]]; then
+    mapfile -t ids <<<"$used"
+    in_docker 30 inspect --type container --format '{{.Image}}' "${ids[@]}" || { WHY=$UNSEEN; return; }
+    used=$OUT
+  fi
+  in_docker 30 image ls --no-trunc --digests --format '{{.ID}} {{.Repository}} {{.Digest}}' || { WHY=$UNSEEN; return; }
+  images=$OUT
+  in_docker 60 system df --format '{{.Type}}|{{.Reclaimable}}' || { WHY=$UNSEEN; return; }
+  while IFS='|' read -r name p; do
+    if [[ $name == Images || $name == 'Build Cache' ]] && bytes_of "$p"; then sum=$(( sum + N )); fi
+  done <<<"$OUT"
+  BYTES=$sum
+  if (( sum == 0 )); then nothing; return; fi
+  while read -r id name digest; do
+    [[ $id == sha256:* && $'\n'$used$'\n' != *$'\n'"$id"$'\n'* ]] || continue
+    if [[ $digest != sha256:* ]]; then DOUBT='No container uses them, but one was built on this server and could not be downloaded again.'; fi
+    [[ $name =~ ^[a-z0-9][a-z0-9._/:-]{1,200}$ ]] || continue
+    # `postgres` is short for docker.io/library/postgres. Another name with a point, a colon or a login in front
+    # is a place of its own, and nobody knows if that still gives it out.
+    f=${name%%/*}
+    if [[ $name == */* ]]; then
+      case $f in
+        docker.io|ghcr.io|quay.io|gcr.io|registry.k8s.io|mcr.microsoft.com|public.ecr.aws|lscr.io|nvcr.io) ;;
+        localhost|*.*|*:*) DOUBT='No container uses them, but one came from a place that perhaps no longer gives it out.' ;;
+      esac
+      if grep -qsE '"(auth|identitytoken|credsStore|credHelpers)"' -- "$HOME/.docker/config.json" || { has_root && root 10 grep -qsE '"(auth|identitytoken|credsStore|credHelpers)"' -- "$R/root/.docker/config.json"; }; then
+        DOUBT='No container uses them, but one may be private, and then only its owner can load it again.'
+      fi
+    fi
+    f=${name#docker.io/}; f=${f#library/}
+    names+="${names:+|}(docker\\.io/)?(library/)?${f//./\\.}"
+  done <<<"$images"
+  if [[ -n $names ]]; then
+    # One that is started only now and then has no container in between.
+    names="(^|[^[:alnum:]._/-])($names)([^[:alnum:]._/-]|\$)"
+    p=0; said_in_settings "$names" '*/containers/*' || p=$?
+    if (( p == 0 )); then by "$WHO"; WHY="$WHO starts one of them now and then, so they stay."; return; fi
+    if (( p == 2 )); then return; fi
+    WHY=''
+    # A service that only says `docker compose up` has the names in a file of its folder.
+    if folders_say "$names" DOCKER_IMAGE; then if [[ -z $WHY ]]; then by "$WHO"; WHY="$WHO starts one of them now and then, so they stay."; fi; return; fi
+    if [[ $DOUBT == *' not read here.' ]]; then DOUBT='No container uses them, but a service has settings beside it that are not read here.'; fi
+    site_says "$names" || return 0
+    if (( ${#FOUND[@]} )); then by sid-be; WHY='The code of the site names one of them, so they stay.'; return; fi
+    if [[ -z $DOUBT ]] && lying_scripts "$names" 'DOCKER_IMAGE'; then DOUBT='No container uses them, but a script or a file beside one names one of them.'; fi
+  fi
+  if [[ -z $DOUBT ]] && in_docker 30 image ls -q --no-trunc && [[ -n $OUT ]]; then
+    mapfile -t ids < <(sort -u <<<"$OUT")
+    p=0
+    if in_docker 30 image inspect --format '{{.Id}} {{.Metadata.LastTagTime.Unix}}' "${ids[@]}"; then
+      while read -r id digest; do if [[ $'\n'$used$'\n' != *$'\n'"$id"$'\n'* && $digest =~ ^[0-9]{9,11}$ ]] && (( digest > p )); then p=$digest; fi; done <<<"$OUT"
+      if (( EPOCHSECONDS - p < LATELY )); then date_of "$p"; DOUBT="No container uses them, but one came to this server on $J."; fi
+    else DOUBT='No container uses them. Since when they are here could not be told.'; fi
+  fi
+  if [[ -z $DOUBT ]]; then
+    in_docker 20 info --format '{{.Driver}}' || true
+    # Its newer way to store them gives each one a digest, also those that were built here.
+    if [[ $OUT != overlay2 ]]; then DOUBT='No container uses them. Whether one was built on this server could not be told.'; fi
+  fi
+}
+judge_docker_unused() {
+  VERDICT=remove SAY='No container uses them, not even a stopped one. Docker loads an image again when it is needed.'
+  if [[ -n $DOUBT ]]; then VERDICT=look SAY=$DOUBT; fi
+}
+clean_docker_unused() {
+  local before=$BYTES ok=yes
+  in_docker 600 image prune --all --force || ok=''
+  in_docker 300 builder prune --all --force || ok=''
+  if in_docker 60 system df --format '{{.Type}}|{{.Reclaimable}}'; then
+    local name p sum=0
+    while IFS='|' read -r name p; do if [[ $name == Images || $name == 'Build Cache' ]] && bytes_of "$p"; then sum=$(( sum + N )); fi; done <<<"$OUT"
+    GOT=$(( before > sum ? before - sum : 0 ))
+  fi
+  if [[ -z $ok ]]; then WHY='Docker did not do all of it.'; return 1; fi
+}
+
+# ── Node.js ─────────────────────────────────────────────────────
+
+# Which version does a name of nvm mean? Into V; an alias may lead to another one.
+node_version() {
+  local n=$1 i v
+  V=''
+  for i in 1 2 3 4 5 6 7 8; do
+    n=${n//[[:space:]]/}
+    if [[ $n =~ ^v?([0-9]+(\.[0-9]+){0,2})$ ]]; then
+      n=v${BASH_REMATCH[1]}
+      for v in "${ALL[@]}"; do if [[ $v == "$n" || $v == "$n".* ]]; then V=$v; fi; done      # sorted, so the highest
+      return 0                                                                              # one that isn't here needs nothing
+    fi
+    case $n in
+      node|stable|latest) V=${ALL[-1]}; return 0 ;;
+      system) return 0 ;;
+      ''|*..*|-*|/*) return 1 ;;
+    esac
+    [[ -f $HOME/.nvm/alias/$n ]] || return 1
+    { read -r n <"$HOME/.nvm/alias/$n"; } 2>/dev/null || [[ -n $n ]] || return 1
+  done
+  return 1
+}
+node_used() {   # version, who
+  if [[ -n $1 && -z ${VERSIONS["$1"]-} ]]; then VERSIONS["$1"]=$2; fi
+  if [[ -n $1 && -n $2 ]]; then by "$2"; fi
+}
+# Which versions does this line need? Into NEED. Fails when it picks one in a way that can't be followed here.
+node_line() {
+  local l=$1 what n i hit whole='^v[0-9]+\.[0-9]+\.[0-9]+$'
+  local -a words
+  NEED=()
+  [[ ! $l =~ ^[[:space:]]*# ]] || return 0
+  l=${l%%[[:space:]]#*}
+  while [[ $l == */versions/node/* ]]; do
+    l=${l#*/versions/node/}; n=${l%%[!v0-9.*?]*} hit=''
+    # shellcheck disable=SC2053
+    for i in "${ALL[@]}"; do if [[ -n $n && $i == $n ]]; then NEED+=("$i"); hit=yes; fi; done
+    if [[ -z $hit && ! $n =~ $whole && $n != v[0-9]*[*?]* ]]; then return 1; fi
+  done
+  l=${1%%[[:space:]]#*}
+  if [[ $l == *nvm-exec* && $l != *NODE_VERSION=* ]]; then return 1; fi
+  while [[ $l =~ (^|[^[:alnum:]_./-])(NODE_VERSION=|nvm[[:space:]]+[a-z-]+)(.*)$ ]]; do
+    what=${BASH_REMATCH[2]} l=${BASH_REMATCH[3]}
+    case ${what##*[[:space:]]} in NODE_VERSION=|use|exec|run|which|install|i|alias) ;; *) continue ;; esac
+    n=${l%%[;&|)]*}; n=${n//[\"\']/}
+    if [[ $what == NODE_VERSION= && $n == [[:space:]]* ]]; then return 1; fi
+    read -r -a words <<<"$n"
+    n=''
+    for i in "${words[@]}"; do
+      case $i in --lts) n='lts/*' ;; --lts=*) n=lts/${i#--lts=} ;; -*) continue ;; default) [[ $what != *alias ]] || continue; n=$i ;; *) n=$i ;; esac
+      break
+    done
+    node_version "$n" || return 1
+    NEED+=("$V")
+  done
+}
+# The same for what crontab and the files with settings say. `who` needs them.
+node_lines() {   # line, who
+  local i
+  if ! node_line "$1"; then WHY='Something picks a version of Node in a way that could not be followed, so all of them stay.'; return 1; fi
+  for i in "${NEED[@]}"; do node_used "$i" "$2"; done
+}
+versions_in() { grep -aoE '\.nvm/versions/node/v[0-9]+\.[0-9]+\.[0-9]+' | sort -u; }
+look_old_node() {
+  local at=$HOME/.nvm/versions/node d i f who
+  local -a shells=()
+  ALL=() OLD=() VERSIONS=() DOUBT='' BYTES=0
+  for d in "$at"/v*; do if [[ -d $d && ! -L $d && ${d##*/} =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then ALL+=("${d##*/}"); fi; done
+  if (( ${#ALL[@]} == 0 )); then WHY='nvm has no version of Node on this server.'; return; fi
+  mapfile -t ALL < <(printf '%s\n' "${ALL[@]}" | sort -V)
+  BYTES=''
+  # The usual one, or the newest when none is set.
+  f=node
+  if [[ -e $HOME/.nvm/alias/default ]]; then f=default; fi
+  if ! node_version "$f"; then WHY='Which version of Node is the usual one could not be read, so all of them stay.'; return; fi
+  node_used "${V:-${ALL[-1]}}" ''
+  # The API, and what it was started with.
+  for d in ${NODE:+"$NODE"} ${RUN_PATH//:/ }; do if [[ $d == "$at"/v* ]]; then i=${d#"$at/"}; node_used "${i%%/*}" sid-be; fi; done
+  # PM2: its daemon, its list and the one it saved.
+  while read -r i; do node_used "${i##*/}" PM2; done < <({ cat -- "$PM2DIR/dump.pm2" "$PM2DIR/dump.pm2.bak" 2>/dev/null; if pm2_lives; then timeout -k 5 20 "${RUN[@]}" "$PM2" jlist 2>/dev/null </dev/null 9>&-; fi; } | versions_in || true)
+  # Processes, also those that only have something of it open or in their PATH's place.
+  scan
+  uses "$at" || return 0
+  for i in "${USES[@]}"; do pid_of "$i"; f=${i#* "$at/"}; public "${NAME[$PID]-}" || true; node_used "${f%%/*}" "$P"; done
+  elsewhere "$at" || return 0
+  if (( ${#INSIDE[@]} + ${#ABOVE[@]} )); then WHY='A container has them hung in, so they stay.'; by 'a container'; return; fi
+  # Services, cron, the files a shell reads, and the scripts they start.
+  settings || return 0
+  for f in "$HOME"/.{bashrc,profile,bash_profile,bash_aliases,zshrc,zprofile} "$R"/etc/{profile,environment,bash.bashrc} "$R"/etc/profile.d/*; do if [[ -r $f && -f $f ]]; then shells+=("$f"); fi; done
+  for i in "${STARTS[@]}"; do f=${i%%$'\036'*}; shells+=("$f"); done
+  lines_with '/versions/node/|(^|[^[:alnum:]])nvm([^[:alnum:]]|$)|NODE_VERSION=' "${SAYS[@]}" "${shells[@]}" || return 0
+  for i in "${FOUND[@]}"; do
+    who='a setting of the shell' f=${i%%$'\036'*} i=${i#*$'\036'}
+    if [[ $f == */systemd/* ]]; then author "$f" || true; who=$WHO; elif [[ $f == */cron* ]]; then who=cron; fi
+    # A container has a Node of its own, and its version stands there.
+    if [[ $f == */containers/* ]]; then while read -r f; do node_used "${f##*/}" 'a container'; done < <(versions_in <<<"$i" || true); continue; fi
+    node_lines "$i" "$who" || return 0
+  done
+  if has crontab; then while IFS= read -r i; do node_lines "$i" cron || return 0; done < <(timeout -k 2 10 crontab -l 2>/dev/null </dev/null || true); fi
+  # Links from elsewhere, and projects that say which version they want.
+  while IFS= read -r -d '' i; do if [[ $i == "$at"/* ]]; then i=${i#"$at/"}; node_used "${i%%/*}" 'a link from elsewhere'; fi; done < <(timeout -k 5 20 find "$HOME" "$R/usr/local" "$R/usr/bin" "$R/opt" -maxdepth 3 \( -path "$HOME/.nvm" -o -name node_modules \) -prune -o -type l -print0 2>/dev/null | xargs -0 -r readlink -z -f -- 2>/dev/null || true)
+  while IFS= read -r -d '' f; do
+    { read -r i <"$f"; } 2>/dev/null || [[ -n $i ]] || continue
+    if node_version "$i"; then node_used "$V" 'a project in the home folder'; else WHY='A project asks for a version of Node by a name that could not be read, so all of them stay.'; return; fi
+  done < <(timeout -k 5 20 find "$HOME" "$R/opt" "$R/srv" -maxdepth 3 \( -path "$HOME/.nvm" -o -name node_modules \) -prune -o -type f \( -name .nvmrc -o -name .node-version \) -print0 2>/dev/null || true)
+  for i in "${ALL[@]}"; do if [[ -z ${VERSIONS["$i"]+x} ]]; then OLD+=("$i"); fi; done
+  if (( ${#OLD[@]} == 0 )); then WHY='Every version of Node here is used.' BYTES=0; return; fi
+  for i in "${OLD[@]}"; do fine old-node "$at/$i" || { OLD=(); return 0; }; done
+  size_of me "${OLD[@]/#/$at/}"
+  for i in "${OLD[@]}"; do for f in "$at/$i"/lib/node_modules/*; do case ${f##*/} in npm|corepack) ;; *) DOUBT=yes ;; esac; done; done
+  BY=()
+}
+judge_old_node() {
+  local at=$HOME/.nvm/versions/node l
+  printf -v l '%s, ' "${OLD[@]}"; l=${l%, }
+  VERDICT=remove SAY="Neither PM2 nor any program or service uses $l."
+  last_use 20 "${OLD[@]/#/$at/}"
+  if [[ -n $DOUBT ]]; then VERDICT=look SAY="Nothing that runs uses $l, but other programs were installed with it."
+  elif lately; then date_of "$LAST"; VERDICT=look SAY="Nothing that runs uses $l, but somebody used it on $J."
+  elif [[ -z $LAST ]]; then VERDICT=look SAY="Nothing that runs uses $l. When somebody last did could not be told."
+  elif lying_scripts '/versions/node/|(^|[^[:alnum:]_./-])nvm[[:space:]]+(use|exec|run|alias)|NODE_VERSION=' NODE_VERSION; then VERDICT=look SAY="Nothing that runs by itself uses $l, but a script picks a version of Node."
+  elif ! has_root; then VERDICT=look SAY="Nothing was found that uses $l, but without administrator rights not every program can be asked."; fi
+}
+clean_old_node() { clean_folders old-node me; }
+
+# ── Packages and kernels ────────────────────────────────────────
+
+removals() { local l; GONE=(); while read -r l; do if [[ $l =~ ^Remv\ ([a-z0-9][a-z0-9.+:-]*)\  ]]; then GONE+=("${BASH_REMATCH[1]}"); fi; done <<<"$OUT"; }
+stays() {   # package, who
+  local i; local -a rest=()
+  for i in "${PKGS[@]}"; do if [[ $i != "$1" ]]; then rest+=("$i"); fi; done
+  PKGS=("${rest[@]}"); if [[ -n ${2-} ]]; then by "$2"; fi
+}
+look_old_packages() {
+  local i f p kernel list='' rc
+  local -a kernels=()
+  local -A of=() so=() tool=() kinds=()
+  PKGS=() DOUBT='' BYTES=0
+  if ! has apt-get || ! has dpkg; then WHY='This server has no apt.'; return; fi
+  BYTES=''
+  if running apt; then WHY='The package system is at work right now.'; return; fi
+  me 60 apt-get -s -o Debug::NoLocking=1 autoremove || { WHY='The package system could not say what it no longer needs.'; return; }
+  removals; PKGS=("${GONE[@]}")
+  if (( ${#PKGS[@]} == 0 )); then nothing; return; fi
+  me 60 dpkg --audit || true
+  if [[ -n $OUT ]]; then WHY='A package is only half installed, so nothing is removed.'; return; fi
+  # The kernel that runs, the newest of each kind, and the one the next start was told to take.
+  kernel=$(uname -r) || return 0
+  while IFS= read -r f; do f=${f##*/vmlinuz-}; kinds["${f##*-}"]=$f; done < <(printf '%s\n' "$R"/boot/vmlinuz-* | sort -V)
+  cat -- "$R/etc/default/grub" "$R"/etc/default/grub.d/*.cfg "$R/boot/grub/grubenv" >/dev/null 2>&1 || as "$(who_can)" 10 true || true
+  as "$(who_can)" 10 cat -- "$R/etc/default/grub" "$R"/etc/default/grub.d/*.cfg "$R/boot/grub/grubenv" || true
+  list=$OUT
+  while [[ $list =~ [^0-9]([0-9]+\.[0-9]+\.[0-9]+-[0-9]+) ]]; do kinds["told ${BASH_REMATCH[1]}"]=${BASH_REMATCH[1]}-x; list=${list#*"${BASH_REMATCH[1]}"}; done
+  list=''
+  for i in "${PKGS[@]}"; do
+    for f in "$kernel" "${kinds[@]}"; do if [[ -n $f && $i == *"${f%-*}"* && $i == linux-* ]]; then stays "$i"; fi; done
+  done
+  (( ${#PKGS[@]} )) || { nothing; return; }
+  # Old kernels first, and by themselves: of those it is certain. Of a library or a module of Python it never
+  # is, because a program can load one by its name while it runs. They come up when the kernels are gone.
+  for i in "${PKGS[@]}"; do if [[ $i =~ ^linux-.*[0-9]+\.[0-9]+\.[0-9]+-[0-9]+ ]]; then kernels+=("$i"); fi; done
+  if (( ${#kernels[@]} )); then PKGS=("${kernels[@]}"); else DOUBT=yes; fi
+  installed_size "${PKGS[@]}"; BYTES=$N
+  need || return 0
+  BYTES=''
+  # Their files: what of it runs or is loaded, is a tool somebody names, or a service that is on.
+  for i in "${PKGS[@]}"; do
+    me 20 dpkg -L "$i" || return 0
+    while IFS= read -r f; do
+      f=${f#/usr}
+      [[ $f == /?* ]] || continue
+      of["$f"]=$i
+      case $f in
+        /bin/?*|/sbin/?*|/games/?*) p=${f##*/}; if [[ $p =~ ^[A-Za-z0-9._+-]{2,60}$ ]]; then tool["$p"]=$i; fi ;;
+        */systemd/system/?*.service|*/systemd/system/?*.timer|*/systemd/system/?*.socket|*/systemd/system/?*.path) p=${f##*/}; if is_on "${p%.*}"; then stays "$i" "${p%.*}"; fi ;;
+      esac
+      if [[ $f == /lib/?*.so* ]]; then so["${f##*/}"]=$i; fi
+    done <<<"$OUT"
+  done
+  scan
+  links "$R"/proc/[0-9]*/{fd,map_files,exe,cwd} -- -lname "$R/usr/*" -o -lname "$R/lib/*" -o -lname "$R/bin/*" -o -lname "$R/sbin/*" || return 0
+  for i in "${USES[@]}"; do
+    f=${i#* }; f=${f#"$R"}; f=${f#/usr}; f=${f% (deleted)}
+    if [[ -n ${of["$f"]-} ]]; then pid_of "$i"; public "${NAME[$PID]-}" || true; stays "${of["$f"]}" "$P"; fi
+  done
+  if (( ${#tool[@]} )); then
+    for p in "${!tool[@]}"; do f=${p//./\\.}; list+="${list:+|}${f//+/\\+}"; done
+    site_says "([\"'\`/]|(has|which|sudo|exec|command -v) )($list)[\"'\` ]" || return 0
+    if (( ${#FOUND[@]} )); then
+      limit 30
+      while read -r p; do if [[ -n ${tool["$p"]-} ]]; then stays "${tool["$p"]}" sid-be; fi; done < <(cd -- "$APP" && timeout -k 5 "$LIMIT" grep -IhoE -e "[\"'\`/ ]($list)[\"'\` ]" -- "${FOUND[@]}" 2>/dev/null </dev/null | sed -E "s/^.//; s/.\$//" | sort -u || true)
+    fi
+    settings || return 0
+    local -a scripts=()
+    for i in "${STARTS[@]}"; do f=${i%%$'\036'*}; scripts+=("$f"); done
+    lines_with "(^|[^[:alnum:]_.+-])($list)([^[:alnum:]_.+-]|\$)" "${SAYS[@]}" "${scripts[@]}" || return 0
+    for i in "${FOUND[@]}"; do
+      [[ ${i%%$'\036'*} != "$R"/usr/lib/systemd/* && ! ${i#*$'\036'} =~ ^[[:space:]]*(#|Description=|Documentation=) ]] || continue
+      for p in "${!tool[@]}"; do if [[ ${i#*$'\036'} =~ (^|[^[:alnum:]_.+-])"$p"([^[:alnum:]_.+-]|$) ]]; then author "${i%%$'\036'*}" || true; stays "${tool["$p"]}" "$WHO"; fi; done
+    done
+  fi
+  if (( ${#so[@]} )); then
+    libraries || return 0
+    while read -r f; do if [[ -n $f && -n ${so["$f"]-} ]]; then stays "${so["$f"]}" 'the packages of the site'; fi; done <<<"$NEEDS"
+  fi
+  (( ${#PKGS[@]} )) || { WHY='Programs of this server use what Ubuntu would remove.' BYTES=0; return; }
+  installed_size "${PKGS[@]}"; BYTES=$N
+  # Exactly these and nothing else, or nothing at all.
+  me 60 apt-get -s -o Debug::NoLocking=1 remove "${PKGS[@]}" || { WHY='The package system could not say what it would remove.'; return; }
+  removals
+  for i in "${GONE[@]}"; do if [[ " ${PKGS[*]} " != *" $i "* ]]; then WHY='Something that is still needed would go with them, so they stay.'; PKGS=(); return; fi; done
+  installed_size "${PKGS[@]}"; BYTES=$N
+  BY=()
+}
+installed_size() { local l; N=0; me 30 dpkg-query -W '-f=${db:Status-Status} ${Installed-Size}\n' "$@" || true; while read -r l; do if [[ $l =~ ^installed\ ([0-9]+)$ ]]; then N=$(( N + BASH_REMATCH[1] * 1024 )); fi; done <<<"$OUT"; }
+# Which libraries of the system the packages of the site load, also those that aren't loaded right now.
+# Only the head of each file is read, not the file.
+libraries() {
+  NEEDS=''
+  [[ -n $NODE ]] || { WHY=$UNSEEN; return 1; }
+  limit 60
+  NEEDS=$(timeout -k 5 "$LIMIT" "$NODE" -e '
+    const fs = require("fs"), path = require("path"), all = new Set();
+    const needs = (file) => {
+      const fd = fs.openSync(file, "r");
+      try {
+        const read = (at, n) => { const b = Buffer.alloc(n); return b.subarray(0, fs.readSync(fd, b, 0, n, at)); };
+        const h = read(0, 64);
+        if (h.length < 64 || h.readUInt32BE(0) !== 0x7f454c46 || h[4] !== 2 || h[5] !== 1) return;
+        const n = h.readUInt16LE(56), size = h.readUInt16LE(54), heads = read(Number(h.readBigUInt64LE(32)), n * size), load = [];
+        let dyn;
+        for (let i = 0; i < n; i++) {
+          const p = heads.subarray(i * size), kind = p.readUInt32LE(0), one = { at: Number(p.readBigUInt64LE(8)), v: Number(p.readBigUInt64LE(16)), n: Number(p.readBigUInt64LE(32)) };
+          if (kind === 1) load.push(one); else if (kind === 2) dyn = one;
+        }
+        if (!dyn) return;
+        const d = read(dyn.at, Math.min(dyn.n, 65536)), want = [];
+        let strings = 0, long = 0;
+        for (let i = 0; i + 16 <= d.length; i += 16) { const tag = Number(d.readBigInt64LE(i)), v = Number(d.readBigUInt64LE(i + 8)); if (!tag) break; if (tag === 1) want.push(v); else if (tag === 5) strings = v; else if (tag === 10) long = v; }
+        const seg = load.find((l) => strings >= l.v && strings < l.v + l.n);
+        if (!want.length || !seg) return;
+        const text = read(seg.at + strings - seg.v, Math.min(long, 16 * 1048576));
+        for (const w of want) all.add(text.subarray(w, text.indexOf(0, w)).toString("latin1"));
+      } finally { fs.closeSync(fd); }
+    };
+    const walk = (dir) => {
+      let list; try { list = fs.readdirSync(dir, { withFileTypes: true }); } catch (err) { if (err.code === "ENOENT") return; throw err; }
+      for (const e of list) { const at = path.join(dir, e.name); if (e.isDirectory()) walk(at); else if (e.isFile() && (/\.(node|so)(\.[\d.]+)?$/.test(e.name) || (!e.name.includes(".") && (process.platform === "win32" || fs.statSync(at).mode & 0o111)))) needs(at); }
+    };
+    process.argv.slice(1).forEach(walk); console.log([...all].filter((l) => /^[\w.+-]+$/.test(l)).join("\n")); console.log("all");' "$APP/node_modules" "$APP/python" "$HOME/.local/lib" "$HOME/.local/bin" "$HOME/.cache/puppeteer" "$HOME/.cache/ms-playwright" 2>/dev/null </dev/null) || { WHY=$UNSEEN; return 1; }
+  NEEDS=${NEEDS//$'\r'/}
+  if [[ ${NEEDS##*$'\n'} != all ]]; then WHY=$UNSEEN; return 1; fi
+}
+judge_old_packages() {
+  local i f
+  local -a at=()
+  VERDICT=remove SAY='Kernels from before the last updates. The one that runs and the newest one stay.'
+  [[ -n $DOUBT ]] || return 0
+  VERDICT=look SAY='Ubuntu itself no longer needs them, and nothing was found that uses them.'
+  for i in "${PKGS[@]}"; do
+    me 20 dpkg -L "$i" || continue
+    while IFS= read -r f; do if [[ $f =~ ^(/usr)?/(s?bin|games)/[^/]+$ && -f $R$f && ! -L $R$f ]]; then at+=("$R$f"); fi; done <<<"$OUT"
+  done
+  if (( ${#at[@]} )); then
+    last_use 20 "${at[@]}"
+    if lately; then date_of "$LAST"; SAY="Ubuntu itself no longer needs them, but one of their programs was used on $J."; fi
+  fi
+}
+clean_old_packages() {
+  local before=$BYTES i
+  local -a all=("${PKGS[@]}")
+  # needrestart would restart services by itself after this, those of the site too.
+  root 1500 env DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 NEEDRESTART_MODE=l APT_LISTCHANGES_FRONTEND=none apt-get -y -q remove "${all[@]}" || true
+  if late; then root 600 env DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 dpkg --configure -a || true; fi
+  installed_size "${all[@]}"; GOT=$(( before > N ? before - N : 0 ))
+  if (( N )); then WHY='The package system did not remove all of them.'; return 1; fi
+}
+
+# ── Crash reports ───────────────────────────────────────────────
+
+# A file called `core` is only a dump when its head says so: there are folders and sources of that name.
+is_core() { local w; w=$(od -An -tx1 -N18 -- "$1" 2>/dev/null | tr -d ' \n') || return 1; [[ $w == 7f454c46??01*0400 || $w == 7f454c46??02*0004 ]]; }
+look_crash_dumps() {
+  local f b m rights=''
+  local -a dirs=()
+  CRASH=() NEWEST=0 BYTES=0
+  for f in "$R/var/crash" "$R/var/lib/systemd/coredump"; do if [[ -d $f && ! -L $f ]]; then dirs+=("$f"); fi; done
+  if (( ${#dirs[@]} )); then
+    limit 20
+    local -a how=(timeout -k 2 "$LIMIT")
+    if has_root; then how=(sudo -n "${how[@]}"); fi
+    while IFS= read -r -d '' f; do CRASH+=("$f"); done < <("${how[@]}" find "${dirs[@]}" -xdev -mindepth 1 -maxdepth 1 -type f -mmin +10 \( -path "$R/var/crash/*.crash" -o -path "$R/var/lib/systemd/coredump/core.*" \) -print0 2>/dev/null </dev/null || true)
+  fi
+  while IFS= read -r -d '' f; do if is_core "$f"; then CRASH+=("$f"); fi; done < <(find "$HOME" "$APP" "$APP/python" -xdev -mindepth 1 -maxdepth 1 -type f -mmin +10 \( -name core -o -name 'core.[0-9]*' \) -print0 2>/dev/null || true)
+  if (( ${#CRASH[@]} == 0 )); then nothing; return; fi
+  for f in "${dirs[@]}" "$HOME" "$APP"; do
+    uses "$f" || return 0
+    for b in "${USES[@]}"; do b=${b#* }; for m in "${!CRASH[@]}"; do if [[ ${CRASH[m]} == "$b" ]]; then unset 'CRASH[m]'; fi; done; done
+  done
+  CRASH=("${CRASH[@]}")
+  if (( ${#CRASH[@]} == 0 )); then WHY='A program is reading it right now.'; return; fi
+  as "$(who_can)" 20 stat -c '%b %Y %u' -- "${CRASH[@]}" || true
+  while read -r b m f; do
+    [[ $b =~ ^[0-9]+$ ]] || continue
+    BYTES=$(( BYTES + b * 512 ))
+    if (( m > NEWEST )); then NEWEST=$m; fi
+    if [[ $f != "$EUID" ]]; then rights=yes; fi
+  done <<<"$OUT"
+  if [[ -n $rights ]]; then need || return 0; fi
+}
+judge_crash_dumps() {
+  LAST=$NEWEST
+  date_of "$LAST"
+  VERDICT=remove SAY="Nothing reads them, and the last crash was on $J."
+  if (( EPOCHSECONDS - LAST < 7 * DAY )); then VERDICT=look SAY="The last crash was on $J. The report may still say why."; fi
+}
+clean_crash_dumps() {
+  local before=$BYTES f
+  for f in "${CRASH[@]}"; do if [[ -f $f && ! -L $f && $(realpath -e -- "${f%/*}") == "${f%/*}" ]]; then as "$(who_can)" 60 rm -f -- "$f" || true; fi; done
+  look_crash_dumps
+  GOT=$(( before > BYTES ? before - BYTES : 0 ))
+  if (( ${#CRASH[@]} )); then WHY='Some of them could not be deleted.'; return 1; fi
+  WHY=''
+}
+
+# ── Models ──────────────────────────────────────────────────────
+
+look_old_models() {
+  local d n short p seen
+  local -a all=()
+  MODELS=() NEWEST=0 BYTES=0
+  for d in "$HOME/.cache/huggingface/hub"/models--* "$HOME/.cache/torch/hub/checkpoints"/* "$HOME/.cache/torch/sentence_transformers"/*; do if [[ ! -L $d && ( -d $d || -f $d ) ]]; then all+=("$d"); fi; done
+  if (( ${#all[@]} == 0 )); then nothing; return; fi
+  if ! keeps_times "$HOME/.cache"; then WHY='The disk does not keep when a file was read, so nobody knows which of them are used.'; BYTES=''; return; fi
+  uses "$HOME/.cache" || return 0
+  local -a open=("${USES[@]}")
+  elsewhere "$HOME/.cache" || return 0
+  if (( ${#INSIDE[@]} + ${#ABOVE[@]} )); then WHY='A container has them hung in, so they stay.'; by 'a container'; return; fi
+  for d in "${all[@]}"; do
+    n=${d##*/}; n=${n#models--}; n=${n//--//}; short=${n##*/}
+    # The code says `org/name`, only the name, or the name without the sum behind it.
+    if [[ $d == */checkpoints/* ]]; then short=${short%.*}; short=${short%-*}; fi
+    (( ${#short} >= 3 )) || continue
+    site_says "$(sed 's/[].[*^$()+?{}|\\]/\\&/g' <<<"$short")" || return 0
+    if (( ${#FOUND[@]} )); then continue; fi
+    seen=''
+    for p in "${open[@]}"; do if [[ ${p#* }/ == "$d"/* ]]; then seen=yes; fi; done
+    last_use 20 "$d"
+    if [[ -n $seen || -z $LAST ]] || lately; then continue; fi
+    fine old-models "$d" || continue
+    MODELS+=("$d")
+    if (( LAST > NEWEST )); then NEWEST=$LAST; fi
+  done
+  WHY=''
+  if (( ${#MODELS[@]} == 0 )); then WHY='The site names them, or somebody read them in the last 30 days.'; return; fi
+  size_of me "${MODELS[@]}"
+}
+judge_old_models() { LAST=$NEWEST; date_of "$LAST"; VERDICT=look SAY="No code of the site names them, and nobody read them since $J."; }
+clean_old_models() { clean_folders old-models me; }
+
+# ── What it comes to ────────────────────────────────────────────
+
+readonly LATER=(docker-unused old-node old-packages crash-dumps old-models)      # `state` leaves these out: they take a while
+
+# After `look`: VERDICT, empty when there is nothing of the kind, and SAY, the sentence for it. BY has the
+# names of who uses it, LAST the newest time, AGAIN whether it comes back by itself.
+judge() {   # id
+  local who
+  VERDICT='' SAY=$WHY AGAIN=false
+  case $1 in
+    pip-cache) AGAIN=true SAY='Only copies of packages that are installed already. pip loads them again when it needs them.' ;;
+    npm-cache) AGAIN=true SAY='Only copies of packages that are installed already. npm loads them again when it needs them.' ;;
+    apt-cache) AGAIN=true SAY='Only copies of packages that are installed already. Ubuntu loads them again with the next update.' ;;
+    journal) AGAIN=true SAY='Old messages of the system. The newest 200 MB stay, and new ones are always being written.' ;;
+    old-logs) AGAIN=true SAY='Logs that were closed and put aside. New ones come with time.' ;;
+    site-logs) AGAIN=true SAY='What the programs of the site wrote down. They go on writing at once.' ;;
+    join-uploads) AGAIN=true SAY='Uploads whose joining is over for more than a day. New ones come with the next joining.' ;;
+    old-snaps) AGAIN=true SAY='Versions that are switched off. The system keeps the one before again with the next update.' ;;
+  esac
+  if [[ -z $CAN && $WHY != "$NO_RIGHTS" ]]; then
+    SAY=$WHY
+    if (( ${#BY[@]} )); then VERDICT=keep; return; fi
+    if [[ $BYTES == 0 && $WHY != *' is used.' ]]; then return; fi
+    VERDICT=look
+    # What the looks of care.sh say about somebody who uses it: the name stands at the beginning.
+    if [[ $WHY =~ (\ right\ now\.|\ (needs|names)\ it,\ so\ it\ stays\.|\ on\ to\ it,\ so\ it\ stays\.|\ its\ files\ hung\ in,\ so\ it\ stays\.|\ its\ name,\ so\ it\ stays\.|\ is\ used\.)$ ]]; then
+      VERDICT=keep
+      who=${WHY%% *}
+      case $WHY in
+        'A container '*) by 'a container' ;;
+        'A program of PM2 '*) by 'a program of PM2' ;;
+        'The package system '*) by 'the package system' ;;
+        'A line of cron '*) by cron ;;
+        'A line in the settings '*) by sid-be ;;
+        'A '*|'Another '*|'Something '*|'Somebody '*|'The '*|'Videos '*|'Every '*|'It '*) ;;
+        *) if [[ $who =~ ^[A-Za-z0-9][A-Za-z0-9@._:+-]*$ ]]; then by "$who"; fi ;;
+      esac
+    fi
+    return
+  fi
+  if [[ $AGAIN == true ]]; then
+    VERDICT=fine
+    case $1 in
+      pip-cache|npm-cache|join-uploads) if [[ $1 == join-uploads ]]; then THERE=("$APP/data/combine-uploads"); else there "$1" || true; fi; if (( ${#THERE[@]} )); then last_use 20 "${THERE[@]}"; fi ;;
+    esac
+    return
+  fi
+  if [[ -z $CAN ]]; then VERDICT=look SAY='Nothing was found that uses it, but without administrator rights that cannot be told for sure.'; return; fi
+  "judge_${1//-/_}"
+}
+iso() { if [[ -n $1 ]]; then day "$1"; else J=null; fi; }
+
+# When was something in each thing of the home folder read or written? One way through all of it, and only
+# a whole one counts. Scripts and settings are read by this look itself, so of them only the time of writing says something.
+home_times() {
+  local rc=0 t n i said=''
+  local -A at=()
+  TIMES=''
+  keeps_times "$HOME" || return 0
+  limit 60
+  local -a how=(timeout -k 2 "$LIMIT")
+  if has_root; then how=(sudo -n "${how[@]}"); fi
+  said=$("${how[@]}" find "$HOME" -xdev -ignore_readdir_race \( -path "$APP" -o -path "$HOME/snap" -o -path "$HOME/.*" \) -prune -o -type f \( \( -name '*.sh' -o -name '*.py' -o -name '*.js' -o -name '*.mjs' -o -name '*compose*' -o -name 'Dockerfile*' -o -name '.env*' -o -name '.n*' -o -path '*/bin/*' \) -printf '%T@ %T@ %P\n' -o -printf '%A@ %T@ %P\n' \) 2>/dev/null </dev/null | awk '
+    $1 ~ /^[0-9]+\.[0-9]+$/ && $2 ~ /^[0-9]+\.[0-9]+$/ { n = $0; sub(/^[^ ]+ [^ ]+ /, "", n); sub(/\/.*/, "", n); a = $1 > $2 ? $1 : $2; if (a > m[n]) m[n] = a }
+    END { for (n in m) printf "%d %s\n", m[n], n }') || rc=$?
+  if (( rc )); then return 0; fi
+  while read -r t n; do if [[ -n $n ]]; then at["$n"]=$t; fi; done <<<"$said"
+  things home
+  for i in "${THINGS[@]}"; do
+    thing "$i"
+    [[ -n ${at["$TITLE"]-} ]] || continue
+    key_of "$NODE_:$TITLE"; iso "${at["$TITLE"]}"
+    TIMES+="${TIMES:+,}{\"key\":\"$KEY\",\"lastUsedAt\":$J}"
+  done
+}
+
+# One thing. In a process of its own, so that a fault in here costs one answer and not all of them.
+advice_of() {   # id
+  local out='' names='' n bytes
+  BY=() LAST='' DOUBT=''
+  look "$1"
+  # `state` leaves the size of large caches to the page.
+  if [[ -n $CAN && -z $BYTES ]] && there "$1"; then size_of me "${THERE[@]}"; fi
+  bytes=$BYTES
+  judge "$1"
+  # Half a look is no look.
+  if [[ $VERDICT == remove ]] && (( SECONDS >= MOST )); then VERDICT=look SAY='There was no time to look everywhere, so this is not certain.'; fi
+  or_null "$WHY"
+  out="{\"id\":\"$1\",\"bytes\":${bytes:-null},\"can\":$([[ -n $CAN ]] && printf true || printf false),\"why\":$J,\"advice\":"
+  if [[ -z $VERDICT ]]; then printf '%snull}' "$out"; return; fi
+  for n in "${BY[@]}"; do js "$n"; names+="${names:+,}$J"; done
+  js "$SAY"; out+="{\"verdict\":\"$VERDICT\",\"why\":$J,\"usedBy\":[$names],"
+  iso "$LAST"; printf '%s"lastUsedAt":%s,"regrows":%s}}' "$out" "$J" "$AGAIN"
+}
+# Everything there is to say, as JSON, and only one at a time: whoever comes second is sent away.
+advice() {
+  local i out='' said rights=own no='It could not be looked at.'
+  has flock && exec 7<"$APP/scripts/care-unused.sh" && flock -n 7 || return 75
+  MOST=150 SECONDS=0
+  runtime
+  if has_root; then rights=all; fi
+  for i in "${IDS[@]}"; do
+    said=$(advice_of "$i") || said=''
+    [[ $said == "{\"id\":\"$i\","*'}' ]] || said="{\"id\":\"$i\",\"bytes\":null,\"can\":false,\"why\":\"$no\",\"advice\":{\"verdict\":\"look\",\"why\":\"$no\",\"usedBy\":[],\"lastUsedAt\":null,\"regrows\":false}}"
+    out+="${out:+,}$said"
+  done
+  TIMES=''
+  said=$(home_times && printf '%s' "$TIMES") || said=''
+  printf '{"rights":"%s","items":[%s],"home":[%s]}\n' "$rights" "$out" "$said"
+}

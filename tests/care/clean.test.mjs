@@ -36,7 +36,8 @@ test('all of it is cleaned, and nothing but that is gone', async () => {
   b.link('/var/log/link.gz', `${b.app}/data/sid.db`);
   const before = b.all();
   const all = b.state().items;
-  assert.deepEqual(all.filter((i) => !i.can).map((i) => i.id), ['journal']);
+  // the last five take long to look at: `state` leaves them to `advice`
+  assert.deepEqual(all.filter((i) => !i.can).map((i) => i.id), ['journal', ...ids.slice(9)]);
   const job = await b.job('clean', ...ids.filter((i) => i !== 'journal'));
   assert.deepEqual([job.end, job.code], ['done', null], JSON.stringify(job.lines));
   const after = new Set(b.all());

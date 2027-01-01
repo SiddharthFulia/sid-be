@@ -2,7 +2,7 @@
 // to say so, with the line to type, try nothing, and wait for no password. Everything else works as ever.
 // And the door: who may do all this at all.
 
-import { APP, H, ask, check, environments, healthy, job, logIn, look, noSecrets, onlyThis, openCare, picture, ready, root, run, savedIsWhole, say, there, user } from './stand.mjs';
+import { APP, H, ask, check, environments, healthy, job, logIn, look, noSecrets, onlyThis, openCare, picture, ready, root, run, savedIsWhole, say, sleep, there, user } from './stand.mjs';
 import { release } from './versions.mjs';
 
 const ROOTS = ['apt-cache', 'journal', 'old-logs', 'ollama', 'old-snaps'], OWN = ['pip-cache', 'npm-cache', 'site-logs', 'join-uploads'];
@@ -10,9 +10,16 @@ const ROOTS = ['apt-cache', 'journal', 'old-logs', 'ollama', 'old-snaps'], OWN =
 await run([
   ['What the page shows', async () => {
     const now = await ready(); say(now.items);
-    check(now.root === false, 'it may not become root');
+    check(now.root === false && now.rights === 'own', 'it may not become root');
     for (const id of ROOTS) { const i = now.items.find((x) => x.id === id); check(i && i.can === false && i.why?.length > 10 && /sudo/.test(i.command ?? ''), `${id}: not possible, with a reason and the line to type`, i); }
     for (const id of OWN) check(now.items.find((x) => x.id === id)?.can === true, `${id}: possible`, now.items.find((x) => x.id === id));
+  }],
+  ['What it recommends', async () => {
+    let now; for (const until = Date.now() + 240_000; Date.now() < until; await sleep(2000)) { now = (await look()).data; if (now.advice.lookedAt && !now.advice.looking) break; }
+    say(now.advice, now.items.map((i) => [i.id, i.can, i.advice?.verdict]));
+    const { ids, locked } = now.advice, by = (id) => now.items.find((i) => i.id === id);
+    check(ids.length && ids.every((id) => by(id).can), 'only what it can do itself', ids);
+    check(locked.ids.length && locked.bytes > 0 && locked.ids.every((id) => ROOTS.includes(id) || id === 'old-packages' || id === 'crash-dumps'), 'and apart from it what needs those rights', locked);
   }],
   ['What needs root is not tried', async () => {
     const before = picture();

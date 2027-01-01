@@ -15,14 +15,28 @@ const CASES = [
   ['it does not go back when the API does not answer', 'deploy', (s) => s.replace("then go_back 'The new version does not answer.'; return; fi", 'then :; fi')],
   ['the packages are not put back', 'deploy', (s) => s.replace('! mv -T -- "$CARE/before" "$APP/node_modules" 2>/dev/null', 'false')],
   ['it does not see that PM2 has started something meanwhile', 'deploy', (s) => s.replace(/then RESTARTED=yes; fi/, 'then :; fi')],
-  ['an old leftover counts as the good version', 'deploy', (s) => s.replace('&& ! { [[ $VERSION == "$OLD" ]] && ask_api /api/health && reads_database; }', '')],
+  ['an old leftover counts as the good version', 'deploy', (s) => s.replace('&& ! { [[ $VERSION == "$OLD" ]] && is_well; }', '')],
   ['the trash writes over something of the same name', 'home', (s) => s.replace("if [[ -e $HOME/$TITLE || -L $HOME/$TITLE ]]; then stop REFUSED 'Something of that name is in the home folder again, so it stays in the trash.'; return; fi", '').replace('if [[ -e $2 || -L $2 || ', 'if [[ ').replace('mv -T -n --', 'mv -T -f --')],
   ['a full disk does not keep it from a restart', 'deploy', (s) => s.replace(/^readonly START_NEEDS=.*$/m, 'readonly START_NEEDS=0')],
   ['the logs get no room set aside after they were emptied', 'clean', (s) => s.replace(/^pm2_room\(\) \{$/m, 'pm2_room() {\n  return 0')],
   ['it does not look what containers have hung in', 'heldElsewhere', (s) => s.replace(/^elsewhere\(\) \{$/m, 'elsewhere() {\n  INSIDE=() ABOVE=(); return 0')],
-  ['the trash is emptied under whoever uses it', 'heldElsewhere', (s) => s.replace('if [[ -n ${HELD["$TITLE"]-} ]]; then stay=', 'if false; then stay=')],
+  ['the trash is emptied under whoever uses it', 'heldElsewhere', (s) => s.replace('why=${HELD["$TITLE"]-}', "why=''")],
   ['it does not look who comes back for Ollama', 'heldElsewhere', (s) => s.replace(/^said_in_settings\(\) \{.*$/m, 'said_in_settings() {\n  return 1')],
   ['settings that could not be read count as read', 'heldElsewhere', (s) => s.replace('if (( rc > 1 )); then WHY=$UNSEEN; return 1; fi', ':').replace('if (( rc )); then WHY=$UNSEEN; return 1; fi', ':')],
+  // the second part of the script, and only the tests that are about it
+  ['needrestart may restart services after packages went', 'unused', (s) => s.replaceAll('NEEDRESTART_SUSPEND=1 ', ''), 'care-unused.sh', 'packages: what Ubuntu'],
+  ['a Docker that sleeps is asked, and woken by it', 'unused', (s) => s.replace(/^docker_runs\(\) \{.*$/m, 'docker_runs() { scan; }'), 'care-unused.sh', 'Docker: a daemon'],
+  ['the code of the site is not read', 'unused', (s) => s.replace(/^site_says\(\) \{.*$/m, 'site_says() {\n  FOUND=(); return 0'), 'care-unused.sh', 'the code of the site names it'],
+  ['the other programs of PM2 are not looked at', 'unused', (s) => s.replace(/^pm2_says\(\) \{.*$/m, 'pm2_says() {\n  return 1'), 'care-unused.sh', 'who comes back for it'],
+  ['a script that another script starts is not followed', 'unused', (s) => s.replace('for (( n = 0; n < 4 && ${#at[@]}; n++ ))', 'for (( n = 0; n < 1 && ${#at[@]}; n++ ))'), 'care.sh', 'who comes back for it'],
+  ['a program cron calls by its name alone is not found', 'unused', (s) => s.replace('LOCAL["$l"]=$p; l=', 'l='), 'care.sh', 'who comes back for it'],
+  ['a name in the settings of the site is no sign', 'unused', (s) => s.replace('if (( p != 1 )); then VERDICT=look', 'if false; then VERDICT=look'), 'care-unused.sh', 'is a sign'],
+  ['when somebody last read it does not count', 'unused', (s) => s.replace(/^lately\(\) \{.*$/m, 'lately() { return 1; }'), 'care-unused.sh', 'a few days ago'],
+  ['a version of Node that PM2 has saved may go', 'unused', (s) => s.replace('node_used "${i##*/}" PM2;', ':;'), 'care-unused.sh', 'because of the saved list'],
+  ['the kernel that runs may go', 'unused', (s) => s.replace("kernel=$(uname -r) || return 0", "kernel='' newest=''").replace(/^  newest=\$\(printf .*$/m, ''), 'care-unused.sh', 'packages: what Ubuntu'],
+  ['a program that runs may lose its package', 'unused', (s) => s.replace('stays "${of["$f"]}" "$P"', ':'), 'care-unused.sh', 'packages: one stays'],
+  ['without its second part nobody is asked about Ollama', 'unused', (s) => s.replace('ollama_named() { WHY=$UNSEEN; }', 'ollama_named() { return 1; }'), 'care.sh', 'without this part'],
+  ['it does not look again before something goes', 'unused', (s) => s.replaceAll('if ollama_used || ollama_named; then', 'if false; then'), 'care.sh', 'since it was recommended'],
   ['what is in use may go into the trash', 'home', (s) => s.replace("  WHY=${HELD[\"$1\"]-}\n  [[ -z $WHY ]] || return 1", "  WHY=''")],
 ];
 fs.mkdirSync(to, { recursive: true });
@@ -32,18 +46,18 @@ const copy = (n) => {
   if (!fs.existsSync(`${at}/node_modules`)) fs.symlinkSync(fs.realpathSync(`${from}/node_modules`), `${at}/node_modules`, 'junction');
   return at;
 };
-const run = (at, file) => new Promise((done) => {
-  const p = spawn(process.execPath, ['--test', '--test-concurrency=1', `tests/care/${file}.test.mjs`], { cwd: at, env: { ...process.env, TEMP: `${at}/tmp`, TMP: `${at}/tmp`, TMPDIR: `${at}/tmp` } });
+const run = (at, file, about) => new Promise((done) => {
+  const p = spawn(process.execPath, ['--test', '--test-concurrency=1', ...(about ? [`--test-name-pattern=${about}`] : []), `tests/care/${file}.test.mjs`], { cwd: at, env: { ...process.env, TEMP: `${at}/tmp`, TMP: `${at}/tmp`, TMPDIR: `${at}/tmp` } });
   let out = ''; for (const s of [p.stdout, p.stderr]) s.on('data', (d) => { out += d; }); const t = setTimeout(() => p.kill(), 400_000);
   p.on('close', (code) => { clearTimeout(t); done({ code, red: [...out.matchAll(/^\s*(?:not ok \d+ - |✖ )(.+?)(?: \([\d.]+ms\))?$/gm)].map((m) => m[1]) }); });
 });
 const todo = CASES.filter(([n]) => !only || n.includes(only)); let missed = 0;
 await Promise.all([0, 1].map(async (n) => {
-  const at = copy(n), good = fs.readFileSync(`${from}/scripts/care.sh`, 'utf8').replaceAll('\r\n', '\n');
+  const at = copy(n);
   for (let c; (c = todo.shift());) {
-    const [name, file, change] = c, bad = change(good);
-    if (bad === good) { console.log('NOT BROKEN ', name); missed += 1; continue; }
-    fs.writeFileSync(`${at}/scripts/care.sh`, bad); const r = await run(at, file), seen = [...new Set(r.red)].filter((l) => !/\.test\.mjs$/.test(l)); if (!r.code) missed += 1;
+    const [name, file, change, where = 'care.sh', about] = c, good = fs.readFileSync(`${from}/scripts/${where}`, 'utf8').replaceAll('\r\n', '\n'), bad = change(good);
+    if (bad === good) { console.log('NOT BROKEN ', `${name}: the text it changes is not in ${where} any more`); missed += 1; continue; }
+    fs.writeFileSync(`${at}/scripts/${where}`, bad); const r = await run(at, file, about); fs.writeFileSync(`${at}/scripts/${where}`, good); const seen = [...new Set(r.red)].filter((l) => !/\.test\.mjs$/.test(l)); if (!r.code) missed += 1;
     console.log(r.code ? 'seen   ' : 'MISSED ', `${name} (${file}): ${seen.slice(0, 4).join(' | ')}`);
   }
 }));

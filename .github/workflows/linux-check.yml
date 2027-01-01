@@ -27,6 +27,7 @@ jobs:
           - { part: cleaning, run: clean.mjs, sudo: sudo }
           - { part: Ollama, run: ollama.mjs, sudo: sudo }
           - { part: home folder, run: home.mjs, sudo: sudo }
+          - { part: what nobody uses, run: unused.mjs, sudo: sudo }
           - { part: restarting, run: restart.mjs, sudo: sudo }
           - { part: without root, run: password.mjs, sudo: password }
           - { part: full disk, run: full.mjs, sudo: sudo, size: small }
@@ -57,14 +58,14 @@ jobs:
   # The script by itself, as it is checked on any computer.
   script:
     runs-on: ubuntu-22.04-arm
-    timeout-minutes: 8
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22.22.2
       - run: npm ci --no-audit --no-fund
-      - run: shellcheck --version | head -2; shellcheck -S warning scripts/care.sh
+      - run: shellcheck --version | head -2; shellcheck -S warning scripts/care.sh scripts/care-unused.sh
       - name: Its own tests
         if: always()
         run: node --test --test-concurrency=2 "tests/care/*.test.mjs"
@@ -72,7 +73,7 @@ jobs:
   breaks:
     name: the script, broken on purpose
     runs-on: ubuntu-22.04-arm
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
