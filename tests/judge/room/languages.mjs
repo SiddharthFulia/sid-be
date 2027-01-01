@@ -23,7 +23,9 @@ for (const l of LANGUAGES) {
       // What the compiler made starts in another room as well, without a second compiler, and says the same. And it comes out the same after programs ran.
       const kept = await room.built(), t2 = performance.now(); if (!kept?.length) wrong('nothing built', made)
       const second = await open({ lang: l.id, version: id, files: { [l.file]: PROGRAMS[l.id] }, built: kept }), again = await second.compile(), ms2 = performance.now() - t2
-      const same = again.ok ? await once(second, { input: 'hello\n' }) : { out: '' }; if (same.out !== 'hello\n') wrong('built in another room', { again, same }); await second.close()
+      const same = again.ok ? await once(second, { input: 'hello\n' }) : { out: '' }; if (same.out !== 'hello\n') wrong('built in another room', { again, same })
+      // And it shows the same memory there: nothing for an empty program, what it holds for one that holds something.
+      const there50 = await once(second, { input: 'hold 50\n', cpuMs: 10000, wallMs: 20000 }); if (same.how?.memory > 4 << 20 || there50.how.memory < 45 << 20 || there50.how.memory > 75 << 20) wrong('memory in another room', { same, there50 }); await second.close()
       const hello = []; for (let i = 0; i < 5; i++) hello.push(await once(room, { input: 'hello\n' }))
       if (hello.some((h) => h.out !== 'hello\n')) wrong('hello', hello[0])
       const n = ROUNDS[id.startsWith('pypy') ? 'pypy' : l.id]
