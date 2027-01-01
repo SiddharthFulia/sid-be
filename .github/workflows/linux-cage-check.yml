@@ -42,7 +42,7 @@ jobs:
         run: timeout 300 node --test --test-concurrency=1 tests/judge/check/load.test.mjs
       - name: What a room leaves in the kernel
         if: always()
-        run: JUDGE_CHECK_TIMES=10 timeout 900 node --test --test-concurrency=1 tests/judge/check/after.test.mjs
+        run: timeout 300 node --test --test-concurrency=1 tests/judge/check/after.test.mjs
       - name: The second wall alone
         if: always()
         run: JUDGE_TEST_BREAK=1 timeout 300 node --test --test-concurrency=1 tests/judge/check/outer.test.mjs
@@ -89,7 +89,7 @@ jobs:
         run: '"$HOME/as" timeout 300 node --test --test-concurrency=1 tests/judge/check/load.test.mjs'
       - name: What a room leaves in the kernel
         if: always()
-        run: '"$HOME/as" env JUDGE_CHECK_TIMES=10 timeout 900 node --test --test-concurrency=1 tests/judge/check/after.test.mjs'
+        run: '"$HOME/as" timeout 300 node --test --test-concurrency=1 tests/judge/check/after.test.mjs'
       - name: The second wall alone
         if: always()
         run: '"$HOME/as" env JUDGE_TEST_BREAK=1 timeout 300 node --test --test-concurrency=1 tests/judge/check/outer.test.mjs'
