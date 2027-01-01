@@ -12,7 +12,7 @@ import { once, skip } from './help.mjs'
 
 const INNER = '/opt/sid-judge/gvisor/runsc --root /state --network=none /home/someone/.sid-judge /sys/fs/cgroup/x /run/sid-judge.sock'
 const SERVER = /\/(opt|home|root|run|sys|etc|var|state|bundle|gvisor|room)\b|runsc|bwrap|sid-judge|--[a-z]+=|[A-Z]:\\/
-const WALLS = Object.fromEntries(['kernel', 'network', 'readonly', 'apart', 'locked', 'held', 'limits'].map((k) => [k, true]))
+const WALLS = Object.fromEntries(['kernel', 'network', 'readonly', 'apart', 'locked', 'held', 'limits', 'service'].map((k) => [k, true]))
 
 /** Every way in which an object could reach a page: as JSON, copied, as text, with its own fields. */
 function clean(x, name) {
@@ -30,7 +30,7 @@ async function straw(t, answers) {
       while (kept.length >= 5 && kept.length >= 5 + kept.readUInt32BE(1)) {
         const kind = String.fromCharCode(kept[0]); kept = kept.subarray(5 + kept.readUInt32BE(1))
         const got = answers[kind]; if (got === 'gone') { socket.destroy(); return }
-        if (got) { const body = Buffer.from(JSON.stringify(got[1])), head = Buffer.alloc(5); head.write(got[0]); head.writeUInt32BE(body.length, 1); socket.write(Buffer.concat([head, body])) }
+        if (got) { const body = Buffer.isBuffer(got[1]) ? got[1] : Buffer.from(JSON.stringify(got[1])), head = Buffer.alloc(5); head.write(got[0]); head.writeUInt32BE(body.length, 1); socket.write(Buffer.concat([head, body])) }
       }
     })
   })
@@ -48,14 +48,17 @@ test('a room that cannot be locked: the message says so, the reason is for the l
   const nobody = await _openRaw({ socket: '/run/sid-judge.sock.none', v: findVersion('cpp'), files: {} }).catch((x) => x)
   assert.equal(nobody.code, 'NO_ROOM'); assert.match(nobody.detail, /sid-judge/); clean(nobody, 'nobody')
   const half = await _openRaw(await straw(t, { o: ['r', { ...ready[1], walls: { ...WALLS, network: false } }] })).catch((x) => x); assert.equal(half.code, 'NO_ROOM'); clean(half, 'half')
+  const noise = await _openRaw(await straw(t, { o: ['r', Buffer.from('{' + INNER)] })).catch((x) => x); assert.equal(noise.code, 'NO_ROOM'); clean(noise, 'noise')
+  const { service, ...older } = WALLS; assert.equal(service, true)
+  const old = await _openRaw(await straw(t, { o: ['r', { ...ready[1], walls: older }] })).catch((x) => x); assert.match(old.detail, /missing: service/)
 })
 
 test('a room that breaks while it compiles or runs: "broken", without the reason', async (t) => {
-  for (const c of [bad, 'gone', ['C', { ...ended, end: 'broken', why: INNER }]]) {
+  for (const c of [bad, 'gone', ['C', Buffer.from('no JSON ' + INNER)], ['a', Buffer.from('x')], ['C', { ...ended, end: 'broken', why: INNER }]]) {
     const room = await _openRaw(await straw(t, { o: ready, c })), made = await room.compile(); await room.close()
     assert.equal(made.ok, false); assert.equal(made.end, 'broken'); assert.ok(made.detail); clean(made, 'compile')
   }
-  for (const s of [bad, 'gone', ['d', { ...ended, end: 'broken', why: INNER }]]) {
+  for (const s of [bad, 'gone', ['d', Buffer.from('no JSON ' + INNER)], ['a', Buffer.from('x')], ['d', { ...ended, end: 'broken', why: INNER }]]) {
     const room = await _openRaw(await straw(t, { o: ready, c: ['C', ended], s })); assert.ok((await room.compile()).ok)
     const how = await room.start(limits).done; clean(how, 'run'); assert.equal(how.end, 'broken'); assert.ok(how.detail)
     const again = room.start(limits); clean(await again.done, 'after it'); clean(await again.usage(), 'usage'); await room.close()
