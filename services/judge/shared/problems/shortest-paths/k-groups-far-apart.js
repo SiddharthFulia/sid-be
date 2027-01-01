@@ -2,6 +2,7 @@
 const name = ([x, y]) => `(${x}, ${y})`
 export default {
   level: 'medium',
+  sections: ['geometry'],
   call: {
     name: 'widestGap',
     takes: {

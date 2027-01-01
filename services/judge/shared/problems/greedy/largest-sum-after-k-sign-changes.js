@@ -2,6 +2,7 @@
 const range = (n) => Array.from({ length: n }, (_, i) => i)
 export default {
   level: 'easy',
+  sections: ['heaps'],
   call: {
     name: 'largestSum',
     takes: {

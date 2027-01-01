@@ -1,6 +1,7 @@
 // Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
 export default {
   level: 'medium',
+  sections: ['strings'],
   call: {
     name: 'matchLengths',
     takes: { text: { type: 'string', label: 'Text', least: 1, upTo: 50000, most: 10 } },

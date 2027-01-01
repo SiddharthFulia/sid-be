@@ -3,6 +3,7 @@ const turned = (text) => [...text].reverse().join('')
 const letters = (n) => (n === 1 ? '1 letter' : `${n} letters`)
 export default {
   level: 'hard',
+  sections: ['advanced-strings'],
   call: {
     name: 'mirrorInFront',
     takes: { word: { type: 'string', label: 'Word', least: 1, upTo: 100000, most: 8, letters: 'a-z', lettersSay: 'only small letters from a to z' } },

@@ -3,6 +3,7 @@ const list = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs.at
 const upTo = (k) => Array.from({ length: k }, (_, i) => i)
 export default {
   level: 'hard',
+  sections: ['dp-grids', 'dp-advanced'],
   call: {
     name: 'mostLoungers',
     takes: { roof: { type: 'string[]', label: 'Rows of the roof', least: 1, upTo: 300, most: 5 } },

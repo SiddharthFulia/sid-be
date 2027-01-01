@@ -2,6 +2,7 @@
 const cell = ([r, c]) => `row ${r}, column ${c}`
 export default {
   level: 'medium',
+  sections: ['matrices'],
   call: {
     name: 'fewestSteps',
     takes: {

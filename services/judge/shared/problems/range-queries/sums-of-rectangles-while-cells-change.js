@@ -3,6 +3,7 @@ const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a +
 const some = (word, a, b) => (a === b ? `${word} ${a}` : `${word}s ${a} ${b === a + 1 ? 'and' : 'to'} ${b}`)
 export default {
   level: 'hard',
+  sections: ['matrices', 'design'],
   call: {
     kind: 'class',
     name: 'SolarPark',

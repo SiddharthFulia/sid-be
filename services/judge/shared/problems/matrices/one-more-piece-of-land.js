@@ -3,6 +3,7 @@ const range = (n, from = 0) => Array.from({ length: n }, (_, i) => from + i)
 const list = (words) => words.join(', ').replace(/, (?=[^,]*$)/, ' and ')
 export default {
   level: 'hard',
+  sections: ['graph-search'],
   call: {
     name: 'largestAfterFilling',
     takes: { lake: { type: 'string[]', label: 'Rows of the map', least: 1, upTo: 100, most: 6 } },

@@ -2,6 +2,7 @@
 const upTo = (k) => Array.from({ length: k }, (_, i) => i)
 export default {
   level: 'hard',
+  sections: ['tree-techniques', 'graph-search'],
   call: {
     name: 'criticalCables',
     takes: {

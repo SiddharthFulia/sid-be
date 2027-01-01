@@ -1,6 +1,7 @@
 // Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
 export default {
   level: 'medium',
+  sections: ['geometry'],
   call: {
     name: 'shortestTotalWay',
     takes: { homes: { type: 'int[]', label: 'Homes, in kilometres', min: -1000000000, max: 1000000000, least: 1, upTo: 100000, most: 7 } },

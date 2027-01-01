@@ -1,6 +1,7 @@
 // Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
 export default {
   level: 'easy',
+  sections: ['sorting'],
   call: {
     name: 'sortStack',
     takes: { crates: { type: 'int[]', label: 'Crates, the top one last', min: 1, max: 1000, least: 0, upTo: 1000, most: 6 } },

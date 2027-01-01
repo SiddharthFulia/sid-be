@@ -4,7 +4,7 @@ const upTo = (k) => Array.from({ length: k }, (_, i) => i)
 const granted = (plan, wish) => plan[Math.abs(wish) - 1] === (wish > 0 ? 1 : 0)
 const suits = (plan, [a, b]) => granted(plan, a) || granted(plan, b)
 export default {
-  level: 'hard',
+  level: 'very hard',
   call: {
     name: 'arrangeWindows',
     takes: {

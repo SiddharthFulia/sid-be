@@ -9,6 +9,7 @@ function pipes(waterFrom) {
 }
 export default {
   level: 'easy',
+  sections: ['binary-trees'],
   call: {
     name: 'housesCutOff',
     takes: { waterFrom: { type: 'int[]', label: 'Water comes from house', min: -1, max: 49999, least: 1, upTo: 50000, most: 9 } },

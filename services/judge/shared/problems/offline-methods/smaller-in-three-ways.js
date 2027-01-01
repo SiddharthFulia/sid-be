@@ -2,7 +2,8 @@
 const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + i)
 const name = (i) => 'VWXYZ'[i]
 export default {
-  level: 'hard',
+  level: 'very hard',
+  sections: ['sorting'],
   call: {
     name: 'clearWins',
     takes: {

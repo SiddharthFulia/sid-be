@@ -10,6 +10,7 @@ function inOrder(n, tubes) {
 }
 export default {
   level: 'medium',
+  sections: ['dp-advanced'],
   call: {
     name: 'countWays',
     takes: {

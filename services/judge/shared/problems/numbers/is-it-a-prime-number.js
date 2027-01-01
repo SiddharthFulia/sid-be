@@ -3,6 +3,7 @@ const isPrime = (n) => { if (n < 2) return false; for (let d = 2; d * d <= n; d+
 const primeUpTo = (n) => { while (!isPrime(n)) n--; return n }
 export default {
   level: 'easy',
+  sections: ['number-theory'],
   call: {
     name: 'isPrime',
     takes: { n: { type: 'long', label: 'Number of people', min: 0, max: 1000000000000, most: 150 } },

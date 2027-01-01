@@ -9,6 +9,7 @@ function deep(n, value) {
 const line = (n, v) => [v, ...Array.from({ length: 2 * n - 3 }, (_, i) => (i % 2 ? null : v))]
 export default {
   level: 'medium',
+  sections: ['hashing', 'tree-techniques'],
   call: {
     name: 'countLines',
     takes: {

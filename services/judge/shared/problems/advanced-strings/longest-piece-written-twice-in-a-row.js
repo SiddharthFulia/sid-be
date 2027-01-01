@@ -1,7 +1,8 @@
 // Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
 const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + i)
 export default {
-  level: 'hard',
+  level: 'very hard',
+  sections: ['strings', 'binary-search'],
   call: {
     name: 'writtenTwice',
     takes: { text: { type: 'string', label: 'Text', least: 1, upTo: 20000, most: 10, letters: 'a-z', lettersSay: 'only small letters from a to z' } },

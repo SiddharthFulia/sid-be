@@ -4,6 +4,7 @@ const islands = (k) => (k === 1 ? '1 island' : `${k} islands`)
 const FIRST = [[4, 5, 80], [0, 1, 20], [2, 5, 120], [1, 2, 30], [3, 0, 60], [3, 4, 90], [2, 3, 50]]
 export default {
   level: 'medium',
+  sections: ['binary-search', 'offline-methods'],
   call: {
     name: 'allConnected',
     takes: {

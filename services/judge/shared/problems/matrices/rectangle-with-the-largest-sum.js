@@ -2,6 +2,7 @@
 const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + i)
 export default {
   level: 'hard',
+  sections: ['dp-grids'],
   call: {
     name: 'bestRent',
     takes: { gain: { type: 'int[][]', label: 'Gain of each square, row by row', min: -99, max: 99, least: 1, upTo: 120, most: 5 } },

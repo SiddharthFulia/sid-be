@@ -6,6 +6,7 @@ const tooLarge = (list) => {
 }
 export default {
   level: 'medium',
+  sections: ['dp-sequences'],
   call: {
     name: 'bestProduct',
     takes: { factors: { type: 'int[]', label: 'Factors', min: -10, max: 10, least: 1, upTo: 100000, most: 8 } },

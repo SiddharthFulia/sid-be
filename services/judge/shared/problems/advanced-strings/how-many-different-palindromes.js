@@ -1,6 +1,7 @@
 // Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
 export default {
-  level: 'hard',
+  level: 'very hard',
+  sections: ['strings'],
   call: {
     name: 'countPalindromes',
     takes: { text: { type: 'string', label: 'Text', least: 1, upTo: 50000, most: 10, letters: 'a-z', lettersSay: 'only small letters from a to z' } },

@@ -2,6 +2,7 @@
 const ends = ([a, b]) => [a, b]
 export default {
   level: 'easy',
+  sections: ['tree-techniques', 'graph-search'],
   call: {
     name: 'cableForPlan',
     takes: {

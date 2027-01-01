@@ -2,6 +2,7 @@
 const gcd = (a, b) => (b ? gcd(b, a % b) : a)
 export default {
   level: 'medium',
+  sections: ['geometry'],
   call: {
     name: 'railsForTrack',
     takes: {

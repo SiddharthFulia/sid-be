@@ -1,6 +1,7 @@
 // Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
 export default {
   level: 'medium',
+  sections: ['sorting'],
   call: {
     name: 'mergeIntervals',
     takes: { intervals: { type: 'int[][]', label: 'Intervals', min: 0, max: 1000000, least: 1, upTo: 20000, most: 8 } },

@@ -2,6 +2,7 @@
 const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + i)
 export default {
   level: 'hard',
+  sections: ['advanced-strings', 'dp-sequences'],
   call: {
     name: 'findCompounds',
     takes: { words: { type: 'string[]', label: 'Words', least: 1, upTo: 10000, most: 6 } },

@@ -1,6 +1,7 @@
 // Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
 export default {
   level: 'easy',
+  sections: ['greedy'],
   call: {
     name: 'longestMirrorRow',
     takes: { letters: { type: 'string', label: 'Letters', least: 1, upTo: 100000, most: 9, letters: 'a-zA-Z', lettersSay: 'only letters from a to z and A to Z' } },
