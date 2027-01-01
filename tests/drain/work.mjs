@@ -6,6 +6,7 @@
 //   look(v, o)   { state: 'open' | 'done' | 'failed' | 'gone', say }   nothing while the server is away
 //   whole(o)     null, or what is wrong with a result that is called done
 //   times(o)     how often it was really done: more than once is a fault where it shows or costs
+//   asked(o)     how often somebody else was asked for it, answered or not: three times at most
 //   waits        the answer comes on the same line as the order (nothing to ask for afterwards)
 
 import { randomBytes, randomInt } from 'node:crypto';
@@ -140,7 +141,7 @@ export function kinds(S) {
       where: 'API',
       async order(v) { const d = await v.say('POST', '/api/image-enhance', { engine: 'cloud', type: 'fast', prompt: `make it warmer ${v.mark}`, dataUrl: PICTURE }); return { id: d.imageId ?? d.jobId ?? d.id }; },
       look: row((o) => `/api/image-enhance/status/${o.id}`),
-      times: (o, v) => S.outside.count('drawing', v.mark),
+      times: (o, v) => S.outside.count('drawing', v.mark), asked: (o, v) => S.outside.asked('drawing', v.mark),
     },
     cobalt: {
       where: 'API',

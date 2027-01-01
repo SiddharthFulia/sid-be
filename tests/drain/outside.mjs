@@ -82,7 +82,9 @@ export async function startOutside({ port = 0, clips, slow = 1 }) {
   return {
     port: server.address().port, list, keep,
     /** How often something was asked for with this mark. */
-    count: (what, mark) => list.filter((s) => s.what === what && s.marks.includes(mark)).length,
+    /** Answers that reached the server whole. One whose line was cut by the end of the server is in `asked` only. */
+    count: (what, mark) => list.filter((s) => s.what === what && s.marks.includes(mark) && s.whole).length,
+    asked: (what, mark) => list.filter((s) => s.what === what && s.marks.includes(mark)).length,
     close: () => new Promise((r) => { server.closeAllConnections(); server.close(r); }),
   };
 }

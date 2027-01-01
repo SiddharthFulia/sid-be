@@ -86,7 +86,7 @@ export function bookOf(S, { rand = Math.random, tag = seed } = {}) {
         await sleep(300);
       }
       for (const o of orders) if (o.state === 'open') { o.state = 'hangs'; o.say = `still "${o.at ?? 'open'}"`; }
-      for (const o of orders) if (o.id !== undefined && S.kinds[o.kind].times) { try { o.times = S.kinds[o.kind].times(o.what, o.v); } catch { /* no list of it */ } }
+      for (const o of orders) if (o.id !== undefined && S.kinds[o.kind].times) { try { o.times = S.kinds[o.kind].times(o.what, o.v); o.asked = S.kinds[o.kind].asked?.(o.what, o.v); } catch { /* no list of it */ } }
     },
     async close() { on = false; await follow; for (const o of orders) await o.what?.close?.().catch(() => {}); },
   };
@@ -96,7 +96,7 @@ export function bookOf(S, { rand = Math.random, tag = seed } = {}) {
 
 /** What became of an order, in the words of the table. */
 export function verdict(o, { force = false } = {}) {
-  if (o.state === 'done') return o.times > 1 ? 'twice' : 'once';
+  if (o.state === 'done') return o.times > 1 || o.asked > 3 ? 'twice' : 'once';
   if (o.state === 'refused') return 'told';
   if (o.state === 'failed') return plain(o.say) ? 'told' : 'machine words';
   if (o.state === 'cut') return force || !o.cutByNormal ? 'line broke' : 'line broke in a normal restart';
@@ -115,10 +115,11 @@ function tableOf(orders, how) {
   const used = words.filter((w) => orders.some((o) => verdict(o) === w));
   const lines = [`${how.padEnd(10)}${used.map((w) => w.padStart(w.length + 2)).join('')}`];
   for (const k of kinds) lines.push(`${k.padEnd(10)}${used.map((w) => String(sum(orders, (o) => o.kind === k && verdict(o) === w) || '·').padStart(w.length + 2)).join('')}`);
+  for (const k of kinds) { const again = orders.filter((o) => o.kind === k && o.asked > 1); if (again.length) lines.push(`${k}: ${again.length} were asked for again elsewhere because the answer was cut off, ${Math.max(...again.map((o) => o.asked))} times at most`); }
   return lines.join('\n');
 }
 const faults = (orders) => orders.filter((o) => RED.includes(verdict(o)) || verdict(o) === 'twice');
-const tellFault = (o) => `  ${o.kind} ${o.v.mark}: ${verdict(o)}${o.times > 1 ? ` (${o.times} times)` : ''}${o.wrong ? `, ${o.wrong}` : ''}${o.say ? `, the visitor reads "${o.say.slice(0, 110).replace(/\s+/g, ' ')}"` : ''}, ordered at ${((o.from - born) / 1000).toFixed(1)} s`;
+const tellFault = (o) => `  ${o.kind} ${o.v.mark}: ${verdict(o)}${o.times > 1 ? ` (${o.times} times)` : o.asked > 3 ? ` (asked for ${o.asked} times)` : ''}${o.wrong ? `, ${o.wrong}` : ''}${o.say ? `, the visitor reads "${o.say.slice(0, 110).replace(/\s+/g, ' ')}"` : ''}, ordered at ${((o.from - born) / 1000).toFixed(1)} s`;
 
 // ── One round without a restart: does everything work, and how long does it take? ──
 
@@ -172,8 +173,9 @@ async function longRun(S, names, takes, { normal, force }) {
 
 async function table(S, names, takes, times = 4) {
   const out = [];
-  for (const how of ['normal', 'crash']) {
-    const rand = dice(`${seed}/${how}`), book = bookOf(S, { rand, tag: `${seed}${how[0]}` });
+  // short: a restart in order that has a second and no more, so nothing can simply end before it.
+  for (const how of (args.how ?? 'normal,crash').split(',')) {
+    const rand = dice(`${seed}/${how}`), book = bookOf(S, { rand, tag: `${seed}${how.slice(0, 2)}` }), inOrder = ['normal', 'plain', 'short'].includes(how);
     for (let i = 0; i < times; i += 1) {
       S.calm();
       const mid = names.map((kind) => ({ kind, lead: takes[kind] * (0.25 + 0.5 * rand()) })).sort((a, b) => b.lead - a.lead), at = Date.now() + mid[0].lead;
@@ -181,11 +183,11 @@ async function table(S, names, takes, times = 4) {
       await sleep(Math.max(0, at - Date.now()));
       const open = book.orders.filter((o) => o.state === 'ordering');
       S.pulse();
-      await S.restart(how);
+      const r = await S.restart(how === 'short' ? 'normal' : how, how === 'short' ? { hold: 1000 } : {});
       await Promise.all(open.map((o) => o.turn));
-      if (how === 'normal') for (const o of open) if (o.state === 'cut') o.cutByNormal = true;
-      const p = S.pulse(); say(`${how} ${i + 1} of ${times}: away for ${(p.gap / 1000).toFixed(1)} s, ${p.refused} calls refused`);
-      await book.settle(how === 'crash' ? 75_000 : 45_000, say);
+      if (inOrder) for (const o of open) if (o.state === 'cut') o.cutByNormal = true;
+      const p = S.pulse(); say(`${how} ${i + 1} of ${times}: away for ${(p.gap / 1000).toFixed(1)} s, ${p.refused} calls refused${r.waited ? `, ${(r.waited / 1000).toFixed(1)} s were given to open work before` : ''}`);
+      await book.settle(inOrder ? 60_000 : 75_000, say);
     }
     await book.close();
     console.log(`\n${tableOf(book.orders, how)}\n${faults(book.orders).map(tellFault).join('\n')}\n`);
