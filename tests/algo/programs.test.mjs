@@ -3,9 +3,9 @@
 import { register } from 'node:module';
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-const judge = { forgotten: [], onForget: null };
-globalThis.standInJudge = (owner) => { judge.forgotten.push(owner); judge.onForget?.(owner); return true; };
-const standIn = `data:text/javascript,${encodeURIComponent('export const forgetVisitor = (owner) => globalThis.standInJudge(owner);')}`;
+const judge = { forgotten: [], runs: [], onForget: null };
+globalThis.standInJudge = { all(owner) { judge.forgotten.push(owner); judge.onForget?.(owner); return true; }, one(...given) { judge.runs.push(given); return true; } };
+const standIn = `data:text/javascript,${encodeURIComponent('export const forgetVisitor = (owner) => globalThis.standInJudge.all(owner), forgetRun = (owner, id) => globalThis.standInJudge.one(owner, id);')}`;
 register(`data:text/javascript,${encodeURIComponent(`export const resolve = (name, at, next) => (name === '../judge/index.js' && at.parentURL.endsWith('/services/algo/mine.js') ? { url: ${JSON.stringify(standIn)}, shortCircuit: true } : next(name, at));`)}`);
 const { SLUGS, accounts, browser, close, judged, keep, look, wrongNumbers } = await import('./stand.mjs');
 const { guestOwner } = await import('../../services/ml/who.js');
@@ -31,6 +31,18 @@ test('in an account it is the account, and the browser from before the login', a
   const { id } = accounts.prepare('SELECT id FROM player_accounts ORDER BY id DESC LIMIT 1').get();
   await me.drop('/mine', { sure: true });
   assert.deepEqual(asked(), [`a:${id}`, guestOwner(me.key)]);
+});
+
+test('a single run: only this one is forgotten there, never everything', async () => {
+  const me = browser(); await me.join('programs2');
+  const { id: number } = accounts.prepare('SELECT id FROM player_accounts ORDER BY id DESC LIMIT 1').get();
+  const ids = []; for (let i = 0; i < 2; i++) ids.push((await me.run(SLUGS[i])).data.id);
+  assert.deepEqual((await me.drop(`/runs/${ids[0]}`)).data, { deleted: true });
+  assert.deepEqual(judge.runs.splice(0), [[`a:${number}`, ids[0]], [guestOwner(me.key), ids[0]]]);
+  assert.equal((await me.drop('/runs/NOT-A-RUN')).http, 404);
+  assert.deepEqual([judge.runs.length, asked()], [0, []], 'what is no run is not asked for, and nobody is forgotten as a whole');
+  assert.equal((await me.get('/runs')).data.total, 1);
+  await me.drop('/mine', { sure: true }); asked();
 });
 
 test('a run that the judge hands in at that very moment goes as well', async () => {
