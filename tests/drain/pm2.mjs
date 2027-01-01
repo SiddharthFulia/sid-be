@@ -30,7 +30,7 @@ export async function startPm2({ run, env, outside, log }) {
   for (const f of fs.readdirSync(data)) if (f !== 'lost+found') fs.rmSync(path.join(data, f), { recursive: true, force: true });
   const mine = apps.map((a) => {
     const preload = pathToFileURL(path.join(home, 'tests', 'drain', 'preload.mjs')); preload.search = new URLSearchParams({ outside, run, app: a.name });
-    return { ...a, node_args: ['--import', preload.href], env: { ...a.env, ...env, TMPDIR: path.join(run, 'tmp'), DOTENV_CONFIG_PATH: path.join(run, 'none.env') }, out_file: log, error_file: log };
+    return { ...a, node_args: ['--import', preload.href], env: { ...a.env, ...env, TMPDIR: path.join(run, 'tmp'), DOTENV_CONFIG_PATH: path.join(run, 'none.env') }, out_file: log, error_file: log, merge_logs: true };
   });
   const file = path.join(run, 'ecosystem.config.cjs');
   fs.writeFileSync(file, `module.exports = ${JSON.stringify({ apps: mine }, null, 2)};\n`);

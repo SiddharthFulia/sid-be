@@ -19,18 +19,21 @@ jobs:
       fail-fast: false
       matrix:
         part:
-          - { name: Each kind in the middle, run: 'stress.mjs --table --times 2 --scenes none --seed linux-table' }
-          - { name: What only Linux shows,   run: 'linux.mjs' }
-          - { name: Normal restarts 1,       run: 'stress.mjs --normal 17 --force 0 --scenes none --seed linux-n1' }
-          - { name: Normal restarts 2,       run: 'stress.mjs --normal 17 --force 0 --scenes none --seed linux-n2' }
-          - { name: Normal restarts 3,       run: 'stress.mjs --normal 17 --force 0 --scenes none --seed linux-n3' }
-          - { name: Restarts by force 1,     run: 'stress.mjs --normal 0 --force 17 --scenes none --seed linux-f1' }
-          - { name: Restarts by force 2,     run: 'stress.mjs --normal 0 --force 17 --scenes none --seed linux-f2' }
-          - { name: Restarts by force 3,     run: 'stress.mjs --normal 0 --force 17 --scenes none --seed linux-f3' }
-          - { name: Twice and then by force, run: 'stress.mjs --normal 0 --force 0 --scenes twice,forced --seed linux-s1' }
-          - { name: No broker and no room,   run: 'stress.mjs --normal 0 --force 0 --scenes quiet,broker,disk --seed linux-s2' }
-          - { name: A bad job and a deploy,  run: 'stress.mjs --normal 0 --force 0 --scenes poison,half,deploy --seed linux-s3' }
-          - { name: How long it is away,     run: 'stress.mjs --normal 0 --force 0 --scenes away,page,streams,match --seed linux-s4' }
+          - { name: Each kind in the middle 1, run: 'stress.mjs --table --how normal,short --times 2 --scenes none --seed linux-t1' }
+          - { name: Each kind in the middle 2, run: 'stress.mjs --table --how plain --times 3 --scenes none --seed linux-t2' }
+          - { name: Each kind in the middle 3, run: 'stress.mjs --table --how force,crash --times 2 --scenes none --seed linux-t3' }
+          - { name: What only Linux shows,     run: 'linux.mjs' }
+          - { name: The same with the version before, run: 'linux.mjs', before: f10f205 }
+          - { name: Normal restarts 1,         run: 'stress.mjs --normal 17 --force 0 --scenes none --seed linux-n1' }
+          - { name: Normal restarts 2,         run: 'stress.mjs --normal 17 --force 0 --scenes none --seed linux-n2' }
+          - { name: Normal restarts 3,         run: 'stress.mjs --normal 17 --force 0 --scenes none --seed linux-n3' }
+          - { name: Restarts by force 1,       run: 'stress.mjs --normal 0 --force 17 --scenes none --seed linux-f1' }
+          - { name: Restarts by force 2,       run: 'stress.mjs --normal 0 --force 17 --scenes none --seed linux-f2' }
+          - { name: Restarts by force 3,       run: 'stress.mjs --normal 0 --force 17 --scenes none --seed linux-f3' }
+          - { name: Twice and then by force,   run: 'stress.mjs --normal 0 --force 0 --scenes twice,forced --seed linux-s1' }
+          - { name: No broker and no room,     run: 'stress.mjs --normal 0 --force 0 --scenes quiet,broker,disk --seed linux-s2' }
+          - { name: A bad job and a deploy,    run: 'stress.mjs --normal 0 --force 0 --scenes poison,half,deploy --seed linux-s3' }
+          - { name: How long it is away,       run: 'stress.mjs --normal 0 --force 0 --scenes away,page,streams,match --seed linux-s4' }
     env:
       STRESS_PM2: 'yes'
       STRESS_DISK: 'yes'
@@ -49,19 +52,27 @@ jobs:
           sudo systemctl start rabbitmq-server
           sudo rabbitmqctl await_startup --timeout 60
           ffmpeg -version | head -1; pm2 --version; sudo rabbitmqctl version
+      # One job shows the same with the version that was live before; only the tests are of today.
+      - name: The version before
+        if: matrix.part.before
+        run: |
+          git fetch --quiet --depth 1 origin f10f205cd87df235ece870957b87edf338d74e94
+          git checkout --quiet FETCH_HEAD -- . ':!tests' ':!.github'
       - run: npm ci --no-audit --no-fund
-      # The server has its folder here, and ecosystem.config.cjs names it. Its data get a small disk
-      # of their own, so that a full disk is really full and nothing else suffers from it.
+      # The server has its folder here, and ecosystem.config.cjs names it. Its data get a disk of
+      # their own (an image that takes only the room that is used), so that a full disk is really full and nothing else suffers from it.
       - name: A copy of the repository where PM2 looks for it
         run: |
           sudo mkdir -p /home/ubuntu && sudo chown "$USER" /home/ubuntu
           cp -r . /home/ubuntu/sid-be
           mkdir -p /home/ubuntu/sid-be/data
-          fallocate -l 3G /tmp/data.img && mkfs.ext4 -q /tmp/data.img
+          truncate -s 30G /tmp/data.img && mkfs.ext4 -q -E lazy_itable_init=1 /tmp/data.img
           sudo mount -o loop /tmp/data.img /home/ubuntu/sid-be/data && sudo chown "$USER" /home/ubuntu/sid-be/data
           nproc; free -m | head -2; df -h /home/ubuntu/sid-be/data | tail -1
       - name: ${{ matrix.part.name }}
         run: node tests/drain/${{ matrix.part.run }}
       - name: The last words of the server
         if: failure()
-        run: tail -n 120 /tmp/stress/*/server.log | cut -c1-240
+        run: |
+          ls -la /tmp/stress /tmp/stress/*/ | head -60
+          for f in /tmp/stress/*/*.log "$HOME/.pm2/pm2.log"; do echo "== $f"; tail -n 150 "$f" | cut -c1-260; done

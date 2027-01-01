@@ -53,7 +53,9 @@ await scene('a. An ordinary pm2 restart while the API has an ffmpeg at work, a r
 await scene('b. The API alone is killed: are its children left behind?', async () => {
   const pid = S.hands.pid('sid-be'), learn = await give('learn'), feed = await give('feed'), join = await give('join');
   await until(20_000, () => tool(pid));
+  await until(3000, () => below(pid).length >= 3);
   const kids = below(pid);
+  check(kids.some((p) => /rooms\.js/.test(p.what)) && kids.some((p) => /mlRun|--permission/.test(p.what)) && kids.some((p) => /ff(mpeg|probe)/.test(p.what)), `the rooms, a training and an ffmpeg ran below it, else this would prove nothing: ${kids.map(short).join(' | ')}`);
   process.kill(pid, 'SIGKILL');
   await sleep(500);
   const soon = alive(kids.map((p) => p.pid));
