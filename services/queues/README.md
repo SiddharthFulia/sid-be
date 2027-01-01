@@ -25,6 +25,7 @@ broker delivers it, it is the same row.
 
 The row of the message and the job's own row (`enhanced_images`, `jobs`, ...) change in one transaction. The pages read the
 job's own row. Where the two differ, a version without this table was running in between, and the job's own row is believed.
+A 3D model has up to 200 MB, so a thread writes its row, and the message follows a moment later (`settleLarge`).
 
 **Claiming** is one `UPDATE` with the condition in it. Who has changed the row has the work, everybody else drops the
 message. Each claim gets a number (`attempt`) that only goes up, and a time until when it is believed without a word.

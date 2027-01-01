@@ -18,6 +18,9 @@ export const many = (questions) => questions.map(([sql, values = [], how = 'all'
   try { return statement(sql).all(...values); } catch { return null; }
 });
 
+/** One row with large bytes in it: they are handed over, not copied. */
+export const bytes = (sql, values) => statement(sql).get(...values);
+
 // What the owner looks at has files of its own. They are read when he asks.
 export const tables = async (what, ...args) => (await import('../admin/dbTables.js'))[what](...args);
 export const usage = async (what, ...args) => (await import('../metrics/usage.js'))[what](...args);

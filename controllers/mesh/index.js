@@ -228,8 +228,8 @@ export const listMeshJobsCtrl = (req, res) => {
 // fetch it directly. Supports the simple subset of HTTP Range requests
 // (single bytes=start-end) so the browser can resume partial loads on
 // flaky connections.
-export const streamMeshFile = (req, res) => {
-  const blobRow = getMeshBlob(req.params.jobId);
+export const streamMeshFile = async (req, res) => {
+  const blobRow = await getMeshBlob(req.params.jobId);
   if (!blobRow) return error(res, 'GLB not available for this mesh job', 404);
 
   const totalBytes = blobRow.bytes;
