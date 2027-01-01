@@ -1,6 +1,6 @@
 // How quick the API stays while made-up work is in all places. The numbers of README.md in services/queues come from here.
 //   node tests/queues/measure.mjs <seconds> answers <places...> films <places...>
-// The server has two cores, so on a larger computer: taskset -c 0,1 node tests/queues/measure.mjs 12 answers 0 3 10 films 0 1 2 4
+// The server has two cores, so on a larger computer: taskset -c 0,1 node tests/queues/measure.mjs 30 answers 0 3 10 films 0 1 2 4
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';

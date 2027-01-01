@@ -57,4 +57,4 @@ jobs:
           node-version: 22.22.2
       - run: sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ffmpeg > /dev/null
       - run: npm ci --no-audit --no-fund
-      - run: taskset -c 0,1 node tests/queues/measure.mjs 12 answers 0 3 10 films 0 1 2 4
+      - run: taskset -c 0,1 node tests/queues/measure.mjs 30 answers 0 3 10 films 0 1 2 4
