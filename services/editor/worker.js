@@ -5,9 +5,10 @@
 import crypto from 'crypto';
 import logger from '../../helpers/logger.js';
 import { db } from './schema.js';
+import { signIn } from '../care/work/atwork.js';
 import { RUN } from './config.js';
 import { FileError, Interrupted } from './errors.js';
-import { claim, renew, release, retry, finish, workerBeat, workerGone } from './jobs.js';
+import { claim, freeAll, renew, release, retry, finish, workerBeat, workerGone } from './jobs.js';
 import { stopAll } from './ffmpeg.js';
 import { prepareMedia, cleanSound } from './prepare.js';
 import { renderProject } from './render.js';
@@ -16,7 +17,7 @@ import { repair } from './sweep.js';
 
 const owner = crypto.randomBytes(8).toString('hex');
 const SORRY = 'The server could not finish this. Please try again.';
-let closing = false;
+let closing = false, resting = false;
 const active = new Set();
 
 const mediaRow = (id) => db.prepare('SELECT * FROM editor_media WHERE mediaId = ?').get(id);
@@ -57,7 +58,9 @@ const KINDS = {
   },
 };
 
-async function work(job) {
+const SHOWN = { process: 'clip', clean: 'sound', render: 'export', toolbox: 'tool' };      // in services/care/work/kinds.js
+
+async function work(job, me) {
   const kind = KINDS[job.kind]; const id = job.refId;
   if (job.attempt > RUN.attempts) { kind.fail(id, SORRY); finish(job); await kind.cleanUp(id); return; }
   const row = kind.load(id);
@@ -69,7 +72,7 @@ async function work(job) {
   const options = {
     // Called often by everything that takes time.
     check() { if (closing) throw new Interrupted('shutdown'); if (lost) throw new Interrupted(lost); },
-    progress(p) { const now = Date.now(); if (now - shown > 700) { shown = now; kind.progress?.run({ p: Math.min(0.99, p), id }); } },
+    progress(p) { me.progress(p); const now = Date.now(); if (now - shown > 700) { shown = now; kind.progress?.run({ p: Math.min(0.99, p), id }); } },
     timeoutMs: kind.timeoutMs ?? RUN.processMs,
   };
   const started = Date.now();
@@ -94,25 +97,33 @@ async function work(job) {
 async function lane(name) {
   while (!closing) {
     let job = null;
-    try { job = claim(name, owner); } catch (err) { logger.warn(`[editor] queue: ${err.message}`); }
+    try { job = resting ? null : claim(name, owner); } catch (err) { logger.warn(`[editor] queue: ${err.message}`); }
     if (job) {
-      const doing = work(job).catch((err) => logger.error(`[editor] ${job.kind} ${job.refId}: ${err.stack || err.message}`)).finally(() => active.delete(doing));
+      const me = signIn(SHOWN[job.kind], `${job.kind}:${job.refId}`);
+      const doing = work(job, me).catch((err) => logger.error(`[editor] ${job.kind} ${job.refId}: ${err.stack || err.message}`)).finally(() => { me.signOut(); active.delete(doing); });
       active.add(doing);
       await doing;
     } else await new Promise((r) => { setTimeout(r, RUN.pollMs); });
   }
 }
 
-/** `more`: { [name]: kind like the ones in KINDS }, each with a lane of the same name. */
-export function startWorker(more = {}) {
+/**
+ * `more`: { [name]: kind like the ones in KINDS }, each with a lane of the same name.
+ * alone: the worker before this one is gone, nobody has to wait until its leases run out.
+ */
+export function startWorker(more = {}, { alone = false } = {}) {
   Object.assign(KINDS, more);
   workerBeat();
   const timer = setInterval(() => { try { if (!closing) workerBeat(); } catch { /* next time */ } }, 10_000);
   timer.unref();
+  if (alone) freeAll();
   try { repair(); } catch (err) { logger.warn(`[editor] repair: ${err.message}`); }
   for (const name of ['media', 'render', ...Object.keys(more)]) lane(name);
   logger.info(`[editor] worker ready (${RUN.threads} threads)`);
 }
+
+/** The server is about to restart: no new job begins, what is at work goes on. */
+export const restWorker = (on) => { resting = on; };
 
 /** Stops ffmpeg, hands the jobs back and waits until that is saved. */
 export async function stopWorker() {
