@@ -80,6 +80,9 @@ test('a run that is cut off every time ends with a sentence, not with a loop', (
   assert.deepEqual([last(events).type, last(events).code], ['failed', 'BROKEN']);
   assert.match(last(events).message, /not your code/);
   await stack.until('in the dead letters', () => stack.broker.depth('code_runs_failed') === 1);
+  // The same when the room is fine and only this one never gets in.
+  stack.trouble({ open: 'NO_ROOM' });
+  assert.equal(last(await stack.person().press(quick())).code, 'BROKEN');
   stack.trouble({});
   fine(last(await stack.person().press(quick())), 'the next one is fine');
 }));
@@ -140,6 +143,25 @@ test('the file is out of reach while one program ends and the next one is prepar
   await stack.until('all are over', () => ids.every((id) => stack.ask('SELECT status FROM runs WHERE id = ?', id)[0].status === 'done'), 40_000);
   for (const [i, events] of heard.entries()) fine(last(await events), `number ${i + 1}`);
   assert.ok(!/nobody waited/.test(stack.judge.log), stack.judge.log.slice(-2500));
+}));
+
+test('somebody presses and deletes again and again, and the rooms are slow to go: nobody else loses their turn', () => at({ env: { JUDGE_SLOTS: '1' } }, async (stack) => {
+  stack.trouble({ door: 3, lag: 500 });
+  const ready = [], others = [];
+  let asking = true;
+  const asked = (async () => { const me = stack.person(); while (asking) { ready.push((await me.call('GET', '/languages')).data.ready); await sleep(100); } })();
+  for (let i = 0; i < 8; i++) {
+    const me = stack.person({ ip: '203.0.113.40' }), three = await Promise.all([1, 2, 3].map(() => me.post(quick(code.straw(4000)))));
+    others.push(later(stack.person().press(quick())));
+    await sleep(150);
+    await Promise.all(three.map(({ id }) => me.call('DELETE', `/runs/${id}`)));
+  }
+  for (const events of await Promise.all(others)) fine(last(events));
+  asking = false;
+  await asked;
+  assert.ok(/NO_ROOM/.test(stack.judge.log), 'some did stand before a full door');
+  assert.ok(ready.every(Boolean), 'the judge is there all the time');
+  assert.equal(stack.ask('SELECT MAX(attempt) AS n FROM runs')[0].n, 1, 'and it costs nobody an attempt');
 }));
 
 test('the room breaks while the file is out of reach: it is looked at again all the same, and the line goes on', () => at({ env: { JUDGE_AGAIN_MS: '1000' } }, async (stack) => {
