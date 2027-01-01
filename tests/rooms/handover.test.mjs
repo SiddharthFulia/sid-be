@@ -91,7 +91,7 @@ test('the rooms crash again and again: 503 at once, later and later starts, and 
     assert.equal(await statusOf(S), 101);
     for (const [i, wait] of [1, 2, 4].entries()) {
       const from = Date.now();
-      process.kill(S.pid(), 'SIGKILL');
+      S.endRooms();
       if (!i) await Promise.all([a.gone(), b.gone()]);
       await S.until('the API knows', () => S.log.includes(`the next one starts in ${wait} s`));
       const asked = performance.now();
@@ -105,7 +105,7 @@ test('the rooms crash again and again: 503 at once, later and later starts, and 
     // Visitors and crashes in the same moment.
     const crowd = Array.from({ length: 80 }, async (_, i) => { await sleep(i); return statusOf(S); });
     await sleep(20);
-    process.kill(S.pid(), 'SIGKILL');
+    S.endRooms();
     const got = await Promise.all(crowd);
     assert.ok(got.every((s) => [101, 503, 'ECONNRESET'].includes(s)), [...new Set(got)].join());
     await health(S);

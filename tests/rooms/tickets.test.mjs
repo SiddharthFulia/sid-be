@@ -123,7 +123,7 @@ test('whose line breaks comes back with a new ticket to the same seat', async ()
 
 test('a new rooms process knows the secret as well, a new API has another one', async () => {
   const old = await ticketFrom(S.ws, '203.0.113.70');
-  process.kill(S.pid());
+  S.endRooms();
   await S.ready(2);
   // Without the secret all twenty would be strangers, and only twelve of those come in.
   const two = [...await crowd(10, { ip: '203.0.113.70' }), ...await crowd(10, { ticket: await ticketFrom(S.ws, '203.0.113.71') })];

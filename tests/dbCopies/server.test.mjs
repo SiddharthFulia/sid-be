@@ -1,4 +1,5 @@
 // The whole server with its copies: the start and the end don't wait for them, the figures are right, and nobody gets one.
+import { askToEnd } from '../endItself.mjs';
 import { MB, contents, newFolder, root, sleep, start, until } from './stand.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -121,7 +122,7 @@ test('a deploy whose copy failed is to be seen behind the vault, with its time, 
   await until('it writes', () => F.names(true).some((n) => n.endsWith('.part')));
   const { pid } = F.notes().at(-1);
   await until('it shows', async () => (await S.get('/api/admin/db-stats', vault)).data.copies.running);
-  process.kill(pid, 'SIGKILL'); assert.equal((await again.ended).code, 0); assert.match(again.log, /NOT made: interrupted/);
+  askToEnd(F.cwd, pid); assert.equal((await again.ended).code, 0); assert.match(again.log, /NOT made: interrupted/);
   const after = await until('it shows', async () => { const c = (await S.get('/api/admin/db-stats', vault)).data.copies; return c.lastError === 'interrupted' && c; });
   assert.deepEqual([after.lastErrorWhy, after.running, after.copies], ['deploy', false, 1]);
   const text = JSON.stringify([copies, after, open]); assert.ok(!text.includes(night) && !/[\\/]|sid-|pid/.test(text), text);
