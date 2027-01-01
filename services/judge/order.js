@@ -35,10 +35,10 @@ export function order(rows, { running = [], served = new Map(), last = null, now
 
 /** id → ms until it begins. list: in order, each with its `guess` in ms. running: [{ guess, startedAt }]. */
 export function waits(list, { running = [], slots = 1, now = Date.now() } = {}) {
-  const free = Array(Math.max(1, slots, running.length)).fill(0), out = new Map();
-  // Somebody who takes longer than was guessed is probably done soon, but nobody knows.
-  running.forEach((r, i) => { free[i] = Math.max(r.guess - (now - r.startedAt), r.guess * 0.15, 100); });
-  free.sort((a, b) => a - b).splice(Math.max(1, slots));
+  const free = Array(Math.max(1, slots)).fill(0), out = new Map();
+  // Somebody who takes longer than was guessed is probably done soon, but nobody knows. More of them than places: those are
+  // prepared and begin when one before them is over.
+  for (const [i, r] of [...running].sort((a, b) => a.startedAt - b.startedAt).entries()) free[free.indexOf(Math.min(...free))] += i < free.length ? Math.max(r.guess - (now - r.startedAt), r.guess * 0.15, 100) : r.guess;
   for (const run of list) {
     const first = free.indexOf(Math.min(...free));
     out.set(run.id, Math.round(free[first]));

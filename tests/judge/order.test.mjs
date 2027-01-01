@@ -58,6 +58,7 @@ test('waiting times add up', () => {
   assert.deepEqual([...waits(list, { slots: 1, now: T }).values()], [0, 1000, 3000]);
   assert.deepEqual([...waits(list, { slots: 2, now: T }).values()], [0, 0, 1000]);
   assert.deepEqual([...waits(list, { running: [{ guess: 4000, startedAt: T - 1000 }], slots: 1, now: T }).values()], [3000, 4000, 6000]);
+  assert.deepEqual([...waits(list, { running: [{ guess: 4000, startedAt: T - 1000 }, { guess: 500, startedAt: T - 10 }], slots: 1, now: T }).values()], [3500, 4500, 6500], 'one that is prepared comes before them');
   assert.ok([...waits(list, { running: [{ guess: 1000, startedAt: T - 9000 }], slots: 1, now: T }).values()][0] >= 100, 'longer than it was guessed: soon, not now');
 });
 

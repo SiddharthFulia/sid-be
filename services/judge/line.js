@@ -195,6 +195,12 @@ export function create(who, body) {
 
 const mine = (who, id) => { const row = store.runOf(id); if (!row || !who.owners.has(row.owner)) throw notFound(); return row; };
 
+/** The place of one that is prepared already, while the one before it still runs. */
+function nextUp({ startedAt }) {
+  const now = Date.now();
+  return { position: 1, estimateMs: Math.round(store.line(now).running.reduce((ms, r) => (r.startedAt < startedAt ? ms + Math.max(r.guess - (now - r.startedAt), 100) : ms), 0)) };
+}
+
 /** Everything that has happened and everything that comes goes to hear(event, last). → a function that ends it. */
 export function follow(who, id, hear) {
   const row = mine(who, id);
@@ -202,7 +208,7 @@ export function follow(who, id, hear) {
   if (!ears.has(id)) ears.set(id, new Set());
   ears.get(id).add(hear);
   left.delete(id);
-  if (row.status === 'queued') sayPlace(id, placeOf(id), {}, hear); else for (const event of live.get(id) ?? []) hear(event, false);
+  if (row.status === 'queued') sayPlace(id, placeOf(id), {}, hear); else if (!live.get(id)?.length) sayPlace(id, nextUp(row), {}, hear); else for (const event of live.get(id) ?? []) hear(event, false);
   return () => {
     const all = ears.get(id);
     if (!all?.delete(hear) || all.size) return;
