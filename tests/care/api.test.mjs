@@ -133,7 +133,7 @@ test('a job that was cut off is over, and a number of a process is not believed'
 });
 
 test('a job the API does itself is in the same list and the same stream', async () => {
-  const job = openJob({ kind: 'pc', ids: ['worker'], mode: 'force', say: 'The PC is told.' });
+  const job = openJob({ kind: 'pc', ids: ['worker'], do: 'stop', mode: 'force', say: 'The PC is told.' });
   const all = events(job.job.id);
   job.line({ step: 'affected', say: 'Two things run.', items: [{ id: 'a' }] });
   setTimeout(() => job.end('failed', { code: 'NO_WORD', say: 'It said nothing.' }), 600);
@@ -141,7 +141,7 @@ test('a job the API does itself is in the same list and the same stream', async 
   assert.deepEqual(lines.map((l) => [l.n, l.step ?? l.end]), [[1, 'start'], [2, 'affected'], [3, 'failed']]);
   assert.deepEqual(lines[1].items, [{ id: 'a' }]);
   const shown = (await call('/jobs')).data.jobs[0];
-  assert.deepEqual([shown.kind, shown.mode, shown.code, shown.say], ['pc', 'force', 'NO_WORD', 'It said nothing.']);
+  assert.deepEqual([shown.kind, shown.do, shown.mode, shown.code, shown.say], ['pc', 'stop', 'force', 'NO_WORD', 'It said nothing.']);
   job.line({ step: 'late', say: 'no' });
   assert.equal((await events(job.job.id)).lines.length, 3);
 });

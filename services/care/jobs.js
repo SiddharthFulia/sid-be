@@ -56,9 +56,9 @@ export async function look(id) {
 
 /** A job as the page gets it. */
 const shown = (id, lines, last) => {
-  const { ids = [], mode, kind = kindOf(id) } = lines[0] ?? {};
+  const { ids = [], do: verb, mode, kind = kindOf(id) } = lines[0] ?? {};
   const said = last ?? lines.findLast((l) => l.say);
-  return { id, kind, ids, ...(mode && { mode }), startedAt: lines[0]?.at ?? timeOf(id), endedAt: last?.at ?? null, end: last?.end ?? null, freedBytes: last?.freedBytes ?? null, code: last?.code ?? null, say: said?.say ?? '' };
+  return { id, kind, ids, ...(verb && { do: verb }), ...(mode && { mode }), startedAt: lines[0]?.at ?? timeOf(id), endedAt: last?.at ?? null, end: last?.end ?? null, freedBytes: last?.freedBytes ?? null, code: last?.code ?? null, say: said?.say ?? '' };
 };
 export async function jobOf(id) {
   const { lines, last } = await look(id);
@@ -90,7 +90,7 @@ export async function listJobs() {
  * A job no script runs, in the same list and the same stream. It takes no lock: what it does and
  * what the script does must not touch each other. Gives { job, line(), end() }, which never throw.
  */
-export function openJob({ kind, ids: of = [], mode, say }) {
+export function openJob({ kind, ids: of = [], do: verb, mode, say }) {
   const at = new Date().toISOString();
   const id = `${at.replace(/[-:.]/g, '')}-${kind}-${crypto.randomBytes(4).toString('hex')}`;
   if (!ID.test(id)) throw new Error('not a kind of job');
@@ -103,7 +103,7 @@ export function openJob({ kind, ids: of = [], mode, say }) {
       fs.appendFileSync(fileOf(id), `${JSON.stringify(line)}\n`, { mode: 0o600 });
     } catch (err) { logger.warn(`[care] a line of a job could not be written: ${err.code}`); }
   };
-  write({ at, step: 'start', say, kind, ids: of, ...(mode && { mode }), by: 'api' });
+  write({ at, step: 'start', say, kind, ids: of, ...(verb && { do: verb }), ...(mode && { mode }), by: 'api' });
   prune().catch(() => {});
   return {
     job: shown(id, here.lines, null),
