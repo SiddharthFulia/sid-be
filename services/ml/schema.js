@@ -93,6 +93,8 @@ const SCHEMA = `
     params     TEXT    NOT NULL,                -- JSON, as it really runs
     seed       INTEGER NOT NULL,
     lane       TEXT    NOT NULL CHECK (lane IN ('server', 'gpu')),
+    auto       INTEGER NOT NULL DEFAULT 0,      -- the place was left to the server, and it may still change it
+    moves      INTEGER NOT NULL DEFAULT 0,      -- how often it did
     look       INTEGER NOT NULL DEFAULT 0,
     kind       TEXT    NOT NULL CHECK (kind IN ('set', 'dataset', 'own', 'file', 'none')),
     setId      TEXT,
@@ -179,6 +181,9 @@ const SCHEMA = `
 
 const OWN = JSON.stringify([...SCHEMA.matchAll(/CREATE (?:TABLE|INDEX|TRIGGER) IF NOT EXISTS (\w+)/g)].map(([, name]) => name));
 const missing = db.prepare('SELECT COUNT(*) FROM json_each(?) WHERE value NOT IN (SELECT name FROM sqlite_master)').pluck();
+const has = db.prepare('SELECT 1 FROM pragma_table_info(?) WHERE name = ?').pluck();
+/** A column that came later than its table. With a fixed value in it this takes no time, however many lines there are. */
+const addColumn = (table, column, definition) => { if (!has.get(table, column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`); };
 
 /** Goes up with every change to the line of a run, but not with the progress of one at work: whoever has read who waits knows whether that is still true. */
 let changes = 0;
@@ -230,9 +235,13 @@ export function available() {
   if (failed && Math.abs(Date.now() - failed.at) < 60_000) return false;
   let own = null;
   try {
-    if (missing.get(OWN)) {
+    if (missing.get(OWN) || !has.get('ml_runs', 'moves')) {
       if (!mayAddTables()) return false;
-      db.transaction(() => db.exec(SCHEMA)).immediate();
+      db.transaction(() => {
+        db.exec(SCHEMA);
+        addColumn('ml_runs', 'auto', 'INTEGER NOT NULL DEFAULT 0');
+        addColumn('ml_runs', 'moves', 'INTEGER NOT NULL DEFAULT 0');
+      }).immediate();
       logger.info('Machine learning: the tables could be made after a good copy');
     }
     questions ??= counted(ready(db, QUERIES), QUERIES);

@@ -146,7 +146,7 @@ const json = (text) => { try { return text ? JSON.parse(text) : null; } catch { 
 export const dataOf = (r) => ({ kind: r.kind, id: r.kind === 'set' ? r.setId : r.datasetId ?? null, rows: r.rows, features: r.columns, classes: r.classes, from: r.fromRows ?? null, ...(r.kind === 'set' && r.options ? { options: json(r.options) } : {}) });
 /** now: what only the line knows, see shownOf() in line.js. */
 export const showRun = (r, now = {}) => ({
-  id: r.id, name: r.name, model: r.model, way: r.way, params: json(r.params) ?? {}, seed: r.seed, where: r.lane, look: !!r.look, status: r.status,
+  id: r.id, name: r.name, model: r.model, way: r.way, params: json(r.params) ?? {}, seed: r.seed, where: r.lane, auto: !!r.auto, look: !!r.look, status: r.status,
   position: 0, inLine: 0, estimateMs: null, data: dataOf(r), phase: r.phase, step: r.step, of: r.steps, scores: json(r.scores),
   code: r.code, error: r.code ? ENDS[r.code] ?? ENDS.FAILED : null, modelId: now.modelId ?? null, createdAt: r.createdAt, startedAt: r.startedAt, finishedAt: r.finishedAt,
   ms: r.ms, memory: r.memory, temperature: r.temperature, feed: null, passes: r.kind === 'file' ? r.passes : null, pauses: r.pauses, why: r.why === 'stop' || r.finishedAt ? null : r.why, early: r.status === 'done' ? r.why : null, until: r.until, stopping: r.status === 'running' && r.why === 'stop', ...now,

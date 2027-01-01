@@ -2,8 +2,7 @@
 // that there is none.
 
 import crypto from 'crypto';
-import logger from '../../helpers/logger.js';
-import { changeLine, clearSoon, Diary, addRun, dropEvents, endsAt, inOne, modelRowOf, runOf, datasetOf, showModel, kindOf, withLarge } from './store.js';
+import { clearSoon, Diary, addRun, endsAt, inOne, modelRowOf, runOf, datasetOf, showModel, kindOf, withLarge } from './store.js';
 import { allowance, assertMayRun, assertRoom, takeBytes, takePieceBytes, takeRun, takeTry, timeLeft } from './limits.js';
 import { DAY, LIMITS } from './config.js';
 import { MlError, invalid, notFound } from './errors.js';
@@ -18,6 +17,7 @@ import { shown } from './live.js';
 import { aimOf } from './shared/core/run.js';
 import { modelOf } from './models.js';
 import { pack } from './pack.js';
+import { PLACES, asNew, closest, doneIn, moveTo, otherThan } from './place.js';
 import { planFor, trainsAt } from './plan.js';
 import { tables } from './schema.js';
 import { isComing, note, touched } from './stream.js';
@@ -44,7 +44,7 @@ const door = (lane, { owner, ip }) => {
 /** The owner of the site can switch a place off. What stands in its line waits until it is on again. */
 async function isOpen(lane, slug) {
   if (!lanes[lane].closed) return;
-  const other = lane === 'gpu' ? 'server' : 'gpu', found = await modelOf(slug), takes = found && !lanes[other].closed && (other === 'server' || card().on) && trainsAt(found, other, card());
+  const other = otherThan(lane), found = await modelOf(slug), takes = found && !lanes[other].closed && (other === 'server' || card().on) && trainsAt(found, other, card());
   throw new MlError(503, 'PLACE_OFF', `Nothing new trains ${WHERE[lane]} right now.${takes ? ` It can train ${WHERE[other]}.` : ''} Training in the browser works as always.`, { retryAfterMs: 600_000, data: { where: takes ? other : null } });
 }
 /** What is kept of an order besides its line: { head, body }, or null. */
@@ -53,14 +53,29 @@ function inputOf(data, recipe) {
   if (data.kind === 'file') return { head: JSON.stringify({ size: data.size, classes: data.classes, columns: data.columns, target: data.target, stats: data.stats }), body: nothing };
   return recipe ? { head: recipe, body: nothing } : null;
 }
+/** What came with an order says where a run of it could go: { server?: plan, gpu?: plan } for the places that take it, and what the others said goes into `refused`. */
+async function plansFor(places, order, data, refused) {
+  const plans = {};
+  let known = null;                                                      // own numbers are looked at once, for both places
+  for (const where of places) {
+    if (refused[where]) continue;
+    try { plans[where] = await planFor({ ...order, where }, known ?? data, card()); } catch (err) { if (!(err instanceof MlError) || places.length === 1) throw err; refused[where] = err; continue; }
+    const { kind, rows, columns, classes, datasetId, fromRows } = plans[where];
+    if (kind === 'own' || kind === 'dataset') known = { kind: 'known', what: { kind, rows, columns, classes, datasetId, fromRows } };
+  }
+  return plans;
+}
 export async function create(who, order) {
-  const { q, p } = tables(), { owner, ip } = who, lane = order.where;
+  const { q, p } = tables(), { owner, ip } = who, auto = order.where === 'auto', places = auto ? PLACES : [order.where];
   const same = () => order.request && q.sameRequest.get({ owner, request: order.request });
   const before = same();
   if (before) return shown(before);
-  const may = () => { assertMayRun(who, lane, lanes[lane].nextFreeMs()); door(lane, who); };
-  await isOpen(lane, order.model);
-  may();
+  const refused = {}, may = (lane) => { assertMayRun(who, lane, lanes[lane].nextFreeMs()); door(lane, who); };
+  /** Each place may say no. When all of them did, the visitor hears the one that says most. */
+  const ask = async (lanesOf, what) => { for (const lane of lanesOf) if (!refused[lane]) try { await what(lane); } catch (err) { if (!(err instanceof MlError)) throw err; refused[lane] = err; } };
+  const left = () => { if (places.every((lane) => refused[lane])) throw closest(refused); };
+  await ask(places, async (lane) => { await isOpen(lane, order.model); may(lane); });
+  left();
   takeTry(who);
   let { data } = order;
   if (data.kind === 'dataset') {
@@ -68,26 +83,34 @@ export async function create(who, order) {
     if (!rows) throw notFound('This data set');
     data = { kind: 'dataset', row, read: body, columns: json(rows.head), recipe: data.recipe ?? rows.recipe, own: data.recipe };
   }
-  const plan = await planFor(order, data, card());
+  const plans = await plansFor(places, order, data, refused);
+  left();
   const input = inputOf(data, data.own), bytes = input ? input.head.length + input.body.length : 0;
   if (data.kind === 'file') {
-    const wants = (data.bytes ?? data.rows * (data.d + 1) * 4) * plan.passes, { pieceBytesLeft } = allowance(who);
+    const wants = (data.bytes ?? data.rows * (data.d + 1) * 4) * Object.values(plans)[0].passes, { pieceBytesLeft } = allowance(who);
     if (wants > pieceBytesLeft) throw new MlError(429, 'PIECES_USED', `This would send ${gb(wants)} of pieces, and ${gb(pieceBytesLeft)} are left for today. A sample of the file trains here as well, and the whole file trains in the browser.`, { retryAfterMs: DAY - (Date.now() % DAY), data: { bytes: wants, left: pieceBytesLeft } });
   }
-  const room = () => { may(); assertRoom(owner, 'runs', bytes); };
-  room();
+  /** The place where it would be done first, of those that still take it. Asked again when its numbers are written: others came in meanwhile. */
+  const pick = () => {
+    for (const lane of Object.keys(plans)) if (!refused[lane]) try { may(lane); } catch (err) { if (!(err instanceof MlError)) throw err; refused[lane] = err; }
+    left();
+    assertRoom(owner, 'runs', bytes);
+    const when = Object.keys(plans).filter((lane) => !refused[lane]).map((lane) => ({ lane, ms: auto ? doneIn(lane, asNew(who, plans[lane])) : 0 }));
+    return when.reduce((best, one) => (one.ms < best.ms ? one : best)).lane;
+  };
+  pick();
   if (bytes) takeBytes(who, bytes);
   return withLarge('inputs', input?.body, (id) => {
     // Others came in while that was worked out and written, maybe the same order a second time.
     const twin = same();
     if (twin) return shown(twin);
-    room();
+    const lane = pick();
     if (data.kind === 'dataset') { datasetOf(owner, data.row.id); q.useDataset.run({ id: data.row.id, owner, endsAt: endsAt(owner) }); }
     takeRun(who);
-    const run = addRun(id, { ...plan, owner, ipHash: ip, request: order.request, name: order.name, seed: order.seed, print: data.kind === 'file' ? printOf(data.print) : null }, input && { head: input.head, bytes: input.body.length });
+    const run = addRun(id, { ...plans[lane], auto: auto ? 1 : 0, owner, ipHash: ip, request: order.request, name: order.name, seed: order.seed, print: data.kind === 'file' ? printOf(data.print) : null }, input && { head: input.head, bytes: input.body.length });
     const diary = new Diary(run.id);
     note(diary, 'run.queued', { ...lanes[lane].placeOf(run.id), where: lane, why: 'new' });
-    logLine(diary, 'ordered', { where: lane, auto: false });
+    logLine(diary, 'ordered', { where: lane, auto });
     lookSoon();
     return shown(run);
   });
@@ -160,36 +183,19 @@ function line({ owner, ip }, run, lane) {
   if (!(run.status === 'paused' && run.lane === lane) && q.countWaiting.pluck().get({ lane }) >= lanes[lane].numbers.queue) throw new MlError(503, 'QUEUE_FULL', 'The line is full right now. Try again in a moment.', { retryAfterMs: lanes[lane].nextFreeMs() });
   if (timeLeft(owner, lane, ip) <= 0) throw new MlError(429, 'TIME_USED', 'The training time for today is used up. It starts again at midnight UTC.', { retryAfterMs: 3_600_000 });
 }
-/** The same order in the other line. What was learned there is of no use here, so it begins anew. */
+/** The same order in the other line (place.js). */
 export async function move(who, id, where) {
-  const { owner } = who, run = runOf(owner, id), { p } = tables();
+  const { owner } = who, run = runOf(owner, id);
   if (where !== 'server' && where !== 'gpu') throw invalid('where', 'Where should it be trained: on the server or on the graphics card?');
   if (where === run.lane) throw notNow('It is in that line already.');
   const waits = () => { const now = runOf(owner, id); if (!(WAITS.includes(now.status) || now.status === 'paused') || now.lane !== run.lane) throw notNow('Only a run that waits or is paused can change its place.'); return now; };
   waits();
   await isOpen(where, run.model);
-  const input = p.input.get({ id }), given = input?.head ? JSON.parse(input.head) : null, set = run.options && JSON.parse(run.options);
-  const order = { model: run.model, where, params: JSON.parse(run.params), way: run.way, look: !!run.look, passes: run.passes || null };
-  let data = { kind: 'none' };
-  if (run.kind === 'set') data = { kind: 'set', set: run.setId, rows: set.rows, seed: set.seed, noise: set.noise };
-  if (run.kind === 'file') data = { kind: 'file', rows: run.rows, d: run.columns, parts: run.parts, classes: given.classes, target: given.target };
-  let plan;
-  if (run.kind === 'own' || run.kind === 'dataset') plan = await movedOwn(order, run);
-  else plan = await planFor(order, data, card());
-  waits();
-  line(who, run, where);
-  // The one step that can fail comes first: then the run is still where it was, with all it had.
-  changeLine(id, { lane: where, at: Date.now(), passes: plan.passes, ops: plan.ops, bytes: input ? input.head.length + input.bytes : 0, look: plan.look });
-  lanes[run.lane].forget(id);
-  const diary = new Diary(id);
-  dropEvents(id, diary.seq).catch((err) => logger.warn('Machine learning: the old curves of a run that was moved stay until it begins', err.code ?? err.message));
-  note(diary, 'run.queued', { ...lanes[where].placeOf(id), where, why: 'moved' });
-  logLine(diary, 'moved', { from: run.lane, to: where });
+  // The visitor has chosen: from now on it stays where it is.
+  await moveTo(run, where, { still: () => { waits(); line(who, run, where); }, turn: Date.now(), auto: 0 });
   look();
   return again(who, id);
 }
-/** Own numbers were looked at when the run was made. Only the place is new. */
-const movedOwn = (order, run) => planFor(order, { kind: 'known', what: { kind: run.kind, rows: run.rows, columns: run.columns, classes: run.classes } }, card());
 
 export function remove({ owner }, id) {
   runOf(owner, id);
