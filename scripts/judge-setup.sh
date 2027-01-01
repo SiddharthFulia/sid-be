@@ -345,15 +345,17 @@ ListenStream=$SOCKET
 SocketMode=0600
 $set
 Accept=yes
-MaxConnections=4
+MaxConnections=8
 RemoveOnStop=yes
 [Install]
 WantedBy=sockets.target
 U
   # All rooms together: a fifth of what the other services may have when both want the processor, and never more than this much memory.
+  # When no room is open it is stopped, and with that systemd sweeps: a room that ended in an odd moment can leave an empty group, and they would add up.
   cat > "$J/units/sidjudge.slice" <<U
 [Unit]
 Description=All rooms for programs of visitors together
+StopWhenUnneeded=yes
 [Slice]
 CPUWeight=20
 IOWeight=20
