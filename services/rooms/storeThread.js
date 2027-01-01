@@ -3,12 +3,13 @@
 import path from 'path';
 import { parentPort } from 'worker_threads';
 import Database from 'better-sqlite3';
+import { toWal } from '../../helpers/toWal.js';
 import { playTables } from './tables.js';
 
 let db, tables;
 try {
   db = new Database(path.join(process.cwd(), 'data', 'sid.db'));
-  db.pragma('journal_mode = WAL');
+  toWal(db);
   db.pragma('synchronous = NORMAL');
   db.pragma('foreign_keys = ON');
   tables = playTables(db);

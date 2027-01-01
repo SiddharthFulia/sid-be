@@ -18,6 +18,7 @@ import Database from 'better-sqlite3';
 import fs from 'fs';
 import path from 'path';
 import logger from '../../helpers/logger.js';
+import { toWal } from '../../helpers/toWal.js';
 
 const ROOT = process.cwd();
 const DATA_DIR = path.join(ROOT, 'data');
@@ -31,7 +32,7 @@ const LEGACY_JSON = path.join(DATA_DIR, 'inflight-jobs.json');
 // writes /job-progress every second).
 function connect() {
   const made = new Database(DB_PATH);
-  try { made.pragma('journal_mode = WAL'); return made; } catch (err) { made.close(); throw err; }
+  try { return toWal(made); } catch (err) { made.close(); throw err; }
 }
 // Even to read, SQLite first makes a small file beside the database. On a full disk that fails, and the
 // site would stay away just when its owner wants to clean. So the megabyte the settings have set aside

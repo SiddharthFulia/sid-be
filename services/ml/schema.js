@@ -21,6 +21,7 @@ import path from 'path';
 import Database from 'better-sqlite3';
 import { DbLog } from '../../helpers/dbLog.js';
 import logger from '../../helpers/logger.js';
+import { toWal } from '../../helpers/toWal.js';
 import { db } from '../aiVideo/db.js';
 import { mayAddTables } from '../dbCopies/index.js';
 import { DATA_DIR, MB } from './config.js';
@@ -201,7 +202,7 @@ function openPrivate() {
   const own = new Database(path.join(DATA_DIR, 'private.db'));
   own.pragma('page_size = 8192');
   own.pragma('auto_vacuum = INCREMENTAL');      // both count only before the first table
-  own.pragma('journal_mode = WAL');
+  try { toWal(own, { ms: 2000 }); } catch (err) { own.close(); throw err; }
   own.pragma('synchronous = NORMAL');
   own.pragma('wal_autocheckpoint = 0');
   own.pragma('secure_delete = ON');
