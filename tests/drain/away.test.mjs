@@ -3,13 +3,13 @@ import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { askToEnd, taken } from '../endItself.mjs';
 import { connect } from '../rooms/client.mjs';
 import { ended, job, sleep, startSmall } from './small.mjs';
 
 let S;
 const ROOMS = { ROOMS: 'on', ROOMS_PORT: '0' };
 const roomsPid = () => Number(fs.readFileSync(path.join(S.home, 'data', 'rooms.pid'), 'utf8'));
-const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 let started = 0;
 const ready = () => { started += 1; return S.until('the rooms', () => S.logs['sid-be'].split('[rooms] ready:').length > started, 60_000); };
 before(async () => { S = await startSmall({ port: 4172, broker: false, env: ROOMS }); await S.start(); await ready(); });
@@ -27,9 +27,10 @@ test('a match goes on after a restart by force, in which its process could not s
   await S.affected({ job: name, mode: 'force', names: ['sid-be'] });
   const pid = roomsPid(), api = S.children['sid-be'];
   assert.ok(fs.existsSync(path.join(S.home, 'data', 'rooms-running.json')), 'written down before anybody is ended');
-  process.kill(pid, 'SIGKILL'); api.kill('SIGKILL');
+  askToEnd(S.home, pid);
+  await S.until('the rooms are gone', () => !taken(pid));
+  api.kill('SIGKILL');
   await ended(api);
-  await S.until('the rooms are gone', () => !alive(pid));
   await S.start(); await ready();
   await S.until('settled', () => S.log(name).at(-1)?.step === 'settled');
   assert.deepEqual(S.log(name).filter((l) => l.id === item.id).map((l) => l.state), ['kept', 'picked-up']);
