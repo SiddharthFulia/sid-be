@@ -69,8 +69,17 @@ export function startJudge({ rooms, languages, slots: many = PRESS.slots, exitMs
   // ── One press ──
 
   /** Resolves when it may use the processor, or when nobody wants it any more. */
-  const gate = (at) => new Promise((go) => {
-    const enter = () => { atTheGate.delete(enter); if (!at.stop.signal.aborted) { at.working = true; working += 1; gaveWay = 0; store.begin(at.run.id, name); } go(); };
+  const gate = (at) => new Promise((go, no) => {
+    const enter = () => {
+      atTheGate.delete(enter);
+      if (at.stop.signal.aborted) { go(); return; }
+      // The file can be out of reach for a moment. Then this press breaks, and the place is free for the next one.
+      try { store.begin(at.run.id, name); } catch (err) { no(err); return; }
+      at.working = true;
+      working += 1;
+      gaveWay = 0;
+      go();
+    };
     at.stop.signal.addEventListener('abort', enter, { once: true });
     atTheGate.add(enter);
     openGate();
@@ -143,6 +152,7 @@ export function startJudge({ rooms, languages, slots: many = PRESS.slots, exitMs
     if (looking) return;
     looking = true;
     try {
+      for (const run of store.stoppedWaiting()) if (store.endWaiting(run.id, 'done', null, stoppedResult(run))) { broker.settle(run.id, 'done'); wire.send({ type: 'over', id: run.id }); }
       giveWay();
       while (mayBegin()) {
         const { waiting, ...more } = store.line(), next = inOrder(waiting.filter((r) => !r.stop), more)[0];
@@ -155,9 +165,10 @@ export function startJudge({ rooms, languages, slots: many = PRESS.slots, exitMs
   }
 
   function checkStops() {
-    const at = slots.filter((s) => s.at);
+    const at = slots.filter((s) => s.at), stops = store.stops();
+    // At work, and in no slot: its end could not be written down. It goes back into the line.
+    for (const id of stops.keys()) if (!at.some((s) => s.at.run.id === id) && store.giveBack(id, name)) logger.warn('[judge] a press whose end could not be written down goes back into the line');
     if (!at.length) return;
-    const stops = store.stops();
     for (const { at: { run, stop, why: because }, at: one } of at) {
       if (because) continue;
       // Deleted: nobody wants it any more.
@@ -192,7 +203,7 @@ export function startJudge({ rooms, languages, slots: many = PRESS.slots, exitMs
     came: allAgain,
     hear: (m) => {
       if (m.type === 'look') look();
-      else if (m.type === 'stop') { checkStops(); built?.tidy(); }
+      else if (m.type === 'stop') { checkStops(); built?.tidy(m.id); }
       else if (m.type === 'lag') lag = m.ms;
     },
   });

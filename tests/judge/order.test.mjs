@@ -119,7 +119,9 @@ test('what a compiler made is for the visitor it was made for, for a while, and 
   of('a').keep(files, bytes, 0); of('b').keep(files, bytes, 0); of('c').keep(files, bytes, 0);
   assert.deepEqual([of('a').get(files, 1), built.size], [null, 80], 'the oldest goes');
   gone.add('b');
-  built.tidy(1);
+  built.tidy('a', 1);
+  assert.equal(built.size, 80, 'only what one run made');
+  built.tidy('b', 1);
   assert.deepEqual([of('b').get(files, 1), of('c').get(files, 1), built.size], [null, bytes, 40]);
   of('c').drop(files);
   of('d').keep(files, Buffer.alloc(101), 1);
@@ -241,11 +243,16 @@ test('the program goes as soon as nobody needs it, and everything after an hour'
   while (store.tidy(Date.now() + KEEP.doneMs + 1000));
   assert.deepEqual([store.runOf(id), store.textOf(id)], [null, null]);
 });
-test('somebody who goes takes everything along', () => {
-  const mine = [add({ owner: 'k:gone' }), add({ owner: 'k:gone' })], other = add({ owner: 'k:b' });
-  store.claim(mine[0], 'j');
-  assert.deepEqual(store.dropAll('k:gone').sort(), [...mine].sort());
-  assert.deepEqual([store.runOf(mine[0]), store.orderOf(mine[1]), store.end(mine[0], 'j', {})], [null, null, false]);
+test('somebody who goes takes everything along, and only the time it took stays', () => {
+  const now = Date.now(), ip = 'gone', mine = ['over', 'works', 'waits'].map((same) => add({ owner: 'k:gone', ip, same })), [over, works, waits] = mine, other = add({ owner: 'k:b' });
+  for (const [id, at] of [[over, now - 9000], [works, now - 4000]]) { store.claim(id, 'j'); store.begin(id, 'j', at); }
+  store.end(over, 'j', { result: { verdict: 'accepted', tests: [] }, again: true, cpuMs: 1500 }, now - 6000);
+  const spent = () => store.line(now).spent.get(ip);
+  assert.deepEqual([store.sameRun('over', now), spent()], [over, 7000]);
+  assert.deepEqual(store.dropAll('k:gone', now).sort((a, b) => mine.indexOf(a.id) - mine.indexOf(b.id)), [{ id: over, ip, cpuMs: 1500 }, { id: works, ip, cpuMs: 4000 }, { id: waits, ip, cpuMs: 0 }]);
+  for (const id of mine) assert.deepEqual([store.runOf(id), store.orderOf(id), store.textOf(id), store.briefly(id), store.claim(id, 'j'), store.end(id, 'j', {})], [null, null, null, null, false, false]);
+  assert.deepEqual([store.sameRun('over', now), store.countAt(ip), store.untold().filter((r) => r.ip === ip), spent()], [null, 0, [], 7000], 'the address had its turn all the same');
+  assert.deepEqual([store.dropAll('k:gone'), store.dropAll('')], [[], []]);
   assert.ok(store.runOf(other));
 });
 test('the end of a run is told in the bytes the judge has written, and what the API adds stands before them', () => {
