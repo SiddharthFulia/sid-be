@@ -11,6 +11,7 @@ import * as runs from '../../services/swarm/runs.js';
 import * as memory from '../../services/swarm/memory.js';
 import * as documents from '../../services/swarm/documents.js';
 import { publishRun, listen, textSoFar, dispatch } from '../../services/swarm/queue.js';
+import { place } from '../../services/queues/keys.js';
 import { uploadChatAttachment } from '../../services/aiVideo/cloudinaryStore.js';
 
 const ok = (res, data, status = 200) => res.status(status).json({ status: true, message: 'ok', data });
@@ -82,8 +83,10 @@ export async function postMessage(req, res) {
       throw new SwarmError(502, 'UPLOAD_FAILED', 'The image could not be uploaded. Try again, or send the message without it.');
     }
   }
-  const docs = attachments.map((d) => documents.createDocument({ workspaceId: person.workspaceId, title: d.title, content: d.text, by: 'person' }));
-  const { publish, ...created } = runs.createRun({ who: person, chatId: body.chatId ? String(body.chatId) : null, text, imageUrl, docs });
+  const { publish, ...created } = place(req, 'agents', () => {
+    const docs = attachments.map((d) => documents.createDocument({ workspaceId: person.workspaceId, title: d.title, content: d.text, by: 'person' }));
+    return runs.createRun({ who: person, chatId: body.chatId ? String(body.chatId) : null, text, imageUrl, docs });
+  }, ({ run }) => run.runId);
   // The row is saved, so a publish problem is not the sender's problem: the sweeper retries it.
   if (publish) publishRun(created.run.runId).catch((err) => logger.error(`[swarm] publish: ${err.message}`));
   ok(res, created, 202);

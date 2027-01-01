@@ -10,7 +10,7 @@ import path from 'node:path';
 const { db } = await import('../../services/aiVideo/db.js');
 const { createCinemaProject, deleteCinemaProject, getCinemaProject } = await import('../../services/aiVideo/cinemaStore.js');
 const { getCinemaRender, updateCinemaRender } = await import('../../services/aiVideo/cinemaRenderStore.js');
-const { createInflightJob, getInflightJob, setInflightVault } = await import('../../services/aiVideo/storage.js');
+const { addInflightJob, getInflightJob, setInflightVault } = await import('../../services/aiVideo/storage.js');
 const { messageOf, put } = await import('../../services/queues/messages.js');
 const { getLocalVideo } = await import('../../services/aiVideo/videoStore.js');
 const { noteMaker, makerOf } = await import('../../services/auth/madeBy.js');
@@ -83,7 +83,7 @@ test('a plan of the vault is not there for anybody else, whoever made it', async
 test('a browser that stops its film takes no shot of anybody out of the queue, the owner does', async () => {
   const ann = browser(); const plan = planned(ann);
   const { data: { renderId } } = await ask('POST', `/cinema/${plan}/render`, ann, {});
-  const { videoId } = await createInflightJob({ prompt: 'of somebody else', provider: 'local', status: 'queued' });
+  const { videoId } = await addInflightJob({ prompt: 'of somebody else', provider: 'local', status: 'queued' });
   await ask('PATCH', `/cinema/render/${renderId}`, ann, { shotJobIds: [videoId, null] });
   assert.deepEqual((await ask('POST', `/cinema/render/${renderId}/cancel`, ann)).data.cancelledShotJobs, []);
   assert.equal((await getInflightJob(videoId)).status, 'queued');
@@ -92,7 +92,7 @@ test('a browser that stops its film takes no shot of anybody out of the queue, t
 });
 test('the shot the PC is at when its film is stopped is not lost: it comes to the finished videos', async () => {
   const plan = planned(null), { data: { renderId } } = await ask('POST', `/cinema/${plan}/render`, {}, {});
-  const { videoId } = await createInflightJob({ prompt: 'a boat', provider: 'local', status: 'processing' });
+  const { videoId } = await addInflightJob({ prompt: 'a boat', provider: 'local', status: 'processing' });
   await ask('PATCH', `/cinema/render/${renderId}`, vault, { shotJobIds: [videoId] });
   assert.deepEqual((await ask('POST', `/cinema/render/${renderId}/cancel`, vault)).data.cancelledShotJobs, []);
   const r = await ask('POST', '/gpu-worker/job-complete', worker, { jobId: videoId, videoUrl: 'https://res.cloudinary.com/test/boat.mp4', caption: 'A boat' });
@@ -101,7 +101,7 @@ test('the shot the PC is at when its film is stopped is not lost: it comes to th
 
 test('a shot that the owner takes out of the line, by itself or with all of them, ends its film in plain words', async () => {
   for (const whole of [false, true]) {
-    const plan = planned(null), { data: { renderId } } = await ask('POST', `/cinema/${plan}/render`, {}, {}), { videoId } = await createInflightJob({ prompt: 'a boat', provider: 'local', status: 'queued' });
+    const plan = planned(null), { data: { renderId } } = await ask('POST', `/cinema/${plan}/render`, {}, {}), { videoId } = await addInflightJob({ prompt: 'a boat', provider: 'local', status: 'queued' });
     await ask('PATCH', `/cinema/render/${renderId}`, vault, { shotJobIds: [videoId] });
     if (whole) assert.ok((await ask('POST', '/admin/queues/lines/video/empty', vault)).data.out >= 1);
     else { put('video', videoId, { jobId: videoId }); assert.equal((await ask('POST', `/admin/queues/messages/${messageOf('video', videoId).id}/out`, vault)).http, 200); }
@@ -111,7 +111,7 @@ test('a shot that the owner takes out of the line, by itself or with all of them
 });
 test('a video of the vault doesn\'t get into a visitor\'s film by its id', async () => {
   const ann = browser(); const plan = planned(ann);
-  const { videoId } = await createInflightJob({ prompt: 'private', provider: 'local' }); await setInflightVault([videoId], true);
+  const { videoId } = await addInflightJob({ prompt: 'private', provider: 'local' }); await setInflightVault([videoId], true);
   const { data: { renderId } } = await ask('POST', `/cinema/${plan}/render`, ann, {});
   const ids = [videoId, 'vid_mine'];
   assert.deepEqual((await ask('PATCH', `/cinema/${plan}`, ann, { shotJobIds: ids })).data.shotJobIds, [null, 'vid_mine']);

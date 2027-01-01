@@ -20,6 +20,7 @@ import { downloadName, sendMedia } from '../../services/editor/serve.js';
 import * as media from '../../services/editor/media.js';
 import * as projects from '../../services/editor/projects.js';
 import * as renders from '../../services/editor/renders.js';
+import { place } from '../../services/queues/keys.js';
 
 const ok = (res, data, status = 200) => success(res, data, 'ok', status);
 const who = (req) => ({ workspaceId: req.workspaceId, ipHash: req.ipHash });
@@ -52,7 +53,7 @@ export const postComplete = async (req, res) => ok(res, await media.completeUplo
 export const listMedia = (req, res) => ok(res, media.listMedia(req.workspaceId));
 export const getMedia = (req, res) => { const m = media.mediaFor(req.workspaceId, req.params.id); ok(res, { ...media.mediaShape(m), ...(m.status === 'uploading' ? { received: media.receivedOf(m) } : {}) }); };
 export const deleteMedia = async (req, res) => { await media.deleteMedia(req.workspaceId, req.params.id, req.query.force === '1'); ok(res, { deleted: true }); };
-export const postClean = (req, res) => ok(res, media.requestClean(who(req), req.params.id), 202);
+export const postClean = (req, res) => ok(res, place(req, 'clip', () => media.requestClean(who(req), req.params.id)), 202);
 
 // ── Projects ───────────────────────────────────────────────────
 
@@ -68,7 +69,7 @@ export const putOverlay = async (req, res) => ok(res, await projects.putOverlay(
 
 // ── Exports ────────────────────────────────────────────────────
 
-export const postRender = (req, res) => ok(res, renders.createRender(who(req), req.params.id, req.body), 202);
+export const postRender = (req, res) => ok(res, place(req, 'export', () => renders.createRender(who(req), req.params.id, req.body)), 202);
 export const listRenders = (req, res) => ok(res, renders.allRenders(req.workspaceId));
 export const getRender = (req, res) => ok(res, renders.renderShape(renders.renderFor(req.workspaceId, req.params.id)));
 export const postStop = async (req, res) => ok(res, await renders.stopRender(req.workspaceId, req.params.id));

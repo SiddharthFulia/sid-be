@@ -22,6 +22,7 @@ import {
   uploadAudioDataUrl as cdnUploadAudio,
 } from '../../services/aiVideo/cloudinaryStore.js';
 import { publishDeepfakeJob } from '../../services/aiVideo/messageQueue.js';
+import { place } from '../../services/queues/keys.js';
 
 const VALID_KINDS = new Set(['face-swap', 'voice-any']);
 
@@ -60,12 +61,12 @@ export const postCreateDeepfakeJob = async (req, res) => {
       } catch (e) {
         return error(res, `Could not upload images: ${e.message}`, 502);
       }
-      const job = createDeepfakeJob({
+      const job = place(req, 'deepfake', () => createDeepfakeJob({
         kind: 'face-swap',
         model: 'inswapper_128',
         sourceUrl: srcUrl,
         targetUrl: tgtUrl,
-      });
+      }));
       publishDeepfakeJob({ jobId: job.jobId, kind, model: 'inswapper_128' })
         .catch(e => logger.warn(`Deepfake publish skipped: ${e.message}`));
 
@@ -98,14 +99,14 @@ export const postCreateDeepfakeJob = async (req, res) => {
       }
       const vcModel = melodyUrl ? 'xtts-v2+rvc' : 'xtts-v2';
       const lang = typeof language === 'string' && language ? language : 'en';
-      const job = createDeepfakeJob({
+      const job = place(req, 'deepfake', () => createDeepfakeJob({
         kind: 'voice-any',
         model: vcModel,
         sourceUrl: refUrl,
         melodyUrl,
         prompt: text,
         language: lang,
-      });
+      }));
       publishDeepfakeJob({ jobId: job.jobId, kind, model: vcModel })
         .catch(e => logger.warn(`Deepfake publish skipped: ${e.message}`));
 

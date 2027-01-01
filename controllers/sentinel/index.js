@@ -32,6 +32,7 @@ import {
   chunksDir, countChunks, assembleChunks, dropChunks, findSourceFile, removeSessionFiles, uploadedBytes,
 } from '../../services/sentinel/uploads.js';
 import { startWatching } from '../../services/sentinel/queue.js';
+import { place } from '../../services/queues/keys.js';
 import { alive, settle } from '../../services/queues/messages.js';
 import { tryWakeWorker } from '../../services/aiVideo/wakeWorker.js';
 import { destroyRecordingAssets } from '../../services/sentinel/cloudinary.js';
@@ -128,14 +129,14 @@ export const postSessions = (req, res) => {
   }
   if (mode === 'live' && !req.vault) return needVault(res);
   if (mode === 'upload') assertRoom();
-  const row = createSession({
+  const row = place(req, 'live', () => createSession({
     mode,
     preset: PRESETS.has(preset) ? preset : 'auto',
     budgetMs: normalizeBudget(budgetMs),
     detect: normalizeDetect(detect),
     vault: !!req.vault,
     maker: keyOf(req),
-  });
+  }));
   logger.info(`[sentinel] session created ${row.id} (${mode}${row.vault ? ', vault' : ''})`);
   res.json({ sessionId: row.id });
 };
@@ -278,6 +279,7 @@ export const postStart = async (req, res) => {
     const videoUrl = `${publicBase(req)}/api/sentinel/sessions/${sid}/video`;
     // Started twice, by two presses or a repeat: it is in the line already.
     if (['queued', 'processing'].includes(session.status)) return res.json({ ok: true });
+    place(req, 'live', () => session);
     const published = await startWatching(session, {
       sessionId: sid, mode: 'upload', preset, budgetMs, detect, custom, videoUrl, faces, vault: vaulted,
     });
@@ -290,6 +292,7 @@ export const postStart = async (req, res) => {
   if (!isWorkerOnline()) {
     return res.status(503).json({ error: 'worker offline' });
   }
+  place(req, 'live', () => session);
   sendToWorker({
     t: 'start', sid, mode: 'live', preset, budgetMs, detect, custom, faces, vault: vaulted,
   });

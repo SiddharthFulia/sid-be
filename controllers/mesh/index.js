@@ -14,7 +14,8 @@ import {
 } from '../../services/aiVideo/meshStore.js';
 import { publishMeshJob } from '../../services/aiVideo/messageQueue.js';
 import { checkOutside } from '../../services/swarm/safeFetch.js';
-import { noteMaker, seesAll } from '../../services/auth/madeBy.js';
+import { seesAll } from '../../services/auth/madeBy.js';
+import { place } from '../../services/queues/keys.js';
 import { openRow } from '../../helpers/withoutPaths.js';
 
 // Whitelist of accepted text-to-3D models. Locked down here so the FE
@@ -158,7 +159,7 @@ export const postCreateMeshJob = async (req, res) => {
       try { safeImageUrl = await checkOutside(trimmed); } catch (e) { return error(res, e.message, 400); }
     }
 
-    const job = createMeshJob({
+    const job = place(req, 'mesh', () => createMeshJob({
       prompt, model, steps: safeSteps,
       seed: safeSeed,
       guidance: safeGuidance,
@@ -168,8 +169,7 @@ export const postCreateMeshJob = async (req, res) => {
       textureResolution: safeTextureRes,
       polygonTarget: safePolygonTarget,
       imageUrl: safeImageUrl,
-    });
-    noteMaker(req, 'mesh', job.jobId);
+    }));
     publishMeshJob({ jobId: job.jobId, model }).catch(e =>
       logger.warn(`Mesh publish skipped: ${e.message}`));
 

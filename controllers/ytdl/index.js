@@ -23,6 +23,7 @@ import {
 } from '../../services/ytdl/store.js';
 import { isValidYtUrl, scheduleNext, stopDownload } from '../../services/ytdl/runner.js';
 import { publishYtJob } from '../../services/aiVideo/messageQueue.js';
+import { place } from '../../services/queues/keys.js';
 
 const ALLOWED_FORMATS = new Set(['mp3', 'mp4']);
 const ALLOWED_AUDIO_Q = new Set(['128', '192', '320']);
@@ -55,8 +56,7 @@ export const postCreate = async (req, res) => {
     //   • home   → publish to RabbitMQ (yt_queue); the 5090 worker pulls
     //     the row via /gpu-worker/yt-job/:jobId and runs yt-dlp on its
     //     residential IP, then POSTs progress/complete callbacks.
-    const job = createJob({ url: String(url).trim(), format, quality, ownerHash: ownerOf(req) });
-    updateJob(job.id, { worker });
+    const job = place(req, 'download', () => { const row = createJob({ url: String(url).trim(), format, quality, ownerHash: ownerOf(req) }); updateJob(row.id, { worker }); return row; });
     if (worker === 'home') {
       const ok = await publishYtJob({ jobId: job.id });
       if (!ok) {

@@ -29,6 +29,7 @@ import { listFor } from '../../services/auth/vaultOnly.js';
 import { downloadPublic } from '../../services/swarm/safeFetch.js';
 import { refuse } from '../../helpers/refuse.js';
 import { NoRoom } from '../../services/diskRoom.js';
+import { forgetOrder, place } from '../../services/queues/keys.js';
 
 // Style libraries — kept small + concrete so users can pick without
 // being overwhelmed. Each entry is a sentence fragment that gets
@@ -260,7 +261,7 @@ export const postSaveFromUrl = async (req, res) => {
       vault,
       createdAt: new Date().toISOString(),
     };
-    writeSidecar(id, meta);
+    place(req, 'kept', () => { writeSidecar(id, meta); return meta; });
     logger.info(`[realism/save-from-url] ${id} · ${title} · ${(stat.size / (1024 * 1024)).toFixed(1)} MB`);
     return success(res, { ...meta, ...links(meta) });
   } catch (e) {
@@ -355,5 +356,6 @@ export const deleteRealism = (req, res) => {
     try { fs.unlinkSync(sidecarPath(id)); } catch (_) {}
     try { fs.unlinkSync(posterPath(id));  } catch (_) {}
   } catch (e) { return error(res, e.message, 500); }
+  forgetOrder('kept', id);
   return success(res, { id, deleted: true });
 };

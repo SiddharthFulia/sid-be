@@ -60,8 +60,6 @@ export function addInflightJob(jobData) {
   insertStmt.run(jobToRow(job));
   return job;
 }
-export const createInflightJob = async (jobData) => addInflightJob(jobData);
-
 export async function getInflightJob(videoId) {
   return rowToJob(selectStmt.get(videoId));
 }

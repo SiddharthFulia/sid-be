@@ -18,6 +18,7 @@ import { downloadName } from '../editor/serve.js';
 import { FORMATS, sniff } from '../editor/sniff.js';
 import { isId, makeDir, newId, remove } from '../editor/storage.js';
 import { signSteadyLink } from '../auth/vault.js';
+import { place } from '../queues/keys.js';
 
 const HOUR = 3_600_000;
 const HEAD = 4096;                 // bytes that tell what a file is
@@ -121,7 +122,7 @@ export async function createJob(who, { kind, name, options }, req) {
   try {
     makeDir(jobDir(jobId));
     const { bytes, format } = await receive(req, jobId);
-    queueTx.immediate(jobId, bytes, format);
+    place(req, 'tool', () => { queueTx(jobId, bytes, format); return { jobId }; });
   } catch (err) {
     req.resume();                  // a browser reads the answer only when it could send everything
     await dropJob(jobId);
