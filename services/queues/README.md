@@ -67,7 +67,12 @@ A new route that begins something: `orderKey` before its limit, `place()` around
 
 `queue` is the name here or at the broker. Results then name their `attempt`; `-progress` answers `over: true` when nobody
 waits for the work any more. A worker that doesn't claim goes on as before: its results count as long as nobody has claimed
-by name. `GET /gpu-worker/next-job?worker=` claims by itself.
+by name.
+
+`GET /gpu-worker/next-job?worker=&has=` claims by itself. `has` names every video the worker really has, separated by commas:
+at work, or made and not sent yet. One that is its own by name and isn't among them is given once more, the same attempt: its
+answer was lost, or the worker ended in the middle. The server believes this word. Whoever leaves out one it is working on, or
+shares its name with another program, makes that video twice, and one result counts. Without `has` nothing is given twice.
 
 ## The consumer
 
