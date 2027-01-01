@@ -5,13 +5,21 @@ import logger from '../../helpers/logger.js';
 import { refuse } from '../../helpers/refuse.js';
 import { LIMITS } from '../../services/judge/config.js';
 import { JudgeError, notFound } from '../../services/judge/errors.js';
-import { takeCall } from '../../services/judge/limits.js';
+import { countBytes, takeCall } from '../../services/judge/limits.js';
 import * as line from '../../services/judge/line.js';
 import { mustBe, whoOf } from '../../services/judge/who.js';
 
 const ok = (res, data, status = 200) => res.status(status).json({ status: true, message: 'ok', data });
 
-const safely = (what) => (req, res) => {
+// A hundred people may press at the same moment. Between two of them everybody else who wants something of this server has
+// their turn, so nobody waits for a hundred presses.
+const turns = [];
+let going = false;
+function next() { going = turns.length > 0; if (going) { setImmediate(next); turns.shift()(); } }
+const inTurn = (what) => { turns.push(what); if (!going) { going = true; setImmediate(next); } };
+
+const safely = (what) => (req, res) => inTurn(() => {
+  if (res.destroyed) return;                           // gone by now
   try {
     // Without the door in front (app.js) anybody's page could ask: then nothing works.
     if (!res.locals.playerDoor) throw new Error('the door is missing');
@@ -22,13 +30,13 @@ const safely = (what) => (req, res) => {
     logger.error(`judge: ${req.method} ${req.route?.path ?? ''}`, err.code ?? err.message);
     refuse(res, 500, 'FAILED', 'That did not work. Try again in a minute.');
   }
-};
-const answer = (what) => safely((req, res) => { const who = mustBe(req, res); takeCall(who.ip); what(req, res, who); });
+});
+const answer = (what, counts = () => ({})) => safely((req, res) => { const who = mustBe(req, res); takeCall(who.ip, counts(req)); what(req, res, who); });
 const ID = /^[A-Za-z0-9_-]{22}$/;
 const idOf = (req) => { if (!ID.test(req.params.id)) throw notFound(); return req.params.id; };
 
 export const getLanguages = safely((req, res) => { const who = whoOf(req, res); if (who) takeCall(who.ip); ok(res, line.status(who)); });
-export const postRun = answer((req, res, who) => ok(res, line.create(who, req.body), 202));
+export const postRun = answer((req, res, who) => ok(res, line.create(who, req.body), 202), (req) => ({ bytes: Number(req.headers['content-length']) || 0 }));
 export const deleteRun = answer((req, res, who) => { line.stop(who, idOf(req)); ok(res, { stopped: true }); });
 
 // ── Events ──────────────────────────────────────────────────────
@@ -40,13 +48,14 @@ export function closeStreams() { for (const end of [...streams]) end(); }
 export const getEvents = answer((req, res, who) => {
   const id = idOf(req), { ip } = who, now = open.get(ip) ?? 0;
   if (now >= LIMITS.streamsPerIp) throw new JudgeError(429, 'RATE_MINUTE', 'Too many open tabs are listening. Close one and try again.', { retryAfterMs: 5000 });
-  let last = Math.max(0, parseInt(req.query.after ?? req.headers['last-event-id'], 10) || 0), deaf = null, timer = null, still = null;
+  let last = Math.max(0, parseInt(req.query.after ?? req.headers['last-event-id'], 10) || 0), deaf = null, timer = null, still = null, sent = 0;
   // The end, once. cut: the other side doesn't read, so what waits for it is thrown away.
   const over = (cut = false) => {
     if (!streams.delete(over)) return;
     deaf?.();
     clearInterval(timer);
     clearTimeout(still);
+    if (sent) countBytes(ip, sent);
     if (cut) { res.destroy(); return; }
     res.end();
     const late = setTimeout(() => res.destroy(), LIMITS.stillMs);
@@ -55,6 +64,7 @@ export const getEvents = answer((req, res, who) => {
   };
   const write = (text) => {
     if (!streams.has(over)) return;
+    sent += text.length;
     if (!res.headersSent) res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
     if (res.write(text) || still) return;
     if (res.writableLength > BEHIND) { over(true); return; }
@@ -65,11 +75,8 @@ export const getEvents = answer((req, res, who) => {
   try {
     deaf = line.follow(who, id, (event, end) => {
       if (!event) { over(); return; }                                  // it isn't theirs any more, or gone
-      const { seq, ...rest } = event;
-      if (seq === null || seq > last) {
-        if (seq !== null) last = seq;
-        write(`${seq === null ? '' : `id: ${seq}\n`}event: ${rest.type}\ndata: ${JSON.stringify(rest)}\n\n`);
-      }
+      const { seq, bytes } = event;
+      if (seq === null || seq > last) { last = seq ?? last; write(bytes); }
       if (end) over();
     });
   } catch (err) { streams.delete(over); throw err; }
@@ -80,4 +87,4 @@ export const getEvents = answer((req, res, who) => {
   write(': hello\n\n');
   timer = setInterval(() => write(': hb\n\n'), BEAT_MS);
   timer.unref();
-});
+}, () => ({ told: true }));
