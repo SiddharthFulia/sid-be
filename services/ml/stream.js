@@ -1,6 +1,7 @@
 // Who listens to which run. What is written down in the diary of a run goes to them as well; what only counts
 // at this moment (the place in the line, the pieces that are wanted) goes to them and is not written down.
 
+import logger from '../../helpers/logger.js';
 import { LIMITS } from './config.js';
 import { MlError } from './errors.js';
 import { eventsAfter, kindOf } from './store.js';
@@ -49,12 +50,25 @@ export const openNow = () => { let n = 0; for (const all of ears.values()) n += 
 // ── How many streams are open ───────────────────────────────────
 
 const open = new Map();                     // visitor or address → how many
-/** One more for this person, or a refusal. Gives what has to be called when it is closed. owner: null for somebody without a key. */
-export function openFor({ owner, ip }) {
+let all = 0, tabs = 0, turnedAway = 0, said = 0, giveWay = () => false;
+/** give(): one who only watches leaves, so that somebody can follow a run of their own. false when there is none. For live.js. */
+export const onFull = (give) => { giveWay = give; };
+/** For the owner's page. turnedAway: since the server began. */
+export const watching = () => ({ open: all, tabs, most: LIMITS.allStreams, mostTabs: LIMITS.allTabs, turnedAway });
+/** Everybody together have as many open as nginx can bear. Whoever comes now asks again in half a minute, not all in the same moment. */
+function full() {
+  turnedAway += 1;
+  if (Date.now() - said > 600_000) { said = Date.now(); logger.warn(`Machine learning: ${all} streams are open, ${tabs} of them for the state of everything. Whoever comes now is asked to come back`); }
+  return new MlError(503, 'BUSY', 'Too many people are watching right now. This page tries again by itself.', { retryAfterMs: 20_000 + Math.round(Math.random() * 20_000) });
+}
+/** One more for this person, or a refusal. Gives what has to be called when it is closed. owner: null for somebody without a key. tab: it is GET /live. */
+export function openFor({ owner, ip }, tab = false) {
   const names = [...(owner ? [[owner, LIMITS.streams[kindOf(owner)], 'You have many tabs open here. Close one and try again.']] : []), [`ip:${ip}`, LIMITS.ip.streams, 'Very many people behind your internet connection are watching right now. Try again in a moment.']];
   for (const [name, most, say] of names) if ((open.get(name) ?? 0) >= most) throw new MlError(429, 'RATE_MINUTE', say, { retryAfterMs: 5000 });
+  if (tab ? all >= LIMITS.allStreams || tabs >= LIMITS.allTabs : all >= LIMITS.allStreams && !giveWay()) throw full();
   for (const [name] of names) open.set(name, (open.get(name) ?? 0) + 1);
-  return () => { for (const [name] of names) { const n = open.get(name) - 1; if (n > 0) open.set(name, n); else open.delete(name); } };
+  all += 1; if (tab) tabs += 1;
+  return () => { all -= 1; if (tab) tabs -= 1; for (const [name] of names) { const n = open.get(name) - 1; if (n > 0) open.set(name, n); else open.delete(name); } };
 }
 
 const ENDS = new Set(['run.done', 'run.failed', 'run.stopped']);

@@ -262,6 +262,9 @@ works too and tells no runs. The events have no `seq` and there is nothing to ca
 - The stream ends when the browser logs in, or when the account is gone or logged out (looked at every minute). Open it again with what is true then.
 - One state is made for everybody, once a second at most, and only while somebody listens. Nobody's tab costs a question to the database by itself, only what changes for its visitor does.
 - Listening is cheap, so an address may have 400 streams open (a school, an office) and a visitor 12. Above that 429 `RATE_MINUTE`.
+- Everybody together have 192 streams at most (`ML_ALL_STREAMS`), and 96 of them for `/live` (`ML_ALL_TABS`): each takes two connections of nginx, of which there are 768 for the whole API. Above that 503 `BUSY` with
+  `retryAfterMs`, 20 to 40 s. Ask again after that without a word to the visitor, and ask `/status` and `/runs` meanwhile. Whoever wants to
+  follow a run of their own goes before the tabs: then a `/live` ends, first one of somebody without a run. With more `worker_connections` both can go up: a quarter of them, and an eighth.
 - A browser on HTTP/1.1 has six connections for a server. With this stream and that of a run open, four are left for pieces and questions together.
 
 ## Event stream
@@ -479,8 +482,8 @@ folder or one of the databases is not what it was (an old copy of `sid.db` was p
 
 ## For the owner
 
-`GET /api/admin/ml` (vault): what runs and waits, runs by model, place and end for 30 days, time at work, the most memory, the highest temperature, room taken. Counts and sizes
-only. The view of the database in the settings doesn't open the tables of this section.
+`GET /api/admin/ml` (vault): what runs and waits, runs by model, place and end for 30 days, time at work, the most memory, the highest temperature, room taken, `watching: { open, tabs, most, mostTabs, turnedAway }` (streams),
+`settings: [{ name, value, standard }]` (what the environment sets otherwise than `config.js`; the log says it too when the server begins). Counts and sizes only. The view of the database in the settings doesn't open the tables of this section.
 
 ## Before this goes live
 
