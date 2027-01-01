@@ -73,3 +73,15 @@ jobs:
       - name: Its own tests
         if: always()
         run: node --test --test-concurrency=2 "tests/care/*.test.mjs"
+  # Broken on purpose, one thing at a time: the tests have to notice each of them.
+  breaks:
+    name: the script, broken on purpose
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - run: npm ci --no-audit --no-fund
+      - run: node tests/care/linux/breaks.mjs
