@@ -81,7 +81,7 @@
  "files": {
   "core/check.js": "f5dfd592a8abe7c6",
   "core/data.js": "1757617c2533f6b5",
-  "core/fit.js": "613983dd52bba74e",
+  "core/fit.js": "8530b6cd2a0b9024",
   "core/linalg.js": "852c622e710875e4",
   "core/metrics.js": "fb064a090e5f1638",
   "core/nn/activations.js": "8b49c9b1d1a093e2",
@@ -98,7 +98,7 @@
   "core/nn/tape.js": "3b2ce4949dfd005a",
   "core/optim.js": "9ff677e7d16967f4",
   "core/rng.js": "6721828546569801",
-  "core/run.js": "1e20e86c7353f9e0",
+  "core/run.js": "b3ecd247cc690e3a",
   "core/stream.js": "6d6f27271dc1850b",
   "data/cells.js": "6840674d910829d0",
   "data/exact.js": "73592a7348061011",
