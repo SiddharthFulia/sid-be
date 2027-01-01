@@ -1,6 +1,7 @@
 // helpers/side.js: work in a thread. In order, with its errors, and never in the way of the one who asked.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { setTimeout as pause } from 'node:timers/promises';
 import { aroundJson, asAnswer, etagOf, withJson } from '../../helpers/asBytes.js';
 import { Side, sides } from '../../helpers/side.js';
@@ -69,4 +70,9 @@ test('the same bytes as JSON.stringify', () => {
   same(aroundJson({ a: 1 }, json, { b: null }), { a: 1, ...inner, b: null });
   same(aroundJson({}, json, {}), inner);
   same(aroundJson({ a: 1 }, Buffer.from('{}'), { b: 2 }), { a: 1, b: 2 });
+});
+
+test('a server that was started with other words has the same threads', async () => {
+  const code = `const { Side } = await import(${JSON.stringify(new URL('../../helpers/side.js', import.meta.url).href)}); const s = new Side('${MODULE}'); console.log(await s.run('add', [1, 2])); s.end();`;
+  assert.equal(execFileSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8', env: { ...process.env, NODE_TEST_CONTEXT: '' } }).trim(), '3');
 });

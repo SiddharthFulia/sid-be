@@ -49,7 +49,7 @@ export class Side {
   }
 
   start() {
-    const thread = new Worker(new URL('../workers/side.js', import.meta.url), { workerData: { module: this.module, nice: this.nice }, resourceLimits: { maxOldGenerationSizeMb: this.heap } });
+    const thread = new Worker(new URL('../workers/side.js', import.meta.url), { execArgv: [], workerData: { module: this.module, nice: this.nice }, resourceLimits: { maxOldGenerationSizeMb: this.heap, maxYoungGenerationSizeMb: 24 } });
     const lost = (err) => {
       if (this.thread !== thread) return;
       this.thread = null;
@@ -86,7 +86,7 @@ export class Side {
 }
 
 /** For the memory of the server: the threads that run now. */
-export const sides = () => [...all].filter((s) => s.thread).map((s) => ({ module: s.module, waiting: s.line.length + (s.now ? 1 : 0) }));
+export const sides = () => [...all].filter((s) => s.thread).map((s) => ({ module: s.module, waiting: s.line.length + (s.now ? 1 : 0), heap: () => s.thread?.getHeapStatistics?.() }));
 
 /** A signal for run() that fires when the visitor leaves before his answer. */
 export function gone(res) {
