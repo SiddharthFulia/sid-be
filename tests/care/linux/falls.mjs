@@ -6,15 +6,16 @@
 //   node falls.mjs hand        PM2 started by hand, its own log on the disk that is full, as it always is
 //   node falls.mjs systemd     the same by systemd, which may start it again
 //   node falls.mjs elsewhere   by hand, and only PM2's own log lies on another disk
-//   node falls.mjs kept        by hand, its log on the full disk, and each log has a megabyte set aside for it
-//                              (fallocate --keep-size), which a flush gives back and which is set aside again after it
+//   node falls.mjs exact       by hand, no flush: PM2's log is 300 bytes long, or exactly one block of the disk
+//   node falls.mjs kept        by hand, each time a flush, and then a megabyte of the disk is set aside (fallocate
+//                              --keep-size) for PM2's own log alone, or for the logs of the programs as well
 //
 // The last words go to another disk too: what PM2 throws, and where from (a file that Node loads first, and its own reports).
 
 import fs from 'node:fs';
 import { H, ask, check, freeBytes, healthy, root, run, say, sleep, user, who } from './stand.mjs';
 
-const mode = process.argv[2]; if (!['hand', 'systemd', 'elsewhere', 'kept'].includes(mode)) throw new Error('hand, systemd, elsewhere or kept');
+const mode = process.argv[2]; if (!['hand', 'systemd', 'elsewhere', 'exact', 'kept'].includes(mode)) throw new Error('hand, systemd, elsewhere, exact or kept');
 const W = '/srv/words', WORDS = `${W}/words.log`, LOG = mode === 'elsewhere' ? `${W}/pm2.log` : `${H}/.pm2/pm2.log`, ROUNDS = 32, LAST = 17 * 60_000;
 const NODE = `--require ${W}/first.cjs --report-uncaught-exception --report-directory=${W}/reports`;
 const began = Date.now(), rounds = [], clock = () => new Date().toISOString().slice(11, 19);
@@ -24,7 +25,9 @@ const list = () => `list ${size(`${H}/.pm2/dump.pm2`)} and ${size(`${H}/.pm2/dum
 const names = (w = who()) => `PM2 ${w.pm2.join('+') || 'is gone'}, ${Object.entries(w.site).map(([n, p]) => `${n} ${p.join('+')}`).join(', ') || 'nobody else'}`;
 const whole = (w = who()) => w.pm2.length === 1 && ['server.js', 'index.js', 'videoEditor.js', 'face', 'tool'].every((n) => w.site[n]?.length === 1);
 const fill = () => user('cat /dev/zero >> ~/filler-2 2>/dev/null; true');
-const keep = () => { if (mode === 'kept') user('for f in ~/.pm2/pm2.log ~/.pm2/logs/*.log; do fallocate -n -l $(($(stat -c %s "$f") + 1048576)) "$f"; done'); };
+const FLUSH = 'pm2 flush >/dev/null 2>&1', setAside = (files) => `for f in ${files}; do fallocate -n -o "$(stat -c %s "$f")" -l 1048576 "$f"; done`;
+/** What is done before the disk is filled, by turns, each as the user of the site. */
+const WAYS = { exact: { '300 bytes': 'head -c 300 /dev/zero > ~/.pm2/pm2.log', 'one block': 'head -c 4096 /dev/zero > ~/.pm2/pm2.log' }, kept: { 'kept for PM2': `${FLUSH}; ${setAside('~/.pm2/pm2.log')}`, 'kept for all': `${FLUSH}; ${setAside('~/.pm2/pm2.log ~/.pm2/logs/*.log')}` } }[mode] ?? { flushed: FLUSH, 'not flushed': ':' };
 const since = (from) => { try { return fs.readFileSync(WORDS, 'utf8').slice(from); } catch { return ''; } };
 const unit = () => root('systemctl show pm2-ubuntu -p ActiveState,SubState,Result,ExecMainStatus,NRestarts').out.trim().replaceAll('\n', ' ');
 
@@ -85,12 +88,12 @@ note('begins');
   ['By turns', async () => {
     let long = 0;
     for (let i = 0; i < ROUNDS && Date.now() - began < LAST; i += 1) {
-      const flush = i % 2 === 0; root(`rm -f ${H}/filler-2`); if (!whole() && !await bringUp()) { say('it does not come up', names()); continue; }
-      if (flush) user('pm2 flush >/dev/null 2>&1'); keep();
+      const way = Object.keys(WAYS)[i % 2]; root(`rm -f ${H}/filler-2`); if (!whole() && !await bringUp()) { say('it does not come up', names()); continue; }
+      user(`pm2 reloadLogs >/dev/null 2>&1; sleep 0.3; ${WAYS[way]}`);      // a log that found no room once stays closed otherwise, and can't fail again
       const was = who().pm2[0], words = size(WORDS), from = Date.now(); fill(); const full = Date.now(), free = freeBytes(); let fell = null;
       while (Date.now() - full < 20_000) { const w = who(); if (w.pm2[0] !== was || w.pm2.length !== 1) { fell = (Date.now() - from) / 1000; break; } await sleep(200); }
-      rounds.push({ flush, fell });
-      console.log(`  ${clock()} ${String(i + 1).padStart(2)} ${flush ? 'flushed    ' : 'not flushed'} ${free} bytes free, ${fell === null ? 'PM2 stands' : `PM2 FELL after ${fell.toFixed(1)} s`}, ${list()}, pm2.log ${size(LOG)}`);
+      rounds.push({ way, fell });
+      console.log(`  ${clock()} ${String(i + 1).padStart(2)} ${way.padEnd(12)} ${free} bytes free, ${fell === null ? 'PM2 stands' : `PM2 FELL after ${fell.toFixed(1)} s`}, ${list()}, pm2.log ${size(LOG)}, the talker's ${size(`${H}/.pm2/logs/talker-out.log`)}`);
       if (fell === null) continue;
       const first = rounds.filter((r) => r.fell !== null).length < 3; await sleep(500);
       console.log(since(words).split('\n').slice(0, first ? 60 : 3).map((l) => `         ${l.slice(0, 200)}`).join('\n'));
@@ -99,7 +102,7 @@ note('begins');
     }
   }],
   ['What it comes to', async () => {
-    for (const flush of [true, false]) { const all = rounds.filter((r) => r.flush === flush), fell = all.filter((r) => r.fell !== null); say(`${flush ? 'with a flush' : 'without'}: ${fell.length} of ${all.length} times PM2 fell`, fell.map((r) => `${r.fell.toFixed(1)} s`).join(', ')); check(all.length >= 15, 'at least 15 rounds of it', all.length); }
+    for (const way of Object.keys(WAYS)) { const all = rounds.filter((r) => r.way === way), fell = all.filter((r) => r.fell !== null); say(`${way}: ${fell.length} of ${all.length} times PM2 fell`, fell.map((r) => `${r.fell.toFixed(1)} s`).join(', ')); check(all.length >= 15, 'at least 15 rounds of it', all.length); }
     const reports = root(`ls ${W}/reports | wc -l; f=$(ls -t ${W}/reports/*.json 2>/dev/null | tail -1); [ -n "$f" ] && python3 -c "import json,sys; r=json.load(open(sys.argv[1])); print(r['header']['trigger'], r['header']['commandLine'][:3]); print(json.dumps(r['javascriptStack'], indent=1)[:3000])" "$f"`).out; say('reports of Node:'); console.log(reports);
     if (['elsewhere', 'kept'].includes(mode)) check(rounds.every((r) => r.fell === null), mode === 'kept' ? 'with room set aside for the logs PM2 stands each time' : 'with its own log on another disk PM2 stands each time');
     root(`rm -f ${H}/filler ${H}/filler-2`); check(await bringUp() && !!await healthy(), 'with room again the site runs', names());
