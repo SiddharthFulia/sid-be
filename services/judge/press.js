@@ -118,7 +118,11 @@ export async function press({ order, rooms, maker, tell, signal, gate = async ()
     /** What was kept doesn't fit any more: away with it, and the program is compiled. */
     const anew = async () => { keeper.drop(files); built = null; await room?.close(); room = null; await open(); };
     const broken = (err) => { check(); throw new Broken(err.code ?? err.message, err.detail); };
-    await open().catch((err) => (built ? anew() : Promise.reject(err))).catch(broken);
+    await open().catch((err) => {
+      if (err.code === 'BAD_BUILT') return anew();
+      if (built) keeper.drop(files);                   // nobody knows whether it was that
+      throw err;
+    }).catch(broken);
     const ready = Date.now();
     await gate();
     begun += Date.now() - ready;                       // what the one before needed isn't time of this one
