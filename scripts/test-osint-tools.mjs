@@ -5,6 +5,7 @@
 // Tools whose upstream requires a key we don't have are expected to throw a
 // 501 — that's counted as `skipped`, not `failed`.
 
+import './byHand.mjs';
 import 'dotenv/config';
 import { tools } from '../services/osint/index.js';
 
