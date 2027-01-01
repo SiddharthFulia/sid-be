@@ -1,0 +1,2 @@
+# Scripts that run on the server: a Windows checkout would break them.
+*.sh text eol=lf
