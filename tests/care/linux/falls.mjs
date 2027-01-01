@@ -31,7 +31,15 @@ const names = (w = who()) => `PM2 ${w.pm2.join('+') || 'is gone'}, ${Object.entr
 const whole = (w = who()) => w.pm2.length === 1 && ['server.js', 'index.js', 'videoEditor.js', 'face', 'tool'].every((n) => w.site[n]?.length === 1);
 const fill = () => user('cat /dev/zero >> ~/filler-2 2>/dev/null; true');
 const FLUSH = 'pm2 flush >/dev/null 2>&1', setAside = (files) => `for f in ${files}; do fallocate -n -o "$(stat -c %s "$f")" -l 1048576 "$f"; done`;
-const clean = async (most) => { user(`head -c $(($(df -B1 --output=avail ~ | tail -1) - ${most})) /dev/zero > ~/filler-2`); const r = await job('clean', ['site-logs'], { wants: null }); if (r.end !== 'done') say('it ended as', r.end, r.last); };
+const clean = async (most) => { user(`head -c $(($(df -B1 --output=avail ~ | tail -1) - ${most})) /dev/zero > ~/filler-2`); const r = await job('clean', ['site-logs'], { wants: null }); if (r.end !== 'done') say('it ended as', r.end, r.last); kept(); };
+/** Each log PM2 has open takes a megabyte more on the disk than is written in it. */
+const bare = []; let counted = 0;
+function kept() {
+  const pid = who().pm2[0], logs = [...new Set(fs.readdirSync(`/proc/${pid}/fd`).map((n) => { try { return fs.readlinkSync(`/proc/${pid}/fd/${n}`); } catch { return ''; } }).filter((f) => f.endsWith('.log')))];
+  const all = logs.map((f) => { const { size: written, blocks } = fs.statSync(f); return { f: f.replace(`${H}/.pm2/`, ''), written, more: blocks * 512 - written }; });
+  if (!counted) for (const a of all) console.log(`             ${a.f}: ${a.written} bytes written, ${a.more} more are kept`);
+  counted = Math.max(counted, all.length); bare.push(...all.filter((a) => a.more < 1_000_000));
+}
 /** What is done before the disk is filled, by turns, each as the user of the site. */
 const WAYS = { ours: { 'much room': () => clean(150_000_000), 'little room': () => clean(20_000_000) }, exact: { '300 bytes': 'head -c 300 /dev/zero > ~/.pm2/pm2.log', 'one block': 'head -c 4096 /dev/zero > ~/.pm2/pm2.log' }, kept: { 'kept for PM2': `${FLUSH}; ${setAside('~/.pm2/pm2.log')}`, 'kept for all': `${FLUSH}; ${setAside('~/.pm2/pm2.log ~/.pm2/logs/*.log')}` } }[mode] ?? { flushed: FLUSH, 'not flushed': ':' };
 const since = (from) => { try { return fs.readFileSync(WORDS, 'utf8').slice(from); } catch { return ''; } };
@@ -113,6 +121,7 @@ note('begins');
     for (const way of Object.keys(WAYS)) { const all = rounds.filter((r) => r.way === way), fell = all.filter((r) => r.fell !== null); say(`${way}: ${fell.length} of ${all.length} times PM2 fell`, fell.map((r) => `${r.fell.toFixed(1)} s`).join(', ')); check(all.length >= Math.floor(ROUNDS / 2) - 1, 'enough rounds of it', all.length); }
     const reports = root(`ls ${W}/reports | wc -l; f=$(ls -t ${W}/reports/*.json 2>/dev/null | tail -1); [ -n "$f" ] && python3 -c "import json,sys; r=json.load(open(sys.argv[1])); print(r['header']['trigger'], r['header']['commandLine'][:3]); print(json.dumps(r['javascriptStack'], indent=1)[:3000])" "$f"`).out; say('reports of Node:'); console.log(reports);
     if (['elsewhere', 'kept', 'ours'].includes(mode)) check(rounds.every((r) => r.fell === null), `${{ elsewhere: 'with its own log on another disk', kept: 'with room set aside for the logs', ours: 'after the cleaning of the settings' }[mode]} PM2 stands each time`);
+    if (mode === 'ours') check(counted >= 11 && !bare.length, `after each cleaning every one of the ${counted} logs PM2 has open has its megabyte`, bare.slice(0, 8));
     root(`rm -f ${H}/filler ${H}/filler-2`); check(await bringUp() && !!await healthy(), 'with room again the site runs', names());
   }],
 ], { quietStart: true });

@@ -18,6 +18,7 @@ const CASES = [
   ['an old leftover counts as the good version', 'deploy', (s) => s.replace('&& ! { [[ $VERSION == "$OLD" ]] && ask_api /api/health && reads_database; }', '')],
   ['the trash writes over something of the same name', 'home', (s) => s.replace("if [[ -e $HOME/$TITLE || -L $HOME/$TITLE ]]; then stop REFUSED 'Something of that name is in the home folder again, so it stays in the trash.'; return; fi", '').replace('if [[ -e $2 || -L $2 || ', 'if [[ ').replace('mv -T -n --', 'mv -T -f --')],
   ['a full disk does not keep it from a restart', 'deploy', (s) => s.replace(/^readonly START_NEEDS=.*$/m, 'readonly START_NEEDS=0')],
+  ['the logs get no room set aside after they were emptied', 'clean', (s) => s.replace(/^pm2_room\(\) \{$/m, 'pm2_room() {\n  return 0')],
   ['what is in use may go into the trash', 'home', (s) => s.replace("  WHY=${HELD[\"$1\"]-}\n  [[ -z $WHY ]] || return 1", "  WHY=''")],
 ];
 fs.mkdirSync(to, { recursive: true });
