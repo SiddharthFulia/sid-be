@@ -24,7 +24,7 @@ import { startCleaning } from './work/leftovers.js';
 import { resume } from './work/long.js';
 import { endPrograms } from './work/programs.js';
 import { endAll, endStreams, openWork } from './work/requests.js';
-import { inApi } from './work/view.js';
+import { closePc, inApi } from './work/view.js';
 
 const int = (key, or) => { const n = parseInt(process.env[key] ?? '', 10); return n >= 0 ? n : or; };
 const WAIT_MS = int('CARE_WAIT_MS', 10_000), DRAINED_MS = Math.min(WAIT_MS, 2000), LAST_MS = 18_000, ANSWER_MS = 1000, RESUME_MS = int('CARE_RESUME_MS', 3000);
@@ -69,6 +69,7 @@ export function beginAndEnd(server) {
     closeMlStreams();
     endStreams();
     closeRelay();
+    closePc();
     const rooms = stopRooms();           // the next API starts its own, and those read what these write down
     // close() waits for connections on which somebody always asks again. So each one ends with its next answer (requests.js).
     await until(ANSWER_MS, () => { server.closeIdleConnections(); return openWork() === 0; });
