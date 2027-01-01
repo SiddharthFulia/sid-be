@@ -96,6 +96,7 @@ test('somebody who goes takes everything along', () => {
 test('a stream can be told again from the result', () => {
   const result = { verdict: 'time', total: 3, tests: [{ name: 'a', status: 'right' }, { name: 'b', status: 'slow' }, { name: 'c', status: 'skipped' }] }, events = retold({ status: 'done', turn: 2 }, result);
   assert.deepEqual(events.map((e) => [e.seq, e.type]), [[2001, 'compiling'], [2002, 'test'], [2003, 'test'], [2999, 'done']]);
+  assert.deepEqual([events[0].again, retold({ status: 'done', turn: 1 }, result)[0].again], [true, undefined], 'cut off once: the page forgets what it has');
   assert.equal(numbered(2, { type: 'test', n: 1 }).seq, 2003);
   assert.match(retold({ status: 'failed', code: 'BROKEN', turn: 3 }, null)[0].message, /not your code/);
 });
