@@ -174,7 +174,7 @@ def spec():
         'ociVersion': '1.0.0', 'hostname': 'room',
         'process': {
             'user': {'uid': 0, 'gid': 0}, 'cwd': '/', 'args': ['/room/inner'], 'env': ['PATH=/usr/bin'], 'noNewPrivileges': True,
-            'capabilities': {k: ['CAP_SETUID', 'CAP_SETGID', 'CAP_KILL', 'CAP_CHOWN', 'CAP_FOWNER', 'CAP_DAC_OVERRIDE', 'CAP_SYSLOG', 'CAP_SYS_RESOURCE', 'CAP_SYS_ADMIN']
+            'capabilities': {k: ['CAP_SETUID', 'CAP_SETGID', 'CAP_KILL', 'CAP_CHOWN', 'CAP_FOWNER', 'CAP_DAC_OVERRIDE', 'CAP_SYSLOG', 'CAP_SYS_RESOURCE', 'CAP_SYS_ADMIN', 'CAP_SETPCAP']
                              for k in ('bounding', 'effective', 'permitted')},
             'rlimits': [{'type': 'RLIMIT_NOFILE', 'hard': 1024, 'soft': 1024}, {'type': 'RLIMIT_CORE', 'hard': 0, 'soft': 0}],
         },
@@ -667,6 +667,8 @@ class Warden:
     def open(self, job):
         if job.get('v') != VERSION:
             raise Broken('the room is of another version than the server: run the setup again')
+        if os.path.exists(HOME + '/measure') and 'flags' not in job:
+            raise Broken('the room is set to measuring, so it takes no program of a visitor')
         if self.unfit:
             raise Broken('no group of its own with limits: ' + self.unfit)
         cores = sorted(os.sched_getaffinity(0))
