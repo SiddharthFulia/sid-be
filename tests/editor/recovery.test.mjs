@@ -49,8 +49,8 @@ test('worker and API killed in the middle: the next worker takes over', async ()
   const me = S.person(); const m = (await me.upload(file)).data; const { id } = await begin(me, slow(m.id));
   await S.until('a piece', () => pieces(id).length >= 1); await Promise.all([kill(S.worker), kill(S.api)]);
   await S.startApi(); await S.startWorker(); assert.equal((await me.call('GET', `/renders/${id}`)).data.status, 'running');
-  await sleep(500); assert.equal(S.db.prepare('SELECT attempt FROM editor_jobs WHERE refId = ?').get(id).attempt, 1, 'the lease still holds');
-  S.db.prepare('UPDATE editor_jobs SET leaseUntil = 0 WHERE refId = ?').run(id);      // half a minute later
+  // Not after half a minute, when the lease runs out: the new worker knows that the other is gone. The attempt counts.
+  await S.until('taken over', () => S.db.prepare('SELECT attempt FROM editor_jobs WHERE refId = ?').get(id).attempt === 2);
   await whole(await me.finished(id), m.id);
 });
 
