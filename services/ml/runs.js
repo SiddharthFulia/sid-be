@@ -177,7 +177,6 @@ export async function resume(who, id, { print }) {
 }
 /** May it stand in that line? It is no new run, so only what counts for a line is asked. */
 function line({ owner, ip }, run, lane) {
-  assertOpen(lane);
   const { q } = tables(), kind = kindOf(owner);
   if (run.status === 'paused' && q.countActive.pluck().get({ owner }) >= LIMITS.atOnce[kind]) throw new MlError(429, 'TOO_MANY', 'Other runs of yours are waiting or training. Wait until one is done, or stop it.', { retryAfterMs: 30_000 });
   // Whoever paused was in this line already. It may not say "full" to somebody who comes back.

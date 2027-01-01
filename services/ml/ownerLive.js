@@ -56,7 +56,6 @@ function atWork(run) {
 }
 /** In steps of five seconds, or the whole line would go out every second. */
 const about = (ms) => ((ms ?? null) === null ? null : Math.round(ms / 5000) * 5000);
-const slotsOf = (lane) => (typeof lane.slots === 'function' ? lane.slots() : lane.slots ?? 1);
 const dayOf = (now) => new Date(now).toISOString().slice(0, 10);
 
 /** { now, line, failed }: the three events, each as an object. */
@@ -64,12 +63,12 @@ export function picture(now = Date.now()) {
   if (!available()) return { now: { on: false }, line: { server: [], gpu: [] }, failed: { items: [] } };
   const { q } = tables(), names = Object.keys(lanes), lines = {}, places = {}, work = [];
   for (const name of names) {
-    const lane = lanes[name], list = lane.order(), waits = lane.waits(list), working = q.working.all({ lane: name });
+    const lane = lanes[name], { list, waits } = lane.look(), working = q.working.all({ lane: name });
     work.push(...working);
     lines[name] = list;
     places[name] = {
-      closed: closedOf(name), slots: slotsOf(lane), working: working.map(atWork), waiting: list.length,
-      longestMs: list.reduce((most, r) => Math.max(most, now - r.createdAt), 0), estimateMs: lane.estimateFor(''), line: list.map((run) => ({ ...brief(run), since: run.createdAt, estimateMs: about(waits?.get(run.id)), goesOn: run.startedAt !== null })),
+      closed: closedOf(name), slots: lane.slots(), working: working.map(atWork), waiting: list.length,
+      longestMs: list.reduce((most, r) => Math.max(most, now - r.createdAt), 0), estimateMs: lane.estimateFor(''), line: list.map((run, i) => ({ ...brief(run), since: run.createdAt, estimateMs: about(waits?.[i]), goesOn: run.startedAt !== null })),
     };
   }
   const { models: _models, ...pc } = card(), { datasets, runs, models, bytes } = roomOf('');
