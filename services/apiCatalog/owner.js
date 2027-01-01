@@ -28,6 +28,7 @@ const settings = [
   { at: 'GET /api/admin/care/work/live', part: 'care', limit: 'one look a second, however many watch', what: 'Sends the same as it changes, for as long as somebody watches.' },
   { at: 'GET /api/admin/care/pc', part: 'pc', what: 'Shows what runs on the PC with the graphics card, as it said last, and whether it is on.' },
   { at: 'POST /api/admin/care/pc', part: 'pc', limit: 'one order for a program at a time, 20 in a minute', header: ['X-Care-Key!'], body: ['do!=start', 'program!=learning', 'mode=normal'], what: 'Starts, stops or restarts a program on the PC with the graphics card, or the script they all run in, in order or at once.' },
+  { at: 'GET /api/admin/pc/logs', part: 'pc', limit: 'three open pages', header: ['X-Care-Key!'], query: ['program=all', 'after:number=0'], what: 'Sends the lines the programs on the PC print, live. They are not stored.' },
 
   { at: 'GET /api/admin/cloudinary/usage', part: 'cloud', service: CLOUD, keep: 60, what: 'Says how much room pictures and videos take in the picture store.' },
   { at: 'GET /api/admin/cloudinary/resources', part: 'cloud', service: CLOUD, limit: '100 in one answer', query: ['type=video', 'prefix=ai-videos', 'max:number=30', 'next'], what: 'Lists the files in the picture store.' },

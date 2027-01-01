@@ -143,5 +143,67 @@ test('neither the token nor an id of the PC shows anywhere', async () => {
   const said = JSON.stringify([await view(), await press({ do: 'start', program: 'nothing' })]);
   assert.ok(!said.includes(TOKEN) && !said.includes(me.id));
   const guide = JSON.stringify(await (await fetch(`${at}/api/api-catalog`)).json());
-  assert.doesNotMatch(guide, /gpu-worker\/(orders|state)|admin\/care/);
+  assert.doesNotMatch(guide, /gpu-worker\/(orders|state|logs)|admin\/(care|pc)/);
+});
+
+// ── The lines of the programs ──
+const lines = async (body, headers = me.headers) => {
+  const res = await fetch(`${at}/api/gpu-worker/logs`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: typeof body === 'string' ? body : JSON.stringify(body) });
+  return { ...(await res.json()), status: res.status };
+};
+/** A page that looks: everything it got as text, and a way to wait for a piece of it. */
+async function look(query = '', headers = { ...owner, 'x-care-key': key }) {
+  const stop = new AbortController(), res = await fetch(`${at}/api/admin/pc/logs${query}`, { headers, signal: stop.signal });
+  const page = { status: res.status, type: res.headers.get('content-type'), text: '', ended: false, leave: () => stop.abort() };
+  if (!page.type.startsWith('text/event-stream')) return { ...(await res.json()), ...page };
+  (async () => { const decode = new TextDecoder(); for await (const part of res.body) page.text += decode.decode(part, { stream: true }); page.ended = true; })().catch(() => {});
+  page.until = async (piece) => { for (let i = 0; i < 300; i += 1) { if (page.text.includes(piece)) return true; await new Promise((ok) => setTimeout(ok, 10)); } throw new Error(`${piece} did not come: ${page.text}`); };
+  return page;
+}
+
+test('the owner looks: the PC hears it within a moment, its lines come through, and it is over when the page is gone', async () => {
+  me.headers['x-can'] = 'logs script more';
+  await me.say();
+  const waits = me.ask();
+  assert.equal(await idle(waits), 'waits');
+  const began = performance.now(), page = await look();
+  const { watch, orders } = await waits;
+  assert.ok(performance.now() - began < 1000);
+  assert.deepEqual([page.status, page.type, orders], [200, 'text/event-stream; charset=utf-8', []]);
+  await page.until('"watching":false,"can":true,"listens":"script"');
+  const said = await lines({ watch: watch.id, i: 1, more: false, skipped: {}, lines: [{ n: 7, at: 1_800_000_000, program: 'sound', level: 'warn', text: 'a\n\nevent: gone\ndata: {}' }] });
+  assert.deepEqual([said.status, said.data.watch.id], [200, watch.id]);
+  await page.until('"level":"warn"');
+  assert.match(page.text, /^retry: 2000\n\nevent: state\n/);
+  assert.doesNotMatch(page.text, /^event: gone/m, 'a line can not become an event');
+  assert.ok(!page.text.includes(TOKEN) && !page.text.includes(me.id));
+  page.leave();
+  for (let i = 0; i < 100 && (await lines({ watch: watch.id, i: 2 + i, lines: [] })).data?.watch; i += 1) await new Promise((ok) => setTimeout(ok, 150));
+  assert.equal((await lines({ watch: watch.id, i: 500, lines: [] })).data.watch, null);
+});
+
+test('only the owner with the second key looks, and only the PC sends', async () => {
+  for (const [headers, status, code] of [[{}, 401], [{ 'x-care-key': key }, 401], [{ authorization: `Bearer ${TOKEN}`, 'x-care-key': key }, 401], [owner, 403, 'CARE_KEY'], [{ ...owner, 'x-care-key': 'x' }, 403, 'CARE_KEY']]) {
+    const no = await look('', headers);
+    assert.equal(no.status, status);
+    if (code) assert.equal(no.code, code);
+  }
+  for (const query of ['?program=cmd', '?program=all&program=sound', '?after=-1', '?after=1e3', '?after=1&after=2', `?after=${'9'.repeat(16)}`]) assert.equal((await look(query)).status, 400, query);
+  for (const headers of [{ 'x-watcher': me.id }, { ...me.headers, authorization: 'Bearer wrong' }, { 'x-watcher': me.id, ...owner }]) assert.equal((await lines({ lines: [] }, headers)).status, 401);
+  assert.equal((await lines({ lines: 'x'.repeat(70_000) })).status, 413);
+  assert.equal((await lines(`{"lines":${'['.repeat(500)}${']'.repeat(500)}}`)).status, 400);
+  assert.equal((await lines({ lines: [] }, { ...me.headers, 'x-watcher': 'me' })).status, 400);
+});
+
+test('three pages look, the fourth hears why not, and when this server ends all of them end', async () => {
+  const pages = [await look('?program=sound'), await look('?program=script&after=5'), await look()];
+  const no = await look();
+  assert.deepEqual([no.status, no.code, no.retryAfterMs > 0], [429, 'TOO_MANY_OPEN', true]);
+  pages[0].leave();
+  let again = null;
+  for (let i = 0; i < 50 && again?.status !== 200; i += 1) { again = await look(); await new Promise((ok) => setTimeout(ok, 20)); }
+  assert.equal(again.status, 200);
+  pc.close();
+  for (let i = 0; i < 100 && ![pages[1], pages[2], again].every((p) => p.ended); i += 1) await new Promise((ok) => setTimeout(ok, 20));
+  assert.deepEqual([pages[1], pages[2], again].map((p) => p.ended), [true, true, true]);
 });

@@ -96,10 +96,13 @@ export const fromWorker = (req) => (GPU_WORKER_TOKEN ? isWorker(req) : NODE_ENV 
 const [readTrainings, sayAsBytes] = jsonBody(TRAINING.workerJson, 'That is too much as JSON. The large part comes as bytes.');
 // What runs on the PC, for the settings (controllers/gpuWorker/pc.js): a few numbers and words.
 const [readState, sayTooLong] = jsonBody(32 * KB, 'That is too much for one look at the PC.', undefined, tangled({ deep: 10, parts: 2000 }));
+const [readLines, sayTooMany] = jsonBody(64 * KB, 'Those are too many lines at once.', undefined, tangled({ deep: 6, parts: 20_000 }));
 export const workerBody = [
   (req, res, next) => {
     if (!fromWorker(req)) return readSmall(req, res, next);
-    const [read, refuse] = /^\/ml-/i.test(req.path) ? [readTrainings, sayAsBytes] : /^\/state\/?$/i.test(req.path) ? [readState, sayTooLong] : [readWorkers, sayTooLarge];
+    const [read, refuse] = /^\/ml-/i.test(req.path) ? [readTrainings, sayAsBytes]
+      : /^\/state\/?$/i.test(req.path) ? [readState, sayTooLong]
+        : /^\/logs\/?$/i.test(req.path) ? [readLines, sayTooMany] : [readWorkers, sayTooLarge];
     return read(req, res, (err) => (err ? refuse(err, req, res, next) : next()));
   },
   sayTooMuch,

@@ -1,5 +1,5 @@
-// The PC with the graphics card, as the settings see it: what runs there, and start, stop and restart.
-// controllers/admin/pc.js is the owner's side, controllers/gpuWorker/pc.js the side of the PC. The same
+// The PC with the graphics card, as the settings see it: what runs there, start, stop and restart, and the lines
+// it prints. controllers/admin/pc.js is the owner's side, controllers/gpuWorker/pc.js the side of the PC. The same
 // rules stand once more in remote.py on the PC, which believes nothing of this.
 //
 //   words.js   everything that can be said, in both directions
@@ -7,10 +7,12 @@
 //   state.js   what the PC said last
 //   jobs.js    a press of a button, its log and its end
 //   signs.js   whether the PC is on at all, from every program there: also without the window
+//   logs.js    the lines of the programs, while somebody looks at them
 
 import { openJob } from '../care/jobs.js';
 import { createJobs } from './jobs.js';
 import { createLine } from './line.js';
+import { createLogs } from './logs.js';
 import { signs } from './signs.js';
 import { createState } from './state.js';
 import { KINDS, SCRIPT, labelOf } from './words.js';
@@ -18,7 +20,7 @@ import { KINDS, SCRIPT, labelOf } from './words.js';
 /** All of it, for the tests with times of their own. */
 export function createPc({ open = openJob, times = {}, mono, wall } = {}) {
   const listeners = new Set(), clocks = { ...(mono && { mono }), ...(wall && { wall }) }, now = wall ?? Date.now;
-  const tell = () => { for (const fn of listeners) fn(); };
+  const tell = () => { logs.changed(); for (const fn of listeners) fn(); };
   const iso = (ms) => (ms ? new Date(ms).toISOString() : null);
   let jobs = null, endedAt = null;                          // endedAt: when the script was last seen to end
   const line = createLine({ ...times, ...clocks,
@@ -32,6 +34,7 @@ export function createPc({ open = openJob, times = {}, mono, wall } = {}) {
   jobs = createJobs({ line, state, hangs, old, openJob: open, onChange: () => tell(), ...(times.quietMs && { quietMs: times.quietMs }), ...(mono && { mono }) });
   const startedAt = () => (state.saidBy() === line.holder(SCRIPT)?.id ? state.get().began : null);
   const seenAt = () => iso(Math.max(line.holder(SCRIPT)?.seenAt ?? 0, line.holder('starter')?.seenAt ?? 0));
+  const logs = createLogs({ ...clocks, startedAt, seenAt, wake: () => line.wake(), here: (role) => ({ on: line.on(role), can: line.can(role, 'logs'), quiet: line.quiet(role) }) });
 
   /** The script as a whole. null: this can't be done on that PC. Its state is null when the line just went, and nobody knows. */
   function script() {
@@ -46,8 +49,13 @@ export function createPc({ open = openJob, times = {}, mono, wall } = {}) {
   }
 
   return {
-    /** For the PC: { orders }. null when another program there has the place. */
-    async orders({ id, role, can, after }, gone) { return line.claim(id, role, can) ? { orders: await line.ask(id, role, after, { gone }) } : null; },
+    /** For the PC: { orders, watch }. null when another program there has the place. `knows`: the watch it has. */
+    async orders({ id, role, can, after, knows }, gone) {
+      if (!line.claim(id, role, can)) return null;
+      const early = () => can.includes('logs') && logs.wants(knows);
+      const orders = await line.ask(id, role, after, { gone, early });
+      return { orders, watch: can.includes('logs') ? logs.current() : null };
+    },
     /** For the PC: what runs there. false as above. */
     said({ id, role, can }, body) {
       if (!line.claim(id, role, can)) return false;
@@ -64,18 +72,26 @@ export function createPc({ open = openJob, times = {}, mono, wall } = {}) {
       }
       return true;
     },
+    /** For the PC: its lines. null: another one has the place. false: too often. */
+    lines({ id, role, can }, body) {
+      if (!line.claim(id, role, can)) return null;
+      const watch = logs.put(role, id, body);
+      return watch === false ? false : { watch };
+    },
     press: jobs.press,
+    /** For the owner: the lines as they come. */
+    look: logs.open,
 
     /** For the owner. What was there last stays visible when the PC is off; `on` says that it is old. */
     view() {
       const on = line.on(), { startsWithWindows, card } = state.get();
-      return { on, seenAt: seenAt(), watcher: line.on(SCRIPT), startsWithWindows, script: script(), programs: state.programs().map((p) => ({ ...p, job: jobs.of(p.name) })), card: line.on(SCRIPT) ? card : null, log: state.log() };
+      return { on, seenAt: seenAt(), watcher: line.on(SCRIPT), startsWithWindows, logs: true, script: script(), programs: state.programs().map((p) => ({ ...p, job: jobs.of(p.name) })), card: line.on(SCRIPT) ? card : null, log: state.log() };
     },
     /** What is at work there, for the list of everything that is (/admin/care/work). Nothing of it ends when this server does. */
     work: () => (line.on(SCRIPT) ? state.work().map((w) => ({ id: w.id, kind: w.kind, label: `${KINDS[w.kind]} on the PC (${labelOf(w.program)})`, where: 'pc', startedAt: w.startedAt, progress: w.progress, normal: 'goes-on', force: 'goes-on' })) : []),
     /** Called whenever one of the two above may look different. Gives back how to stop that. */
     onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); },
-    close() { jobs.close(); line.close(); },
+    close() { logs.close(); jobs.close(); line.close(); },
   };
 }
 
