@@ -56,26 +56,30 @@ const usedBytes = () => (pages('page_count') - pages('freelist_count')) * pages(
 const inOne = (work) => db.transaction(work).immediate();
 
 /**
- * Once an hour, a piece at a time, so that nobody waits long: what is over its time, and when the file is full the
- * history of the guests who were away longest. more: there is some left.
+ * Once an hour, a piece at a time, so that nobody waits long: what is over its time, and when the file is full the codes
+ * and errors of who was away longest, guests before accounts. Never a run, a star or a solved question.
+ * more: there is some left. tight: it is full and nobody is left to take from, so new runs come without their code.
  */
 export function tidy(now) {
   open();
-  const today = dayNo(now), done = { guests: 0, histories: 0, lines: 0 };
-  const historyOf = (list) => inOne(() => { for (const p of list) { does.forgetHistory(p); does.keepPerson(p); } return list.length; });
-  done.histories = historyOf(q.oldHistory.all(today - LIMITS.historyDays));
-  done.guests = inOne(() => { const list = q.oldGuests.all(today - LIMITS.guestDays); for (const p of list) does.forgetPerson(p); return list.length; });
+  const today = dayNo(now), done = { guests: 0, histories: 0, codes: 0, lines: 0 };
+  const each = (list, what) => inOne(() => { for (const p of list) { does[what](p); does.keepPerson(p); } return list.length; });
+  done.histories = each(q.oldHistory.all(today - LIMITS.historyDays), 'forgetHistory');
+  done.guests = inOne(() => { const list = q.oldGuests.all({ day: today - LIMITS.guestDays }); for (const p of list) does.forgetPerson(p); return list.length; });
   const bytes = usedBytes();
   if (bytes > LIMITS.fileBytes) full = true; else if (bytes < LIMITS.fileBytes * 0.9) full = false;
-  // Nobody who was here since yesterday.
-  if (full) { const n = historyOf(q.oldHistory.all(today - 1)); done.histories += n; if (!n) full = false; }
+  // No guest who was here since yesterday, and no account that was here in the last months.
+  if (full) {
+    const guests = q.oldTexts.all(1, today - 1), list = guests.length ? guests : q.oldTexts.all(0, today - LIMITS.historyDays);
+    done.codes = each(list, 'forgetTexts');
+  }
   done.lines = inOne(() => q.oldJudged.run(today - LIMITS.judgedDays).changes + q.oldUsed.run(today).changes + q.oldDays.run(today - LIMITS.countDays).changes + q.oldCounts.run(today - LIMITS.countDays).changes);
   const [{ id = 0 } = {}] = db.prepare('SELECT MAX(id) AS id FROM algo_newest').all();
   if (id > LIMITS.newest) done.lines += inOne(() => q.oldNewest.run({ id: id - LIMITS.newest }).changes);
   // Empty pages go back to the disk, 8 MB at a time. A few stay for what comes next.
   const spare = pages('freelist_count') > 4096;
   if (spare) db.pragma('incremental_vacuum(2048)');
-  return { ...done, more: done.histories > 0 || done.guests > 0 || done.lines > 1000 || spare, ...does.after() };
+  return { ...done, tight: full && !done.codes, more: done.histories > 0 || done.guests > 0 || done.codes > 0 || done.lines > 1000 || spare, ...does.after() };
 }
 /** Is there room for more codes? Asked with every start and every hour. */
 export const room = () => { open(); return { bytes: usedBytes(), most: LIMITS.fileBytes }; };
