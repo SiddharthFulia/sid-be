@@ -4,7 +4,8 @@ import test, { after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 
 Object.assign(process.env, { ML_STILL_MS: '1500', ML_STREAMS_PER_IP: '40' });
-const { PAGE, PASS, address, browser, bytes, close, db, lanes, log, remains, sleep, tables, until, worker } = await import('./stand.mjs');
+const { PAGE, PASS, address, browser, bytes, close, db, lanes, log, remains, sleep, tables, until, vault, worker } = await import('./stand.mjs');
+const { LIMITS } = await import('../../services/ml/config.js');
 const live = await import('../../services/ml/live.js');
 
 after(close);
@@ -170,6 +171,35 @@ test('many tabs: 12 of one person, 40 behind one address, and each gives its pla
   same(again.http, 200);
   again.close();
   await until('nobody listens', () => live.tabsNow() === 0);
+});
+
+test('everybody together: a tab more is asked to come back, and who follows a run of their own gets a place all the same', async () => {
+  const before = [LIMITS.allStreams, LIMITS.allTabs], [ada, ben, cat, dan] = [1, 2, 3, 4].map(() => browser()), figures = async () => (await browser().ask('GET', '/admin/ml', undefined, vault())).data.watching;
+  Object.assign(LIMITS, { allStreams: 3, allTabs: 2 });
+  try {
+    const turned = (await figures()).turnedAway, { id } = await ben.slow({ ms: 20, steps: 5000 }), other = (await dan.slow({ ms: 20, steps: 5000 })).id;
+    const own = tab(ben), only = tab(ada); await own.opens(); await only.opens();
+    const more = tab(cat); await more.opens(); const no = JSON.parse(more.text);
+    same([more.http, no.code, no.retryAfterMs >= 20_000 && no.retryAfterMs <= 40_000], [503, 'BUSY', true]);
+    assert.match(no.message, /Too many people are watching/);
+    const first = ben.listen(id); await until('he hears of his run', () => first.events.length);
+    same([only.ended, own.ended, await figures()], [false, false, { open: 3, tabs: 2, most: 3, mostTabs: 2, turnedAway: turned + 1 }]);
+    // All three are taken. Now somebody wants to follow a run: the one without a run leaves, not the one who trains.
+    const second = dan.listen(other); await until('she hears of hers', () => second.events.length); await until('the tab is closed', () => only.ended);
+    same([second.http, own.ended, (await figures()).tabs], [200, false, 1]);
+    const third = ben.listen(id); await until('the last tab goes as well', () => own.ended); await until('he hears it twice', () => third.events.length);
+    const last = await dan.get(`/runs/${other}/events`); same([last.http, last.code], [503, 'BUSY'], 'only runs are left, and nobody is sent away for another run');
+    for (const ears of [first, second, third]) ears.close();
+    await until('all places are free', async () => (await figures()).open === 0);
+    const again = tab(cat); await again.opens(); same(again.http, 200);
+    for (const [me, run] of [[ben, id], [dan, other]]) await me.del(`/runs/${run}`);
+  } finally { [LIMITS.allStreams, LIMITS.allTabs] = before; }
+});
+test('what the environment sets otherwise is named for the owner, with names and numbers only', async () => {
+  const { settings } = (await browser().ask('GET', '/admin/ml', undefined, vault())).data;
+  same(settings.find((s) => s.name === 'ML_STREAMS_PER_IP'), { name: 'ML_STREAMS_PER_IP', value: 40, standard: 400 });
+  for (const s of settings) { same(Object.keys(s), ['name', 'value', 'standard']); assert.match(s.name, /^ML_[A-Z_]+$/); same([typeof s.value, typeof s.standard], ['number', 'number']); assert.notEqual(s.value, s.standard); }
+  assert.ok(log.some((l) => /the environment sets .*ML_STREAMS_PER_IP to 40 \(standard 400\)/.test(l)));
 });
 
 test('a hundred tabs cost one look a second, and no question of their own', async () => {
