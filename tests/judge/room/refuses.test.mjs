@@ -13,12 +13,14 @@ const no = skip || (process.env.JUDGE_TEST_BREAK ? false : 'changes the room, so
 const home = process.env.JUDGE_HOME || (there.mode === 'system' ? '/opt/sid-judge' : join(homedir(), '.sid-judge'))
 const warden = join(home, 'bin/warden.py'), files = { 'main.py': 'print("ran")' }
 
+const opens = async () => { const room = await open({ lang: 'python', files }); await room.close() }
 async function refused(name) {
   const e = await open({ lang: 'python', files }).then((r) => r.close().then(() => null), (x) => x)
   assert.ok(e, `${name}: a room opened`); assert.equal(e.code, 'NO_ROOM', e.message); console.log(`  ${name}: refused (${String(e.detail).slice(0, 300)})`)
   assert.equal((await check()).ok, false); assert.deepEqual(await empty(), [])
 }
 async function without(name, from, to) {
+  await opens()      // with every wall it does, else the refusal below shows nothing
   const text = readFileSync(warden, 'utf8'); assert.ok(text.includes(from), from)
   writeFileSync(warden, text.replaceAll(from, to))
   try { await refused(name) } finally { writeFileSync(warden, text) }
@@ -30,6 +32,7 @@ test('without a limit for processes: refused', { skip: no }, () => without('no p
 test('with a system that can be written: refused', { skip: no }, () => without('writable', "'root': {'path': '/base', 'readonly': True}", "'root': {'path': '/state', 'readonly': False}"))
 
 test('without gVisor: refused', { skip: no }, async () => {
+  await opens()
   const runsc = join(home, 'gvisor/runsc')
   renameSync(runsc, runsc + '.away'); copyFileSync(join(home, 'room/inner'), runsc)
   try { await refused('no gVisor') } finally { renameSync(runsc + '.away', runsc) }
@@ -59,4 +62,4 @@ test('nobody has renewed the walls for 90 days: refused', { skip: no }, async ()
   await new Promise((yes) => setTimeout(yes, 2100))
 })
 
-test('everything back in its place: runs again', { skip: no }, async () => { const room = await open({ lang: 'python', files }); await room.close() })
+test('everything back in its place: runs again', { skip: no }, opens)
