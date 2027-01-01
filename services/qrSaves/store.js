@@ -8,6 +8,8 @@
 // everyone can read `public=1` rows via /qr/s/:id.
 
 import { db } from '../aiVideo/db.js';
+import { looking } from '../database/threads.js';
+import { rowToItem } from './list.js';
 
 // ─── nanoid-style slug ───────────────────────────────────────────
 // 8 chars from a URL-safe alphabet gives us ~62^8 ≈ 2.18e14 possibilities
@@ -29,20 +31,6 @@ const insertStmt = db.prepare(`
     (@id, @owner_key, @title, @payload, @payload_kind, @style_config, @png_data_url, @public, 0, @created_at, @updated_at, @source_kind, @source_meta)
 `);
 const selectByIdStmt = db.prepare('SELECT * FROM qr_saves WHERE id = ?');
-const selectByOwnerStmt = db.prepare(`
-  SELECT * FROM qr_saves
-  WHERE owner_key = ?
-  ORDER BY created_at DESC
-  LIMIT ? OFFSET ?
-`);
-const selectByOwnerKindStmt = db.prepare(`
-  SELECT * FROM qr_saves
-  WHERE owner_key = ? AND source_kind = ?
-  ORDER BY created_at DESC
-  LIMIT ? OFFSET ?
-`);
-const countByOwnerStmt = db.prepare('SELECT COUNT(*) AS n FROM qr_saves WHERE owner_key = ?');
-const countByOwnerKindStmt = db.prepare('SELECT COUNT(*) AS n FROM qr_saves WHERE owner_key = ? AND source_kind = ?');
 const incrementViewsStmt = db.prepare('UPDATE qr_saves SET views = views + 1 WHERE id = ?');
 const deleteStmt = db.prepare('DELETE FROM qr_saves WHERE id = ? AND owner_key = ?');
 const patchStmt = db.prepare(`
@@ -52,40 +40,6 @@ const patchStmt = db.prepare(`
          updated_at = @updated_at
    WHERE id = @id AND owner_key = @owner_key
 `);
-
-// ─── Serialization ───────────────────────────────────────────────
-// Rows go out as objects the FE can consume directly (JSON parsed,
-// booleans instead of 0/1, plain field names). Callers should not need
-// to know we're storing JSON-as-TEXT.
-function rowToItem(r, { includePng = false } = {}) {
-  if (!r) return null;
-  let styleConfig = {};
-  try { styleConfig = JSON.parse(r.style_config || '{}'); } catch {}
-  let sourceMeta = null;
-  if (r.source_meta) {
-    try { sourceMeta = JSON.parse(r.source_meta); } catch {}
-  }
-  return {
-    id: r.id,
-    title: r.title || '',
-    payload: r.payload,
-    payloadKind: r.payload_kind,
-    styleConfig,
-    // Full data URL only when a caller opted in (view page, list-with-preview).
-    // Omitted from the paginated list body to keep response size sane.
-    pngDataUrl: includePng ? (r.png_data_url || null) : null,
-    hasPng: !!r.png_data_url,
-    public: !!r.public,
-    views: r.views || 0,
-    createdAt: r.created_at,
-    updatedAt: r.updated_at,
-    // Provenance — where this save originated. 'manual' is the legacy default
-    // (added retroactively via column DEFAULT). 'tattoo' rows carry the full
-    // Gemini analysis in sourceMeta.
-    sourceKind: r.source_kind || 'manual',
-    sourceMeta,
-  };
-}
 
 // ─── Public API ──────────────────────────────────────────────────
 export function createSave({
@@ -134,24 +88,8 @@ export function bumpViews(id) {
   incrementViewsStmt.run(id);
 }
 
-export function listByOwner({ ownerKey, limit = 30, offset = 0, sourceKind = null }) {
-  const safeLimit = Math.min(Math.max(parseInt(limit, 10) || 30, 1), 100);
-  const safeOffset = Math.max(parseInt(offset, 10) || 0, 0);
-  let rows, total;
-  if (sourceKind) {
-    rows = selectByOwnerKindStmt.all(ownerKey, sourceKind, safeLimit, safeOffset);
-    total = countByOwnerKindStmt.get(ownerKey, sourceKind)?.n || 0;
-  } else {
-    rows = selectByOwnerStmt.all(ownerKey, safeLimit, safeOffset);
-    total = countByOwnerStmt.get(ownerKey)?.n || 0;
-  }
-  return {
-    items: rows.map((r) => rowToItem(r, { includePng: true })),
-    total,
-    limit: safeLimit,
-    offset: safeOffset,
-  };
-}
+/** The rows of one owner as a finished answer. With a picture each, a hundred of them can have 50 MB: a thread makes it. */
+export const listByOwner = (what) => looking.run('qrCodes', [what]);
 
 export function deleteSave({ id, ownerKey }) {
   const info = deleteStmt.run(id, ownerKey);

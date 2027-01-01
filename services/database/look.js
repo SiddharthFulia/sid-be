@@ -24,5 +24,6 @@ export const bytes = (sql, values) => statement(sql).get(...values);
 // What the owner looks at has files of its own. They are read when he asks.
 export const tables = async (what, ...args) => (await import('../admin/dbTables.js'))[what](...args);
 export const usage = async (what, ...args) => (await import('../metrics/usage.js'))[what](...args);
+export const qrCodes = async (what) => (await import('../qrSaves/list.js')).qrCodes(what);
 let rooms = null;
 export const history = async (what, ...args) => (rooms ??= (await import('../rooms/tables.js')).playHistory(readonly()))[what](...args);
