@@ -70,7 +70,7 @@ export function createJobs({ line, state, openJob, quietMs = 5 * MINUTE, mono = 
       if (pressed.length >= LIMITS.perMinute) throw new PcError(429, 'TOO_MANY', 'That were many orders in a minute. Wait a moment.', { retryAfterMs: Math.ceil(MINUTE - (now - pressed[0])) });
       pressed.push(now);
 
-      const log = openJob({ kind: 'pc', ids: [press.program], mode: press.mode, say: title(press) });
+      const log = openJob({ kind: 'pc', ids: [press.program], do: press.do, mode: press.mode, say: title(press) });
       for (const r of others) end(r, 'failed', 'FORCED', 'Replaced by an order to do it at once.');
       log.line({ step: 'affected', items: names.map((id) => ({ id, label: LABELS[id], work: state.of(id)?.work ?? [] })) });
       const r = { press, names, log, taken: false, handed: false, last: '' };

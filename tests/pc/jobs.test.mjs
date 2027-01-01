@@ -12,8 +12,8 @@ afterEach(() => mock.timers.reset());
 function made() {
   const logs = [];
   let id = 0;
-  const open = ({ kind, ids, mode, say }) => {
-    const job = { id: `j${id += 1}`, kind, ids, mode, end: null, say }, lines = [];
+  const open = ({ kind, ids, do: verb, mode, say }) => {
+    const job = { id: `j${id += 1}`, kind, ids, do: verb, mode, end: null, say }, lines = [];
     const log = { job, lines, line: (l) => { assert.equal(job.end, null, 'nothing is written after the end'); lines.push(l); }, end: (how, more) => { assert.equal(job.end, null, 'a job ends once'); Object.assign(job, { end: how, code: more.code, say: more.say ?? job.say }); } };
     logs.push(log);
     return log;
@@ -52,7 +52,7 @@ test('a normal stop: the steps of the PC become lines, its word ends the job', a
   say(A);
   const waits = pc.orders({ ...A, after: 0 });
   const job = press('stop', 'learning');
-  assert.deepEqual([job.kind, job.ids, job.mode, job.say], ['pc', ['learning'], 'normal', 'Stop: Machine learning']);
+  assert.deepEqual([job.kind, job.ids, job.do, job.mode, job.say], ['pc', ['learning'], 'stop', 'normal', 'Stop: Machine learning']);
   const [order] = await waits;
   assert.deepEqual(Object.keys(order).sort(), ['do', 'mode', 'n', 'program', 'until']);
   assert.equal(pc.view().programs.find((p) => p.name === 'learning').job, job.id);
