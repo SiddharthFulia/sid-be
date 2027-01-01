@@ -98,6 +98,7 @@ export const press = (kind, ids = [], more = {}) => ask('POST', '/admin/care/job
 export async function follow(id, { ms = 600_000, cut = 0 } = {}) {
   const until = Date.now() + ms, lines = [], faults = [];
   let last = 0, breaks = 0, end = null, types = new Set();
+  if (!id) return { lines, faults: ['no job was begun'], last: null, end, words: '', breaks, code: null };
   while (!end && Date.now() < until) {
     const stop = new AbortController(), timer = setTimeout(() => stop.abort(), Math.min(until - Date.now(), 120_000));
     try {
@@ -185,6 +186,7 @@ export function onlyThis(what, before, after, { goes = [], may = [] } = {}) {
   check(!wrong.length, `${what}: nothing else is gone (${before.size} files and folders compared)`, some(wrong));
   check(!changed.length, `${what}: nothing else has changed`, some(changed));
   check(!added.length, `${what}: nothing is lying about that was not there`, some(added));
+  if (wrong.length || changed.length || added.length) say('what the machine did by itself meanwhile:', root("journalctl --since '-40 s' -o short-precise --no-pager | grep -vE 'sudo|pam_unix' | cut -c1-200 | tail -n 40").out);
   return { gone: gone.filter(wanted), left };
 }
 export const counts = (map, rx) => [...map.keys()].filter((p) => rx.test(p)).length;

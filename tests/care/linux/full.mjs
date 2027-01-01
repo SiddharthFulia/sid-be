@@ -17,10 +17,10 @@ await run([
     check(await healthy(5000), 'the API answers');
   }],
   ['A deploy stays away', async () => {
-    const was = { sha: sha(), pids: pids(), picture: picture() };
+    const state = () => user('git -C ~/sid-be status --porcelain').out, was = { sha: sha(), state: state(), pids: pids(), picture: picture() };
     release('B');
     const r = await job('deploy', [], { wants: 'failed', ms: 300_000 }); check(r.code === 'NO_ROOM', 'it says that there is too little room', r.last);
-    check(sha() === was.sha && JSON.stringify(pids()) === JSON.stringify(was.pids) && !user('git -C ~/sid-be status --porcelain').out.trim(), 'the code is the one before, and nothing was restarted');
+    check(sha() === was.sha && JSON.stringify(pids()) === JSON.stringify(was.pids) && state() === was.state, 'the code is the one before, and nothing was restarted');
     onlyThis('a deploy on a full disk', was.picture, picture(), { may: [new RegExp(`^${APP}/\\.git(/|$)`), new RegExp(`^${H}/filler$`)] });
   }],
   ['Cleaning goes', async () => {

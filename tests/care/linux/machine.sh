@@ -23,8 +23,13 @@ nvm='. ~/.nvm/nvm.sh >/dev/null;'
 fill() { mkdir -p "$(dirname "$2")"; head -c "$1" /dev/urandom > "$2"; }     # fill <bytes> <file>
 
 step 'Nothing of the machine itself gets in the way'
-systemctl stop apt-daily.timer apt-daily-upgrade.timer man-db.timer logrotate.timer fwupd-refresh.timer motd-news.timer e2scrub_all.timer fstrim.timer 2>/dev/null || true
-systemctl stop unattended-upgrades.service apt-daily.service apt-daily-upgrade.service 2>/dev/null || true
+# What runs by itself once a day: the timers and what they have started already. Stopping a timer doesn't end its service.
+systemctl list-timers --all --no-pager || true
+for t in $(systemctl list-units --type=timer --all --plain --no-legend | awk '{print $1}'); do
+  s=$(systemctl show -p Unit --value "$t"); systemctl stop "$t" 2>/dev/null || true
+  case "$(systemctl is-active "$s" || true)" in active|activating) echo "at work already, ended: $s"; systemctl stop "$s" 2>/dev/null || true ;; esac
+done
+systemctl stop unattended-upgrades.service 2>/dev/null || true
 . /etc/os-release; echo "$PRETTY_NAME $(uname -m), $(nproc) processors, $(df -h --output=avail / | tail -1 | tr -d ' ') free"
 
 step "The user, sudo: $may"

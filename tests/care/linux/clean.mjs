@@ -137,7 +137,7 @@ await run([
     if (!/care-two/.test(root('snap list --all').out)) { unproved('old-snaps: no made-up snaps on this machine'); return; }
     await clean('old-snaps', { goes: [/^\/var\/lib\/snapd\/snaps\/care-two_x1\.snap$/], may: [/^\/var\/lib\/snapd\//, /^\/etc\/systemd\/system\//, /^\/var\/snap\//], least: 2 * MB });
     const { out } = root('snap list --all');
-    check(/care-two\s+2\s+x2/.test(out) && !/x1.*disabled[^]*care-two/.test(out) && !/care-two\s+1\s/.test(out), 'the older version is gone, the newer one is there', out);
+    check(/care-two\s+2\s+x2/.test(out) && !/care-two\s+1\s/.test(out), 'the older version is gone, the newer one is there', out);
     check(/care-off\s+1\s+x1.*disabled/.test(out), 'what somebody switched off on purpose is still there', out);
   }],
   ['Again, with nothing left, and several at once', async () => {

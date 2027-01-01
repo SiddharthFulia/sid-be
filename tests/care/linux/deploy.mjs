@@ -11,7 +11,9 @@ import { GOOD, WORK, deployOfGithub, edit, first, github, release } from './vers
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const answers = async () => (await ask('GET', '/health', { token: null, careKey: null })).json?.message;
-const MAY = [new RegExp(`^${APP}/\\.git(/|$)`), new RegExp(`^${H}/\\.npm(/|$)`), new RegExp(`^${H}/\\.(config|cache)(/|$)`)];
+// npm writes its list of packages anew. A way back puts the one of git there, so this one file may differ.
+const state = () => user('git -C ~/sid-be status --porcelain').out.split('\n').filter((l) => l && !l.endsWith(' package-lock.json')).join('\n');
+const MAY = [new RegExp(`^${APP}/package-lock\\.json(:|$)`), new RegExp(`^${APP}/\\.git(/|$)`), new RegExp(`^${H}/\\.npm(/|$)`), new RegExp(`^${H}/\\.(config|cache)(/|$)`)];
 const site = ['sid-be', 'sid-be-consumer', 'sid-be-editor'];
 let env;
 const surroundings = (what) => { const now = environments(); check(Object.keys(env).every((n) => same(env[n].names, now[n]?.names) && !now[n]?.secret), `${what}: the processes have the same variables as before, and no secret`, Object.entries(now).map(([n, e]) => [n, e.secret, e.names.filter((v) => !env[n]?.names.includes(v))])); };
@@ -20,7 +22,7 @@ const surroundings = (what) => { const now = environments(); check(Object.keys(e
 async function wentBack(what, was, r, { quiet = false } = {}) {
   check(r.end === 'failed', `${what}: it says that it failed`, r.last);
   check(await healthy(20_000) && await answers() === was.answers, `${what}: the version before answers`, await answers());
-  check(sha() === was.sha && !user('git -C ~/sid-be status --porcelain').out.trim(), `${what}: its code is back`, user('git -C ~/sid-be status --short | head; git -C ~/sid-be log --oneline -2').out);
+  check(sha() === was.sha && state() === was.state, `${what}: its code is back`, user('git -C ~/sid-be status --short | head; git -C ~/sid-be log --oneline -2').out);
   const now = processes();
   check(same(now.map((p) => p.name).sort(), Object.keys(was.pids).sort()) && now.every((p) => p.status === 'online'), `${what}: the same five processes run, and no other`, now);
   if (quiet) check(same(was.pids, pids()), `${what}: nothing was restarted at all`, [was.pids, pids()]);
@@ -30,7 +32,7 @@ async function wentBack(what, was, r, { quiet = false } = {}) {
   const again = user('pm2 restart sid-be >/dev/null'); check(!again.code && await healthy(30_000), `${what}: it also starts once more`);
   savedIsWhole(what);
 }
-const before = async () => { await ready(); return { sha: sha(), pids: pids(), saved: saved(), answers: await answers(), picture: picture() }; };
+const before = async () => { await ready(); return { sha: sha(), state: state(), pids: pids(), saved: saved(), answers: await answers(), picture: picture() }; };
 /** What npm does at the end of an installation takes longer. */
 const slower = (words) => edit('package.json', (s) => s.replace('"postinstall": "', `"postinstall": "${words} `));
 /** Waits until npm is at that point. */
@@ -99,7 +101,7 @@ const parts = {
       check(mine.end === 'done' && theirs.code === 0, 'both end well, one after the other', [mine.last, theirs.code, theirs.out.slice(-900)]);
       check(await healthy() && await answers() === 'C' && sha() === to, 'the new version runs', [await answers(), sha()]);
       check(processes().length === 5 && processes().every((p) => p.status === 'online'), 'all five processes run', processes());
-      check(!user('cd ~/sid-be && npm ls --omit=dev --depth=0 2>&1 | grep -iE "missing|invalid|extraneous"').out.trim() && !user('git -C ~/sid-be status --porcelain').out.trim(), 'packages and code are whole');
+      check(!user('cd ~/sid-be && npm ls --omit=dev --depth=0 2>&1 | grep -iE "missing|invalid|extraneous"').out.trim() && !state().split('\n').some((l) => l && !l.startsWith('??')), 'packages and code are whole', state());
     }],
     ['We come while GitHub is at work', async () => {
       await sleep(1500); await ready(); const to = release('D'), other = deployOfGithub(); await sleep(900);

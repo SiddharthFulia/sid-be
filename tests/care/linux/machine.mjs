@@ -30,6 +30,11 @@ await run([
     check(e.changed.map((l) => l.split(': ')[0]).sort().join() === twice.join() && e.gone.join() === '/var/log/made-up/notes.10' && e.added.join() === '/usr/share/made-up', 'one byte, one file less and one more are all seen, the byte through the mount too', e);
     root('rm /usr/share/made-up');
   }],
+  ['The daily service of the man pages', async () => {
+    const a = picture(), r = root('systemctl start man-db.service; journalctl -u man-db.service --no-pager -o short-precise | tail -n 8'), d = changes(a, picture()), all = [...d.gone, ...d.changed, ...d.added];
+    say(r.all, d.gone.length, 'gone, for example', d.gone.slice(0, 3), d.changed.length, 'changed', d.added.length, 'new');
+    check(all.every((p) => p.startsWith('/var/cache/man')), 'what it does stays below /var/cache/man', all.filter((p) => !p.startsWith('/var/cache/man')).slice(0, 10));
+  }],
   ['Programs that stay at work', async () => {
     const silent = net.createServer((s) => s.on('error', () => {})).listen(18080, '127.0.0.1'), as = `exec sudo -H -u ubuntu env -i HOME=${H} USER=ubuntu PATH=${H}/.nvm/versions/node/v22.22.2/bin:/usr/bin:/bin`;
     for (const [what, line] of [['pip', `${as} python3 -m pip download --disable-pip-version-check --index-url http://127.0.0.1:18080/simple -d /tmp/none made-up`], ['npm', `${as} npm view made-up --registry http://127.0.0.1:18080`], ['apt', 'exec apt-get -o Acquire::http::Proxy=http://127.0.0.1:18080 -o Acquire::https::Proxy=http://127.0.0.1:18080 -o Acquire::http::Timeout=100 update']]) {
