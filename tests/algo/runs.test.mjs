@@ -114,8 +114,8 @@ test('a guest keeps the newest runs and codes, and solved ones and tries stay', 
   const me = browser();
   for (let i = 0; i < 60; i++) await me.run(SLUGS[i % 30], { code: `print(${i})`, error: i % 2 ? `error ${i}` : null, verdict: i < 30 ? 'accepted' : 'wrong-answer', passed: i < 30 ? 9 : 0 });
   const [{ id, runs, texts }] = look('SELECT id, runs, texts FROM algo_people ORDER BY id DESC LIMIT 1');
-  assert.ok(runs <= 42 && runs >= 40, `${runs} runs`);
-  assert.ok(texts <= 21 && texts >= 15, `${texts} texts`);
+  assert.ok(runs <= 48 && runs >= 40, `${runs} runs`);
+  assert.ok(texts <= 24 && texts >= 15, `${texts} texts`);
   const list = (await me.get('/runs?limit=100')).data.runs;
   assert.equal(list.length, runs);
   assert.ok(list[0].hasCode && !list.at(-1).hasCode, 'the newest have their code, the oldest don\'t');

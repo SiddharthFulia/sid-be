@@ -42,7 +42,7 @@ test('the numbers are what happened', async () => {
   const there = new Set([...questions().values()].map((q) => q.level));
   assert.deepEqual(data.byLevel.map((l) => l.name), ['easy', 'medium', 'hard', 'very-hard'].filter((l) => there.has(l)));
   assert.equal(data.byLevel.reduce((n, l) => n + l.questions, 0), SLUGS.length);
-  assert.equal((await ask('algo?days=2')).data.period.runs, 2, 'fewer days, fewer runs');
+  for (const [days, runs] of [[4, 9], [3, 2]]) { const d = (await ask(`algo?days=${days}`)).data; assert.deepEqual([d.period.runs, d.byDay.reduce((n, x) => n + x.runs, 0)], [runs, runs], `${days} days, the first of them as well`); }
   assert.deepEqual(wrongNumbers(), []);
 });
 
@@ -107,6 +107,7 @@ test('nothing of anybody is in the log, also when something goes wrong', async (
   await me.run(S1, { code: `${SECRET}`.repeat(4000) }); await me.post('/runs', undefined, { raw: `{"code":"${SECRET}` }); await me.run(S1, { verdict: FAULT });
   const store = await import('../../services/algo/store.js');
   await assert.rejects(store.write('run', { who: { owner: guestOwner(people[1].key) }, ip: 'x', question: 1, by: 0, run: { code: SECRET, error: FAULT, verdict: null }, now: Date.now() }), { code: 'FAILED' });
+  assert.deepEqual(wrongNumbers(), [], 'nothing of it is left');
   await algo.sweep();
   assert.ok(log.some((line) => /Algorithms: run did not work/.test(line)), 'the fault itself is there');
   clean(log.join('\n'), 'the log');
