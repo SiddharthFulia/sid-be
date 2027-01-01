@@ -2,6 +2,7 @@
 // second while somebody watches; then all who watch share one look.
 
 import logger from '../../../helpers/logger.js';
+import { PROCESS as JUDGE, atWork as programs } from '../../judge/atWork.js';
 import { roomsFigures } from '../../rooms/handover.js';
 import { atWork, ending, idOf } from './atwork.js';
 import { getLater } from './files.js';
@@ -31,18 +32,21 @@ const items = () => {
   return [...everything().map(shape), ...rooms(), ...(there.length ? there : onThePc().map(shape))];
 };
 
-/** null, or { since, until } while one of the three processes is about to end. This one knows it about itself, the others wrote it down. */
+/** null, or { since, until } while one of our processes is about to end. This one knows it about itself, the others wrote it down. */
 async function whichEnds() {
   if (ending()) return ending();
-  for (const name of new Set(Object.values(HOME))) {
+  for (const name of new Set([...Object.values(HOME), JUDGE])) {
     const file = await getLater(`process-${name}.json`);
     if (file?.ending && Date.parse(file.until) > Date.now() - 60_000) return { since: file.endingSince ?? file.since, until: file.until };
   }
   return null;
 }
 export async function look() {
-  const end = await whichEnds();
-  return { items: items(), waiting: waiting(), ...requests(), ending: end };
+  const end = await whichEnds(), { running, waiting: wait } = programs();
+  return {
+    items: [...items(), ...running.map(({ ref, ...more }) => shape({ id: idOf('program', ref), kind: 'program', ...more }))],
+    waiting: [...waiting(), ...(wait ? [{ queue: 'Programs of visitors', count: wait }] : [])], ...requests(), ending: end,
+  };
 }
 
 // ── While somebody watches ──────────────────────────────────────

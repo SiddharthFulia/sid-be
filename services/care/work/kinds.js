@@ -12,6 +12,7 @@
 
 import { db } from '../../aiVideo/db.js';
 import { WAITS_FOR_PC } from '../../aiVideo/roomStore.js';
+import { KIND as PROGRAM } from '../../judge/atWork.js';
 import { idOf } from './atwork.js';
 
 export const KINDS = {
@@ -36,6 +37,8 @@ export const KINDS = {
   sound: { where: 'editor', label: 'Cleaning the sound of a video', normal: 'finishes', force: 'goes-back' },
   export: { where: 'editor', label: 'Making a film in the editor', normal: 'finishes', force: 'goes-back' },
   tool: { where: 'editor', label: 'A file in the tools', normal: 'finishes', force: 'goes-back' },
+  // The room for programs of visitors
+  program: { ...PROGRAM },
   // Children of the API
   learning: { where: 'learning', label: 'A model that learns', normal: 'finishes', force: 'begins-again' },
   file: { where: 'learning', label: 'A model that learns from a large file', normal: 'goes-on', force: 'goes-on' },
