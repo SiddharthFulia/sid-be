@@ -121,7 +121,7 @@
   "data/server.js": "2b997dcfbd6af930",
   "data/shape.js": "938a0317d67c501e",
   "data/words.js": "6bd7dd633ccd15e6",
-  "models/_boost/boost.js": "6b8518ee3263cbd2",
+  "models/_boost/boost.js": "88a115530b7a3a55",
   "models/_boost/flow.js": "d62a36494208c488",
   "models/_boost/loss.js": "c5a9ae0d892790b1",
   "models/_boost/paint.js": "cbc7191c28bbbb75",
