@@ -48,6 +48,38 @@ test('a job that takes too long costs the thread its life, and the others get a 
   side.end();
 });
 
+test('a job that takes too much memory costs the thread its life, in the heap and outside of it', async () => {
+  const grown = async (job) => {
+    const from = process.memoryUsage.rss();
+    let most = 0;
+    const eye = setInterval(() => { most = Math.max(most, process.memoryUsage.rss() - from); }, 20);
+    await assert.rejects(job, { code: 'TOO_MUCH' });
+    clearInterval(eye);
+    return most / 1024 / 1024;
+  };
+  const side = new Side(MODULE, { heap: 32, most: 100 }), small = new Side(MODULE, { heap: 32, most: 5000 });
+  await side.run('add', [0, 0]);
+  const full = side.run('fill', [10], { longest: 15_000 }), after = side.run('add', [3, 4]);
+  const most = await grown(full);
+  assert.ok(most < 600, `${Math.round(most)} MB`);
+  assert.equal(await after, 7, 'the next one gets a new thread, and nobody does the first one again');
+  await grown(small.run('fillHeap', [], { longest: 15_000 }));
+  assert.equal(await small.run('add', [4, 4]), 8);
+  small.end();
+  // A thread that can't be asked for some four seconds: the whole process has grown instead.
+  await grown(side.run('fillDeaf', [200, 8], { longest: 2500 }));
+  assert.equal(await side.run('add', [5, 4]), 9);
+  side.end();
+});
+
+test('what the API itself takes meanwhile is not the fault of a thread', async () => {
+  const side = new Side(MODULE, { most: 60 }), deaf = side.run('fillDeaf', [10, 2]), mine = [];
+  for (let i = 0; i < 20; i++) { mine.push(Buffer.alloc(10 * 1024 * 1024, 1)); await pause(20); }
+  assert.equal(await deaf, 10 * 1024 * 1024);
+  assert.equal(mine.length, 20);
+  side.end();
+});
+
 test('who has left is not worked for, and a thread without work ends', async () => {
   const side = new Side(MODULE, { idle: 100 }), left = new AbortController();
   const first = side.run('slow', [30, 1]), second = side.run('slow', [30, 2], { signal: left.signal });

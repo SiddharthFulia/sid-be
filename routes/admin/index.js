@@ -23,8 +23,13 @@ import { getApiGuide, getApiLive } from '../../controllers/admin/apiGuide.js';
 import { getRooms, getRoomMatches, searchRoomMatches, getRoomDays, deleteRoom, postRemoveName } from '../../controllers/admin/rooms.js';
 import { getBoards, getBoardLines, deleteBoardLine } from '../../controllers/admin/scoreboards.js';
 import { getPlayCounts, getPlayCountsOf } from '../../controllers/admin/playCounts.js';
-import { getMl } from '../../controllers/admin/ml.js';
+import {
+  getMl, getMlLive, getMlRuns, getMlDatasets, getMlModels, getMlPeople, searchMl, postMlStop, deleteMlRun, deleteMlDataset, deleteMlModel, deleteMlPerson, postMlDelete, postMlPlace, getMlLog,
+} from '../../controllers/admin/ml.js';
 import { getAlgo, getAlgoQuestions, getAlgoRuns, getAlgoTables } from '../../controllers/admin/algo.js';
+import careRoutes from './care.js';
+import { getWork, getWorkLive } from '../../controllers/admin/careWork.js';
+import pcRoutes from './pc.js';
 import { getPlayers, searchPlayers, getPlayersSummary, getPlayer, deletePlayer } from '../../controllers/admin/players.js';
 
 const router = Router();
@@ -40,6 +45,21 @@ router.get( '/admin/mesh-stats',   requireVault, getMeshStats);
 router.get( '/admin/queues',       requireVault, getQueueStats);
 router.get( '/admin/workers',      requireVault, getWorkers);
 router.get( '/admin/ml',           requireVault, getMl);
+// Machine learning: live, lists, stopping, deleting, and closing a place. The head of the controller says what there is.
+router.get(   '/admin/ml/live',          requireVault, getMlLive);
+router.get(   '/admin/ml/runs',          requireVault, getMlRuns);
+router.get(   '/admin/ml/datasets',      requireVault, getMlDatasets);
+router.get(   '/admin/ml/models',        requireVault, getMlModels);
+router.get(   '/admin/ml/people',        requireVault, getMlPeople);
+router.get(   '/admin/ml/log',           requireVault, getMlLog);
+router.post(  '/admin/ml/search',        requireVault, searchMl);
+router.post(  '/admin/ml/delete',        requireVault, postMlDelete);
+router.post(  '/admin/ml/places/:where', requireVault, postMlPlace);
+router.post(  '/admin/ml/runs/:id/stop', requireVault, postMlStop);
+router.delete('/admin/ml/runs/:id',      requireVault, deleteMlRun);
+router.delete('/admin/ml/datasets/:id',  requireVault, deleteMlDataset);
+router.delete('/admin/ml/models/:id',    requireVault, deleteMlModel);
+router.delete('/admin/ml/people/:no',    requireVault, deleteMlPerson);
 
 // Algorithms: runs, stars and solved questions of everybody in numbers, and the sizes of its tables.
 router.get( '/admin/algo',           requireVault, getAlgo);

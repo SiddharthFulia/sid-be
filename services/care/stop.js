@@ -9,10 +9,13 @@ import logger from '../../helpers/logger.js';
 import { closeLive } from '../../controllers/admin/ml.js';
 import { closeStreams as closeMlStreams } from '../../controllers/ml/index.js';
 import { closeStreams as closeChatStreams } from '../../controllers/swarm/index.js';
+import { closeStreams as closeJudgeStreams } from '../../controllers/judge/index.js';
+import { stopAlgo } from '../algo/index.js';
 import { disconnect as disconnectBroker } from '../aiVideo/messageQueue.js';
 import { startOrders } from '../aiVideo/orders.js';
 import { stopCopies } from '../dbCopies/index.js';
 import { stopEditor } from '../editor/devWorker.js';
+import { stopJudgeLine } from '../judge/index.js';
 import * as metrics from '../metrics/apiMetrics.js';
 import * as ml from '../ml/index.js';
 import { askRooms, roomsFigures, stopRooms } from '../rooms/handover.js';
@@ -69,6 +72,8 @@ export function beginAndEnd(server) {
     closeChatStreams();
     closeMlStreams();
     closeLive();
+    closeJudgeStreams();                 // the page comes back to the next API and hears everything again
+    const judgeLine = stopJudgeLine();
     endStreams();
     closeRelay();
     closePc();
@@ -79,6 +84,8 @@ export function beginAndEnd(server) {
     setTimeout(() => server.closeAllConnections(), 300);
     await within(2000, closed);
     await within(4500, rooms);
+    await within(1000, judgeLine);
+    await within(2000, stopAlgo());      // every answer was on the disk before it went out, so this only closes the file
     part.left();
     await within(3000, metrics.flushMetrics?.());
     await within(2000, disconnectBroker());
