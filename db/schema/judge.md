@@ -1,0 +1,20 @@
+# Schema: running the programs of visitors (`/api/judge`)
+
+Source: `services/judge/store.js`. A file of its own, `data/judge/judge.db`, which the API and the process `sid-be-judge`
+both open. It is not in the nightly copies: everything in it is gone after an hour, and what is deleted is overwritten
+(`secure_delete`). The history of a visitor stands in `data/sid.db` and belongs to `services/algo`.
+
+| Table | One row per | Notes |
+|---|---|---|
+| `runs` | press | `owner` is `a:<account>` or `k:<hash of the key of a browser>`, `ip` a hash too. `status`: `queued` `running` `done` `failed`. `attempt`: how often it was begun and cut off. `turn`: how often it was begun at all, its events are numbered with it. `same`: hash of the program and its tests, the next one who asks the same gets this result. `told`: 1 when its time is counted, 2 when the history has it too |
+| `orders` | press that isn't over, or that the history doesn't have yet | the program and its inputs. Goes as soon as nobody needs it |
+| `results` | press that is over | what the page gets, for an hour |
+| `pace` | language and kind | how long such a press took until now, for waiting times |
+| `judge` | always one | when the judge was here last, its slots, its languages, and why nothing runs |
+
+Only the judge moves a press from `queued` to `running`, with one UPDATE that says what the row has to be (`claim`). Only who
+has it can end it, so a judge that was thought dead can't write over the one that came after it. A trigger takes `orders` and
+`results` along when the row of a press goes.
+
+Indexes: `(status, queuedAt)` for the line, `(owner, status)` and `(ip, status)` for how many somebody has at once, and small
+ones over the few rows that have something left to do (partial, `WHERE told < 2`, `WHERE again = 1`).
