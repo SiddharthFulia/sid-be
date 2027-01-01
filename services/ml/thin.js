@@ -60,5 +60,5 @@ export function asJson(result, most) {
   let json = JSON.stringify(result);
   if (Buffer.byteLength(json) > most && result.held?.proba) json = JSON.stringify({ ...result, held: { ...result.held, proba: null } });
   if (Buffer.byteLength(json) > most && result.held) json = JSON.stringify({ ...result, rows: null, held: { ...result.held, proba: null, predictions: null, y: null } });
-  return Buffer.byteLength(json) > most ? JSON.stringify({ slug: result.slug, way: result.way, params: result.params, seed: result.seed, stopped: result.stopped, ms: result.ms, steps: result.steps, n: result.n, d: result.d, classes: result.classes, scores: result.scores, rows: null, held: null, seen: null }) : json;
+  return Buffer.byteLength(json) > most ? JSON.stringify({ slug: result.slug, way: result.way, params: result.params, seed: result.seed, stopped: result.stopped, words: typeof result.words === 'string' ? result.words.slice(0, 300) : null, ms: result.ms, steps: result.steps, n: result.n, d: result.d, classes: result.classes, scores: result.scores, rows: null, held: null, seen: null }) : json;
 }
