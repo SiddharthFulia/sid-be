@@ -13,9 +13,9 @@ const socket = system ? '/run/sid-judge.sock' : `/run/user/${uid}/sid-judge.sock
 const look = async () => { try { const room = await _openRaw({ socket, v, files: {}, talk: true }); await room.close(); return { ok: true, seen: room.ready.seen } } catch (e) { return { ok: false, why: `${e.message} ${e.detail || ''}`, log: e.log } } }
 
 const first = await look()
-if (first.ok) { console.log(`A room opens. In it: ${first.seen}`); process.exit(0) }
-console.log(`No room opens. ${first.why}\n${first.log || 'gVisor said nothing.'}`)
-if (!process.env.JUDGE_TEST_BREAK) process.exit(1)
+if (first.ok) console.log(`A room opens. In it: ${first.seen}`)
+else console.log(`No room opens. ${first.why}\n${first.log || 'gVisor said nothing.'}`)
+if (!process.env.JUDGE_TEST_BREAK) process.exit(first.ok ? 0 : 1)
 
 const warden = join(home, 'bin/warden.py'), script = readFileSync(warden, 'utf8'), unit = readFileSync(join(home, 'units/sid-judge@.service'), 'utf8')
 const place = system ? '/etc/systemd/system/sid-judge@.service' : join(homedir(), '.config/systemd/user/sid-judge@.service')
@@ -26,7 +26,12 @@ function service(text) {
 }
 const without = (...names) => unit.split('\n').filter((l) => !names.some((n) => l.startsWith(n))).join('\n')
 const same = (s) => s
-const tries = [
+// When it opens: which further locks does the service bear? They are only tried here; one that holds in both ways comes into the setup.
+const more = (...lines) => [lines.join(' '), unit.trimEnd() + '\n' + lines.join('\n') + '\n', same]
+const tries = first.ok ? [
+  more('RestrictAddressFamilies=AF_UNIX AF_NETLINK'), more('RestrictAddressFamilies=AF_UNIX'), more('RestrictSUIDSGID=yes'), more('ProtectHostname=yes'), more('ProtectKernelLogs=yes'),
+  more('ProtectProc=invisible'), more('ProtectKernelTunables=yes'), more('CapabilityBoundingSet='), more('PrivateDevices=yes'), more('UMask=0077'),
+] : [
   ['the service without its list of refused system calls', without('SystemCall'), same],
   ['the service without LockPersonality and RestrictRealtime', without('LockPersonality', 'RestrictRealtime'), same],
   ['the service without folders and network of its own', without('Private', 'Protect', 'Inaccessible', 'BindReadOnly'), same],
@@ -34,7 +39,7 @@ const tries = [
   ['gVisor reads files itself (directfs)', unit, (s) => s.replace('--directfs=false', '--directfs=true')],
   ['bubblewrap without a cgroup namespace', unit, (s) => s.replace("'--unshare-cgroup',", '')],
   ['bubblewrap as a plain user without capabilities', unit, (s) => s.replace("'--uid', '0', '--gid', '0', '--cap-add', 'ALL',", '')],
-  ['not tied to one core', unit, (s) => s.replace('os.sched_setaffinity(0, {core})', 'pass')],
+  ['not tied to its cores', unit, (s) => s.replace('os.sched_setaffinity(0, cores)', 'pass')],
 ]
 try {
   for (const [name, text, change] of tries) {
@@ -43,4 +48,4 @@ try {
     console.log(`TRIED ${name}: ${got.ok ? 'OPENS. ' + got.seen : 'no. ' + got.why.slice(0, 400)}`)
   }
 } finally { service(unit); writeFileSync(warden, script) }
-process.exit(1)
+process.exit(first.ok ? 0 : 1)
