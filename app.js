@@ -13,6 +13,7 @@ import { readBody as boardBody } from './controllers/games/board.js';
 import { readLike, readPlayed } from './controllers/games/counts.js';
 import { readers as playerReaders } from './controllers/player/index.js';
 import { smallBodies } from './services/limits/bodies.js';
+import { countCall } from './controllers/judge/index.js';
 import { door, playerDoor } from './services/player/door.js';
 
 const app = express();
@@ -29,7 +30,7 @@ app.use('/api/player', playerDoor);
 // Training on the server knows the same accounts. It also takes numbers as bytes, and pieces with a checksum.
 app.use('/api/ml', door({ types: /^application\/(json|octet-stream)\s*(;|$)/i, headers: ', Content-Encoding, X-Request-Id, X-Piece-Sum' }));
 // So does running a visitor's program.
-app.use('/api/judge', door());
+app.use('/api/judge', door(), countCall);
 app.use((req, res, next) => (res.locals.ownCors ? next() : siteCors(req, res, next)));
 
 // Gzip / deflate response compression. Browsers send `Accept-Encoding: gzip,

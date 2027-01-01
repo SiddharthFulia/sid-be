@@ -1,5 +1,6 @@
-// Who may press how often. The counters are those of the whole server (services/swarm/rateLimit.js), so a restart doesn't
-// begin them anew. What costs is the time of the processor, and that is known when a press is over, so it is counted then
+// Who may press how often. The counters of the presses are those of the whole server (services/swarm/rateLimit.js), so a
+// restart doesn't begin them anew. Those of a single minute stand in the memory of the API: whoever asks without end is told
+// no before anything else is done for them. What costs is the time of the processor, and that is known when a press is over, so it is counted then
 // and looked at before the next one.
 
 import { take, usedNow } from '../swarm/rateLimit.js';
@@ -12,17 +13,28 @@ const atMidnight = (now = Date.now()) => DAY - (now % DAY);
 const kindOf = (who) => (who.signedIn ? 'account' : 'guest');
 const many = (n, one, more = `${one}s`) => `${n.toLocaleString('en-US')} ${n === 1 ? one : more}`;
 
-/** Every request. bytes: what came with it. told: it wants to hear what happened with a run, and that one stream counts once. */
-export function takeCall(ip, { bytes = 0, told = false } = {}) {
-  const r = take([
-    { name: `judge:call:${ip}`, ms: MINUTE, limit: LIMITS.ipCalls },
-    ...(told ? [{ name: `judge:told:${ip}`, ms: MINUTE, limit: LIMITS.ipTold }] : []),
-    ...(told || bytes ? [{ name: `judge:bytes:${ip}`, ms: MINUTE, limit: LIMITS.ipBytes, cost: bytes }] : []),
-  ]);
-  if (!r.ok) throw new JudgeError(429, 'RATE_MINUTE', 'Too many requests at once. Give it a moment.', { retryAfterMs: r.retryAfterMs });
+const MANY = 20_000;
+/** One thing for each address, for a while. Full, it forgets everybody at once: that costs nobody anything. */
+class PerAddress {
+  #all = new Map();
+  get(ip, now) { const at = this.#all.get(ip); if (at && at.until <= now) { this.#all.delete(ip); return undefined; } return at; }
+  set(ip, at) { if (this.#all.size >= MANY && !this.#all.has(ip)) this.#all.clear(); this.#all.set(ip, at); return at; }
+}
+const minutes = new PerAddress(), noPress = new PerAddress();
+const minuteOf = (ip, now) => minutes.get(ip, now) ?? minutes.set(ip, { until: now + MINUTE, calls: 0, told: 0, bytes: 0 });
+
+/** Every request, before anything of it is read. press: it wants to get into the line. bytes: what comes with it. told: it wants to hear what happened with a run. */
+export function takeCall(ip, { press = false, bytes = 0, told = false } = {}, now = Date.now()) {
+  const at = minuteOf(ip, now), no = press && noPress.get(ip, now);
+  if (no) throw new JudgeError(429, no.code, no.message, { retryAfterMs: no.until - now });
+  const wants = at.calls + 1 > LIMITS.ipCalls || (told && at.told + 1 > LIMITS.ipTold) || ((told || bytes) && at.bytes + bytes > LIMITS.ipBytes);
+  if (wants) throw new JudgeError(429, 'RATE_MINUTE', 'Too many requests at once. Give it a moment.', { retryAfterMs: at.until - now });
+  at.calls += 1;
+  at.told += told ? 1 : 0;
+  at.bytes += bytes;
 }
 /** What a stream has sent, when it is over. It is never ended for this, but the next one may have to wait. */
-export const countBytes = (ip, bytes) => { take([{ name: `judge:bytes:${ip}`, ms: MINUTE, limit: Infinity, cost: bytes }]); };
+export const countBytes = (ip, bytes, now = Date.now()) => { minuteOf(ip, now).bytes += bytes; };
 
 /** Everything that is asked before a press gets into the line. Throws the sentence for the page. */
 export function takePress(who) {
@@ -39,7 +51,11 @@ export function takePress(who) {
     { name: `judge:${who.owner}`, ms: DAY,    limit: LIMITS.perDay[is],    why: `You have used today's ${many(LIMITS.perDay[is], 'run')}. They start again at midnight UTC.` },
     { name: `judge:${who.ip}`,    ms: DAY,    limit: LIMITS.ipPerDay,      why: 'Your network has used its runs for today. They start again at midnight UTC.' },
   ]);
-  if (!r.ok) throw new JudgeError(429, r.rule.ms === DAY ? 'RATE_DAY' : 'RATE_MINUTE', r.rule.why, { retryAfterMs: r.retryAfterMs });
+  if (r.ok) return;
+  const code = r.rule.ms === DAY ? 'RATE_DAY' : 'RATE_MINUTE';
+  // No press of this address can get in until then, whoever sends it.
+  if (r.rule.name === `judge:${who.ip}`) noPress.set(who.ip, { until: Date.now() + r.retryAfterMs, code, message: r.rule.why });
+  throw new JudgeError(429, code, r.rule.why, { retryAfterMs: r.retryAfterMs });
 }
 
 /** A press is over. What it needed counts for its visitor, for the address and for everybody. */
