@@ -1,0 +1,140 @@
+// Every number of this section. Each can be changed with an environment variable, and
+// GET /api/ml/status tells the page most of them. README.md has them as a table.
+
+import path from 'path';
+import { MB, int } from '../editor/config.js';
+
+const SECOND = 1000, MINUTE = 60 * SECOND;
+export const DAY = 24 * 60 * MINUTE;
+export { MB };
+const GB = 1024 * MB;
+
+// Who works without an account, and who is signed in.
+const mine = (name, guest, account, unit = 1) => ({ guest: int(`ML_GUEST_${name}`, guest) * unit, account: int(`ML_ACCOUNT_${name}`, account) * unit });
+
+export const LIMITS = {
+  runsPerMinute:  mine('RUNS_PER_MINUTE', 6, 6),
+  runsPerDay:     mine('RUNS_PER_DAY', 60, 120),
+  serverSeconds:  mine('SERVER_SECONDS_PER_DAY', 20 * 60, 40 * 60),      // time at work in a day
+  gpuSeconds:     mine('GPU_SECONDS_PER_DAY', 15 * 60, 30 * 60),
+  pieceBytes:     mine('PIECES_MB_PER_DAY', 4 * 1024, 12 * 1024, MB),
+  atOnce:         mine('AT_ONCE', 2, 3),                                 // waiting or running
+  paused:         mine('PAUSED', 2, 5),
+  bytes:          mine('MB', 40, 120, MB),
+  datasets:       mine('DATASETS', 10, 60),
+  runs:           mine('RUNS', 60, 400),
+  models:         mine('MODELS', 20, 100),
+  keepDays:       mine('KEEP_DAYS', 14, 365),                            // after the last use
+
+  // Everybody together
+  allPerMinute:   int('ML_ALL_RUNS_PER_MINUTE', 30),
+  allPerDay:      int('ML_ALL_RUNS_PER_DAY', 2000),
+  allServerSeconds: int('ML_ALL_SERVER_MINUTES_PER_DAY', 8 * 60) * 60,
+  allGpuSeconds:  int('ML_ALL_GPU_MINUTES_PER_DAY', 3 * 60) * 60,
+  allPieceBytes:  int('ML_ALL_PIECES_GB_PER_DAY', 150) * GB,
+  totalBytes:     int('ML_TOTAL_MB', 768) * MB,                          // the most; with little room on the disk it is less (limits.js)
+  ofFreeDisk:     0.25,                                                  // so much of what is free above the floor may be filled
+
+  // One address. Runs, time and pieces: twice those of a guest
+  callsPerMinute: int('ML_IP_CALLS_PER_MINUTE', 300),
+  triesPerMinute: int('ML_IP_TRIES_PER_MINUTE', 30),
+  piecesPerMinute: int('ML_IP_PIECES_PER_MINUTE', 1200),
+  ipBytesPerDay:  int('ML_IP_MB_PER_DAY', 200) * MB,
+  streamsPerIp:   int('ML_STREAMS_PER_IP', 12),
+
+  // What may be sent
+  packBytes:      int('ML_PACK_MB', 8) * MB,
+  jsonBytes:      1 * MB,
+  jsonParts:      50_000,
+  headBytes:      512 * 1024,                                            // of a pack: 1,000 columns with their classes
+  recipeBytes:    32 * 1024,
+  rows:           200_000,
+  columns:        1000,
+  classes:        200,
+  nameChars:      80,
+  labelChars:     120,                                                   // name of a column or class
+  largest:        1e15,
+  compare:        6,
+  page:           20,
+  pageMost:       50,
+
+  // What is kept of a run
+  eventBytes:     256 * 1024,
+  eventsBytes:    4 * MB,                                                // all of one run; then the pictures are left out
+  resultBytes:    1 * MB,
+  stateBytes:     8 * MB,
+  keepBytes:      24 * MB,                                               // of a pause, as JSON: the model and the rows for its scores
+  curvePoints:    1000,
+  eventHours:     int('ML_EVENT_HOURS', 24),                             // after that a finished run has its result and curves, not every event
+  lookCells:      20_000,                                                // rows × features of a run that may be watched
+};
+
+// What both places have in common. A run with a file gives its place back while others wait, and goes on later.
+const place = (name, { runMs, streamMs, sliceMs, ops, cells, queue, waitMs }) => ({
+  runMs:          int(`ML_${name}_RUN_MS`, runMs),
+  streamMs:       int(`ML_${name}_STREAM_MS`, streamMs),                 // a run with a file, in all
+  sliceMs:        int(`ML_${name}_SLICE_MS`, sliceMs),
+  ops:            int(`ML_${name}_OPS`, ops),
+  cells:          int(`ML_${name}_CELLS`, cells),                        // rows × features of a sample set
+  queue:          int(`ML_${name}_QUEUE`, queue),
+  doorMs:         int(`ML_${name}_DOOR_MS`, 30 * MINUTE),                // nobody is let into a line that is longer than this
+  waitMs:         int(`ML_${name}_WAIT_MS`, waitMs),                     // for the first start, then it ends as WAITED
+});
+
+// The server: one child process at a time (lane.js).
+export const SERVER = {
+  ...place('SERVER', { runMs: 5 * MINUTE, streamMs: 15 * MINUTE, sliceMs: 2 * MINUTE, ops: 300_000_000_000, cells: 20_000_000, queue: 20, waitMs: 90 * MINUTE }),
+  planBytes:      int('ML_SERVER_PLAN_MB', 200) * MB,                    // what model.cost() and the data may need
+  memoryBytes:    int('ML_SERVER_MEMORY_MB', 300) * MB,                  // the whole process is ended above this
+  heapMb:         int('ML_SERVER_HEAP_MB', 220),
+  attempts:       2,                                                     // a restart of the server in the middle of it is one
+  stopMs:         int('ML_STOP_MS', 700),                                // then it is ended the hard way
+  startMs:        int('ML_START_MS', 30 * SECOND),                       // to load the code and make the numbers
+  scoreMs:        int('ML_SCORE_MS', 45 * SECOND),                       // kept of runMs for the scores at the end
+};
+
+// The graphics card of the PC (card.js).
+export const CARD = {
+  ...place('GPU', { runMs: 10 * MINUTE, streamMs: 30 * MINUTE, sliceMs: 3 * MINUTE, ops: 100_000_000_000_000, cells: 200_000_000, queue: 10, waitMs: 120 * MINUTE }),
+  busyMs:         int('ML_GPU_BUSY_MS', 10 * MINUTE),                    // waiting for a card that does something else, or is off
+  memoryBytes:    int('ML_GPU_MEMORY_MB', 3072) * MB,
+  temperature:    int('ML_GPU_TEMPERATURE', 83),
+  onMs:           int('ML_GPU_ON_MS', 60 * SECOND),                      // after a beat
+  silentMs:       int('ML_GPU_SILENT_MS', 45 * SECOND),                  // a run without a word from the worker is lost
+  packBytes:      int('ML_GPU_PACK_MB', 40) * MB,                        // larger sample sets are made on the PC
+  makeMs:         60 * SECOND,
+  pollMs:         int('ML_GPU_POLL_MS', 10 * SECOND),                    // a piece is waited for so long in one request
+};
+
+// A file of any size comes in pieces (window.js, feed.js).
+export const PIECES = {
+  rows:           65_536,
+  bytes:          4 * MB,                                                // the numbers of X in one piece
+  headBytes:      64 * 1024,
+  windowBytes:    int('ML_WINDOW_MB', 64) * MB,                          // of a run at work, here or on the way
+  aheadBytes:     int('ML_AHEAD_MB', 16) * MB,                           // of the next one in line
+  most:           16,                                                    // pieces in one window
+  atOnce:         int('ML_PIECES_AT_ONCE', 4),                           // on their way for one run
+  lateMs:         int('ML_PIECE_LATE_MS', 20 * SECOND),                  // the next piece has to be here by then
+  firstMs:        int('ML_PIECE_FIRST_MS', 5 * SECOND),                  // the first byte of the first one, when the slot is empty
+  stillMs:        int('ML_PIECE_STILL_MS', 10 * SECOND),                 // every so often at least stillBytes of a piece have to come
+  stillBytes:     int('ML_PIECE_STILL_KB', 160) * 1024,                  // 16 KB a second
+  endMs:          int('ML_PIECE_END_MS', 90 * SECOND),                   // and nobody needs longer than this for one
+  lates:          3,                                                     // in a row, then the run pauses
+  forgiven:       32,                                                    // pieces learned since the last time it was late
+  awayMs:         int('ML_AWAY_MS', 10 * SECOND),
+  keepMs:         int('ML_KEEP_MS', 30 * SECOND),
+  feedMs:         int('ML_FEED_MS', 5 * SECOND),                         // the same wish is said again
+  pausedMs:       int('ML_PAUSED_MS', 3 * DAY),
+  attempts:       8,                                                     // restarts in the middle of one run
+  passes:         50,
+  parts:          1_000_000,
+  fileRows:       20_000_000_000,
+};
+
+// Nobody's second run is overtaken by new people for longer than this (line.js).
+export const AGED_MS = int('ML_AGED_MS', 10 * MINUTE);
+
+export const DATA_DIR = path.resolve(process.env.ML_DATA_DIR || path.join(process.cwd(), 'data', 'ml'));
+/** Models of the tests, never on the live server. Every folder in there has a model.js, as in shared/models. */
+export const TEST_MODELS = process.env.NODE_ENV !== 'production' && process.env.ML_TEST_MODELS ? path.resolve(process.env.ML_TEST_MODELS) : null;

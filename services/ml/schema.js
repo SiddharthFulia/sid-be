@@ -1,0 +1,231 @@
+// The tables of this section, in two files.
+//
+//   data/sid.db           ml_*: whose it is, names, settings, scores, sizes. The server keeps copies of this file
+//                         (services/dbCopies), so a deleted name stays in those for up to three days.
+//   data/ml/private.db    the numbers: rows of data sets, what a run was given, its events, its result, the trained
+//                         model. No copy is made of it: what is deleted is gone, and its room is counted once.
+//
+// Whatever lies in the second file is only reached through its line in the first, where the owner stands. So a line
+// that is gone there means that nobody can open the numbers any more. Two files can't change in one step, and the
+// process may die between them. That is what ml_gone is for: in the same step in which a line goes, a trigger writes
+// its id there, also for lines that go because their data set or their account went. Then the numbers are removed, and
+// the id after them. For something new it is the other way round: its id stands in ml_gone first, for ten minutes from
+// then on, and is taken out in the step that makes its line. Whatever happens in between, clear() finds it.
+//
+// The tables are only made after a good copy of the database, like those of the players. Until then every address
+// here says 503, and the rest of the server doesn't notice.
+
+import fs from 'fs';
+import path from 'path';
+import Database from 'better-sqlite3';
+import logger from '../../helpers/logger.js';
+import { db } from '../aiVideo/db.js';
+import { mayAddTables } from '../dbCopies/index.js';
+import { DATA_DIR } from './config.js';
+import { notYet } from './errors.js';
+import { QUERIES } from './queries.js';
+import { PRIVATE } from './private.js';
+
+const ID = 'TEXT NOT NULL CHECK (length(id) = 22)';
+const SIZE = 'INTEGER NOT NULL CHECK (bytes >= 0)';
+// ml_room counts what everybody has, by triggers, so that no sum has to walk through a table. The line with owner ''
+// is everybody together. Who has nothing has no line.
+const counted = (table, what) => `
+  CREATE TRIGGER IF NOT EXISTS ${table}_came AFTER INSERT ON ${table} BEGIN
+    INSERT INTO ml_room (owner) VALUES (NEW.owner), ('') ON CONFLICT (owner) DO NOTHING;
+    UPDATE ml_room SET bytes = bytes + NEW.bytes, ${what} = ${what} + 1 WHERE owner IN (NEW.owner, '');
+  END;
+  CREATE TRIGGER IF NOT EXISTS ${table}_went AFTER DELETE ON ${table} BEGIN
+    INSERT INTO ml_gone (id, due) VALUES (OLD.id, 0) ON CONFLICT (id) DO UPDATE SET due = 0;
+    UPDATE ml_room SET bytes = bytes - OLD.bytes, ${what} = ${what} - 1 WHERE owner IN (OLD.owner, '');
+  END;
+  CREATE TRIGGER IF NOT EXISTS ${table}_grew AFTER UPDATE OF bytes, owner ON ${table} WHEN NEW.bytes <> OLD.bytes OR NEW.owner <> OLD.owner BEGIN
+    INSERT INTO ml_room (owner) VALUES (NEW.owner) ON CONFLICT (owner) DO NOTHING;
+    UPDATE ml_room SET bytes = bytes - OLD.bytes, ${what} = ${what} - 1 WHERE owner IN (OLD.owner, '');
+    UPDATE ml_room SET bytes = bytes + NEW.bytes, ${what} = ${what} + 1 WHERE owner IN (NEW.owner, '');
+  END;`;
+/** Who stands in the line or works. A paused run doesn't. */
+export const ACTIVE = "status IN ('queued', 'feeding', 'running')";
+
+const SCHEMA = `
+  CREATE TABLE IF NOT EXISTS ml_gone (
+    id         ${ID} PRIMARY KEY,
+    due        INTEGER NOT NULL                 -- may be cleared from then on
+  ) WITHOUT ROWID;
+  CREATE INDEX IF NOT EXISTS idx_ml_gone_due ON ml_gone(due);
+
+  CREATE TABLE IF NOT EXISTS ml_room (
+    owner      TEXT    PRIMARY KEY NOT NULL,
+    bytes      INTEGER NOT NULL DEFAULT 0,
+    datasets   INTEGER NOT NULL DEFAULT 0,
+    runs       INTEGER NOT NULL DEFAULT 0,
+    models     INTEGER NOT NULL DEFAULT 0
+  ) WITHOUT ROWID;
+  CREATE TRIGGER IF NOT EXISTS ml_room_empty AFTER UPDATE ON ml_room
+    WHEN NEW.owner <> '' AND NEW.datasets = 0 AND NEW.runs = 0 AND NEW.models = 0 BEGIN DELETE FROM ml_room WHERE owner = NEW.owner; END;
+
+  -- owner: 'a:' and the number of an account, or 'k:' and a hash of the key of a browser. Everywhere here.
+  CREATE TABLE IF NOT EXISTS ml_datasets (
+    id         ${ID} PRIMARY KEY,
+    owner      TEXT    NOT NULL,
+    name       TEXT    NOT NULL,
+    source     TEXT    NOT NULL,
+    rows       INTEGER NOT NULL,
+    columns    INTEGER NOT NULL,
+    bytes      ${SIZE},
+    createdAt  INTEGER NOT NULL,
+    updatedAt  INTEGER NOT NULL,
+    endsAt     INTEGER NOT NULL                 -- goes by itself then, moved on by every use
+  ) WITHOUT ROWID;
+  CREATE INDEX IF NOT EXISTS idx_ml_datasets_owner ON ml_datasets(owner, createdAt, id);
+  CREATE INDEX IF NOT EXISTS idx_ml_datasets_ends  ON ml_datasets(endsAt);
+
+  CREATE TABLE IF NOT EXISTS ml_runs (
+    id         ${ID} PRIMARY KEY,
+    owner      TEXT    NOT NULL,
+    ipHash     TEXT,                            -- for the limits, gone when the run is over
+    request    TEXT,                            -- the same order twice is one run
+    name       TEXT,
+    model      TEXT    NOT NULL,
+    way        TEXT,
+    params     TEXT    NOT NULL,                -- JSON, as it really runs
+    seed       INTEGER NOT NULL,
+    lane       TEXT    NOT NULL CHECK (lane IN ('server', 'gpu')),
+    look       INTEGER NOT NULL DEFAULT 0,
+    kind       TEXT    NOT NULL CHECK (kind IN ('set', 'dataset', 'own', 'file', 'none')),
+    setId      TEXT,
+    options    TEXT,                            -- JSON { rows, seed, noise } of a sample set
+    datasetId  TEXT    REFERENCES ml_datasets(id) ON DELETE CASCADE,
+    rows       INTEGER NOT NULL,
+    columns    INTEGER NOT NULL,
+    classes    INTEGER NOT NULL DEFAULT 0,
+    fromRows   INTEGER,                         -- of so many rows these are a sample
+    print      TEXT,                            -- a file: a hash of its size, date and first megabyte
+    passes     INTEGER NOT NULL DEFAULT 0,
+    parts      INTEGER NOT NULL DEFAULT 0,
+    pass       INTEGER NOT NULL DEFAULT 0,      -- learned up to here when it was last kept
+    part       INTEGER NOT NULL DEFAULT 0,
+    status     TEXT    NOT NULL CHECK (status IN ('queued', 'feeding', 'running', 'paused', 'done', 'failed', 'stopped')),
+    queuedAt   INTEGER NOT NULL,                -- its place in the line is counted from here
+    attempt    INTEGER NOT NULL DEFAULT 0,
+    late       INTEGER NOT NULL DEFAULT 0,
+    pauses     INTEGER NOT NULL DEFAULT 0,      -- how often it gave its place back
+    why        TEXT,                            -- it is paused
+    until      INTEGER,
+    ops        REAL    NOT NULL DEFAULT 0,      -- steps of arithmetic, about: for the estimate of the wait
+    phase      TEXT,
+    step       INTEGER NOT NULL DEFAULT 0,
+    steps      INTEGER NOT NULL DEFAULT 0,
+    scores     TEXT,
+    code       TEXT,
+    bytes      ${SIZE},
+    memory     INTEGER NOT NULL DEFAULT 0,
+    temperature REAL,
+    ms         INTEGER NOT NULL DEFAULT 0,
+    workerId   TEXT,
+    createdAt  INTEGER NOT NULL,
+    startedAt  INTEGER,
+    finishedAt INTEGER,
+    endsAt     INTEGER NOT NULL
+  ) WITHOUT ROWID;
+  CREATE INDEX IF NOT EXISTS idx_ml_runs_owner    ON ml_runs(owner, createdAt, id);
+  CREATE INDEX IF NOT EXISTS idx_ml_runs_model    ON ml_runs(owner, model, createdAt, id);
+  CREATE INDEX IF NOT EXISTS idx_ml_runs_dataset  ON ml_runs(datasetId, createdAt, id) WHERE datasetId IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS idx_ml_runs_ends     ON ml_runs(endsAt);
+  CREATE INDEX IF NOT EXISTS idx_ml_runs_finished ON ml_runs(finishedAt) WHERE finishedAt IS NOT NULL;
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_ml_runs_request ON ml_runs(owner, request) WHERE request IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS idx_ml_runs_line     ON ml_runs(lane, queuedAt, id) WHERE ${ACTIVE};
+  CREATE INDEX IF NOT EXISTS idx_ml_runs_paused   ON ml_runs(until) WHERE status = 'paused';
+  CREATE INDEX IF NOT EXISTS idx_ml_runs_busy     ON ml_runs(owner) WHERE ${ACTIVE};
+  CREATE INDEX IF NOT EXISTS idx_ml_runs_address  ON ml_runs(ipHash) WHERE ${ACTIVE};
+
+  CREATE TABLE IF NOT EXISTS ml_models (
+    id         ${ID} PRIMARY KEY,
+    runId      TEXT    NOT NULL UNIQUE REFERENCES ml_runs(id) ON DELETE CASCADE,
+    owner      TEXT    NOT NULL,
+    name       TEXT,
+    model      TEXT    NOT NULL,
+    bytes      ${SIZE},
+    createdAt  INTEGER NOT NULL
+  ) WITHOUT ROWID;
+  CREATE INDEX IF NOT EXISTS idx_ml_models_owner ON ml_models(owner, createdAt, id);
+  CREATE INDEX IF NOT EXISTS idx_ml_models_model ON ml_models(owner, model, createdAt, id);
+
+  -- What the owner of the site sees: counts of a day, nothing of anybody.
+  CREATE TABLE IF NOT EXISTS ml_days (
+    day        TEXT    NOT NULL CHECK (length(day) = 10),
+    model      TEXT    NOT NULL,
+    lane       TEXT    NOT NULL,
+    ending     TEXT    NOT NULL,                -- done, stopped, or the code of what went wrong
+    runs       INTEGER NOT NULL,
+    ms         INTEGER NOT NULL,
+    waitedMs   INTEGER NOT NULL,
+    memory     INTEGER NOT NULL,                -- the most
+    temperature REAL,                           -- the highest
+    PRIMARY KEY (day, model, lane, ending)
+  ) WITHOUT ROWID;
+  ${counted('ml_datasets', 'datasets')}
+  ${counted('ml_runs', 'runs')}
+  ${counted('ml_models', 'models')}
+`;
+
+const OWN = JSON.stringify([...SCHEMA.matchAll(/CREATE (?:TABLE|INDEX|TRIGGER) IF NOT EXISTS (\w+)/g)].map(([, name]) => name));
+const missing = db.prepare('SELECT COUNT(*) FROM json_each(?) WHERE value NOT IN (SELECT name FROM sqlite_master)').pluck();
+
+const ready = (where, sql) => Object.fromEntries(Object.entries(sql).map(([name, text]) => [name, where.prepare(text)]));
+
+/**
+ * The file with the numbers. secure_delete: a deleted page is filled with zeros at once, so the numbers are gone from
+ * the file when the answer "deleted" goes out. VACUUM would do that too, but it writes the whole file anew, needs the
+ * room twice, and nobody is answered meanwhile. The empty pages are given back to the disk in small steps instead
+ * (auto_vacuum = INCREMENTAL, see private.js). What lay in the log of this file goes when the log is emptied, right after.
+ */
+function openPrivate() {
+  fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
+  const own = new Database(path.join(DATA_DIR, 'private.db'));
+  own.pragma('page_size = 8192');
+  own.pragma('auto_vacuum = INCREMENTAL');      // both count only before the first table
+  own.pragma('journal_mode = WAL');
+  own.pragma('synchronous = NORMAL');
+  own.pragma('secure_delete = ON');
+  own.exec(`
+    CREATE TABLE IF NOT EXISTS rows    (id TEXT PRIMARY KEY NOT NULL, head TEXT NOT NULL, recipe TEXT, body BLOB NOT NULL);
+    CREATE TABLE IF NOT EXISTS inputs  (id TEXT PRIMARY KEY NOT NULL, head TEXT NOT NULL, body BLOB NOT NULL);
+    CREATE TABLE IF NOT EXISTS events  (id TEXT NOT NULL, seq INTEGER NOT NULL, at INTEGER NOT NULL, type TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY (id, seq));
+    CREATE TABLE IF NOT EXISTS results (id TEXT PRIMARY KEY NOT NULL, result TEXT, curves TEXT, note TEXT);
+    CREATE TABLE IF NOT EXISTS keeps   (id TEXT PRIMARY KEY NOT NULL, pass INTEGER NOT NULL, part INTEGER NOT NULL, body BLOB NOT NULL);
+    CREATE TABLE IF NOT EXISTS states  (id TEXT PRIMARY KEY NOT NULL, body BLOB NOT NULL);
+  `);
+  return own;
+}
+
+let open = null, questions = null, failed = null;
+/** The questions to sid.db, or null. They work even when the file with the numbers can't be opened: an account has to be deletable then too. */
+export const lines = () => { available(); return questions; };
+/** Is everything there? Makes what is missing as soon as that is allowed. */
+export function available() {
+  if (open) return true;
+  if (failed && Math.abs(Date.now() - failed.at) < 60_000) return false;
+  let own = null;
+  try {
+    if (missing.get(OWN)) {
+      if (!mayAddTables()) return false;
+      db.transaction(() => db.exec(SCHEMA)).immediate();
+      logger.info('Machine learning: the tables could be made after a good copy');
+    }
+    questions ??= ready(db, QUERIES);
+    own = openPrivate();
+    open = { q: questions, p: ready(own, PRIVATE), own };
+  } catch (err) {
+    own?.close();
+    if (failed?.message !== err.message) logger.error('The tables of the machine learning section could not be made or opened, it stays off', err.message);
+    failed = { at: Date.now(), message: err.message };
+  }
+  return open !== null;
+}
+/** { q: the questions to sid.db, p: those to private.db, own: that file }, or a refusal. */
+export function tables() {
+  if (!available()) throw notYet();
+  return open;
+}
+export { db };
