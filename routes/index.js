@@ -45,6 +45,7 @@ import editorRoutes        from './editor/index.js';
 import toolboxRoutes       from './toolbox/index.js';
 import labRoutes           from './lab/index.js';
 import playerRoutes        from './player/index.js';
+import mlRoutes            from './ml/index.js';
 
 const router = Router();
 
@@ -86,5 +87,6 @@ router.use('/', editorRoutes);
 router.use('/', toolboxRoutes);
 router.use('/', labRoutes);
 router.use('/', playerRoutes);
+router.use('/', mlRoutes);
 
 export default router;

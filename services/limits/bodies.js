@@ -68,9 +68,10 @@ const readForm = express.urlencoded({ extended: true, limit: SMALL });
 const plain = (path) => path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/:\w+/g, '[^/]+');
 const OWN = Object.keys(LARGE).map((at) => at.split(' ')).map(([method, path]) => [method, new RegExp(`^/api${plain(path)}/?$`, 'i')]);
 const FROM_WORKER = new RegExp(`^/api${WORKER}/`, 'i');
+const ML = /^\/api\/ml\//i;                // reads its bodies itself, as bytes (services/ml/body.js)
 
 /** Does the route read this one? For the parsers in app.js that stand before the one for everything. */
-export const readsItself = (req) => FROM_WORKER.test(req.baseUrl + req.path) || OWN.some(([method, path]) => method === req.method && path.test(req.baseUrl + req.path));
+export const readsItself = (req) => FROM_WORKER.test(req.baseUrl + req.path) || ML.test(req.baseUrl + req.path) || OWN.some(([method, path]) => method === req.method && path.test(req.baseUrl + req.path));
 
 /** For app.js: every body that no route reads for itself. A route that is missed here only gets the small limit. */
 export const smallBodies = [(req, res, next) => (readsItself(req) ? next() : readSmall(req, res, next)), readForm, sayTooMuch];

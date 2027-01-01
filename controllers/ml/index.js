@@ -1,0 +1,174 @@
+// HTTP side of the machine learning section. The contract is services/ml/README.md. Nothing of what a visitor
+// sent or trained is ever logged here: a log line has the code of a fault and nothing else.
+
+import logger from '../../helpers/logger.js';
+import { refuse } from '../../helpers/refuse.js';
+import { isTangled } from '../../helpers/jsonShape.js';
+import { holdMemory } from '../../services/limits/atOnce.js';
+import { NoRoom } from '../../services/diskRoom.js';
+import { readAway, readBody, sizeFor } from '../../services/ml/body.js';
+import { LIMITS, PIECES } from '../../services/ml/config.js';
+import * as datasets from '../../services/ml/datasets.js';
+import { MlError, invalid } from '../../services/ml/errors.js';
+import { idIn, named, runIn, runInPack } from '../../services/ml/input.js';
+import { takeCall } from '../../services/ml/limits.js';
+import { samples } from '../../services/ml/models.js';
+import { checkNumbers, unpack } from '../../services/ml/pack.js';
+import * as runs from '../../services/ml/runs.js';
+import { shownOf } from '../../services/ml/line.js';
+import { runOf } from '../../services/ml/store.js';
+import { eventsAfter, frame, isEnd, listen } from '../../services/ml/stream.js';
+import { mustBe, person } from '../../services/ml/who.js';
+import { tables } from '../../services/ml/schema.js';
+
+const ok = (res, data, status = 200) => res.status(status).json({ status: true, message: 'ok', data });
+
+/** Every step of every route: a refusal is a sentence, anything else is a fault without details. */
+export const safely = (what) => async (req, res, next) => {
+  try {
+    // Without the door in front (app.js) anybody's page could ask: then nothing works.
+    if (!res.locals.playerDoor) throw new Error('the door is missing');
+    return await what(req, res, next);
+  } catch (err) { return fault(err, req, res); }
+};
+async function fault(err, req, res) {
+  if (res.headersSent) { res.destroy(); return undefined; }
+  if (req.destroyed && !req.readableEnded) return undefined;
+  // A body without a length comes from no browser. Nobody reads it to its end.
+  if (!req.readableEnded && req.headers['transfer-encoding']) { res.setHeader('Connection', 'close'); res.once('finish', () => req.destroy()); } else await readAway(req);
+  if (err instanceof MlError || err instanceof NoRoom) return refuse(res, err.status, err.code, err.message, err.more);
+  logger.error(`machine learning: ${req.method} ${req.route?.path ?? ''}`, err.code ?? err.message);
+  return refuse(res, 500, 'FAILED', 'That did not work. Try again in a minute.');
+}
+
+// ── Before the body is read ─────────────────────────────────────
+
+export const known = safely((req, res, next) => { const who = mustBe(req, res); takeCall(who.ip); tables(); res.locals.who = who; next(); });
+const TYPE = /^application\/octet-stream/i;
+export const isPack = (req) => TYPE.test(req.headers['content-type'] ?? '');
+
+async function bytes(req, most) { return readBody(req, sizeFor(req, most)); }
+async function json(req, most) {
+  if (!Number(req.headers['content-length']) && !req.headers['transfer-encoding']) return {};
+  const body = await bytes(req, most);
+  if (isTangled(body, { deep: 20, parts: LIMITS.jsonParts })) throw invalid('body', 'The order could not be read.');
+  let value;
+  try { value = JSON.parse(body); } catch { throw invalid('body', 'The order could not be read.'); }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw invalid('body', 'The order could not be read.');
+  return value;
+}
+/** Large bodies ask for their memory first (services/limits/atOnce.js). */
+export const holdPack = (req, res, next) => (isPack(req) ? holdMemory(datasets.MOST)(req, res, next) : next());
+
+const answer = (what) => safely((req, res) => what(req, res, res.locals.who));
+const small = (what) => answer(async (req, res, who) => what(req, res, who, await json(req, 64 * 1024)));
+const runId = (req) => idIn(req.params.id, 'This run'), dataId = (req) => idIn(req.params.id, 'This data set'), modelId = (req) => idIn(req.params.id, 'This model');
+
+// ── Status and sample sets: for everybody ───────────────────────
+
+export const getStatus = safely((req, res) => { const who = person(req, res); if (who) takeCall(who.ip); return ok(res, runs.status(who)); });
+export const getSets = safely(async (_req, res) => {
+  const { SETS } = await samples();
+  res.setHeader('Cache-Control', 'private, max-age=3600');
+  return ok(res, { items: SETS.map(({ id, title, task, usual, rows, features, classes, only }) => ({ id, title, task, rows: usual, features, classes, most: rows, ...(only && { only }) })) });
+});
+
+// ── Runs ────────────────────────────────────────────────────────
+
+export const postRun = answer(async (req, res, who) => {
+  let order;
+  if (isPack(req)) {
+    const pack = unpack(await bytes(req, datasets.MOST));
+    checkNumbers(pack.X);
+    if (pack.y) checkNumbers(pack.y);
+    order = runInPack(pack);
+  } else order = runIn(await json(req, LIMITS.jsonBytes));
+  return ok(res, { run: await runs.create(who, order) }, 202);
+});
+export const getRuns = answer((req, res, who) => ok(res, runs.list(who, req.query)));
+export const getCompare = answer((req, res, who) => ok(res, runs.compare(who, req.query.ids)));
+export const getRun = answer((req, res, who) => ok(res, { run: runs.one(who, runId(req)) }));
+export const patchRun = small((req, res, who, body) => ok(res, { run: runs.name(who, runId(req), named(body.name)) }));
+export const deleteRun = answer((req, res, who) => { runs.remove(who, runId(req)); return ok(res, { deleted: true }); });
+export const postStop = answer((req, res, who) => ok(res, { run: runs.stop(who, runId(req)) }));
+export const postPause = answer((req, res, who) => ok(res, { run: runs.pause(who, runId(req)) }));
+export const postResume = small((req, res, who, body) => ok(res, { run: runs.resume(who, runId(req), body) }));
+export const postMove = small(async (req, res, who, body) => ok(res, { run: await runs.move(who, runId(req), body.where) }));
+const count = (v) => (/^\d{1,7}$/.test(v) ? Number(v) : NaN);
+export const putPiece = answer(async (req, res, who) => {
+  const pass = count(req.params.pass), part = count(req.params.part);
+  if (!(pass < PIECES.passes) || !(part < PIECES.parts)) throw invalid('piece', 'There is no such piece.');
+  return ok(res, await runs.piece(req, who, runId(req), pass, part));
+});
+
+// ── Models ──────────────────────────────────────────────────────
+
+const raw = (res, body) => { res.setHeader('Content-Type', 'application/json; charset=utf-8'); return res.end(Buffer.concat([Buffer.from('{"status":true,"message":"ok","data":'), body, Buffer.from('}')])); };
+export const getRunModel = answer((req, res, who) => raw(res, runs.modelOfRun(who, runId(req))));
+export const getModels = answer((req, res, who) => ok(res, runs.models(who, req.query)));
+export const getModel = answer((req, res, who) => raw(res, runs.model(who, modelId(req))));
+export const patchModel = small((req, res, who, body) => ok(res, { model: runs.nameModel(who, modelId(req), named(body.name)) }));
+export const deleteModel = answer((req, res, who) => { runs.removeModel(who, modelId(req)); return ok(res, { deleted: true }); });
+
+// ── Data sets ───────────────────────────────────────────────────
+
+export const postDataset = answer(async (req, res, who) => {
+  if (!isPack(req)) throw invalid('pack', 'A data set is sent as a pack.');
+  return ok(res, { dataset: datasets.add(who, await bytes(req, datasets.MOST)) }, 201);
+});
+export const getDatasets = answer((req, res, who) => ok(res, datasets.list(who, req.query)));
+export const getDataset = answer((req, res, who) => ok(res, { dataset: datasets.one(who, dataId(req)) }));
+export const getRows = answer((req, res, who) => { const body = datasets.rows(who, dataId(req)); res.setHeader('Content-Type', 'application/octet-stream'); return res.end(body); });
+export const patchDataset = small((req, res, who, body) => ok(res, { dataset: datasets.change(who, dataId(req), body) }));
+export const deleteDataset = answer((req, res, who) => ok(res, { deleted: true, ...datasets.remove(who, dataId(req)) }));
+
+// ── Events ──────────────────────────────────────────────────────
+
+const BEAT_MS = 15_000, UNREAD = 2 * 1024 * 1024;                      // whoever reads so slowly comes back later and goes on
+const open = new Map(), streams = new Set();                           // address -> how many
+export function closeStreams() { for (const end of [...streams]) end(); }
+
+export const getEvents = answer(async (req, res, who) => {
+  const id = runId(req);
+  runOf(who.owner, id);
+  const { ip } = who, now = open.get(ip) ?? 0;
+  if (now >= LIMITS.streamsPerIp) throw new MlError(429, 'RATE_MINUTE', 'Too many open tabs are listening. Close one and try again.', { retryAfterMs: 5000 });
+  open.set(ip, now + 1);
+  let deaf = null, timer = null;
+  const over = () => {
+    if (!streams.delete(over)) return;
+    deaf?.();
+    clearInterval(timer);
+    const left = open.get(ip) - 1;
+    if (left > 0) open.set(ip, left); else open.delete(ip);
+    res.end();
+  };
+  streams.add(over);
+  res.once('close', over);
+  res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
+  res.write(': hello\n\n');
+
+  let last = Math.max(0, parseInt(req.query.after ?? req.headers['last-event-id'], 10) || 0);
+  const tell = (event) => {
+    if (event.seq !== null) { if (event.seq <= last) return; last = event.seq; }
+    res.write(frame(event));
+    if (isEnd(event.type)) over(); else if (res.writableLength > UNREAD) over();
+  };
+  // What was missed, as fast as it is read. Between the last look and listen() nothing can happen.
+  for (;;) {
+    const list = eventsAfter(id, last, 50);
+    if (!list.length) break;
+    for (const event of list) tell(event);
+    if (!streams.has(over)) return;
+    if (res.writableNeedDrain) await new Promise((r) => { res.once('drain', r); res.once('close', r); });
+    if (!streams.has(over)) return;
+  }
+  const at = runOf(who.owner, id);
+  if (at.finishedAt) { over(); return; }
+  deaf = listen(id, (event) => { if (event) tell(event); else over(); });
+  timer = setInterval(() => res.write(': hb\n\n'), BEAT_MS);
+  timer.unref();
+  const { position, inLine, estimateMs, feed } = shownOf(at), say = (type, fields) => tell({ seq: null, type, at: Date.now(), body: JSON.stringify(fields) });
+  if (position) say('run.place', { position, inLine, estimateMs });
+  if (feed) say('run.feed', feed);
+});

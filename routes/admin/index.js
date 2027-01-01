@@ -23,6 +23,7 @@ import { getApiGuide, getApiLive } from '../../controllers/admin/apiGuide.js';
 import { getRooms, getRoomMatches, searchRoomMatches, getRoomDays, deleteRoom, postRemoveName } from '../../controllers/admin/rooms.js';
 import { getBoards, getBoardLines, deleteBoardLine } from '../../controllers/admin/scoreboards.js';
 import { getPlayCounts, getPlayCountsOf } from '../../controllers/admin/playCounts.js';
+import { getMl } from '../../controllers/admin/ml.js';
 import { getPlayers, searchPlayers, getPlayersSummary, getPlayer, deletePlayer } from '../../controllers/admin/players.js';
 
 const router = Router();
@@ -34,6 +35,7 @@ router.post('/admin/disk-stats/measure', requireVault, postMeasureDisk);
 router.get( '/admin/mesh-stats',   requireVault, getMeshStats);
 router.get( '/admin/queues',       requireVault, getQueueStats);
 router.get( '/admin/workers',      requireVault, getWorkers);
+router.get( '/admin/ml',           requireVault, getMl);
 router.get( '/admin/activity',     requireVault, getActivityTimeseries);
 router.post('/admin/queues/purge', requireVault, postPurgeQueue);
 

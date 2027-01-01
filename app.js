@@ -13,7 +13,7 @@ import { readBody as boardBody } from './controllers/games/board.js';
 import { readLike, readPlayed } from './controllers/games/counts.js';
 import { readers as playerReaders } from './controllers/player/index.js';
 import { smallBodies } from './services/limits/bodies.js';
-import { playerDoor } from './services/player/door.js';
+import { door, playerDoor } from './services/player/door.js';
 
 const app = express();
 
@@ -26,6 +26,8 @@ const corsOptions = NODE_ENV === 'production'
 // The accounts of the players have a cookie, and so stricter rules of their own.
 const siteCors = cors(corsOptions);
 app.use('/api/player', playerDoor);
+// Training on the server knows the same accounts. It also takes numbers as bytes, and pieces with a checksum.
+app.use('/api/ml', door({ types: /^application\/(json|octet-stream)\s*(;|$)/i, headers: ', Content-Encoding, X-Request-Id, X-Piece-Sum' }));
 app.use((req, res, next) => (res.locals.ownCors ? next() : siteCors(req, res, next)));
 
 // Gzip / deflate response compression. Browsers send `Accept-Encoding: gzip,
@@ -46,6 +48,7 @@ const NO_COMPRESSION_PATHS = [
   /^\/api\/events\//,                              // SSE — server-sent events
   /^\/api\/agents\/[^/]+\/stream$/,                // SSE — agent output stream
   /^\/api\/swarm\/runs\/[^/]+\/events$/,            // SSE — agent chat
+  /^\/api\/ml\/runs\/[^/]+\/events$/,               // SSE — training
   /^\/api\/city-graphs\/[^/]+\/graph\.json\.gz$/,  // pre-gzipped BLOB (manual header)
   /^\/api\/qr-saves\/[^/]+$/,                      // base64 png_data_url — poor ratio
   /^\/api\/job-logs\//,                            // polled at 500 ms — keep raw

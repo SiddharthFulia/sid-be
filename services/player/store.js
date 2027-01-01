@@ -18,6 +18,7 @@ import { mayAddTables } from '../dbCopies/index.js';
 import { assertRoom } from '../diskRoom.js';
 import { overwriting } from '../overwriting.js';
 import { forgetPlayer, likedBy, whoHash } from '../games/likes.js';
+import { accountHasWork, forgetAccount } from '../ml/account.js';
 import { PlayerError } from './errors.js';
 import { LIMITS, isBetter, taken } from './rules.js';
 
@@ -280,8 +281,8 @@ export const setCode = change(({ id, passHash, codeHash: was }, codeHash) => q.s
 
 export const setProfile = change((id, { name, bare, figure }, now) => { q.setProfile.run({ id, name, bare, figure, at: times(now).at }); return q.account.get(id); });
 
-// Its likes go in the same transaction, so either all of an account is gone or nothing.
-const drop = ({ id, bytes, results }) => { q.dropAccount.run(id); q.addTotals.run({ accounts: -1, bytes: -bytes, results: -results }); forgetPlayer(id); };
+// Its likes and its machine learning work go in the same transaction, so either all of an account is gone or nothing.
+const drop = ({ id, bytes, results }) => { q.dropAccount.run(id); q.addTotals.run({ accounts: -1, bytes: -bytes, results: -results }); forgetPlayer(id); forgetAccount(id); };
 const dropChecked = change(({ id, passHash }) => {
   if (!q.samePassword.get({ id, passHash })) return false;
   drop(q.account.get(id));
@@ -307,13 +308,13 @@ export const removeByOwner = (id) => { const gone = dropAny(id); if (gone) setIm
 
 const before = (now) => new Date(now - LIMITS.unusedDays * DAY).toISOString();
 // A like stands under a hash of the number, which SQL can't work out, so each one is asked
-// for. Whoever likes something has used the account: that is noted, and the next search
+// for. Whoever likes something or trained something has used the account: that is noted, and the next search
 // doesn't come across it again. Without the tables of the likes nobody can tell, and nobody goes.
 const dropUnused = change((now) => {
   let gone = 0;
   for (let round = 0; round < 10 && !gone; round++) {
     const ids = q.unused.pluck().all(before(now));
-    for (const id of ids) if (likedBy(whoHash({ account: id })).length) q.used.run({ id, at: times(now).at }); else { drop({ id, bytes: 0, results: 0 }); gone += 1; }
+    for (const id of ids) if (likedBy(whoHash({ account: id })).length || accountHasWork(id)) q.used.run({ id, at: times(now).at }); else { drop({ id, bytes: 0, results: 0 }); gone += 1; }
     if (!ids.length) break;
   }
   return gone;

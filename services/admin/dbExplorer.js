@@ -59,7 +59,9 @@ const SAMPLED = new Set(['chess_puzzles', 'city_places', 'lab_copies']);
 // Hashes of passwords and of logins (services/player/store.js). For this view they
 // don't exist: not in the list, and no question that names them is run. SQLite has no
 // way to name a table without writing its name, so looking for the text is enough.
-const HIDDEN = ['player_secrets', 'player_sessions'];
+// The tables of the machine learning section hold the names and settings visitors gave their
+// work. What the owner may know of them is counted in services/ml/owner.js.
+const HIDDEN = ['player_secrets', 'player_sessions', 'ml_datasets', 'ml_runs', 'ml_models', 'ml_room', 'ml_gone'];
 const HIDDEN_RE = new RegExp(HIDDEN.join('|'), 'i');
 
 // Counting millions of lines takes a second or two, and nobody else is answered

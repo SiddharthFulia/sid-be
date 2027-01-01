@@ -1,0 +1,36 @@
+// The beginning and the end of this section, for server.js.
+
+import logger from '../../helpers/logger.js';
+import { adoptRunning } from './card.js';
+import { PIECES, SERVER } from './config.js';
+import { close } from './job.js';
+import { closeServer } from './lane.js';
+import { closeLanes, lanes, look } from './line.js';
+import { available, tables } from './schema.js';
+import { Diary, clear } from './store.js';
+import { note } from './stream.js';
+
+/** What was running when the last process ended. The PC goes on with its run, a child of the server has died with it. */
+function recover() {
+  const { q } = tables();
+  for (const run of q.working.all({ lane: 'server' })) {
+    if (run.attempt >= (run.kind === 'file' ? PIECES.attempts : SERVER.attempts)) { close(run, { status: 'failed', code: 'INTERRUPTED' }); continue; }
+    q.again.run({ id: run.id, at: run.queuedAt, late: run.late, attempt: run.attempt, pauses: 0 });
+    note(new Diary(run.id), 'run.queued', { ...lanes.server.placeOf(run.id), where: 'server', why: 'restart' });
+  }
+  for (const lane of Object.values(lanes)) for (const run of lane.rows()) q.setStatus.run({ id: run.id, from: 'feeding', status: 'queued' });
+  adoptRunning();
+}
+export function startMl() {
+  try {
+    if (!available()) return;
+    recover();
+    clear();
+    look();
+  } catch (err) { logger.error('Machine learning: the line could not be taken up again', err.code ?? err.message); }
+}
+/** Before the process ends. Streams are closed by the controller. */
+export async function stopMl() {
+  try { await closeServer(); } catch (err) { logger.error('Machine learning: the end was not orderly', err.code ?? err.message); }
+  closeLanes();
+}

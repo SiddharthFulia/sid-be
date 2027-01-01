@@ -8,6 +8,8 @@ import { disconnect as disconnectRabbit } from './services/aiVideo/messageQueue.
 import { closeRelay, initSentinelRelay } from './services/sentinel/relay.js';
 import { startSwarm, stopSwarm } from './services/swarm/queue.js';
 import { closeStreams } from './controllers/swarm/index.js';
+import { closeStreams as closeMlStreams } from './controllers/ml/index.js';
+import { startMl, stopMl } from './services/ml/index.js';
 import { startEditor, stopEditor } from './services/editor/devWorker.js';
 import { initRooms, startRooms, stopRooms } from './services/rooms/handover.js';
 import { startCopies, stopCopies } from './services/dbCopies/index.js';
@@ -33,6 +35,8 @@ server.listen(PORT, () => {
   startEditor();
   // The rooms of /play run in a process of their own.
   startRooms();
+  // Training: takes up the line where the last process left it.
+  startMl();
   // Copies of the database, made by a process of their own.
   startCopies();
   // Keep-alive consumer lives in its own PM2 process now — see
@@ -67,6 +71,7 @@ async function shutdown(signal) {
   closeStreams();    // open event streams would keep server.close() waiting
   closeRelay();      // and so would the live video sockets
   const roomsEnded = stopRooms();
+  const mlEnded = stopMl().finally(closeMlStreams);   // a run with a file keeps what it has learned
 
   try {
     await new Promise((resolve) => server.close((err) => {
@@ -74,6 +79,7 @@ async function shutdown(signal) {
       resolve();
     }));
     logger.info('HTTP server closed');
+    await mlEnded;
     await roomsEnded;  // the next API starts its own rooms, and those read what these write down
     await disconnectRabbit();
     process.exit(0);
