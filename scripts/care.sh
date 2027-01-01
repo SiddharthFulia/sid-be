@@ -1021,11 +1021,13 @@ by_force() {   # names
 }
 
 # The server is back, so others may work on it again. What was interrupted goes on by itself, and each
-# program writes into this log what becomes of it. It drops its list when nothing more comes.
+# program writes into this log what becomes of it. It drops its list when nothing more comes. One that its
+# owner has stopped is not started again and never would, so its list goes here and nobody waits for it.
 followed() { local f; for f in "$CARE"/affected-sid-be*.json; do if [[ $(<"$f") == *"\"job\":\"$JOB\""* ]]; then return 0; fi; done 2>/dev/null; return 1; }
-settle() {
+settle() {   # the programs that stay stopped
   local until=$(( SECONDS + 660 )) left=0 l
   OPEN=''
+  for l in "$@"; do rm -f -- "$CARE/affected-$l.json" 2>/dev/null || true; done
   if followed; then
     line after 'What was interrupted goes on by itself.'
     rm -f -- "$CARE/at-work.$JOB" 2>/dev/null || true
@@ -1045,14 +1047,14 @@ no_room() {
 
 do_restart() {
   local what=$1 how=${2-} name bad='' down=''
-  local -a names=()
+  local -a names=() still=()
   if no_room; then return; fi
   if ! pm2_lives || ! processes; then stop NOT_READY 'PM2 is not running, so nothing could be restarted.'; return; fi
   for name in "${NAMES[@]}"; do
     [[ $what == all || $what == "$name" ]] || continue
     if ! row "$name"; then
       if [[ $what != all ]]; then stop NOT_DONE "PM2 knows no $name on this server."; return; fi
-    elif [[ $what == all && $STATUS == stopped ]]; then line "$name" 'It was stopped on purpose, so it stays that way.'
+    elif [[ $what == all && $STATUS == stopped ]]; then still+=("$name"); line "$name" 'It was stopped on purpose, so it stays that way.'
     else names+=("$name"); fi
   done
   if (( ${#names[@]} == 0 )); then stop NOT_DONE 'There is nothing PM2 could restart.'; return; fi
@@ -1078,8 +1080,9 @@ do_restart() {
   if [[ -n $down ]]; then stop DOWN 'The API does not answer. Over SSH, this shows why: pm2 logs sid-be --lines 50'
   elif [[ -n $bad ]]; then stop NOT_UP "Not everything came up again: $bad."
   else
-    settle
-    if [[ $what == all ]]; then finish 'done' '' "Everything runs again.$OPEN"; else finish 'done' '' "$what runs again.$OPEN"; fi
+    settle "${still[@]}"
+    J=${still[*]}
+    if [[ $what == all ]]; then finish 'done' '' "Everything runs again.${J:+ Still stopped, as before: ${J// /, }.}$OPEN"; else finish 'done' '' "$what runs again.$OPEN"; fi
   fi
 }
 

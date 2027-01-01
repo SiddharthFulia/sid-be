@@ -64,6 +64,8 @@ function standing({ id, kind, ref }, here) {
 
 let me = null;
 const isThere = (pid) => { try { process.kill(pid, 0); return true; } catch (err) { return err.code === 'EPERM'; } };
+/** Does the process that wrote this program's card not run any more? Without a card nobody can tell, so that is no. */
+export const isGone = (name) => { const pid = get(`process-${name}.json`)?.pid; return Number.isInteger(pid) && pid > 0 && !isThere(pid); };
 
 class Part {
   constructor(name, { here = atWork, rest = () => {}, goOn = () => {}, save = async () => {}, back = {} }) {

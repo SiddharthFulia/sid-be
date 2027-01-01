@@ -82,11 +82,16 @@ async function busyJob(busy) {
   return job?.end ? null : job;                            // it has written its end and lets go of the lock any moment
 }
 
-/** The programs write down what is at work in them before all of it is ended. Whatever goes wrong here, the restart goes on. */
+/**
+ * The programs write down what is at work in them before all of it is ended. Whatever goes wrong here, the restart goes on.
+ * With "all", one its owner has stopped gets no list: it stays stopped, and only the program itself takes its list away.
+ */
 async function writeDown(job, [name]) {
-  const names = PROGRAMS.filter((p) => p !== 'face-service' && (name === 'all' || name === p));
-  if (!names.length) return;
-  try { await (await import('./restart.js')).affected({ job, mode: 'force', names }); } catch (err) { logger.warn(`[care] what is at work could not be written down: ${err.message}`); }
+  try {
+    const { affected, isGone } = await import('./restart.js');
+    const names = PROGRAMS.filter((p) => p !== 'face-service' && (name === 'all' ? !isGone(p) : name === p));
+    if (names.length) await affected({ job, mode: 'force', names });
+  } catch (err) { logger.warn(`[care] what is at work could not be written down: ${err.message}`); }
 }
 
 /** Ends the waiting of a restart in order: { job }, or null when there is nothing to force any more. */

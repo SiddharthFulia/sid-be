@@ -37,7 +37,7 @@ test('restart: one, all of them, one that was stopped on purpose and one that do
 
   fs.writeFileSync(b.at('/pm2.json'), JSON.stringify(b.programs().map((p) => (p.name === 'sid-be-editor' ? { ...p, status: 'stopped', pid: 0 } : p))));
   const all = await b.job('restart', 'all');
-  assert.deepEqual([all.end, all.say], ['done', 'Everything runs again.']);
+  assert.deepEqual([all.end, all.say], ['done', 'Everything runs again. Still stopped, as before: sid-be-editor.']);
   assert.deepEqual(does(b, 'restart').slice(1), ['pm2 restart sid-be-consumer', 'pm2 restart face-service', 'pm2 restart sid-be']);      // the API last
   assert.match(all.lines.find((l) => l.step === 'sid-be-editor').say, /on purpose/);
   assert.match(all.lines.filter((l) => l.step === 'sid-be').at(-1).say, /^It answers again, after \d+ seconds?\.$/);

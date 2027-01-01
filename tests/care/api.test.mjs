@@ -7,6 +7,7 @@ await import('../ownFolder.mjs');
 const { default: test, after } = await import('node:test');
 const { default: assert } = await import('node:assert/strict');
 const { default: fs } = await import('node:fs');
+const { spawnSync } = await import('node:child_process');
 const { default: express } = await import('express');
 const { default: jwt } = await import('jsonwebtoken');
 const { BASH, JOB_MS } = await import('./box.mjs');
@@ -236,6 +237,21 @@ test('a restart by force, and one that waits and is forced then', async () => {
   const { lines } = await events(waits.id);
   assert.deepEqual([lines.at(-1).end, lines.some((l) => l.step === 'force')], ['done', true]);
   assert.deepEqual(told().slice(3), ['-USR2', '-STOP', '-KILL', '-KILL']);
+});
+
+test('by force, with one that was stopped on purpose: no list is written for it', async () => {
+  const care = `${b.app}/data/care`, was = fs.readFileSync(b.at('/pm2.json'), 'utf8');
+  for (const p of b.programs()) b.process(p.pid, ['node', p.name]);
+  const gone = spawnSync(process.execPath, ['-e', '']).pid;
+  for (const [n, pid] of [['sid-be', process.pid], ['sid-be-consumer', process.pid], ['sid-be-editor', gone]]) b.put(`${care}/process-${n}.json`, JSON.stringify({ pid, since: 'x', ending: false }));
+  const seen = new Set(), look = setInterval(() => { for (const n of fs.readdirSync(b.at(care))) if (n.startsWith('affected-')) seen.add(n); }, 10);
+  fs.writeFileSync(b.at('/pm2.json'), JSON.stringify(b.programs().map((p) => (p.name === 'sid-be-editor' ? { ...p, status: 'stopped', pid: 0 } : p))));
+  const { data: { job } } = await call('/jobs', { body: { kind: 'restart', ids: ['all'], mode: 'force' }, key });
+  const last = (await events(job.id)).lines.at(-1);
+  clearInterval(look);
+  assert.equal(last.say, 'Everything runs again. Still stopped, as before: sid-be-editor.');
+  assert.deepEqual([...seen].sort(), ['affected-sid-be-consumer.json', 'affected-sid-be.json']);
+  fs.writeFileSync(b.at('/pm2.json'), was);
 });
 
 test('a job that only listens to what was interrupted is still at work, and what comes behind its end does not count', async () => {
