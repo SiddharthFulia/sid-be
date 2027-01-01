@@ -175,7 +175,7 @@ test('only the small starter listens: it opens the window, and the job ends when
 
 test('the same when the word of the starter got lost', async () => {
   const { pc, logs, press, say } = made();
-  say(S, { programs: [] });
+  say(S, { programs: [], window: 'none' });
   press('start', 'sound');
   press('stop', 'learning');
   assert.equal((await ordersOf(pc, { ...S, after: 0 })).length, 2);
@@ -283,6 +283,21 @@ test('without the starter nothing is ended that nobody could start again', async
   const [order] = await ordersOf(pc, { ...A, after: 0 });
   say(A, { log: [{ n: order.n, step: 'no-starter', program: 'script' }] });
   assert.deepEqual([logs[0].job.end, logs[0].job.code, pc.view().script.state], ['failed', 'NO_STARTER', 'running']);
+});
+
+test('the window is open but only the starter is heard: a single program is not stopped by anybody, and that is said before', async () => {
+  const { pc, logs, press, say } = made();
+  const waits = ordersOf(pc, { ...S, after: 0 });                     // this server has just restarted, and the starter was the first to come back
+  assert.throws(() => press('stop', 'sound'), refused(409, 'SILENT'));
+  say(S, { programs: [], window: 'open' });
+  for (const [verb, name] of [['stop', 'sound'], ['restart', 'sound'], ['restart', 'all']]) assert.throws(() => press(verb, name, 'force'), refused(409, 'SILENT'));
+  assert.equal(logs.length, 0);
+  press('start', 'sound');                                            // that it can tell the window
+  assert.equal((await waits)[0].do, 'start');
+  say(A);
+  press('stop', 'learning');
+  say(S, { programs: [], window: 'none' });
+  assert.equal((await ordersOf(pc, { ...A, after: 0 }))[0].program, 'learning');
 });
 
 test('a window that is closed by hand, a line that goes, and a script from before', async () => {

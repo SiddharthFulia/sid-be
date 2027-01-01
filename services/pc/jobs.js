@@ -80,6 +80,8 @@ export function createJobs({ line, state, hangs, old, openJob, quietMs = 5 * MIN
       const alive = line.on('script'), starter = line.on('starter'), ends = whole && verb !== 'start';
       if (whole && old()) throw new PcError(409, 'OLD_SCRIPT', 'The script on the PC is from before this button. It has to be opened anew there once.');
       if (ends && press.mode === 'normal' && hangs()) throw new PcError(409, 'SILENT', 'The script on the PC does not react any more, so it can only be ended at once.');
+      // The starter can't do this for a single program, and only the script knows how. After a restart of this server it comes a moment later.
+      if (!whole && verb !== 'start' && !alive && line.can('starter', SCRIPT) && state.window() !== 'none') throw new PcError(409, 'SILENT', 'The script on the PC has not been heard of for a moment. Press again in a few seconds. If that goes on, restart the script at once.');
       const to = alive && !(ends && press.mode === 'force' && starter) ? 'script' : 'starter';
       const off = (name) => state.of(name)?.state === 'off';
       const names = whole ? NAMES : press.program === ALL ? PROGRAMS.filter((name) => !off(name)) : [press.program];
