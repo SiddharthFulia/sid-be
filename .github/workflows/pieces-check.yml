@@ -1,0 +1,41 @@
+name: Pieces on Linux
+
+# Two versions of taking in the pieces of a file, by turns on the same machine, the kind the server has. It deploys nothing and asks nobody outside.
+# BEFORE and AFTER are commits that were pushed.
+on:
+  push:
+    branches: ['linux-pieces*']
+
+permissions:
+  contents: read
+
+jobs:
+  pieces:
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 30
+    env:
+      BEFORE: e1207e8
+      AFTER: ''        # empty: the commit of this branch
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - run: npm ci --no-audit --no-fund
+      - name: Both versions beside each other
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/before" "$BEFORE"
+          git worktree add --detach "$RUNNER_TEMP/after" "${AFTER:-HEAD}"
+          for v in before after; do ln -s "$PWD/node_modules" "$RUNNER_TEMP/$v/node_modules"; done
+      - name: What a piece costs, six rounds by turns
+        run: node tests/ml/stress/pieces.mjs "$RUNNER_TEMP/before" "$RUNNER_TEMP/after"
+        env:
+          ROUNDS: '3'
+          PIECES_KEEP: ${{ runner.temp }}/pieces
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pieces
+          path: ${{ runner.temp }}/pieces
