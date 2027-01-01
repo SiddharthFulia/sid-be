@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ended, sleep } from './small.mjs';
+import { clear, ended, sleep } from './small.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url)), here = (file) => new URL(file, import.meta.url), PORT = 10_000 + randomInt(20_000);
 const PROGRAMS = { 'sid-be': ['server.js', /Server running on port/], 'sid-be-consumer': ['consumers/index.js', /\[consumer\] boot/], 'sid-be-editor': ['workers/videoEditor.js', /\[editor\] worker ready/] };
@@ -23,7 +23,7 @@ function begin(t, args, more = {}) {
   for (const s of [child.stdout, child.stderr]) s.on('data', (d) => { one.said += d; });
   t.after(async () => {
     child.kill('SIGKILL'); await ended(child);
-    for (let i = 0; ; i += 1) { try { fs.rmSync(home, { recursive: true, force: true }); break; } catch (err) { if (i > 50) throw err; await sleep(200); } }
+    await clear(home);
   });
   return one;
 }
