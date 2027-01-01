@@ -1,5 +1,6 @@
 // What somebody sees of their own: stars, solved ones, runs. And how a run comes into the tables.
 
+import logger from '../../helpers/logger.js';
 import { BY, LANGS, groupNo, kindNo, langNo, langsIn, levelId, verdictNo } from './words.js';
 import { DAY, LIMITS, dayName, dayNo } from './config.js';
 import { AlgoError, invalid, noQuestion, notFound } from './errors.js';
@@ -112,8 +113,20 @@ export async function bring(who, list) {
 }
 export async function dropRun(who, id) { await ready(); return write('dropRun', { who, at: atOf(id) }); }
 const WHAT = ['runs', 'solved', 'stars'];
-export async function dropMine(who, { sure, what = WHAT }) {
+// The programs that somebody ran lately lie with services/judge until their hour is over. It asks in here as well (fromJudge.js),
+// so it is fetched only when it is needed.
+let judge;
+const programs = () => { judge ??= import('../judge/index.js').catch((err) => { if (err.code !== 'ERR_MODULE_NOT_FOUND') logger.error('Algorithms: the judge is not there', err.code ?? err.message); return null; }); return judge; };
+async function forgetPrograms(owners) {
+  const at = await programs();
+  for (const owner of owners) at?.forgetVisitor(owner);
+  // From here on no run of theirs sets out for the tables. One that did a moment ago takes its place in the line first, and the deletion comes behind it.
+  await new Promise(setImmediate);
+}
+export async function dropMine({ owners, ...who }, { sure, what = WHAT }) {
   if (sure !== true) throw invalid('sure', 'Say that you are sure.');
   if (!Array.isArray(what) || !what.length || what.some((w) => !WHAT.includes(w))) throw invalid('what', 'Runs, solved or stars.');
+  await ready();
+  if (what.includes('runs')) await forgetPrograms(owners);
   return write('dropMine', { who, what, now: Date.now() });
 }
