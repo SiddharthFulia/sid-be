@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import { isMainThread } from 'node:worker_threads';
+import { endWhenAsked } from '../endItself.mjs';
 import { GAMES, addGame } from '../../services/rooms/games.js';
 
 const seats = [2, 3, 4, 5, 6, 7, 8], live = { kind: 'live', v: 1, hz: 64, late: false, idle: 45, goal: '' };
@@ -19,6 +20,7 @@ for (const id of Object.keys(TEST_GAMES)) await addGame(id, new URL(`./games/${i
 
 os.setPriority = () => {};       // on a busy PC a process below the others gets next to no time
 
+endWhenAsked(process.cwd());
 if (isMainThread && process.env.TEST_SIGNAL) {
   const timer = setInterval(() => { if (fs.existsSync(process.env.TEST_SIGNAL)) { clearInterval(timer); process.emit('SIGINT', 'SIGINT'); } }, 10);
   timer.unref();
