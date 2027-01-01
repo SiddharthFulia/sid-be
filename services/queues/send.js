@@ -30,7 +30,7 @@ async function go({ queue, key, body, at }) {
   onTheWay.set(ref, Date.now());
   const over = (err) => {
     onTheWay.delete(ref);
-    if (err) return;
+    if (err) { show({ queue, key, body }); return; }      // also when it seemed to be on its way: the line broke before the broker said that it has it
     isSent(queue, key);
     dropLine('order', ref);
   };
@@ -56,9 +56,7 @@ const hide = (ref) => { shown.get(ref)?.signOut(); if (shown.delete(ref)) dropLi
 export async function order(queue, key, body) {
   const m = put(queue, key, body);
   if (m && m.due === null) return true;                       // ordered twice: the broker has it, or somebody works on it
-  const it = m ? parcel(m) : { queue, key: String(key), body, at: Date.now() }, sent = await go(it);
-  if (!sent) show(it);
-  return sent;
+  return go(m ? parcel(m) : { queue, key: String(key), body, at: Date.now() });
 }
 /** For a line that tells its visitor at once that it did not work out. */
 export function forget(queue, key) { drop(queue, key); hide(`${queue}:${key}`); dropLine('order', `${queue}:${key}`); }
@@ -117,7 +115,8 @@ export async function sendAgain() {
       const ref = `${queue}:${key}`, it = !isOut(ref) && stillWaits(queue, key);
       if (!it) continue;
       if (!it.body) { isSent(it.queue, it.key); continue; }
-      if (away || !(await go(it))) { away = true; show(it); continue; }         // the others would not get through either
+      if (away) { show(it); continue; }
+      if (!(await go(it))) { away = true; continue; }         // the others would not get through either
       logger.info(`Sent again: ${it.queue}`);
       hide(ref);
     }

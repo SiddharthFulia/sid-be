@@ -29,6 +29,13 @@ test('D5 the broker had it and its answer is lost: at the PC it is still one job
   const a = await ask('w1'); await s.pc('POST', '/mesh-complete', { jobId: id, glbUrl: 'https://x.test/1.glb', attempt: a.data.attempt });
   assert.equal((await ask('w1')).data.claim, 'drop');
 });
+test('the broker never says that it has it, and its line breaks: the owner sees the order, and the version before this one finds it', async () => {
+  await open('unsaid', { env: { ...QUICK, ORDERS_AGAIN_MS: '8000' } });
+  const held = s.broker.once('send', (m) => m.name === 'mesh_queue', 'swallow'), id = await mesh(), kept = () => s.db.prepare("SELECT count(*) n FROM open_work WHERE kind = 'order' AND ref = ?").get(`mesh:${id}`).n;
+  await s.until('the broker took it', held); s.broker.empty(); const back = await s.broker.away();
+  await s.until('its line', () => kept() === 1, 5000);
+  await back(); await s.until('it is sent again', () => waits(id) === 1, 40_000); await s.until('the line is gone', () => kept() === 0, 5000);
+});
 test('D6 the broker comes back empty: what is queued in the database is sent again', async () => {
   await open('empty');
   const ids = [await mesh(), await mesh()];
