@@ -44,7 +44,7 @@ const java = (v) => ({
 
 const python = (v) => ({
   id: v, name: `Python ${v}`, needs: [`py${v.replace('.', '')}`],
-  compile: [`/lang/py${v.replace('.', '')}/bin/python${v}`, '-B', '-c', CHECK],
+  compile: [`/lang/py${v.replace('.', '')}/bin/python${v}`, '-I', '-B', '-c', CHECK],
   run: () => [`/lang/py${v.replace('.', '')}/bin/python${v}`, '-B', ...(v === '3.10' ? [] : ['-X', 'int_max_str_digits=0']), '/box/main.py'],
 })
 // Reads the grammar of every file without running anything of it.
@@ -59,8 +59,8 @@ const node = (v) => ({
 const ts = (v, tsc) => ({
   id: v, name: `TypeScript ${v}`, needs: [`ts${v.replace('.', '')}`, 'node24'],
   compile: [...tsc, '--target', 'es2024', '--lib', 'es2024', '--module', 'commonjs', ...(v.startsWith('5') ? ['--moduleResolution', 'node10'] : []), '--typeRoots', '/lang/tstypes/node_modules/@types', '--types', 'node',
-    '--strict', 'false', '--skipLibCheck', '--noEmitOnError', '--pretty', 'false', '--outDir', '/box', '/box/main.ts'],
-  run: node(24).run,
+    '--strict', 'false', '--skipLibCheck', '--noEmitOnError', '--pretty', 'false', '--inlineSourceMap', '--outDir', '/box', '/box/main.ts'],
+  run: (m) => { const [program, ...more] = node(24).run(m); return [program, '--enable-source-maps', ...more] },      // a mistake is told with its line in the visitor's own file
 })
 
 const rust = (edition) => ({
@@ -78,7 +78,7 @@ const go = (v) => ({
 
 const csharp = (v) => ({
   id: v, name: `C# ${v}`, standard: '.NET 10', needs: ['dotnet10'],
-  compile: ['/lang/dotnet10/dotnet', '/lang/dotnet10/csc/csc.dll', '@/lang/dotnet10/judge.rsp', `-langversion:${v}`, '-out:/box/Main.dll', 'Main.cs'],
+  compile: ['/lang/dotnet10/dotnet', '/lang/dotnet10/csc/csc.dll', '@/lang/dotnet10/judge.rsp', `-langversion:${v}`, '-debug:embedded', '-out:/box/Main.dll', 'Main.cs'],
   run: () => ['/lang/dotnet10/dotnet', 'exec', '--runtimeconfig', '/lang/dotnet10/Main.runtimeconfig.json', '/box/Main.dll'],
   env: (memory) => [...DOTNET, `DOTNET_GCHeapHardLimit=0x${(memory * 1048576).toString(16)}`],
 })
@@ -102,7 +102,7 @@ export const LANGUAGES = [
   { id: 'java', name: 'Java', file: 'Main.java', memory: 768, timeMs: 15000, processes: 100, own: 96, standard: '21', versions: [java(25), java(21), java(17), java(11), java(8)], full: JAVA_FULL },
   { id: 'python', name: 'Python', file: 'main.py', memory: 256, timeMs: 5000, processes: 32, own: 0, standard: '3.14',
     versions: [python('3.15'), python('3.14'), python('3.13'), python('3.12'), python('3.11'), python('3.10'),
-      { id: 'pypy3.12', name: 'PyPy 3.12', needs: ['pypy312'], own: 48, compile: ['/lang/pypy312/bin/pypy3', '-B', '-c', CHECK], run: () => ['/lang/pypy312/bin/pypy3', '-B', '-X', 'int_max_str_digits=0', '/box/main.py'] }],
+      { id: 'pypy3.12', name: 'PyPy 3.12', needs: ['pypy312'], own: 48, compile: ['/lang/pypy312/bin/pypy3', '-I', '-B', '-c', CHECK], run: () => ['/lang/pypy312/bin/pypy3', '-B', '-X', 'int_max_str_digits=0', '/box/main.py'] }],
     full: /^MemoryError/m },
   { id: 'js', name: 'JavaScript', file: 'main.js', memory: 256, timeMs: 5000, processes: 64, own: 64, standard: '24', versions: [node(26), node(24), node(22), node(20)], full: /JavaScript heap out of memory|Array buffer allocation failed/ },
   { id: 'ts', name: 'TypeScript', file: 'main.ts', memory: 768, timeMs: 15000, processes: 64, own: 64, standard: '7.1',
