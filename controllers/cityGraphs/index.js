@@ -35,6 +35,7 @@ import { success, error } from '../../helpers/res_helper.js';
 import { sendBytes } from '../../helpers/asBytes.js';
 import { atMost } from '../../helpers/atMost.js';
 import { gone } from '../../helpers/side.js';
+import { once, shared } from '../../helpers/together.js';
 import logger from '../../helpers/logger.js';
 import { db } from '../../services/aiVideo/db.js';
 import { cities, keeping } from '../../services/cityGraphs/threads.js';
@@ -573,8 +574,9 @@ async function cardsNow() {
 }
 const selectMeta = async (slug) => (await cardsNow()).get(slug);
 
-// Fetch, compress, write. Returns the freshly-stored row.
-export async function fetchAndStoreCity(slug) {
+// Fetch, compress, write. Returns the freshly-stored row. Who asks for a city that is on its way waits for the same one.
+export const fetchAndStoreCity = (slug) => once(`city ${slug}`, () => fetchCity(slug));
+async function fetchCity(slug) {
   const spec = CATALOG_BY_SLUG.get(slug);
   if (!spec) throw new Error(`Unknown city slug: ${slug}`);
   logger.info(`city-graphs: fetching Overpass for ${slug} (${spec.bbox})`);
@@ -607,7 +609,7 @@ export async function ensurePlacesForCity(slug, { force = false } = {}) {
     const { n } = countPlacesStmt.get(slug);
     if (n >= MIN_PLACES) return { seeded: false, count: n };
   }
-  const count = await overpassPost(buildPlacesQL(spec.bbox), handed('keepPlaces', [slug], [force]));
+  const count = await once(`places ${slug} ${force}`, () => overpassPost(buildPlacesQL(spec.bbox), handed('keepPlaces', [slug], [force])));
   logger.info(`city-graphs: seeded ${count} places for ${slug}`);
   return { seeded: true, count };
 }
@@ -775,7 +777,7 @@ export const getCity = async (req, res) => {
           .finally(() => backgroundRefreshes.delete(slug));
       }
     }
-    const body = await cities.run('graphAnswer', [slug, {
+    const about = {
       slug: row.slug,
       name: row.name,
       bbox: row.bbox,
@@ -785,7 +787,8 @@ export const getCity = async (req, res) => {
       fetched_at: row.fetched_at,
       kb: Math.round(row.bytes / 1024),
       stale: (Date.now() - (row.updated_at || row.fetched_at)) > AUTO_REFRESH_MS,
-    }], { signal: gone(res) });
+    };
+    const body = await shared(res, `${JSON.stringify(about)} ${row.updated_at}`, (signal) => cities.run('graphAnswer', [slug, about], { signal }));
     return body ? sendBytes(res, body) : error(res, 'Failed to populate city graph', 500);
   } catch (err) {
     if (err.code === 'GONE') return res.end();
@@ -895,7 +898,7 @@ export const getCityGraphBlob = async (req, res) => {
       return;
     }
 
-    const graph = await cities.run('graph', [slug], { signal: gone(res) });
+    const graph = await shared(res, etag, (signal) => cities.run('graph', [slug], { signal }));
     res.setHeader('Content-Length', graph.length);
     return res.end(graph);
   } catch (err) {
