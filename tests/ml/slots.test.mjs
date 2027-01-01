@@ -76,7 +76,7 @@ test('nobody else is there: a slow line keeps its slot', async () => {
 test('a line that is known to be slow gives the slot back as soon as its window is empty, not only with the next beat', async () => {
   await oneSlot();
   const lane = lanes.server, slow = browser(), quick = [1, 2, 3].map(() => browser()), file = madeFile({ rows: 120_000 }), waits = [], { begin } = lane;
-  lane.begin = (run, how) => { const job = begin.call(lane, run, how), { leave } = job; job.leave = (why) => { if (why === 'slow' && !job.leaving && lane.slow.has(run.id)) waits.push(Math.round(job.waits(Date.now()))); return leave.call(job, why); }; return job; };
+  lane.begin = (run, how) => { const job = begin.call(lane, run, how), { leave } = job; job.leave = (why) => { if (why === 'slow' && !job.leaving && lane.slow.has(run.id)) waits.push(Math.round(job.waits(Date.now()))); return leave.call(job, why); }; if (lane.slow.has(run.id)) job.beat = () => {}; return job; };
   try {
     const { id } = await slow.order(order(file, { ms: 1 })); feed(slow, id, file, { slow: 250, atOnce: 1 });
     await until('it is at work', () => atWork().includes(id));
@@ -85,7 +85,7 @@ test('a line that is known to be slow gives the slot back as soon as its window 
     same((await slow.ends(id, 90_000)).status, 'done');
     await sameModel(slow, id, file);
   } finally { delete lane.begin; }
-  // The beat comes once a second: with that alone it would be half a second more in the middle.
+  // Without any beat in those turns: nobody but the run itself can have seen it.
   waits.sort((a, b) => a - b);
   assert.ok(waits.length >= 2 && waits[0] >= 100 && waits[waits.length >> 1] < 350, `ms without a piece before it gave back: ${waits}`);
 });
