@@ -1,0 +1,54 @@
+name: A hundred people at once on Linux
+
+# Runs on the kind of computer the server has. It deploys nothing and asks nobody outside.
+on:
+  push:
+    branches: ['linux-hundred*']
+
+permissions:
+  contents: read
+
+jobs:
+  hundred:
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - run: npm ci --no-audit --no-fund
+      - name: A hundred people with files of 100 to 200 MB
+        run: taskset -c 2,3 node tests/ml/stress/hundred.mjs
+
+  signals:
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - run: npm ci --no-audit --no-fund
+      - name: A restart that sends a signal to every process
+        run: timeout 600 node --test tests/ml/signals.test.mjs
+
+  folder:
+    name: folder ${{ matrix.part }}
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - run: npm ci --no-audit --no-fund
+      - name: Every test of the folder, a quarter in each job
+        run: |
+          files=$(ls tests/ml/*.test.mjs | grep -v signals | awk -v p=${{ matrix.part }} 'NR % 4 == p')
+          echo "$files"
+          timeout 1300 node --test --test-concurrency=2 $files
