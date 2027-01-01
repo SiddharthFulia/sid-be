@@ -268,6 +268,16 @@ says() {
     trash) printf 'Something from the home folder goes into the trash.' ;;
     untrash) printf 'Something from the trash is put back.' ;;
     empty-trash) printf 'The trash is emptied.' ;;
+    judge)
+      case $2 in
+        plan) printf 'The room for programs: what would come, and how large it is.' ;;
+        install) printf 'The room for programs is put in place. This can take half an hour.' ;;
+        check) printf 'The room for programs: every wall and every language is tried.' ;;
+        look) printf 'The room for programs: one room is opened.' ;;
+        undo) printf 'The room for programs and its compilers are taken away.' ;;
+        switch-*) printf 'The room for programs: the renewal once a day is switched %s.' "${2#switch-}" ;;
+        *) printf 'The room for programs: is there a newer gVisor?' ;;
+      esac ;;
   esac
 }
 
@@ -1511,13 +1521,14 @@ install() {
   return "$rc"
 }
 # timeout and everything it started are a group of their own. An npm that goes on would write into the
-# packages that were just put back.
+# packages that were just put back. The setup of the room is ended the same way.
 end_npm() {
-  local i
-  [[ $NPM_GROUP =~ ^[1-9][0-9]+$ ]] || return 0
-  kill -TERM -- "-$NPM_GROUP" 2>/dev/null || true
-  for (( i = 0; i < 20; i++ )); do kill -0 -- "-$NPM_GROUP" 2>/dev/null || return 0; sleep 0.5; done
-  kill -KILL -- "-$NPM_GROUP" 2>/dev/null || true
+  local i group=$NPM_GROUP
+  NPM_GROUP=''
+  [[ $group =~ ^[1-9][0-9]+$ ]] || return 0
+  kill -TERM -- "-$group" 2>/dev/null || true
+  for (( i = 0; i < 20; i++ )); do kill -0 -- "-$group" 2>/dev/null || return 0; sleep 0.5; done
+  kill -KILL -- "-$group" 2>/dev/null || true
   sleep 1
 }
 
@@ -1835,6 +1846,14 @@ order() {
     deploy) (( $# == 0 )) || [[ $# == 1 && $1 == again ]] || { WHY='A deploy takes the newest version, or that one again: `deploy again`.'; return 1; } ;;
     trash|untrash) [[ $# == 1 && $1 =~ ^[0-9a-f]{24}$ ]] || { WHY='This takes one key out of `bash scripts/care.sh home`.'; return 1; } ;;
     empty-trash) (( $# == 0 )) || { WHY='This takes nothing else.'; return 1; } ;;
+    judge)
+      judge_there || { WHY='This version of the site has no room for programs yet.'; return 1; }
+      known=''
+      for j in "${JUDGE_DOES[@]}"; do if [[ ${1-} == "$j" ]]; then known=yes; fi; done
+      [[ -n $known ]] || { WHY="Which one? ${JUDGE_DOES[*]}"; return 1; }
+      (( $# == 1 )) || [[ $1 == plan || $1 == install ]] || { WHY='This takes nothing else.'; return 1; }
+      (( $# <= 40 )) || { WHY='That is too much at once.'; return 1; }
+      for i in "${@:2}"; do judge_knows "$i" || { WHY='That is no set and no tool of the setup.'; return 1; }; done ;;
     *) WHY='That is not one of its orders. `bash scripts/care.sh help` lists them.'; return 1 ;;
   esac
 }
@@ -1901,6 +1920,7 @@ broke() {
   if [[ -z $ENDED && $DEPLOY == yes ]]; then
     go_back "$(if [[ $CODE == STOPPED ]]; then printf 'Somebody ended this before it was done.'; else printf 'This broke off in the middle.'; fi)"
   fi
+  if [[ -z $ENDED ]]; then end_npm; fi
   if [[ $CODE == STOPPED ]]; then finish failed STOPPED 'Somebody ended this before it was done.'
   else finish failed "${CODE:-BROKE}" 'This broke off in the middle. What is written above was done.'; fi
 }
@@ -1986,6 +2006,85 @@ state() {
   printf ',"missing":[%s]}\n' "$out"
 }
 
+# ── The room in which programs of visitors run ──────────────────
+
+# scripts/judge-setup.sh of the version that lies here puts it there, looks after it and takes it away.
+# It only ever hears one of these orders, and behind the first two a set or tools out of its own list.
+# `clock` is for the API once a day: it renews only when the owner has switched that on.
+readonly JUDGE_DOES=(plan install check look renew switch-on switch-off undo clock)
+judge_there() { [[ -f $APP/scripts/judge-setup.sh && ! -L $APP/scripts/judge-setup.sh ]]; }
+
+judge_knows() {   # a word: one of its sets, or a tool?
+  local id sets _
+  if [[ $1 == small || $1 == all ]]; then return 0; fi
+  [[ $1 =~ ^[a-z][a-z0-9]{1,15}$ ]] || return 1
+  while IFS='|' read -r id sets _; do if [[ $id == "$1" && $sets =~ ^(small )?all$ ]]; then return 0; fi; done <"$APP/scripts/judge-setup.sh"
+  return 1
+}
+
+# A line of it, for the log of the job: without the folders of this user, without the long addresses of
+# files that are loaded, and without anything a terminal would obey. Into SAID.
+plain_line() {
+  SAID=${1//[[:cntrl:]]/ }
+  SAID=${SAID//"$APP"/~/${APP##*/}}
+  SAID=${SAID//"$HOME"/'~'}
+  while [[ $SAID =~ https?://([^/[:space:]]+)[^[:space:]]* ]]; do SAID=${SAID/"${BASH_REMATCH[0]}"/"${BASH_REMATCH[1]}"}; done
+  SAID=${SAID#"${SAID%%[![:space:]]*}"}
+  SAID=${SAID:0:300}
+}
+
+do_judge() {
+  local what=$1 l rc=1 why='' n=0
+  local -a words=("$@")
+  if [[ $what == switch-* ]]; then words=(switch "${what#switch-}"); fi
+  if [[ $what == plan || $what == install ]] && ! has_root; then line judge 'The site has no administrator rights here. So the room gets no user of its own, it runs under the one of the site.'; fi
+  limit 2340
+  # It holds our lock too, by another number: if this job is torn away, nobody else begins beside it.
+  while IFS= read -r l || [[ -n $l ]]; do
+    case $l in
+      "$JOB pid "*) NPM_GROUP=${l##* }; continue ;;
+      "$JOB rc "*) rc=${l##* }; break ;;
+    esac
+    plain_line "$l"
+    if [[ $SAID == 'STOP: '* ]]; then why=${SAID#STOP: }; continue; fi
+    [[ -n $SAID ]] || continue
+    if (( ++n <= 400 )); then line judge "$SAID"; elif (( n == 401 )); then line judge 'It says more than is kept here.'; fi
+  done < <(cd -- "$APP"; x=0
+    timeout -k 10 "$LIMIT" "${RUN[@]}" bash scripts/judge-setup.sh "${words[@]}" </dev/null 2>&1 8>&9 9>&- & printf '%s pid %s\n' "$JOB" "$!"
+    wait "$!" || x=$?
+    printf '\n%s rc %s\n' "$JOB" "$x")
+  NPM_GROUP='' RC=$rc
+  if late; then stop TOO_LONG 'It took too long and was ended. Start it again, it goes on where it was.'; return; fi
+  case $rc in
+    0) case $what in
+        plan) why='That is what would come. Nothing was changed.' ;;
+        install) why='The room is ready.' ;;
+        check) why='Every wall holds, and every language works.' ;;
+        look) why='A room opened and closed again.' ;;
+        switch-on) why='The room is renewed once a day from now on.' ;;
+        switch-off) why='The room is no longer renewed by itself.' ;;
+        undo) why='The room and its compilers are gone.' ;;
+        *) why='The room is up to date.' ;;
+      esac
+      finish 'done' '' "$why" ;;
+    2) stop WALL "${why:-Not every wall holds, so no program of a visitor runs.}" ;;
+    3) stop MISSING "${why:-Something is missing on the server.}" ;;
+    4) stop NO_ROOM "${why:-There is too little room on the disk. Nothing was changed.}" ;;
+    5) stop NOT_READY "${why:-The setup is running already.}" ;;
+    *) stop NOT_DONE "${why:-It did not work. The lines above say more.}" ;;
+  esac
+}
+
+judge() {   # what is there, as JSON
+  local said root=false
+  if ! judge_there; then printf '{"judge":null}\n'; return; fi
+  runtime
+  if has_root; then root=true; fi
+  said=$(cd -- "$APP" && timeout -k 5 40 "${RUN[@]}" bash scripts/judge-setup.sh state </dev/null 2>/dev/null) || said=null
+  [[ $said == '{'*'}' && $said != *$'\n'* ]] || said=null
+  printf '{"judge":{"root":%s,"state":%s}}\n' "$root" "$said"
+}
+
 # ── What the site can't see ─────────────────────────────────────
 
 # With administrator rights, and only looked at: folders it may not read, and deleted files that still
@@ -2067,6 +2166,8 @@ care.sh looks after this server.
   deploy [again]           the newest version of GitHub, and back to the one before if it doesn't answer
   home                     what lies in the home folder and in its trash, as JSON. Changes nothing
   trash <key>, untrash <key>, empty-trash
+  judge                    the room in which programs of visitors run, as JSON. With a word behind it, one of
+                           plan install check look renew switch-on switch-off undo: see judge-setup.sh
   hidden                   the size of folders the site may not read, and of deleted files that are still open, as JSON
 If the page is gone and the power went off in the middle of a deploy, `deploy` over SSH puts it right.
 One job runs at a time. It goes on when the line breaks off; data/care has what each one did.
@@ -2079,6 +2180,7 @@ main() {
     help|-h|--help) help; return ;;
   esac
   where
+  if [[ $* == judge ]]; then judge; return; fi           # with a word behind it, it is a job
   case $1 in
     state) case ${2-} in quick|busy) state "$2" ;; *) state all ;; esac ;;
     newest) newest ;;
