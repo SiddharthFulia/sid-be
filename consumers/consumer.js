@@ -52,6 +52,7 @@ export class PermanentError extends Error {
 
 let connection = null;
 let channel = null;
+let ready = false;                   // the line stands, with every queue at its end
 let shuttingDown = false;
 let reconnectAttempt = 0;
 const backoff = () => Math.min(1000 * 2 ** reconnectAttempt, 30_000);
@@ -63,6 +64,7 @@ async function connect() {
       connection = await amqplib.connect(URL, { heartbeat: 30 });
       connection.on('error', (err) => logger.error(`[consumer] connection error: ${err.message}`));
       connection.on('close', () => {
+        ready = false;
         if (shuttingDown) return;
         logger.warn('[consumer] connection closed — reconnecting');
         reconnectAttempt = Math.min(reconnectAttempt + 1, 10);
@@ -85,6 +87,7 @@ async function connect() {
         await h.setup?.(channel);
       }
       reconnectAttempt = 0;
+      ready = true;
       const names = HANDLERS.map((h) => h.queue).join(', ');
       logger.info(`[consumer] connected — ${HANDLERS.length} queue(s): ${names}`);
       return;
@@ -167,7 +170,8 @@ async function run(handler, msg, from) {
 const WAIT_MS = Number(process.env.CARE_WAIT_MS ?? 7_000);
 const part = takePart('sid-be-consumer', {
   rest: unsubscribe,
-  goOn: () => { subscribe().catch((err) => logger.error(`[consumer] subscribe failed: ${err.message}`)); },
+  // While there is no line, whoever opens the next one listens to it as well.
+  goOn: () => { if (ready) subscribe().catch((err) => logger.error(`[consumer] subscribe failed: ${err.message}`)); },
 });
 
 // What is at work gets a few seconds to end. What is left goes back to the queue.
@@ -194,6 +198,6 @@ process.on('SIGINT',  () => shutdown('SIGINT'));
 
 logger.info('[consumer] boot');
 up();                                // without a broker it is up as well, and goes on asking for one
+part.follow();                       // before that: the log of a restart must not wait for a broker that is away
 await subscribeAll();
-part.follow();
 await new Promise(() => {}); // block forever — shutdown() calls process.exit

@@ -40,6 +40,8 @@ const STATUS = {
   picture: one('SELECT status FROM enhanced_images WHERE imageId = @ref'),
   download: one('SELECT status FROM yt_jobs WHERE id = @ref'),
   chat: one('SELECT status FROM swarm_runs WHERE runId = @ref'),
+  // Only its result is written down. Until then its message lies in the queue.
+  check: (ref) => ask("SELECT 'done' AS status FROM keep_alive_history WHERE requestId = @ref LIMIT 1", { ref })[0] ?? { status: 'queued' },
   learning: one('SELECT status FROM ml_runs WHERE id = @ref'),
   file: one('SELECT status FROM ml_runs WHERE id = @ref'),
 };
