@@ -52,6 +52,10 @@ the setup). After 90 days without a look at that list, no room opens.
   they share both.
 - The memory of a task belongs to the visitor's program alone. What the empty program of a version holds is measured by the setup (`base`), comes on top of
   the limit and is taken off from what is told. Runtimes get a `reserve` behind it (`languages.js`), because they grow while they run.
+- What a compiler made can be kept and started in another room (`room.built()`, `open({ built })`). The warden takes it out of the room before any
+  program runs, so no program can change it, and it looks at every name again before it puts it into a room. It is good for
+  exactly the same text, version and setup only: that is sealed in with it, else `open()` fails with `BAD_BUILT`. `builtKey()` makes the name to keep it
+  under, with the visitor in it, so that nobody sees by the time what others have sent.
 - A program gets 24 runs in one sandbox, then a new one is made from the compiled files. Between two programs the warden waits until the memory of the
   last one has been given back; when that takes too long, it makes a new sandbox as well.
 

@@ -9,6 +9,7 @@
 // This file only speaks with the warden (room/warden.py): systemd starts one for every connection and ends it, with everything in the room,
 // when the connection ends. That is also what happens when this process dies. How the room is locked stands at the top of warden.py,
 // why it is built like that in room/README.md. If a wall is missing nothing runs: open() fails with the code NO_ROOM, never "without it for now".
+import { createHash } from 'node:crypto'
 import { connect } from 'node:net'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { availableParallelism, homedir } from 'node:os'
@@ -98,7 +99,7 @@ class Wire {
       if (this.gone) return
       const body = this.want ? this.take(this.want) : Buffer.alloc(0); this.want = undefined
       let content = body
-      try { if (this.kind === 'a' && body.length !== 4) throw new Error('short'); if (this.kind !== 'w' && this.kind !== 'a') content = JSON.parse(body.toString('utf8')) } catch { this.over(new Error('The room says something that cannot be read.')); return }
+      try { if (this.kind === 'a' && body.length !== 4) throw new Error('short'); if (!'waB'.includes(this.kind)) content = JSON.parse(body.toString('utf8')) } catch { this.over(new Error('The room says something that cannot be read.')); return }
       this.on[this.kind]?.(content)
     }
   }
@@ -120,7 +121,7 @@ function pair() {
 const number = (x, least, most, name) => { const n = Number(x); if (!Number.isFinite(n) || n < least || n > most) throw new RoomError(`${name} has to be between ${least} and ${most}.`, 'BAD_LIMIT'); return n }
 
 /** A new, empty, locked room. Fails with NO_ROOM when a wall is missing, with NO_LANGUAGE when the version isn't installed. */
-export async function open({ lang, version, files, signal }) {
+export async function open({ lang, version, files, built, signal }) {
   const now = state()
   if (!now.ok) throw new RoomError(now.why)
   const found = findVersion(lang, version), v = found && { ...found, base: now.base[`${lang}/${found.id}`] }
@@ -128,10 +129,24 @@ export async function open({ lang, version, files, signal }) {
   const names = Object.keys(files || {})
   if (!names.includes(v.lang.file)) throw new RoomError(`The file ${v.lang.file} is missing.`, 'BAD_FILES')
   if (names.length > 16 || names.some((n) => !/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/.test(n)) || names.reduce((n, k) => n + Buffer.byteLength(files[k]), 0) > 2 << 20) throw new RoomError('At most 16 files with plain names, 2 MB together.', 'BAD_FILES')
-  return openRaw({ socket: now.socket, v, files, signal })
+  const same = sameness(now, v, files)
+  if (built && !(Buffer.isBuffer(built) && built.length > 32 && built.length <= (16 << 20) + 32 && seal(same, built.subarray(32)).equals(built.subarray(0, 32)))) throw new RoomError('What was built before is not of this program.', 'BAD_BUILT')
+  return openRaw({ socket: now.socket, v, files, same, built: built?.subarray(32), signal })
 }
 
-async function openRaw({ socket, v, files, signal, flags, talk, pin = true }) {
+// What a compiler made is only good for exactly the same text, version and setup of the room. All of that is sealed in with it, so that bytes that were
+// mixed up or changed on the way never start: open() fails with BAD_BUILT, and whoever asked compiles again.
+const sameness = (now, v, files) => createHash('sha256').update(JSON.stringify([VERSION, now.at, now.gvisor, v.lang.id, v.id, Object.keys(files).sort().map((k) => [k, String(files[k])])])).digest()
+const seal = (same, body) => createHash('sha256').update(same).update(body).digest()
+
+/** Under which name to keep what room.built() gives: the same only for the same text of every file, the same version, and the same setup of the room.
+ *  null when nothing can run. Put the visitor in as well (who), else somebody can see by the time whether another one had sent the same program. */
+export function builtKey({ lang, version, files, who = '' }) {
+  const now = state(), v = now.ok && findVersion(lang, version); if (!v) return null
+  return createHash('sha256').update(sameness(now, v, files)).update(String(who)).digest('hex')
+}
+
+async function openRaw({ socket, v, files, same, built, signal, flags, talk, pin = true }) {
   signal?.throwIfAborted()
   let cores = pin === true ? pair() : pin || null      // a list of cores or none at all: only to be measured
   const wire = new Wire(socket)
@@ -148,7 +163,7 @@ async function openRaw({ socket, v, files, signal, flags, talk, pin = true }) {
     })
     const missing = WALLS.filter((w) => ready.walls?.[w] !== true)
     if (ready.v !== VERSION || missing.length) throw new RoomError('The room could not be locked, so nothing runs.', 'NO_ROOM', { detail: 'missing: ' + missing.join(', ') })
-    return new Room(wire, v, signal, stop, ready)
+    return Object.assign(new Room(wire, v, signal, stop, ready), { made: built || null, same })
   } catch (e) { stop(); throw e }
 }
 
@@ -177,12 +192,19 @@ class Room {
       this.wire.on.C = (x) => { this.waits = null; yes(x) }
       this.proc = { kill: () => this.wire.send('k') }
       if (this.signal?.aborted) this.proc.kill()
-      this.wire.send('c', job)
+      if (this.made) this.wire.send('g', this.made); else this.wire.send('c', job)
     })
     this.proc = null
     const said = [how.text, how.stderr].map((x) => Buffer.from(x || '', 'base64').toString('utf8')).filter(Boolean).join('\n')
     this.compiled = how.end === 'exit' && how.code === 0
     return hide({ ok: this.compiled, ms: how.wallMs, cpuMs: how.cpuMs, memory: how.memory, text: clean(said), end: this.signal?.aborted && how.end !== 'broken' ? 'stopped' : how.end, code: how.code ?? null, signal: how.signal ?? null }, { detail: how.detail ?? how.why })
+  }
+
+  /** What the compiler made, as bytes for open({ built }) with the same files and version: compile() is then done at once. The warden took it out of the
+   *  room before any program ran, so no program can have changed it. null when there is nothing, when it is larger than 16 MB, or while something runs. */
+  built() {
+    if (!this.compiled || !this.v.compile || !this.same || this.closed || this.broken || this.proc) return Promise.resolve(null)
+    return new Promise((yes) => { this.waits = () => yes(null); this.wire.on.B = (bytes) => { this.waits = null; yes(bytes.length ? Buffer.concat([seal(this.same, bytes), bytes]) : null) }; this.wire.send('b') })
   }
 
   /** Starts the program. Limits are those of the task; what the language needs for itself is added here, and taken off again from what is told. */

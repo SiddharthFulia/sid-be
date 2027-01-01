@@ -64,7 +64,7 @@ const programs = {
 // "shown" is what counts for a program: the smaller one of processor time and clock time.
 console.log(`\n${server ? 'everything on two cores, as on the server; ' : ''}in ms: lowest … middle … highest of what is shown (middle: processor, clock, gVisor's own part, writes)`)
 const WAYS = server ? { 'two cores': { pin: [0, 1] }, 'one core': { pin: [0] } } : { 'two cores': {}, 'one core': { pin: [3] } }, TIMES = server ? 5 : 8
-for (const [name, [lang, code, how]] of Object.entries(programs)) {
+for (const [name, [lang, code, how]] of Object.entries(programs).filter(([n]) => !server || /computing|system calls|endl|^Python/.test(n))) {
   doing = name
   const mid = (a, f) => { const s = a.map(f).sort((x, y) => x - y); return s[s.length >> 1] ?? 0 }
   const row = (a) => a.length ? `${stat(a.map((h) => h.cpuMs)).padEnd(20)} (${[mid(a, (h) => h.totalCpuMs), mid(a, (h) => h.wallMs), mid(a, (h) => h.kernel?.[0] ?? -1)].map(Math.round).join(', ')}, ${mid(a, (h) => h.kernel?.[2] ?? -1)}x)`.padEnd(54) : ''
@@ -100,6 +100,14 @@ if (server) {
     }
   }
   site.kill(); process.exit()
+}
+
+say('where the time of the C++ compiler goes (middle of three, ms on the clock)')
+for (const [name, change] of [['as it is', (x) => x], ['with -H: which headers it reads', (x) => [...x, '-H', '-Winvalid-pch']], ['does not link', (x) => [...x, '-c']], ['only reads it', (x) => [...x, '-fsyntax-only']], ['without the optimizer', (x) => x.map((w) => w === '-O2' ? '-O0' : w)], ['without the prepared header', (x) => [...x, '-DOTHER']]]) {
+  const found = findVersion('cpp'), v = { ...found, compile: change(found.compile), base: there.base[`cpp/${found.id}`] }, all = []
+  for (let i = 0; i < 3; i++) { const room = await _openRaw({ socket: there.socket, v, files: { 'main.cpp': PROGRAMS.cpp }, flags: [] }); all.push(await room.compile()); await room.close() }
+  const a = all.map((m) => m.ms).sort((x, y) => x - y), said = all[0].text.split('\n').filter((l) => /^[!x] |gch/.test(l)).slice(0, 3).join(' | ')
+  console.log(`  ${name.padEnd(32)} ${a[1].toFixed(0)} ms, ${mb(all[0].memory)} MB ${all[0].end} ${all[0].code ?? ''} ${said}`)
 }
 
 say('memory: what the program takes, and what is measured (the kernel of the server / the program itself)')
