@@ -138,24 +138,45 @@ test('a picture and a room that are done already, but their line is still there:
   await S.until('its upload is gone', () => !fs.existsSync(file));
 });
 
-test('the half of an upload does not stay on the disk, and nothing else goes with it', async () => {
-  const uploads = path.join(S.home, 'data', 'combine-uploads'), whole = fs.readdirSync(uploads);
+test('the half of an upload does not stay on the disk for ever, and nothing that belongs to somebody goes with it', async () => {
+  const data = (...p) => path.join(S.home, 'data', ...p), tmp = (...p) => path.join(S.home, 'tmp', ...p), uploads = data('combine-uploads'), half = (n) => `.half-${String(n).repeat(16)}`;
+  const age = (at, minutes) => { const t = new Date(Date.now() - minutes * 60_000); fs.utimesSync(at, t, t); };
+  const put = (at, minutes, text = 'some bytes') => { fs.mkdirSync(path.dirname(at), { recursive: true }); fs.writeFileSync(at, text); age(at, minutes); return at; };
   let go = true;
   const head = '--x\r\nContent-Disposition: form-data; name="file"; filename="clip.mp4"\r\nContent-Type: video/mp4\r\n\r\n';
   const body = new ReadableStream({ start(c) { c.enqueue(Buffer.from(head)); }, async pull(c) { if (!go) { c.close(); return; } c.enqueue(Buffer.alloc(20_000, 1)); await sleep(50); } });
   const sent = fetch(`${S.base}/combine/upload`, { method: 'POST', body, duplex: 'half', headers: { 'content-type': 'multipart/form-data; boundary=x' } }).catch(() => 'cut');
-  await S.until('half of it', () => fs.readdirSync(uploads).some((f) => f.endsWith('.tmp')));
+  const mine = path.join(uploads, await S.until('half of it', () => fs.readdirSync(uploads).find((f) => f.startsWith('.half-'))));
   await S.kill();
   go = false;
   assert.equal(await sent, 'cut');
-  const tmp = path.join(S.home, 'tmp'), put = (name, hours) => { fs.mkdirSync(path.join(tmp, name), { recursive: true }); const at = new Date(Date.now() - hours * 3_600_000); fs.utimesSync(path.join(tmp, name), at, at); };
-  put('edit_0123456789ab', 7); put('cinema-frame-a1B2c3', 7); put('edit_0123456789ac', 1); put('edit_of_somebody', 7);
-  await sleep(50);
+
+  const goes = [mine, put(data('edit-library', `${half('a')}.mp4`), 20), put(data('yt-downloads', half('b')), 20), put(tmp('edit_0123456789ab', 'clip-0.mp4'), 400), put(tmp('cinema-frame-a1B2c3', 'last.png'), 400)];
+  const stays = [
+    put(data('combined-videos', `${half('c')}.mp4`), 1),                     // written to a minute ago, maybe by an ffmpeg that is still there
+    put(data('combine-uploads', '11111111-2222-3333-4444-555555555555.tmp'), 9000),      // the whole film of a visitor whose file was called clip.tmp
+    put(data('yt-downloads', '7-How to edit.part.mp4'), 9000), put(data('yt-downloads', '8-notes.0a1b2c3d.tmp'), 9000),      // titles of videos
+    put(data('edit-library', '.half-of-something.mp4'), 9000), put(data('another-folder', half('d')), 9000),
+    put(tmp('edit_0123456789ac', 'clip-0.mp4'), 100), put(tmp('edit_of_somebody', 'clip-0.mp4'), 9000), put(tmp('room_0123456789ab'), 9000),
+    put(tmp('sid-combine-77', 'src-0.mp4'), 1),
+  ];
+  age(mine, 20);
+  for (const d of ['edit_0123456789ab', 'cinema-frame-a1B2c3', 'edit_0123456789ac', 'edit_of_somebody', 'sid-combine-77']) age(tmp(d), 9000);      // the time of a folder says nothing about its files
+  // Links to somewhere else, one with the name of a half, one with that of a folder, one inside a folder that goes.
+  const far = put(path.join(S.home, 'elsewhere', 'film.mp4'), 9000), folder = path.dirname(far);
+  fs.symlinkSync(folder, data('room-uploads', half('e')), 'junction'); fs.symlinkSync(folder, tmp('room_0123456789ac'), 'junction'); fs.symlinkSync(folder, tmp('edit_0123456789ab', 'link'), 'junction');
+  fs.lutimesSync?.(tmp('edit_0123456789ab', 'link'), new Date(1e12), new Date(1e12)); age(tmp('edit_0123456789ab'), 9000);
+
+  const from = S.logs['sid-be'].length;
   await S.start();
-  await S.until('gone', () => !fs.readdirSync(uploads).some((f) => f.endsWith('.tmp')));
-  await S.until('the folders', () => !fs.existsSync(path.join(tmp, 'edit_0123456789ab')) && !fs.existsSync(path.join(tmp, 'cinema-frame-a1B2c3')));
-  assert.deepEqual(fs.readdirSync(uploads), whole);
-  assert.ok(fs.existsSync(path.join(tmp, 'edit_0123456789ac')) && fs.existsSync(path.join(tmp, 'edit_of_somebody')));
+  await S.until('all that is left over', () => goes.every((f) => !fs.existsSync(f)));
+  await sleep(300);
+  assert.deepEqual(stays.filter((f) => !fs.existsSync(f)), []);
+  assert.deepEqual([fs.readFileSync(far, 'utf8'), fs.existsSync(data('room-uploads', half('e'))), fs.existsSync(tmp('room_0123456789ac')), fs.existsSync(tmp('edit_0123456789ab'))], ['some bytes', true, true, false]);
+  const said = S.logs['sid-be'].slice(from);
+  for (const line of [/Removed from data\/combine-uploads .*: 1, [\d.]+ [kM]B/, /Removed from data\/edit-library .*: 1, 1 kB/, /Removed from the folder for work in between .*: 2, /]) assert.match(said, line);
+  for (const f of [data('room-uploads', half('e')), tmp('room_0123456789ac')]) fs.rmSync(f, { recursive: true });
+  for (const f of stays) fs.rmSync(f);
 });
 
 test('the video of a room: the upload is still there, and its copy in the store is not sent twice', async () => {
@@ -199,7 +220,7 @@ test('a download begins again, and one that the PC has stays with the PC', async
   assert.equal(row(r.data.jobId).fileSize, 100_000);
   assert.equal(fs.statSync(row(r.data.jobId).filePath).size, 100_000);
   assert.deepEqual([row(pc).status, row(pc).progress], ['processing', 30]);
-  assert.deepEqual(fs.readdirSync(path.dirname(row(waits).filePath)).filter((f) => f.endsWith('.tmp')), []);
+  assert.ok(fs.readdirSync(path.dirname(row(waits).filePath)).filter((f) => f.startsWith('.half-')).length <= 1, 'the one of the process that was killed goes later (leftovers.js)');
   await quiet();
 });
 

@@ -13,6 +13,7 @@
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
+import { halfOf } from '../../helpers/half.js';
 import { NoRoom, holdRoom } from '../diskRoom.js';
 import { sizeOf } from '../editor/storage.js';
 import { downloadPublic } from '../swarm/safeFetch.js';
@@ -91,7 +92,7 @@ export async function combineVideos(jobId, sources, { onLog, onProgress } = {}) 
   }
   const tmpDir = path.join(os.tmpdir(), `sid-combine-${jobId}`);
   // Under another name until it is whole: the file that a row names is always a whole film.
-  const outputPath = path.join(COMBINED_DIR, `${jobId}.mp4`), partPath = path.join(COMBINED_DIR, `${jobId}.part.mp4`);
+  const outputPath = path.join(COMBINED_DIR, `${jobId}.mp4`), partPath = halfOf(outputPath);
   fs.mkdirSync(tmpDir, { recursive: true });
   let room;
   try {

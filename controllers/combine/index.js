@@ -17,6 +17,7 @@ import path from 'path';
 import crypto from 'crypto';
 import multer from 'multer';
 import { success, error } from '../../helpers/res_helper.js';
+import { isHalf } from '../../helpers/half.js';
 import { refuse } from '../../helpers/refuse.js';
 import { withoutPaths } from '../../helpers/withoutPaths.js';
 import { listFor } from '../../services/auth/vaultOnly.js';
@@ -327,7 +328,7 @@ export const postUpload = (req, res) => {
 try {
   const files = fs.readdirSync(COMBINE_UPLOADS_DIR);
   for (const f of files) {
-    if (f.endsWith('.tmp')) continue;          // half of one (services/care/work/leftovers.js)
+    if (isHalf(f)) continue;
     const uploadId = path.basename(f, path.extname(f));
     uploadRegistry.set(uploadId, path.join(COMBINE_UPLOADS_DIR, f));
   }
