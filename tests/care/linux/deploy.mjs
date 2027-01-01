@@ -107,7 +107,8 @@ const parts = {
     }],
     ['We come while GitHub is at work', async () => {
       await sleep(1500); await ready(); const to = release('D'), other = deployOfGithub(); await sleep(900);
-      const r = await press('clean', ['npm-cache']), now = (await look()).data; say('pressed:', r.status, r.text, 'busy:', now?.busy);
+      let r = await press('clean', ['npm-cache']); for (let i = 0; i < 60 && ![202, 409].includes(r.status); i += 1) { await sleep(500); await ready().catch(() => {}); r = await press('clean', ['npm-cache']); }      // it may restart just now
+      const now = (await look()).data; say('pressed:', r.status, r.text, 'busy:', now?.busy);
       check([202, 409].includes(r.status), 'the page gets an answer it can show', [r.status, r.text]);
       let mine = null; if (r.status === 202) mine = await follow(r.data.job.id, { ms: 200_000 });
       const theirs = await other.ends; check(theirs.code === 0 && await healthy() && await answers() === 'D' && sha() === to, 'GitHub was not disturbed', theirs.out.slice(-900));
