@@ -45,7 +45,7 @@ test('a run from the order to its model, and what everybody sees of the card', a
   assert.deepEqual([run.status, run.scores.test.r2, run.temperature, run.memory, run.curves.loss], ['done', 0.9, 63, 5e8, [1, 0.5, 0.333333]]);
   assert.deepEqual((await me.get(`/runs/${id}/model`)).data.state, { w: [1, 2] });
   await ears.done;
-  assert.deepEqual(ears.events.filter((e) => e.seq).map((e) => e.type), ['run.queued', 'run.started', 'run.progress', 'run.progress', 'run.progress', 'run.done']);
+  assert.deepEqual(ears.events.filter((e) => e.seq && e.type !== 'run.log').map((e) => e.type), ['run.queued', 'run.started', 'run.progress', 'run.progress', 'run.progress', 'run.done']);
   // The answer was lost and the PC says it again; then something about a run that is over.
   assert.equal((await finish(id)).http, 200);
   assert.equal((await pc.post('/ml-progress', { runId: id, step: 9 })).http, 410);

@@ -16,6 +16,7 @@
 import logger from '../../helpers/logger.js';
 import { onWork } from './account.js';
 import { AGED_MS, LIMITS, PIECES } from './config.js';
+import { logLine } from './facts.js';
 import { Job, close } from './job.js';
 import { Arrivals, paces } from './pace.js';
 import { available, db, tables } from './schema.js';
@@ -24,6 +25,7 @@ import { hangUp, note, quietFor, say } from './stream.js';
 import { Window } from './window.js';
 
 const GAP_MS = 50;                                      // between two runs
+const LOG = { ms: 20_000, atOnce: 25 };                 // so often a place in the line stands in the log of a run, and for so many runs in one step
 const FRESH_MS = 250;                                   // so long a look at the line is good when nothing was written
 const written = db.prepare('SELECT total_changes()').pluck();
 const clamp = (v, low, high) => Math.min(high, Math.max(low, v));
@@ -42,7 +44,7 @@ export class Lane {
    * numbers: SERVER or CARD. work: { free(): null or why nobody can start, slots(): how many may be at work right now, start(run) }.
    * jobs: who is at work. closed: { why, at } when the owner of the site switched the place off: nobody new begins, and nobody is ended for it.
    */
-  constructor(name, numbers) { Object.assign(this, { name, numbers, work: null, jobs: [], ahead: null, served: new Map(), pace: paces[name], places: new Map(), blockedSince: null, called: null, resends: false, closed: null, seen: null }); }
+  constructor(name, numbers) { Object.assign(this, { name, numbers, work: null, jobs: [], ahead: null, served: new Map(), pace: paces[name], places: new Map(), logged: new Map(), blockedSince: null, called: null, resends: false, closed: null, seen: null }); }
 
   slots() { return this.work?.slots?.() ?? 1; }
   hasSlot() { return this.jobs.length < this.slots(); }
@@ -222,7 +224,8 @@ export class Lane {
     if (this.ahead?.id === run.id) this.ahead = null;
     this.called = null;
     this.places.delete(run.id);
-    const job = new Job(this, q.runById.get({ id: run.id }), this.numbers, window);
+    const job = new Job(this, q.runById.get({ id: run.id }), this.numbers, window), { pauses, attempt } = job.run;
+    job.log.add('slot', { attempt: run.startedAt === null ? 1 : Math.max(2, pauses + attempt) });
     this.jobs.push(job);
     this.seen = null;
     return job;
@@ -254,6 +257,14 @@ export class Lane {
       if (this.places.get(run.id) !== short) say(run.id, 'run.place', place);
     });
     this.places = seen;
+    this.logPlaces(list, Date.now());
+  }
+  /** And it goes into the log of each run, now and then: a hundred people who all move up by one are a few hundred words. */
+  logPlaces(list, now) {
+    const due = [];
+    for (let i = 0; i < list.length && due.length < LOG.atOnce; i++) { const was = this.logged.get(list[i].id); if (!was || (was.position !== i + 1 && now - was.at >= LOG.ms)) due.push([list[i].id, i + 1]); }
+    if (this.logged.size > list.length) { const { at } = this.look(); for (const id of this.logged.keys()) if (!at.has(id)) this.logged.delete(id); }
+    if (due.length) tables().own.transaction(() => { for (const [id, position] of due) { this.logged.set(id, { position, at: now }); logLine(new Diary(id), 'line', { position, inLine: list.length }); } })();
   }
   /** The window in which a piece of this run may have a place, or null. */
   windowOf(id) { return this.jobOf(id)?.window ?? (this.ahead?.id === id ? this.ahead.window : null); }

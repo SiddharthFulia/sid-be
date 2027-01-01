@@ -135,6 +135,8 @@ async function jobPack(job) {
 
 // ── While it works ──────────────────────────────────────────────
 
+/** The same, and what the PC wrote into the log of this run. */
+const heardFrom = (body) => { const job = mine(body.runId, body.workerId); job.log.hear(body.log, body.now); return job; };
 /** A piece of a file: { pack }, or { wait: true } when none came in time. */
 export async function pieceFor(id, pass, part, workerId) {
   const job = mine(id, workerId);
@@ -150,7 +152,7 @@ export async function pieceFor(id, pass, part, workerId) {
 const words = (v) => (typeof v === 'string' ? v.slice(0, 2000) : v && typeof v === 'object' ? plain(v) : undefined);
 const object = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
 export function progress(body) {
-  const job = mine(body.runId, body.workerId), step = number(body.step) ?? 0, of = number(body.of) ?? 0, memory = number(body.memory) ?? 0, temperature = number(body.temperature);
+  const job = heardFrom(body), step = number(body.step) ?? 0, of = number(body.of) ?? 0, memory = number(body.memory) ?? 0, temperature = number(body.temperature);
   const { parts, left } = framesIn(job.run.look ? body.frames : null, LIMITS.eventBytes / 2, job.framesLeft);
   job.framesLeft = left;
   const points = Array.isArray(body.points) ? body.points.slice(0, 1000).filter(object).map(plain) : [];
@@ -165,7 +167,7 @@ async function packedOf(what, options) {
   return { packed: await gzip(json, options), size: json.length };
 }
 export async function keep(body) {
-  const job = mine(body.runId, body.workerId), { at } = body, k = Array.isArray(at) ? job.window?.number(at[0], at[1]) : NaN;
+  const job = heardFrom(body), { at } = body, k = Array.isArray(at) ? job.window?.number(at[0], at[1]) : NaN;
   if (!Number.isInteger(k) || k < 0 || k > job.run.parts * job.run.passes || at[1] >= job.run.parts || !object(body.keep)) throw new MlError(400, 'VALIDATION', 'at and keep are needed');
   const { packed, size } = await packedOf(body.keep, { level: 1 });
   if (size > LIMITS.keepBytes) {
@@ -181,7 +183,7 @@ export async function keep(body) {
 
 const ended = (body) => { const run = ID.test(body.runId) && tables().q.runById.get({ id: body.runId }); return !!run?.finishedAt; };
 /** What came twice is as good as what came once. */
-const endOf = (act) => async (body) => { who(body.workerId); if (!gpu.jobOf(body.runId) && ended(body)) return { ok: true }; await act(mine(body.runId, body.workerId), body); return { ok: true }; };
+const endOf = (act) => async (body) => { who(body.workerId); if (!gpu.jobOf(body.runId) && ended(body)) return { ok: true }; await act(heardFrom(body), body); return { ok: true }; };
 export const complete = endOf(async (job, body) => {
   if (!object(body.result)) throw new MlError(400, 'VALIDATION', 'result is missing');
   const { packed, size } = object(body.state) ? await packedOf(body.state) : { packed: null, size: 0 }, tooLarge = size > LIMITS.stateBytes;
