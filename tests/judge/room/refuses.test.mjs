@@ -93,7 +93,11 @@ test('other options for gVisor: only the three that are measured, and only while
   try {
     const measured = await call(); assert.ok(measured.includes(wanted[0])); for (const w of wanted.slice(1)) assert.ok(!measured.includes(w), w)
     const r = setup(); assert.equal(r.status, 1); assert.match(r.stderr, /set to measuring/)
+    // Nobody's program runs meanwhile: neither by the note the judge reads nor by the warden itself.
+    await new Promise((yes) => setTimeout(yes, 2100)); const e = await open({ lang: 'python', files }).catch((x) => x); assert.equal(e.code, 'NO_ROOM')
+    const direct = await _openRaw({ socket: there.socket, v: findVersion('python'), files }).catch((x) => x); assert.match(String(direct.detail), /set to measuring/)
   } finally { rmSync(join(home, 'measure')) }
+  await new Promise((yes) => setTimeout(yes, 2100)); await opens()
 })
 
 test('without the service: refused', { skip: no }, async () => {
