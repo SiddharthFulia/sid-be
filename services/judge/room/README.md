@@ -25,7 +25,8 @@ is no switch to go on without. A room also ends with its connection: when the ju
 What it looks at, each time: gVisor answers as the kernel (`kernel`), nothing can be reached (`network`), every folder of the compilers is read only,
 from the inside and in the list of the server's kernel (`readonly`), seven namespaces of its own (`apart`), both parts of gVisor have their own list of
 system calls (`locked`), all processes are in the group that is measured (`held`), the group has its limits (`limits`), and the service around all of it has
-its own limits, its list of system calls, no network and, where the setup may use sudo, a user of its own (`service`).
+its own limits and a part of the limits of all rooms together, refuses a system call of its list when it is tried, has no network and, where the setup may
+use sudo, a user of its own (`service`).
 
 A change that makes a wall stronger raises `VERSION` in `warden.py` and `room.js`: then nothing runs until the setup has run again. Any other difference
 between the installed room and this folder is told as `behind` by `judge-setup.sh state`.
@@ -39,7 +40,10 @@ the setup). After 90 days without a look at that list, no room opens.
 - Time is processor time of the whole room, memory is what the program holds at its highest, both read from the server's kernel by the warden.
   Nothing that comes out of a room is believed.
 - One room 1800 MB, all rooms 3500 MB, at most four at once, each on a processor core of its own as long as there are enough.
-- A program gets 24 runs in one sandbox, then a new one is made from the compiled files. After a memory limit, too.
+- The memory of a task belongs to the visitor's program alone. What the empty program of a version holds is measured by the setup (`base`), comes on top of
+  the limit and is taken off from what is told. Runtimes get a `reserve` behind it (`languages.js`), because they grow while they run.
+- A program gets 24 runs in one sandbox, then a new one is made from the compiled files. Between two programs the warden waits until the memory of the
+  last one has been given back; when that takes too long, it makes a new sandbox as well.
 
 ## Tests
 
