@@ -35,7 +35,9 @@ export async function start({ root = path.resolve(HERE, '../..'), full = 1, data
   const films = (name) => fs.readdirSync(path.join(home, 'data', name)).filter((f) => f.endsWith('.json')).map((f) => JSON.parse(fs.readFileSync(path.join(home, 'data', name, f), 'utf8'))).filter((f) => !f.vault).map((f) => f.id);
   const has = { ...JSON.parse(fs.readFileSync(path.join(home, 'made.json'), 'utf8')), edit: films('edit-library'), realism: films('realism-library') };
   const port = await freePort(), made = pathToFileURL(path.join(HERE, 'inside.mjs')).href;
-  const child = spawn(process.execPath, ['--import', made, path.resolve(root, 'server.js')], {
+  // CORES=0,1 (Linux): the server on these two, as on the live machine. Start this one with taskset on the others.
+  const words = ['--import', made, path.resolve(root, 'server.js')], [file, args] = process.env.CORES ? ['taskset', ['-c', process.env.CORES, process.execPath, ...words]] : [process.execPath, words];
+  const child = spawn(file, args, {
     cwd: home, stdio: ['ignore', log ? 'inherit' : 'ignore', 'pipe', 'ipc'],
     env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: os.tmpdir(), HOME: os.homedir(), DOTENV_CONFIG_PATH: 'none.env', PORT: String(port), NODE_ENV: 'development', CRONS: 'off', ROOMS: 'off', COPIES: 'off', GROQ_API_KEY: 'made-up', NASA_API_KEY: 'made-up', CF_ACCOUNT_ID: 'made-up', CF_API_TOKEN: 'made-up', GOOGLE_TTS_KEY: 'made-up', HF_TOKEN: 'made-up', CLOUDINARY_CLOUD_NAME: 'test', CLOUDINARY_API_KEY: 'made-up', CLOUDINARY_API_SECRET: 'made-up', FFMPEG_PATH: process.execPath, FFPROBE_PATH: process.execPath, ...SECRETS, ...(process.env.OUTSIDE && { OUTSIDE: process.env.OUTSIDE }) },
   });
