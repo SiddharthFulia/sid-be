@@ -21,7 +21,7 @@ import { openRow } from '../../helpers/withoutPaths.js';
 import {
   createJob, getJob, listJobs, updateJob, deleteJob,
 } from '../../services/ytdl/store.js';
-import { isValidYtUrl, scheduleNext } from '../../services/ytdl/runner.js';
+import { isValidYtUrl, scheduleNext, stopDownload } from '../../services/ytdl/runner.js';
 import { publishYtJob } from '../../services/aiVideo/messageQueue.js';
 
 const ALLOWED_FORMATS = new Set(['mp3', 'mp4']);
@@ -191,10 +191,7 @@ export const removeJob = (req, res) => {
   if (!row) return error(res, 'job not found', 404);
   const { id } = row;
 
-  // If still processing, kill the spawned yt-dlp first.
-  if (row.status === 'processing' && row.pid) {
-    try { process.kill(row.pid); } catch {}
-  }
+  stopDownload(id);
   if (row.filePath) {
     try { fs.unlinkSync(row.filePath); } catch {}
   }
