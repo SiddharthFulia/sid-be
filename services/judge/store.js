@@ -16,13 +16,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import Database from 'better-sqlite3';
+import { DbLog } from '../../helpers/dbLog.js';
 import { DATA_DIR, HAD, KEEP, MB } from './config.js';
 import { briefOf, finished } from './short.js';
 
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS runs (
     id         TEXT    PRIMARY KEY NOT NULL CHECK (length(id) = 22),
-    owner      TEXT    NOT NULL,                 -- k:<hash> a browser, a:<number> an account
+    owner      TEXT    NOT NULL,                 -- k:<hash> a browser, a:<number> an account. Empty: deleted, only the time it took is left (dropAll)
     ip         TEXT    NOT NULL,                 -- a hash
     status     TEXT    NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'running', 'done', 'failed')),
     code       TEXT,                             -- of a failed one
@@ -82,7 +83,7 @@ export function tables() {
     add: `INSERT INTO runs (id, owner, ip, status, kind, lang, version, slug, same, guess, kept, made, queuedAt, finishedAt) VALUES (@id, @owner, @ip, @status, @kind, @lang, @version, @slug, @same, @guess, @kept, @made, @queuedAt, @finishedAt)`,
     addOrder: 'INSERT INTO orders (id, body) VALUES (@id, @body)',
     addResult: 'INSERT INTO results (id, brief, body) VALUES (@id, @brief, @body) ON CONFLICT (id) DO UPDATE SET brief = @brief, body = @body',
-    one: `SELECT ${LIGHT} FROM runs WHERE id = @id`,
+    one: `SELECT ${LIGHT} FROM runs WHERE id = @id AND owner <> ''`,
     order: 'SELECT body FROM orders WHERE id = @id',
     result: 'SELECT r.id, r.body FROM runs JOIN results r ON r.id = runs.made WHERE runs.id = @id',
     brief: 'SELECT r.brief FROM runs JOIN results r ON r.id = runs.made WHERE runs.id = @id',
@@ -107,21 +108,28 @@ export function tables() {
     askStop: `UPDATE runs SET stop = 1 WHERE id = @id AND ${ACTIVE}`,
     untold: `SELECT ${LIGHT} FROM runs WHERE told < 2 AND finishedAt IS NOT NULL ORDER BY finishedAt LIMIT 50`,
     counted: 'UPDATE runs SET told = 1 WHERE id = @id AND told = 0',
-    tell: 'UPDATE runs SET told = 2, saved = @saved WHERE id = @id',
+    tell: 'UPDATE runs SET told = 2, saved = @saved WHERE id = @id AND told < 2',
     stops: "SELECT id, stop FROM runs WHERE status = 'running'",
     old: 'DELETE FROM runs WHERE id IN (SELECT id FROM runs WHERE finishedAt < @before ORDER BY finishedAt LIMIT 20)',
-    ofAll: 'SELECT id FROM runs WHERE owner = @owner',
+    ofAll: `SELECT ${LIGHT} FROM runs WHERE owner = @owner`,
+    clear: `UPDATE runs SET owner = '', status = 'done', code = NULL, kind = '', lang = '', version = '', slug = NULL, same = '', guess = 0, queuedAt = startedAt, finishedAt = COALESCE(finishedAt, @at),
+      attempt = 0, turn = 0, judge = NULL, stop = 0, again = 0, made = NULL, cpuMs = 0, kept = 0, told = 2, saved = NULL WHERE owner = @owner AND startedAt IS NOT NULL`,
     drop: 'DELETE FROM runs WHERE owner = @owner',
+    dropResult: 'DELETE FROM results WHERE id = @made AND NOT EXISTS (SELECT 1 FROM runs WHERE made = @made)',
     pace: 'SELECT ms, n FROM pace WHERE name = @name',
     learn: 'INSERT INTO pace (name, ms, n, at) VALUES (@name, @ms, 1, @at) ON CONFLICT (name) DO UPDATE SET ms = ms + (@ms - ms) / MIN(n + 1, 12), n = n + 1, at = @at',
     oldPace: 'DELETE FROM pace WHERE at < @before',
     beat: 'INSERT INTO judge (id, name, beatAt, body) VALUES (1, @name, @at, @body) ON CONFLICT (id) DO UPDATE SET name = @name, beatAt = @at, body = @body',
     judge: 'SELECT name, beatAt, body FROM judge WHERE id = 1',
   }).map(([name, sql]) => [name, db.prepare(sql)]));
-  open = { db, q };
+  open = { db, q, log: new DbLog(db) };
   return open;
 }
+/** Has anything ever run here? Then there is a file. */
+export const isThere = () => open !== null || fs.existsSync(path.join(DATA_DIR, 'judge.db'));
 export function closeTables() { open?.db.close(); open = null; }
+/** What was deleted still stands in the log beside the file. It is out of there a moment later, and nobody waits for the disk. */
+export const emptyLog = () => tables().log.empty();
 
 export const newId = () => randomBytes(16).toString('base64url');
 const step = (fn) => { const { db, q } = tables(); return db.transaction(() => fn(q)).immediate(); };
@@ -192,8 +200,19 @@ export const setTold = (id, saved = null) => step((q) => { q.tell.run({ id, save
 export const countOf = (owner) => tables().q.ofOwner.get({ owner }).n;
 export const countAt = (ip) => tables().q.ofAddress.get({ ip }).n;
 export const counts = () => tables().q.counts.get();
-/** Everything of somebody who deletes their account. */
-export const dropAll = (owner) => step((q) => { const ids = q.ofAll.all({ owner }).map((r) => r.id); q.drop.run({ owner }); return ids; });
+/**
+ * Everything of somebody who deletes it: programs, results, and whose they were. Of a run that had the place only the time
+ * is left, at its address, until the hour is over. Otherwise deleting would make the line and the limits forget it.
+ * → { id, ip, cpuMs } of each, cpuMs: what nobody has counted yet. One at work has used the processor since it began.
+ */
+export const dropAll = (owner, now = Date.now()) => (!owner ? [] : step((q) => {
+  const all = q.ofAll.all({ owner });
+  for (const { id } of all) q.dropOrder.run({ id });
+  q.clear.run({ owner, at: now });
+  q.drop.run({ owner });
+  for (const made of new Set(all.map((r) => r.made))) if (made) q.dropResult.run({ made });
+  return all.map(({ id, ip, cpuMs, told, status, startedAt }) => ({ id, ip, cpuMs: told ? 0 : cpuMs + (status === 'running' && startedAt ? now - startedAt : 0) }));
+}));
 
 // ── How long it takes ───────────────────────────────────────────
 
@@ -218,15 +237,17 @@ const number = (name) => tables().db.pragma(name, { simple: true });
 /** Bytes that are in use. */
 export const size = () => (number('page_count') - number('freelist_count')) * number('page_size');
 
+const LOG_MS = 5 * 60_000;
+let deleted = false, emptiedAt = 0;
 /**
  * One small step of tidying up, because whoever wants to write meanwhile has to wait for it: what is older than an hour goes,
  * then the oldest as long as the file is too large, and then the room goes back to the disk. → is there more to do?
  */
 export function tidy(now = Date.now(), most = KEEP.fileBytes * 0.75) {
   const { db, q } = tables();
-  if (q.old.run({ before: now - KEEP.doneMs }).changes) return true;
-  if (size() > most && q.old.run({ before: Number.MAX_SAFE_INTEGER }).changes) return true;
+  if (q.old.run({ before: now - KEEP.doneMs }).changes || (size() > most && q.old.run({ before: Number.MAX_SAFE_INTEGER }).changes)) return deleted = true;
   if (number('freelist_count') * number('page_size') > 4 * MB) { db.pragma(`incremental_vacuum(${MB / number('page_size')})`); return true; }
   q.oldPace.run({ before: now - 30 * 86_400_000 });
+  if (deleted && Date.now() - emptiedAt > LOG_MS) { deleted = false; emptiedAt = Date.now(); emptyLog(); }
   return false;
 }

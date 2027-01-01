@@ -120,10 +120,14 @@ Stops it. The stream ends with `done`, `verdict: 'stopped'`.
 - **What the compiler made** for a Run can start again for the Submit of the same program (`built.js`, `JUDGE_KEEP_BUILT=1`, off
   until then). Only for the same visitor, 20 minutes, 64 MB together, in the memory of the judge and nowhere else. `compileMs` is
   `null` then. Whoever deletes what they have here deletes that too.
-- **The judge ends at any time.** What was at work comes again with its old place, at most three times. On a deploy it gets
+- **The judge ends at any time.** What was at work comes again with its old place, at most three times. So does a press whose end
+  could not be written down, because the file was out of reach for a while. On a deploy it gets
   eight seconds to finish.
 - **No room, no program.** When a wall of the room is missing nothing runs, and the page says so.
 - **Nothing of a visitor** is in a log. A program is deleted as soon as the history has it, everything else after an hour.
+  With an account everything of it goes at once, also what waits or runs (`account.js`, asked by `services/player`), and with
+  `forgetVisitor(owner)` what a browser has here. Only the time a program had the place stays for the hour, at its address and
+  without a name, and it counts for the limits of the day. The log beside the file is emptied too.
 
 ## The problems
 
