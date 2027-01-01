@@ -21,7 +21,7 @@ import { isHalf } from '../../helpers/half.js';
 import { refuse } from '../../helpers/refuse.js';
 import { withoutPaths } from '../../helpers/withoutPaths.js';
 import { listFor } from '../../services/auth/vaultOnly.js';
-import { roomStorage, withRoom } from '../../middlewares/uploads.js';
+import { endingOf, roomStorage, withRoom } from '../../middlewares/uploads.js';
 import { assertRoom } from '../../services/diskRoom.js';
 import { sizeOf } from '../../services/editor/storage.js';
 import { checkUrl } from '../../services/swarm/safeFetch.js';
@@ -281,8 +281,7 @@ const uploadStorage = roomStorage({
   destination: (_req, _file, cb) => cb(null, COMBINE_UPLOADS_DIR),
   filename: (req, file, cb) => {
     const uploadId = crypto.randomUUID();
-    const ext = (path.extname(file.originalname) || '.mp4').toLowerCase();
-    cb(null, `${uploadId}${ext}`);
+    cb(null, `${uploadId}${endingOf(file.originalname, '.mp4')}`);
   },
 });
 const upload = multer({
