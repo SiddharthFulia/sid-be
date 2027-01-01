@@ -1,5 +1,5 @@
-// The first step of each program that PM2 runs: server.js, consumers/index.js and workers/videoEditor.js load the rest of
-// themselves through this. It imports nothing, so that nothing of ours can be missing before it works.
+// The first step of each program that PM2 runs: server.js, consumers/index.js, workers/videoEditor.js and
+// workers/judge.js load the rest of themselves through this. It imports nothing, so that nothing of ours can be missing before it works.
 //
 // PM2 loads a program with import(), and when that fails it only prints why (lib/ProcessContainerFork.js, @pm2/io). The
 // process would stay: "online", with nothing in it, and never started again. So until the program says that it is up,
