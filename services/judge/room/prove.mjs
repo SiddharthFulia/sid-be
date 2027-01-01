@@ -26,17 +26,25 @@ if (process.argv[2] === 'look') {
   } catch (e) { say(`No room opened. ${e.message} ${e.detail || ''}`); say(e.log || 'gVisor said nothing.'); process.exit(2) }
 }
 
+/** Until the program has started and only waits: a tenth of a second in which it hardly used the processor. */
+async function settled(proc) {
+  for (let i = 0, was = -1; i < 40; i++) { await new Promise((yes) => setTimeout(yes, 100)); const { cpuMs } = await proc.usage(); if (cpuMs - was < 2 && i) return; was = cpuMs }
+}
+
 async function tryOut(v) {
   const room = await _openRaw({ socket, v, files: { [v.lang.file]: HELLO[v.lang.id] } })
   try {
     const made = await room.compile()
     if (!made.ok) return { why: `does not compile (${made.end}): ${made.text || made.detail || ''}`.slice(0, 1500) }
     const costs = [], all = []; let said = '', how = null
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 6; i++) {
       let out = ''
       const proc = room.start({ memory: 256, outputBytes: 1000, cpuMs: 10000, wallMs: 20000, onOut: (b) => { out += b } })
+      // Three times as fast as it goes, for the time. Three times the program first waits for its input, for the memory: a program that is over after
+      // five milliseconds may be seen before or after its highest, one that waits is seen as it is.
+      if (i > 2) await settled(proc)
       proc.write('21\n-4\n'); proc.end(); how = await proc.done
-      costs.push(how.cpuMs); all.push(how); said = out
+      if (i < 3) costs.push(how.cpuMs); all.push(how); said = out
       if (how.end !== 'exit' || how.code !== 0 || out !== '42\n-8\n') return { why: `ends with ${how.end} ${how.code ?? how.signal ?? ''}, says ${JSON.stringify(said.slice(0, 100))} ${how.stderr.slice(0, 800)} ${how.detail || ''}` }
     }
     return { startMs: Math.round(middle(costs)), compileMs: Math.round(made.ms), compileMemory: made.memory, base: { held: Math.max(...all.map((h) => h.whole)), rss: Math.max(...all.map((h) => h.rss)) }, walls: room.ready.walls }
