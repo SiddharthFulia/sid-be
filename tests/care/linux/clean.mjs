@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 import net from 'node:net';
-import { APP, H, check, changes, counts, freeBytes, job, look, noSecrets, onlyThis, picture, pids, press, ready, root, run, savedIsWhole, say, sleep, there, unproved, user } from './stand.mjs';
+import { APP, H, check, changes, counts, freeBytes, job, look, noSecrets, onlyThis, picture, pids, press, processes, ready, root, run, savedIsWhole, say, sleep, there, unproved, user } from './stand.mjs';
 
 const item = async (id) => (await look()).data.items?.find((i) => i.id === id);
 const MB = 1e6;
@@ -109,10 +109,12 @@ await run([
     for (const keep of ['a.log', 'open.log.1', 'link.1', 'folder.1/keep.log', 'notes.10', 'v1.gz.keep']) check(there(`/var/log/made-up/${keep}`), `old-logs: ${keep} stays`, r.words);
   }],
   ['Logs of the site', async () => {
-    const big = `${H}/.pm2/logs/sid-be-out.log`, was = fs.statSync(big).size, before = pids();
+    const big = processes().find((p) => p.name === 'sid-be').out, gone = `${H}/.pm2/logs/long-gone-out.log`, was = fs.statSync(big).size, before = pids();
     await clean('site-logs', { goes: [] });
     check(was > 3 * MB && fs.statSync(big).size < MB / 2, `its log is down from ${was} to ${fs.statSync(big).size} bytes`);
     check(JSON.stringify(before) === JSON.stringify(pids()), 'nothing was restarted for it');
+    const now = (await look()).data.items.find((i) => i.id === 'site-logs'); check(!there(gone) || fs.statSync(gone).size < MB, 'the log of a program PM2 no longer knows went too', now);
+    check(!now.sizeBytes || now.sizeBytes < MB, 'and the page does not go on offering what does not go', now);
     await sleep(300); const size = fs.statSync(big).size; user('pm2 restart sid-be-editor >/dev/null'); await ready();
     say(`written since: ${fs.statSync(big).size - size} bytes`);
   }],

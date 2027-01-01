@@ -49,7 +49,7 @@ jobs:
         if: failure()
         run: |
           sudo tail -n 40 /home/ubuntu/.pm2/pm2.log || true
-          sudo sh -c 'tail -n 25 /home/ubuntu/.pm2/logs/sid-be-error.log /home/ubuntu/.pm2/logs/sid-be-consumer-error.log' || true
+          sudo sh -c 'tail -n 25 /home/ubuntu/.pm2/logs/sid-be*-error*.log' || true
           sudo sh -c 'for f in $(ls -t /home/ubuntu/sid-be/data/care/*.jsonl 2>/dev/null | head -4); do echo "$f"; tail -n 30 "$f"; done' || true
   # The script by itself, as it is checked on any computer.
   script:

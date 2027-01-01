@@ -56,7 +56,7 @@ export const freeBytes = (p = H) => { const s = fs.statfsSync(p); return s.bavai
 let login = null, key = null;
 export const keyNow = () => key;
 export async function ask(method, path, { body, token = login, careKey = key, headers = {}, ms = 20_000, raw } = {}) {
-  const h = { ...headers };
+  const h = { Connection: 'close', ...headers };   // a kept line may just be closed by the other side
   if (token) h.Authorization = `Bearer ${token}`;
   if (careKey) h['X-Care-Key'] = careKey;
   if (body !== undefined || raw !== undefined) h['Content-Type'] ??= 'application/json';
@@ -101,7 +101,7 @@ export async function follow(id, { ms = 600_000, cut = 0 } = {}) {
   while (!end && Date.now() < until) {
     const stop = new AbortController(), timer = setTimeout(() => stop.abort(), Math.min(until - Date.now(), 120_000));
     try {
-      const res = await fetch(`${API}/admin/care/jobs/${id}/events?after=${last}`, { headers: { Authorization: `Bearer ${login}` }, signal: stop.signal });
+      const res = await fetch(`${API}/admin/care/jobs/${id}/events?after=${last}`, { headers: { Authorization: `Bearer ${login}`, Connection: 'close' }, signal: stop.signal });
       types.add(res.headers.get('content-type'));
       if (res.status !== 200) { if (res.status === 404) faults.push('404 for a job that was started'); throw new Error(`events: ${res.status}`); }
       let rest = '', got = 0; const words = new TextDecoder();
@@ -158,7 +158,8 @@ export function picture() {
   const skip = SKIP.map((p) => `-path ${quote(p)}`).join(' -o ');
   const r = root(`set -e
     find / ${H} -xdev \\( ${skip} \\) -prune -o -type d -printf '%p\\t%y %m %U:%G\\0' -o -printf '%p\\t%y %s %T@ %m %U:%G %l\\0' 2>/dev/null | sort -zu > ${file} || true
-    find ${H} /etc -xdev \\( ${skip} -o -path ${APP}/data/sid.db\\* -o -path ${APP}/data/care -o -path ${APP}/data/copies -o -path ${H}/.pm2 \\) -prune -o -type f -print0 2>/dev/null | xargs -0 -r -P 4 -n 200 sha256sum -z > ${file}.sums || true
+    find ${H} /etc -xdev \\( ${skip} -o -path ${APP}/data/sid.db\\* -o -path ${APP}/data/care -o -path ${APP}/data/copies -o -path ${H}/.pm2 \\) -prune -o -type f -print0 2>/dev/null | xargs -0 -r -P 4 -n 500 sh -c 'sha256sum -z -- "$@" > ${file}.part.$$' x || true
+    cat ${file}.part.* > ${file}.sums; rm -f ${file}.part.*        # each its own file: four that write into one cut each other's lines
     wc -c ${file} ${file}.sums | head -2`, { ms: 300_000 });
   if (!fs.statSync(file).size) throw new Error(`no picture: ${r.all}`);
   const map = new Map();
@@ -194,7 +195,7 @@ export function processes() {
   const { out } = user('pm2 jlist 2>/dev/null');
   const from = out.indexOf('[{');
   if (from < 0) return [];
-  return JSON.parse(out.slice(from, out.lastIndexOf(']') + 1)).map((p) => ({ name: p.name, pid: p.pid, status: p.pm2_env.status, restarts: p.pm2_env.restart_time, up: p.pm2_env.pm_uptime }));
+  return JSON.parse(out.slice(from, out.lastIndexOf(']') + 1)).map((p) => ({ name: p.name, pid: p.pid, status: p.pm2_env.status, restarts: p.pm2_env.restart_time, up: p.pm2_env.pm_uptime, out: p.pm2_env.pm_out_log_path, err: p.pm2_env.pm_err_log_path }));
 }
 export const pids = () => Object.fromEntries(processes().map((p) => [p.name, p.pid]));
 /** The names of the variables each process was started with, and whether a secret of .env is among the values. */
