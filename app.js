@@ -10,6 +10,7 @@ import { readBody as editorBody } from './controllers/editor/index.js';
 import { readBody as toolboxBody } from './controllers/toolbox/index.js';
 import { readBody as codeBody } from './controllers/codeRun/index.js';
 import { readBody as boardBody } from './controllers/games/board.js';
+import { readBody as careBody } from './controllers/care/index.js';
 import { readLike, readPlayed } from './controllers/games/counts.js';
 import { readers as playerReaders } from './controllers/player/index.js';
 import { smallBodies } from './services/limits/bodies.js';
@@ -51,6 +52,7 @@ const NO_COMPRESSION_PATHS = [
   /^\/api\/swarm\/runs\/[^/]+\/events$/,            // SSE — agent chat
   /^\/api\/ml\/runs\/[^/]+\/events$/,               // SSE — training
   /^\/api\/admin\/care\/work\/live$/,               // SSE — what the server works on
+  /^\/api\/admin\/care\//,                         // SSE: the jobs on the server
   /^\/api\/city-graphs\/[^/]+\/graph\.json\.gz$/,  // pre-gzipped BLOB (manual header)
   /^\/api\/qr-saves\/[^/]+$/,                      // base64 png_data_url — poor ratio
   /^\/api\/job-logs\//,                            // polled at 500 ms — keep raw
@@ -80,13 +82,14 @@ app.use(compression({
   },
 }));
 
-// Body parsing. The video editor, the tools, the code of the lessons, the scoreboards and the
-// accounts have limits of their own. Everything else gets 200 KB here; the few routes that take
+// Body parsing. The video editor, the tools, the code of the lessons, the scoreboards, the jobs
+// on the server and the accounts have limits of their own. Everything else gets 200 KB here; the few routes that take
 // pictures, recordings or long texts read them later, by themselves (services/limits/bodies.js).
 app.use('/api/editor', editorBody);
 app.use('/api/toolbox', toolboxBody);
 app.use('/api/code/run', codeBody);
 app.use('/api/games/board', boardBody);
+app.use('/api/admin/care', careBody);
 app.use('/api/games/like', readLike);
 app.use('/api/games/played', readPlayed);
 for (const [where, readers] of playerReaders) app.use(where, readers);

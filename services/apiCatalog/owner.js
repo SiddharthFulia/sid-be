@@ -9,6 +9,11 @@ const settings = [
   { at: 'GET /api/admin/db-stats', part: 'stats', what: 'Says how large the database is, how many rows each table has, and how its copies are doing: when each one was made, whether it was checked and what went wrong last.' },
   { at: 'GET /api/admin/disk-stats', part: 'stats', what: 'Says how much room is left on the disk, what our own data takes, and what the last measurement found.' },
   { at: 'POST /api/admin/disk-stats/measure', part: 'stats', limit: 'a new one after 15 minutes, or when it is asked for on purpose', body: ['again:boolean'], what: 'Starts to measure the whole disk, which can take minutes.' },
+  { at: 'GET /api/admin/care', part: 'care', what: 'Says what runs on the server, which version, and what on its disk can be cleaned.' },
+  { at: 'POST /api/admin/care/open', part: 'care', limit: 'five wrong tries in 15 minutes', body: ['password!'], what: 'Takes the password of the vault once more and gives a second key for 15 minutes. Whatever changes something on the server needs it.' },
+  { at: 'GET /api/admin/care/jobs', part: 'care', limit: 'the last 50', what: 'Lists what was done to the server: each cleaning, with its end.' },
+  { at: 'POST /api/admin/care/jobs', part: 'care', limit: 'one at a time', header: ['x-care-key!'], body: ['kind!=clean', 'ids:array'], what: 'Starts a job on the server, such as cleaning a cache.' },
+  { at: 'GET /api/admin/care/jobs/:id/events', part: 'care', query: ['after:number=0'], example: '/api/admin/care/jobs/20270101T193500123Z-clean-0a1b2c3d/events', what: 'Sends every line of a job on the server as it is written, until the job has ended.' },
   { at: 'GET /api/admin/mesh-stats', part: 'stats', what: 'Counts the 3D models by state and kind, and shows the last ten.' },
   { at: 'GET /api/admin/activity', part: 'stats', query: ['days:number=14'], what: 'Counts day by day what was made: videos, pictures, matches, messages and more.' },
   { at: 'GET /api/admin/lab-copies', part: 'lab', query: ['weeks:number=12'], limit: '104 weeks', what: 'Shows week by week which code of the Lab was copied.' },
@@ -19,6 +24,8 @@ const settings = [
 
   { at: 'GET /api/admin/care/work', part: 'care', what: 'Lists what the server works on right now, how far it is, what a restart would do to it, what waits and which requests are open.' },
   { at: 'GET /api/admin/care/work/live', part: 'care', limit: 'one look a second, however many watch', what: 'Sends the same as it changes, for as long as somebody watches.' },
+  { at: 'GET /api/admin/care/pc', part: 'pc', what: 'Shows what runs on the PC with the graphics card, as it said last, and whether it is on.' },
+  { at: 'POST /api/admin/care/pc', part: 'pc', limit: 'one order for a program at a time, 20 in a minute', header: ['X-Care-Key!'], body: ['do!=start', 'program!=learning', 'mode=normal'], what: 'Starts, stops or restarts a program on the PC with the graphics card, in order or at once.' },
 
   { at: 'GET /api/admin/cloudinary/usage', part: 'cloud', service: CLOUD, keep: 60, what: 'Says how much room pictures and videos take in the picture store.' },
   { at: 'GET /api/admin/cloudinary/resources', part: 'cloud', service: CLOUD, limit: '100 in one answer', query: ['type=video', 'prefix=ai-videos', 'max:number=30', 'next'], what: 'Lists the files in the picture store.' },
