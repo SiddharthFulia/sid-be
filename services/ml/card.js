@@ -42,6 +42,8 @@ gpu.work = {
   isUnknown: () => !pc.known && Date.now() - begun < CARD.knownMs,
   /** Called once, and again after a minute if nobody came. One at a time: the next one when the PC has fetched it. */
   start(run) {
+    // What the PC fetches can be 40 MB, and stays in memory until it has it: never more than two at the same time.
+    if (gpu.jobs.filter((job) => job.fetches).length >= 2) return;
     if (gpu.called && Date.now() - gpu.called.at < CALL_MS && (gpu.called.id === run.id || gpu.rows().some((r) => r.id === gpu.called.id && gpu.could(r)))) return;
     gpu.called = { id: run.id, at: Date.now() };
     publishMlJob({ runId: run.id }).catch((err) => logger.warn('Machine learning: no message to the PC, it asks by itself', err.message));
@@ -81,6 +83,7 @@ function mine(id, workerId, attempt = null) {
   const job = gpu.jobOf(id), me = who(workerId);
   if (job?.workerId !== me || (attempt !== null && attempt !== job.run.attempt)) throw over();
   job.heard = Date.now();
+  job.fetches = false;
   return job;
 }
 function adopt(job, workerId) {
@@ -135,7 +138,7 @@ export async function takeJob(id, workerId) {
   if (before || !gpu.hasSlot() || gpu.closed || !['queued', 'feeding'].includes(run.status) || !gpu.could(run)) { if (gpu.called?.id === id) gpu.called = null; lookSoon(); throw over(); }
   const job = adopt(gpu.begin(run, { workerId: me }), me);
   // Its numbers are made or read now, by a helper that may have to wait. Until they are here the PC has nothing to say.
-  job.heard = Infinity;
+  Object.assign(job, { heard: Infinity, fetches: true });
   lookSoon();                                                            // perhaps there is a slot for one more
   try { const body = await jobPack(job); if (job.ended) throw over(); job.heard = Date.now(); job.started(); return body; } catch (err) { job.failed(err.code === 'UNFIT' ? 'UNFIT' : err.code === 'TOO_BIG' ? 'MEMORY' : 'FAILED', err.message); throw over(); }
 }

@@ -147,7 +147,7 @@ export const HELPER = {
 // The graphics card of the PC (card.js).
 export const CARD = {
   ...place('GPU', { runMs: 10 * MINUTE, streamMs: 30 * MINUTE, sliceMs: 3 * MINUTE, ops: 100_000_000_000_000, cells: 200_000_000, queue: 150, waitMs: 8 * HOUR }),
-  slots:          int('ML_GPU_SLOTS', 2),                                // the most. How many it is the PC says with each beat
+  slots:          int('ML_GPU_SLOTS', 4),                                // the most. How many it is the PC says with each beat
   lostMs:         int('ML_GPU_LOST_MS', 12 * SECOND),                    // a run the PC doesn't name among those at work, and of which it said nothing for so long
   busyMs:         int('ML_GPU_BUSY_MS', 10 * MINUTE),                    // waiting for a card that does something else, or is off
   rooms:          9,                                                     // so often the PC may give one run back because its memory is needed, then the run ends or rests

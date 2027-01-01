@@ -53,6 +53,8 @@ export class Lane {
 
   slots() { return this.work?.slots?.() ?? 1; }
   hasSlot() { return this.jobs.length < this.slots(); }
+  /** Of each run with a file at work. With more than two places they share what two would have: that is all in the memory of this server. */
+  windowBytes() { return Math.floor(PIECES.windowBytes * Math.min(1, 2 / Math.max(1, this.slots()))); }
   jobOf(id) { return this.jobs.find((job) => job.run.id === id) ?? null; }
   aheadOf(id) { return this.ahead.find((one) => one.id === id) ?? null; }
   /** null, or why nobody can begin: 'closed', 'off', 'busy', 'warm'. */
@@ -272,7 +274,7 @@ export class Lane {
   begin(run, { workerId = null } = {}) {
     const { q } = tables();
     q.start.run({ id: run.id, at: Date.now(), workerId });
-    const ahead = this.aheadOf(run.id), window = ahead ? ahead.window : run.kind === 'file' ? new Window({ parts: run.parts, passes: run.passes, d: run.columns, max: PIECES.windowBytes, at: [run.pass, run.part] }) : null;
+    const ahead = this.aheadOf(run.id), window = ahead ? ahead.window : run.kind === 'file' ? new Window({ parts: run.parts, passes: run.passes, d: run.columns, max: this.windowBytes(), at: [run.pass, run.part] }) : null;
     if (ahead) this.ahead = this.ahead.filter((one) => one !== ahead);
     this.called = null;
     this.places.delete(run.id);

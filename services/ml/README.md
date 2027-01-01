@@ -365,11 +365,11 @@ A piece counts as a piece only. Runs that pause count for what may be paused, an
 
 ### Several at once
 
-Each place has slots, `ML_SERVER_SLOTS` and `ML_GPU_SLOTS`, two each. A slot is a process of its own with the limits above. There is one line for each place, and whoever's turn it is takes the slot that is free.
-The first slot is always there. The second one only takes a run
+Each place has slots, `ML_SERVER_SLOTS` (2) and `ML_GPU_SLOTS` (4). A slot is a process of its own with the limits above. There is one line for each place, and whoever's turn it is takes the slot that is free.
+The first slot is always there. Each further one only takes a run
 
 - on the server: with at least 2 GB of memory free, and while the API answers quickly (its event loop was late by 50 ms or more in less than one of a hundred moments of the last 10 seconds)
-- on the card: as the PC says with its beat. It needs 4 GB free for each run, at most 70 °C, and no pictures or videos in the making
+- on the card: as the PC says with its beat, four at most. What it fetches can be 40 MB, so at most two are on their way to it at the same time, and with more than two at work the windows of files are smaller. It needs 4 GB free for each run, at most 70 °C, and no pictures or videos in the making
 
 When that ends nobody is thrown out: the run goes on, and that slot takes no new one. `status.server.slots` and `status.gpu.slots` are the number of now, and every wait is told with it.
 The trainings have the lowest priority of the system, so however many there are, the API and everything else on the machine goes first.

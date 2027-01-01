@@ -190,7 +190,7 @@ test('the card: as many as the PC says, one of them called at a time, and a run 
   await pc.beat({ slots: 2, running: [first] });
   const second = await call();
   same((await pc.get(`/ml-job/${second}`)).http, 200);
-  await pc.beat({ slots: 9, running: [first, second] });
+  await pc.beat({ slots: 2, running: [first, second] });
   same([await slots(), (await pc.get('/ml-next')).data.runId, lanes.gpu.jobs.map((job) => job.run.id)], [2, null, [first, second]]);
   // It has time for none: what is at work goes on.
   await pc.beat({ slots: 0, running: [first, second] });

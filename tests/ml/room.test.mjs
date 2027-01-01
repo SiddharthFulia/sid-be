@@ -76,3 +76,16 @@ test('where it trains was left open: what came back may go to the server', async
   await noRoom(id);
   const run = await ada.ends(id); same([run.status, run.where], ['done', 'server']);
 });
+
+test('up to four at work, as many as the PC says, and never more than two on their way to it', async () => {
+  const people = [1, 2, 3, 4, 5].map(() => browser()), ids = []; for (const [k, me] of people.entries()) ids.push((await me.order({ ...set, seed: k + 20 })).id);
+  await pc.beat({ slots: 9, running: [] }); same((await now()).slots, 4);
+  await takes(ids[0]); await takes(ids[1]); await sleep(300);
+  same((await pc.get('/ml-next')).data.runId, null, 'what the PC has not got yet lies in the memory of this server');
+  await word(ids[0]); await word(ids[1]); await takes(ids[2]); await takes(ids[3]); await word(ids[2]); await word(ids[3]);
+  same([(await pc.get('/ml-next')).data.runId, lanes.gpu.jobs.length], [null, 4]);
+  // Its memory gets less: who works goes on, and nobody new begins.
+  await pc.beat({ slots: 4, waits: 'memory', running: ids.slice(0, 4) }); same((await word(ids[0])).http, 200);
+  await result(ids[0]); await people[0].ends(ids[0]); await sleep(300); same((await pc.get('/ml-next')).data.runId, null);
+  await pc.beat({ slots: 4, running: ids.slice(1, 4) }); await takes(ids[4]);
+});

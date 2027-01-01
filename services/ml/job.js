@@ -52,7 +52,7 @@ export class Job {
     Object.assign(this, { memory: run.memory, temperature: run.temperature, step: run.step, goesOn: run.kind === 'file' && run.pass + run.part > 0 });
     this.log = new Log(this.diary);
     if (this.goesOn || adopted || run.attempt > 1) this.remember(this.goesOn || adopted);
-    if (window) { window.changed = () => this.moved(); window.atWork = true; window.resize(PIECES.windowBytes); }
+    if (window) { window.changed = () => this.moved(); window.atWork = true; window.resize(lane.windowBytes()); }
   }
   get file() { return this.run.kind === 'file'; }
   /** At work so far, in ms. */
