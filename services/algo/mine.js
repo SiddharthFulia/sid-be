@@ -111,7 +111,12 @@ export async function bring(who, list) {
   await write('brought', { who, ip: who.ip, solved: [...solved.values()], now });
   return mine(who);
 }
-export async function dropRun(who, id) { await ready(); return write('dropRun', { who, at: atOf(id) }); }
+export async function dropRun({ owners, ...who }, id) {
+  await ready();
+  const at = atOf(id), there = await programs();
+  for (const owner of owners) there?.forgetRun?.(owner, id);   // its result stays there for an hour otherwise
+  return write('dropRun', { who, at });
+}
 const WHAT = ['runs', 'solved', 'stars'];
 // The programs that somebody ran lately lie with services/judge until their hour is over. It asks in here as well (fromJudge.js),
 // so it is fetched only when it is needed.
