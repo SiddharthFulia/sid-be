@@ -183,6 +183,12 @@ async function ensureChannel() {
       // Videos that are watched (services/sentinel). Another program takes them, and declares it like this.
       await channel.assertQueue('live.process', { durable: true });
 
+      // The check of the night, for our own consumer (consumers/keepAlive.js).
+      await channel.assertExchange('keep_alive.dlx', 'fanout', { durable: true });
+      await channel.assertQueue('keep_alive_failed_queue', { durable: true });
+      await channel.bindQueue('keep_alive_failed_queue', 'keep_alive.dlx', '');
+      await channel.assertQueue('keep_alive', { durable: true, deadLetterExchange: 'keep_alive.dlx' });
+
       logger.info('RabbitMQ ready — video/image/lipsync/audio/mesh/deepfake/yt/room/ml queues connected');
       setImmediate(sendAgain);                                 // what could not be sent while it was away
       return channel;
@@ -313,6 +319,13 @@ export const publishRoomJob = ({ jobId, kind = 'room-render' }) => toPc('room', 
 export async function publishYtJob({ jobId }) {
   const sent = await toPc('download', jobId, { jobId });
   if (!sent) forget('download', jobId);
+  return sent;
+}
+
+/** A check of the queue (services/keepAlive). `later`: also when the broker is away now. */
+export async function publishCheck(body, { later }) {
+  const sent = await toPc('keepalive', body.requestId, body);
+  if (!sent && !later) forget('keepalive', body.requestId);
   return sent;
 }
 

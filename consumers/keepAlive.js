@@ -4,7 +4,10 @@
 // two internal HTTP endpoints and records the outcome to SQLite so the
 // admin panel can render the history.
 
+import { randomUUID } from 'node:crypto';
 import { recordKeepAliveRun } from '../services/keepAlive/history.js';
+import { claimCheck, endCheck, failCheck, leaveCheck } from '../services/keepAlive/message.js';
+import { LANES } from '../services/queues/lanes.js';
 
 const HEALTH_BASE = process.env.KEEP_ALIVE_BASE || `http://127.0.0.1:${process.env.PORT || 4001}`;
 const PROBES = ['/api/health', '/api/stats'];
@@ -30,14 +33,19 @@ export default {
   queue:    'keep_alive',
   dlx:      'keep_alive.dlx',
   failed:   'keep_alive_failed_queue',
-  prefetch: 1,
+  prefetch: LANES.keepalive.places,
+  mostMs:   60_000,
   work:     ({ requestId }) => (typeof requestId === 'string' && /^[\w-]{1,100}$/.test(requestId) ? ['check', requestId] : null),
 
-  async handle(payload) {
+  // The same message twice is one check (services/queues).
+  async handle(payload, { began }) {
+    const got = claimCheck(payload.requestId, randomUUID());
+    if (got?.claim === 'drop') return;
+    began();
     const startedAt = new Date().toISOString();
     const probes = await runHealthProbes();
     const finishedAt = new Date().toISOString();
-    recordKeepAliveRun({
+    const write = () => recordKeepAliveRun({
       requestId:   payload.requestId,
       reason:      payload.reason || 'unknown',
       triggeredAt: payload.triggeredAt || null,
@@ -46,5 +54,11 @@ export default {
       probes,
       ok:          probes.every((p) => p.ok),
     });
+    try { if (got) endCheck(payload.requestId, got.attempt, write); else write(); } catch (err) {
+      if (got) leaveCheck(payload.requestId, got.attempt);
+      throw err;
+    }
   },
+  /** The consumer has given it up. */
+  givenUp: ({ requestId }, why) => failCheck(requestId, why),
 };
