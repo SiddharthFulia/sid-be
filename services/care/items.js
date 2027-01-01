@@ -16,4 +16,4 @@ export const ITEMS = [
   { id: 'ollama', label: 'Ollama and its models', command: 'sudo systemctl disable --now ollama && sudo rm -rf /usr/share/ollama /usr/local/lib/ollama /usr/local/bin/ollama /etc/systemd/system/ollama.service && rm -rf ~/.ollama && sudo systemctl daemon-reload && sudo userdel ollama' },
   { id: 'old-snaps', label: 'Old versions of snap packages', command: "snap list --all | awk '/disabled/ {print $1, $3}' | while read -r name rev; do sudo snap remove \"$name\" --revision=\"$rev\"; done" },
 ];
-export const PROGRAMS = ['sid-be', 'sid-be-consumer', 'sid-be-editor', 'face-service'];
+export const PROGRAMS = ['sid-be', 'sid-be-consumer', 'sid-be-editor', 'sid-be-judge', 'face-service'];

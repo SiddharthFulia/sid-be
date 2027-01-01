@@ -67,7 +67,7 @@ await run([
   ['What became of it', async () => {
     lastWords(); if (fell) say('the first change was at', fell);
     check(!fell, 'the site lives through five minutes on a full disk', fell);
-    const names = saved(); check(JSON.stringify(names) === JSON.stringify([...OURS, 'other-tool'].sort()), 'what PM2 has written down still has all five', [names, root(`ls -la ${H}/.pm2/dump*`).out]);
+    const names = saved(); check(JSON.stringify(names) === JSON.stringify([...OURS, 'other-tool'].sort()), 'what PM2 has written down still has all of them', [names, root(`ls -la ${H}/.pm2/dump*`).out]);
     root(`rm -f ${H}/filler; sync`); say('there is room again:', freeBytes());
     if (ended && who().pm2.length) user('pm2 start sid-be sid-be-consumer sid-be-editor >/dev/null');      // these I have stopped myself
     for (let i = 0; i < 30 && !(whole() && await healthy(1000)); i += 1) await sleep(1000);

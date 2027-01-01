@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 import net from 'node:net';
-import { APP, H, check, blind, changes, counts, freeBytes, job, look, noSecrets, onlyThis, picture, pids, press, processes, ready, root, run, savedIsWhole, say, sleep, there, unproved, user } from './stand.mjs';
+import { APP, H, OURS, check, blind, changes, counts, freeBytes, job, look, noSecrets, onlyThis, picture, pids, press, processes, ready, root, run, savedIsWhole, say, sleep, there, unproved, user } from './stand.mjs';
 
 const item = async (id) => (await look()).data.items?.find((i) => i.id === id);
 const MB = 1e6;
@@ -58,7 +58,7 @@ await run([
     check(now.supported === true && now.root === true, 'supported, and it may become root');
     check(now.items?.length === 9 && now.items.every((i) => i.can === true), 'nine things, all of them possible now', now.items?.map((i) => [i.id, i.can, i.why]));
     check(now.version?.id && now.busy === null, 'the version that runs, and no job');
-    check(JSON.stringify(now.processes?.map((p) => p.name).sort()) === JSON.stringify(['face-service', 'sid-be', 'sid-be-consumer', 'sid-be-editor']), 'the four processes, and not the fifth', now.processes);
+    check(JSON.stringify(now.processes?.map((p) => p.name).sort()) === JSON.stringify(OURS), 'our processes, and not the other one', now.processes);
   }],
   ['Not while it is at work', async () => {
     const as = `exec sudo -H -u ubuntu env -i HOME=${H} USER=ubuntu PATH=${H}/.nvm/versions/node/v22.22.2/bin:/usr/bin:/bin`;

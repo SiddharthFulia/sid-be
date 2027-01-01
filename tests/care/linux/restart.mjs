@@ -21,7 +21,7 @@ function surroundings(what) {
     check(same(was, is), `${what}: ${n} has the same variables as before`, { more: is.filter((v) => !was.includes(v)), fewer: was.filter((v) => !is.includes(v)) });
     check(!env[n]?.secret, `${what}: nothing of .env has got into the surroundings of ${n}`);
   }
-  check(same(saved(), [...OURS, 'other-tool'].sort()), `${what}: PM2 has all five written down`, saved());
+  check(same(saved(), [...OURS, 'other-tool'].sort()), `${what}: PM2 has all of them written down`, saved());
 }
 const scripts = () => user("pgrep -af 'care[^ ]*[.]sh' | grep -v pgrep || true").out.trim().split('\n').filter(Boolean);
 
@@ -46,7 +46,7 @@ await run([
     const { out, err } = processes().find((p) => p.name === 'sid-be'), log = fs.readFileSync(out, 'utf8') + fs.readFileSync(err, 'utf8');
     check(!/timed out after 8s/.test(log), 'the API ended by itself and was not forced');
   }],
-  ...['sid-be-consumer', 'sid-be-editor', 'face-service'].map((n) => [`Only ${n}`, async () => { const before = pids(); await job('restart', [n]); onlyNew(`restart ${n}`, before, [n]); }]),
+  ...['sid-be-consumer', 'sid-be-editor', 'sid-be-judge', 'face-service'].map((n) => [`Only ${n}`, async () => { const before = pids(); await job('restart', [n]); onlyNew(`restart ${n}`, before, [n]); }]),
   ['All of them', async () => {
     const before = pids(), r = await job('restart', ['all'], { cut: 2 });
     onlyNew('restart all', before, OURS); surroundings('restart all'); say(`took ${r.took} ms`);
@@ -107,7 +107,7 @@ await run([
     user('pm2 kill >/dev/null'); await sleep(1000);
     const r = user('timeout 200 bash ~/sid-be/scripts/care.sh restart all', { ms: 220_000 }); say(r.all.slice(-900));
     check(r.code !== 0 && /PM2 is not running/.test(r.all), 'it says so, and does not start a PM2 of its own', [r.code, r.all.slice(-300)]); check(root('pgrep -f "[P]M2 v.*God Daemon"').code !== 0, 'none was started');
-    check(same(saved(), [...OURS, 'other-tool'].sort()), 'what PM2 has written down still has all five', saved());
+    check(same(saved(), [...OURS, 'other-tool'].sort()), 'what PM2 has written down still has all of them', saved());
     root('systemctl restart pm2-ubuntu'); check(await healthy(), 'it starts from that');
   }],
   ['After a start of the machine', async () => {
