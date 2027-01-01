@@ -7,6 +7,9 @@ endWhenAsked(process.cwd());
 // How much is free on the invented disk: '9e9,1' says 9 GB at the first look and 1 byte from then on.
 const free = process.env.TEST_FREE_BYTES?.split(',').map(Number);
 if (free) fs.statfsSync = () => ({ bavail: free.length > 1 ? free.shift() : free[0], bsize: 1 });
+// The same out of a file, for a disk that changes meanwhile, for all processes alike.
+const said = process.env.TEST_FREE_FILE;
+if (said) fs.statfsSync = () => ({ bavail: Number(fs.readFileSync(said, 'utf8')), bsize: 1 });
 // On a busy PC a process below normal priority gets next to no time.
 os.setPriority = () => {};
 // A copy that lasts as long as the test wants: it begins when that file is there.
