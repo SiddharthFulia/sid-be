@@ -4,6 +4,7 @@
 import os from 'os';
 import { randomBytes } from 'crypto';
 import logger from '../../helpers/logger.js';
+import { db } from '../aiVideo/db.js';
 import { getChannel } from '../aiVideo/messageQueue.js';
 import { closing, ending } from '../care/work/atwork.js';
 import { QUEUES } from './config.js';
@@ -88,7 +89,8 @@ function pumpInline() {
     const runId = inline.shift();
     inlineRunning += 1;
     executeRun(runId, { send: dispatch })
-      .then(({ next, retryInMs }) => {
+      .then(({ next, retryInMs, released }) => {
+        if (released) sendFirst(runId);
         if (next) publishRun(next);
         if (retryInMs) setTimeout(() => publishRun(runId), retryInMs).unref();
       })
@@ -96,6 +98,8 @@ function pumpInline() {
       .finally(() => { inlineRunning -= 1; pumpInline(); });
   }
 }
+/** It waits in the table and no message about it is under way, so the next process sends one when it starts, not after a minute and a half. */
+const sendFirst = (runId) => db.prepare("UPDATE swarm_runs SET publishedAt = 0 WHERE runId = ? AND status = 'queued'").run(runId);
 const runInline = (runId) => { if (!inline.includes(runId)) inline.push(runId); pumpInline(); };
 
 /** Send a run to the consumer. Falls back to this process if nobody is there. */
@@ -114,7 +118,7 @@ export async function publishRun(runId) {
       logger.warn('[swarm] no consumer is listening, running in the API process');
     }
   } catch (err) { ready = null; logger.warn(`[swarm] publish failed: ${err.message}`); }
-  if (closing()) return 'later';             // it stands in the table, the next process sends it
+  if (closing()) { sendFirst(runId); return 'later'; }
   runInline(runId);
   return 'inline';
 }
@@ -146,6 +150,6 @@ export function startSwarm() {
 export function stopSwarm() {
   clearInterval(timer);
   timer = null;
-  inline.length = 0;
+  for (const runId of inline.splice(0)) sendFirst(runId);
   releaseActiveRuns();
 }
