@@ -11,6 +11,8 @@
 import Database from 'better-sqlite3';
 import path from 'path';
 
+import { toWal } from '../../helpers/toWal.js';
+
 const DB_PATH = path.join(process.cwd(), 'data', 'sid.db');
 
 // Lazy-open — the consumer script uses this from a separate process, so
@@ -20,10 +22,10 @@ const DB_PATH = path.join(process.cwd(), 'data', 'sid.db');
 let _db = null;
 function db() {
   if (_db) return _db;
-  _db = new Database(DB_PATH);
-  _db.pragma('journal_mode = WAL');
-  _db.pragma('synchronous = NORMAL');
-  _db.exec(`
+  const made = new Database(DB_PATH);
+  try { toWal(made, { ms: 2000 }); } catch (err) { made.close(); throw err; }
+  made.pragma('synchronous = NORMAL');
+  made.exec(`
     CREATE TABLE IF NOT EXISTS keep_alive_history (
       id           INTEGER PRIMARY KEY AUTOINCREMENT,
       requestId    TEXT NOT NULL,
@@ -37,6 +39,7 @@ function db() {
     CREATE INDEX IF NOT EXISTS idx_ka_history_started
       ON keep_alive_history(startedAt DESC);
   `);
+  _db = made;
   return _db;
 }
 
