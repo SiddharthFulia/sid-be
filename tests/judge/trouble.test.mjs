@@ -125,9 +125,12 @@ test('the API restarts while somebody waits: the page comes back and hears every
 test('the file is out of reach while one program ends and the next one is prepared: afterwards everybody gets their result', () => at({ env: { JUDGE_SLOTS: '1' } }, async (stack) => {
   const people = [1, 2, 3].map(() => stack.person()), ids = [];
   for (const p of people) ids.push((await p.post(quick(code.straw(1500)))).id);
+  const heard = people.map((p, i) => later(p.watch(ids[i])));
   await working(stack, 2);
   const file = new Database(path.join(stack.cwd, 'data', 'judge', 'judge.db')), held = Date.now();
   file.exec('BEGIN IMMEDIATE');
+  const no = await stack.person().call('POST', '/runs', quick());
+  assert.deepEqual([no.http, no.code, no.retryAfterMs > 0], [503, 'NOT_READY', true], 'the page goes on without us');
   // Every try to write waits for three seconds. Long enough for all of them: the end of the first, giving it back, and the
   // beginning of the second, each behind the beat of the judge.
   await sleep(25_000);
@@ -135,7 +138,22 @@ test('the file is out of reach while one program ends and the next one is prepar
   file.exec('ROLLBACK');
   file.close();
   await stack.until('all are over', () => ids.every((id) => stack.ask('SELECT status FROM runs WHERE id = ?', id)[0].status === 'done'), 40_000);
-  for (const [i, p] of people.entries()) fine(last(await p.watch(ids[i])), `number ${i + 1}`);
+  for (const [i, events] of heard.entries()) fine(last(await events), `number ${i + 1}`);
+  assert.ok(!/nobody waited/.test(stack.judge.log), stack.judge.log.slice(-2500));
+}));
+
+test('the room breaks while the file is out of reach: it is looked at again all the same, and the line goes on', () => at({ env: { JUDGE_AGAIN_MS: '1000' } }, async (stack) => {
+  const file = new Database(path.join(stack.cwd, 'data', 'judge', 'judge.db')), ready = async () => (await stack.person().call('GET', '/languages')).data.ready;
+  file.exec('BEGIN IMMEDIATE');
+  stack.trouble({ state: true });
+  await stack.until('it has noticed', () => /no room, nothing runs/.test(stack.judge.log));
+  await sleep(4000);                                   // what it wanted to write then has been given up
+  file.exec('ROLLBACK');
+  file.close();
+  await stack.until('it says so', async () => !await ready());
+  stack.trouble({});
+  await stack.until('it is there again', ready, 15_000);
+  fine(last(await stack.person().press(quick())));
 }));
 
 test('no judge, no room: the page is told so at once, and nothing runs without the walls', () => at({ judge: false }, async (stack) => {
