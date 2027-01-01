@@ -1,0 +1,55 @@
+// A user who would have to type a password for sudo. What needs root is not possible from the page then: it has
+// to say so, with the line to type, try nothing, and wait for no password. Everything else works as ever.
+// And the door: who may do all this at all.
+
+import { APP, H, ask, check, environments, healthy, job, logIn, look, noSecrets, onlyThis, openCare, picture, ready, root, run, savedIsWhole, say, there, user } from './stand.mjs';
+import { release } from './versions.mjs';
+
+const ROOTS = ['apt-cache', 'journal', 'old-logs', 'ollama', 'old-snaps'], OWN = ['pip-cache', 'npm-cache', 'site-logs', 'join-uploads'];
+
+await run([
+  ['What the page shows', async () => {
+    const now = await ready(); say(now.items);
+    check(now.root === false, 'it may not become root');
+    for (const id of ROOTS) { const i = now.items.find((x) => x.id === id); check(i && i.can === false && i.why?.length > 10 && /sudo/.test(i.command ?? ''), `${id}: not possible, with a reason and the line to type`, i); }
+    for (const id of OWN) check(now.items.find((x) => x.id === id)?.can === true, `${id}: possible`, now.items.find((x) => x.id === id));
+  }],
+  ['What needs root is not tried', async () => {
+    const before = picture();
+    for (const id of ROOTS) { const from = Date.now(), r = await job('clean', [id], { wants: null, ms: 60_000 }); check(r.end !== 'done' && Date.now() - from < 20_000, `${id}: refused, without waiting for a password`, [r.status, r.end, r.words]); }
+    onlyThis('after those five', before, picture());
+    for (const f of ['/usr/local/bin/ollama', '/var/log/made-up/a.log.1', '/var/cache/apt/archives/made-up_1.0_arm64.deb']) check(there(f), `${f} is still there`);
+  }],
+  ['One of each kind', async () => {
+    const r = await job('clean', ['journal', 'pip-cache'], { wants: null }); say(r.status, r.last);
+    check(r.status !== 202 || r.end === 'failed', 'it does not claim to have done both', r.last);
+    if (r.status === 202) check(r.code === 'NOT_ALL', 'the code is NOT_ALL', r.last); else await job('clean', ['pip-cache']);
+    check(!there(`${H}/.cache/pip/http/a/b/one`), 'the cache of pip is gone');
+  }],
+  ['What works as ever', async () => {
+    await job('clean', ['npm-cache', 'site-logs', 'join-uploads']); await job('restart', ['all']);
+    const env = environments(); check(Object.values(env).every((e) => !e.secret), 'no secret in the surroundings');
+    release('B');
+    await job('deploy'); check((await healthy())?.json.message === 'B', 'a new version runs');
+    const lines = Number(root('grep -c "sudo.*ubuntu" /var/log/auth.log').out); for (let i = 0; i < 20; i += 1) await look();
+    const more = Number(root('grep -c "sudo.*ubuntu" /var/log/auth.log').out) - lines; check(more <= 2, 'twenty looks of the page do not fill the log of the logins', more);
+  }],
+  ['The door', async () => {
+    const gate = [['GET', '/admin/care'], ['POST', '/admin/care/open'], ['GET', '/admin/care/home'], ['POST', '/admin/care/jobs'], ['GET', '/admin/care/jobs'], ['GET', '/admin/care/jobs/x/events']];
+    for (const [m, p] of gate) for (const token of [null, 'x.y.z']) { const r = await ask(m, p, { token, body: m === 'POST' ? { kind: 'clean', ids: ['pip-cache'], password: 'x' } : undefined }); check(r.status === 401, `${m} ${p} without the login: 401`, [r.status, r.text]); }
+    await ready();
+    for (const careKey of [null, 'x', '0'.repeat(64)]) { const r = await ask('POST', '/admin/care/jobs', { body: { kind: 'clean', ids: ['site-logs'] }, careKey }); check(r.status === 403 && r.json?.code === 'CARE_KEY', `a job with the key ${JSON.stringify(careKey).slice(0, 6)}: 403 CARE_KEY`, [r.status, r.text]); }
+    const mine = await openCare(); check(mine.status === 200 && mine.data.key.length >= 32 && mine.headers.get('cache-control')?.includes('no-store'), 'the key is long, and nobody keeps the answer', [mine.status, mine.headers.get('cache-control')]);
+    const big = await ask('POST', '/admin/care/jobs', { raw: JSON.stringify({ kind: 'clean', ids: ['x'.repeat(17_000)] }) }); check(big.status === 413, 'a body of 17 KB: 413', [big.status, big.text]);
+    for (const raw of ['', '{', '[]', 'null', '"x"', '{"kind":{"a":1},"ids":{"length":1,"0":"journal"}}']) { const r = await ask('POST', '/admin/care/jobs', { raw }); check(r.status === 400, `the body ${raw || '(none)'}: 400`, [r.status, r.text]); }
+    for (const id of ['..%2F..%2F..%2F.env', '%2e%2e%2f.env', 'lock', '.lock', '*', 'x'.repeat(3000)]) { const r = await ask('GET', `/admin/care/jobs/${id}/events`); check([400, 404, 414, 431].includes(r.status) && !/VAULT|PORT/.test(r.text), `the job ${id.slice(0, 24)}: not there`, [r.status, r.text.slice(0, 200)]); }
+    check(!/admin\/care/.test((await ask('GET', '/api-catalog', { token: null, careKey: null })).text), 'not in the public list of the API');
+  }],
+  ['Wrong passwords', async () => {
+    const codes = []; for (let i = 0; i < 7; i += 1) { const r = await openCare(`wrong ${i}`, { headers: { 'X-Forwarded-For': `10.0.0.${i}, 203.0.113.5`, 'X-Real-IP': '203.0.113.5' } }); codes.push([r.status, r.json?.code]); }
+    check(codes.slice(0, 5).every(([s, c]) => s === 403 && c === 'WRONG_PASSWORD') && codes.slice(5).every(([s, c]) => s === 429 && c === 'TOO_MANY'), 'five tries, then a wait, whatever address is written into the request', codes);
+    const right = await openCare(undefined, { headers: { 'X-Forwarded-For': '203.0.113.5', 'X-Real-IP': '203.0.113.5' } }); check(right.status === 429 && right.json.data?.retryAfterMs > 0 || right.json?.retryAfterMs > 0, 'the right one has to wait as well, and is told how long', [right.status, right.text]);
+    for (const password of [null, 5, {}, ['a'], '', 'x'.repeat(5000)]) { const r = await openCare(password); check([400, 403, 429].includes(r.status), `the password ${JSON.stringify(password).slice(0, 12)}: refused`, [r.status, r.text]); }
+  }],
+  ['At the end', async () => { await logIn(); savedIsWhole('without root'); noSecrets('without root'); const owned = root(`find ${APP} ! -user ubuntu | head`).out; check(!owned.trim(), 'nothing in the app belongs to root', owned); }],
+]);

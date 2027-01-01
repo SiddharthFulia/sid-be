@@ -1,0 +1,67 @@
+name: Looking after the server, on Linux
+
+# Runs on the kind of computer the server has, for branches of this name only. It deploys nothing and
+# knows no secret: each job makes its own machine look like the server (tests/care/linux/machine.sh),
+# does one part really, through the API as the page does it, and compares the whole disk afterwards.
+on:
+  push:
+    branches: ['linux-check-care*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  care:
+    name: ${{ matrix.part }}
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 22
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { part: the machine itself, run: machine.mjs, sudo: sudo }
+          - { part: cleaning, run: clean.mjs, sudo: sudo }
+          - { part: Ollama, run: ollama.mjs, sudo: sudo }
+          - { part: home folder, run: home.mjs, sudo: sudo }
+          - { part: restarting, run: restart.mjs, sudo: sudo }
+          - { part: without root, run: password.mjs, sudo: password }
+          - { part: full disk, run: full.mjs, sudo: sudo, size: small }
+          - { part: deploy, run: deploy.mjs good, sudo: sudo }
+          - { part: deploy beside GitHub, run: deploy.mjs github, sudo: sudo }
+          - { part: a version that does not start, run: deploy.mjs start, sudo: sudo }
+          - { part: a version that dies later, run: deploy.mjs late, sudo: sudo }
+          - { part: a version that answers wrongly, run: deploy.mjs answer, sudo: sudo }
+          - { part: packages that fail, run: deploy.mjs install, sudo: sudo }
+          - { part: files that are broken, run: deploy.mjs files, sudo: sudo }
+          - { part: no version starts, run: deploy.mjs both, sudo: sudo }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Make it look like the server
+        timeout-minutes: 7
+        run: sudo --preserve-env=GITHUB_ACTIONS bash tests/care/linux/machine.sh ${{ matrix.sudo }} ${{ matrix.size }}
+      - name: ${{ matrix.part }}
+        run: sudo /home/ubuntu/.nvm/versions/node/v22.22.2/bin/node tests/care/linux/${{ matrix.run }}
+      - name: What the processes said last
+        if: failure()
+        run: |
+          sudo tail -n 40 /home/ubuntu/.pm2/pm2.log || true
+          sudo sh -c 'tail -n 25 /home/ubuntu/.pm2/logs/sid-be-error.log /home/ubuntu/.pm2/logs/sid-be-consumer-error.log' || true
+          sudo sh -c 'for f in $(ls -t /home/ubuntu/sid-be/data/care/*.jsonl 2>/dev/null | head -4); do echo "$f"; tail -n 30 "$f"; done' || true
+  # The script by itself, as it is checked on any computer.
+  script:
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - run: npm ci --no-audit --no-fund
+      - run: shellcheck --version | head -2; shellcheck -S warning scripts/care.sh
+      - name: Its own tests
+        if: always()
+        run: node --test --test-concurrency=2 "tests/care/*.test.mjs"
