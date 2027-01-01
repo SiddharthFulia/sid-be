@@ -14,5 +14,8 @@ for (let i = 0; i < 10 && !done; i++) {
   if (workerData.cut) { const now = look('NOOP'); if (now.checkpointed < now.log || (now.log > 0 && look('TRUNCATE').busy)) continue; }
   done = true;
 }
+// Whoever writes first after that begins the log anew, and waits for the disk once more. That is to be this thread. What it
+// writes is the number that stands there already. When somebody else is writing just now, they were first.
+if (done) try { db.pragma(`user_version = ${db.pragma('user_version', { simple: true })}`); } catch { /* see above */ }
 db.close();
 parentPort.postMessage(done);
