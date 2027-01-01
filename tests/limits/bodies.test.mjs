@@ -69,7 +69,10 @@ test('every other route that takes something in: 200 KB', async () => {
   const others = steps.filter((r) => /POST|PUT|PATCH/.test(r.method) && !OWN.test(r.path) && !EDITOR_AND_TOOLS.test(r.path) && !r.steps.some((s) => s.body));
   assert.ok(others.length > 60, String(others.length));
   for (const { method, path } of others) {
-    const no = await send(method, path, {}, filled(SMALL + 1));
+    // The judge turns a stranger away before anything is read, so there the site's own page is too large.
+    const ours = path.startsWith('/judge/');
+    if (ours) assert.equal((await send(method, path, {}, filled(SMALL + 1))).http, 403, `${method} ${path}`);
+    const no = await send(method, path, ours ? page : {}, filled(SMALL + 1));
     assert.deepEqual([no.http, no.message, no.code], [413, TOO_MUCH, 'TOO_LARGE'], `${method} ${path}`);
   }
   for (const at of ['/mesh/generate', '/tts', '/chess/matches']) assert.notEqual((await send('POST', at, {}, filled(SMALL))).http, 413, at);

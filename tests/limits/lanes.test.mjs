@@ -27,6 +27,7 @@ const REASONS = {
   'a game that is there already changes, nothing new is written down': ['POST /chess/matches/:id/join', 'POST /chess/matches/:id/move', 'POST /chess/matches/:id/resign', 'POST /chess/matches/:id/takeback/request', 'POST /chess/matches/:id/takeback/accept', 'POST /chess/matches/:id/takeback/decline'],
   'only reckons, with a limit for how much': ['POST /chess/openings/identify', 'POST /physics/pendulum/simulate', 'POST /physics/pendulum/phase', 'POST /physics/pendulum/lyapunov', 'POST /chernobyl/simulate', 'POST /chernobyl/scenario/az5'],
   'counts in its controller, once the request is complete': ['POST /generate-image', 'POST /code/run', 'POST /games/board', 'POST /games/like', 'POST /games/played', 'POST /auth/vault-login'],
+  'counts before its body is read, and every press once more (services/judge/limits.js)': ['POST /judge/runs'],
   'changes a line of its own, or stops something': ['PATCH /cinema/:projectId', 'PATCH /cinema/render/:renderId', 'POST /cinema/render/:renderId/cancel', 'PATCH /qr-saves/:id', 'POST /sentinel/sessions/:id/stop'],
   'a piece of a video, for which a session was counted': ['POST /sentinel/sessions/:id/upload-chunk'],
   'its agents say for themselves who may ask': ['POST /agents/:id'],
