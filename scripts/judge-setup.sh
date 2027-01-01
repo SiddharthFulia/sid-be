@@ -127,7 +127,7 @@ in_set() { # the tools of a set, or the single ones that were named, with what t
   done
 }
 done_with() { [ -e "$J/done/$1" ] && [ "$(cat "$J/done/$1")" = "$(mark "$1")" ]; }
-mark() { { field "$1" 6; [[ $1 == gcc* ]] && printf '%s\n' "$DEBS" | grep "^$1 "; declare -f "make_$1" 2>/dev/null || true; } | sha256sum | cut -c1-16; }
+mark() { { field "$1" 6; [[ $1 == gcc* ]] && printf '%s\n' "$DEBS" | grep "^$1 " && declare -f gcc header; declare -f "make_$1" 2>/dev/null || true; } | sha256sum | cut -c1-16; }
 
 missing_here() { # one line for everything that is missing; nothing when all is well
   [ "$(uname -s)" = Linux ] || { echo 'This is no Linux.'; return; }
@@ -214,17 +214,21 @@ gcc() { # unpacks the packages of one version into the base
   find "$J/base/usr/lib" "$J/base/usr/libexec" -path "*/aarch64-linux-gnu/$v/*" \( -name 'lto1' -o -name 'lto-wrapper' -o -name 'g++-mapper-server' -o -name 'lib[alt]san*' -o -name 'libhwasan*' -o -name 'libubsan*' \) -delete
   rm -f "$J/base/usr/bin/aarch64-linux-gnu-lto-dump-$v" "$J/base/usr/bin/lto-dump-$v"
 }
-make_gcc15() {
-  gcc gcc15
-  # Nearly every program begins with this one header of everything. Prepared once it saves most of the time of compiling. Same flags as in languages.js.
-  local d=usr/include/aarch64-linux-gnu/c++/15/bits/stdc++.h.gch std; mkdir -p "$J/base/$d"
-  for std in gnu++23 gnu++20 gnu++17; do
-    inside /usr/bin/aarch64-linux-gnu-g++-15 -std=$std -O2 -w -DONLINE_JUDGE -fsanitize=integer-divide-by-zero -fsanitize-trap=integer-divide-by-zero -x c++-header /usr/include/aarch64-linux-gnu/c++/15/bits/stdc++.h -o /box/h.gch
-    mv "$J/work/h.gch" "$J/base/$d/$std.gch"
+# Nearly every program begins with the one header of everything, and reading it is most of the time of compiling. It is prepared once for each standard.
+# The flags have to be those of languages.js, else the compiler passes over it without a word; the proof at the end measures the time.
+header() { # gcc, its words for a division by zero, standards
+  local v=$1 zero=$2 at h std; shift 2; rm -rf "$J/work"; mkdir -p "$J/work"
+  h=$(cd "$J/base" && find usr/include -path "*/c++/$v/bits/stdc++.h" -type f | head -1); [ -n "$h" ] || stop "GCC $v has no header of everything."
+  mkdir -p "$J/base/$h.gch"; at=$SECONDS
+  for std in "$@"; do
+    inside "/usr/bin/aarch64-linux-gnu-g++-$v" "-std=gnu++$std" -O2 -w -DONLINE_JUDGE -fsanitize=integer-divide-by-zero "$zero" -x c++-header "/$h" -o /box/h.gch
+    mv "$J/work/h.gch" "$J/base/$h.gch/gnu++$std.gch"
   done
+  say "        the header of everything for $# standards: $(du -sm "$J/base/$h.gch" | cut -f1) MB, $((SECONDS - at)) s"
 }
-make_gcc13() { gcc gcc13; }
-make_gcc11() { gcc gcc11; }
+make_gcc15() { gcc gcc15; header 15 -fsanitize-trap=integer-divide-by-zero 23 20 17 14 11; }
+make_gcc13() { gcc gcc13; header 13 -fsanitize-trap=integer-divide-by-zero 23 20 17 14 11; }
+make_gcc11() { gcc gcc11; header 11 -fsanitize-undefined-trap-on-error 20 17 14 11; }
 
 unpack() { # tool, folders to cut off, more words for tar -> lang/<tool>.new
   local t=$1 cut=$2 f; shift 2; f=$(of_maker "$t"); rm -rf "$J/lang/$t.new"; mkdir -p "$J/lang/$t.new"
@@ -395,11 +399,11 @@ install() {
   alone
   not_measuring; lasting; half_renewed
   [ -e "$J/installed.json" ] || not_ready 'The compilers are being put in place. That takes some minutes.'
-  local t list n=0 all at; list=$(in_set "$@"); all=$(wc -w <<< "$list"); tr '\n' ' ' <<< "$list" > "$J/want"
+  local t list n=0 all at ready; ready=$(grep -o '"ready":true' "$J/installed.json" || true); list=$(in_set "$@"); all=$(wc -w <<< "$list"); tr '\n' ' ' <<< "$list" > "$J/want"
   for t in $list; do
     n=$((n + 1)); done_with "$t" && { say "[$n/$all] $(field "$t" 3): there already"; continue; }
     # A language more is only added. What every room stands on is exchanged: no program runs until all of it is tried again.
-    case $t in base | gcc* | gvisor) not_ready 'The room is being renewed. If that takes longer than some minutes, the setup has to run once more.' ;; esac
+    case $t in base | gcc* | gvisor) not_ready 'The room is being renewed. If that takes longer than some minutes, the setup has to run once more.'; [ -z "$ready" ] || { drained; ready=; } ;; esac
     say "[$n/$all] $(field "$t" 3): $(field "$t" 7) MB to load"; at=$SECONDS; rm -rf "$J/work"; mkdir -p "$J/work"
     "make_$t"; mark "$t" > "$J/done/$t"; rm -rf "${J:?}"/load/*
     say "        in place after $((SECONDS - at)) s, $(du -sm "$([[ $t =~ ^(base|gcc|gvisor) ]] && echo "$J/$([ "$t" = gvisor ] && echo gvisor || echo base)" || echo "$J/lang/$t")" | cut -f1) MB"
@@ -410,6 +414,11 @@ install() {
   say "Done. $(du -sm "$J" | cut -f1) MB in all, $(room_mb "$J") MB stay free."
 }
 
+drained() { # rooms that are open get some seconds to end, then they are ended: none of them may meet what is exchanged now
+  local i; sleep 2.5      # so long the judge may still believe the note from before
+  for i in {1..20}; do [ -n "$(ctl list-units --plain --no-legend --state=active 'sid-judge@*' 2>/dev/null)" ] || return 0; sleep 1; done
+  ctl stop 'sid-judge@*' || true
+}
 not_ready() { printf '{"version":1,"ready":false,"why":"%s"}\n' "$1" > "$J/installed.new"; mv "$J/installed.new" "$J/installed.json"; }
 half_renewed() { # a renewal that was cut off, or one that did not hold: the old one comes back, with what was known about it
   rm -rf "$J/gvisor.gone"
@@ -437,6 +446,7 @@ renew() {
   rm -rf x "$J/gvisor.new"; dpkg-deb -x runsc.deb x; mkdir "$J/gvisor.new"; cp -r "$(dirname "$(find x -name runsc -type f | head -1)")"/. "$J/gvisor.new/"; slim_gvisor; echo "$v" > "$J/gvisor.new/version"
   # Until the new one is proven nothing runs in it, also when this ends in the middle: the next start of the setup brings the old one back.
   cp "$J/installed.json" "$J/installed.was"; not_ready 'The room is being renewed. That takes a minute. If it takes longer, the setup has to run once more.'
+  drained
   mv "$J/gvisor" "$J/gvisor.old"; mv "$J/gvisor.new" "$J/gvisor"; cd /; rm -rf "$d"
   if prove quick; then mv "$J/gvisor.old" "$J/gvisor.gone"; rm -rf "$J/gvisor.gone" "$J/installed.was"; touch "$J/looked"; renewed renewed; say "gVisor $v is in use."
   else half_renewed; renewed back; prove quick || true; stop "With gVisor $v not every wall held. $have stays."; fi
@@ -445,12 +455,13 @@ renew() {
 undo() {
   [[ $J == /opt/sid-judge || $J == "$HOME/.sid-judge" ]] && [ -n "$HOME" ] || stop 'This is not the folder of the room.'
   if [ -d "$J" ]; then alone; fi
-  [ ! -e "$J/lingers" ] || loginctl disable-linger "$ME" 2>/dev/null || true
+  local lingers=''; [ ! -e "$J/lingers" ] || lingers=1
   # First the door, then every room that is still open, then the files.
   ctl disable --now --quiet sid-judge.socket 2>/dev/null || true; ctl stop 'sid-judge@*' sidjudge.slice 2>/dev/null || true
   local as=(); [ "$MODE" = system ] && as=(sudo -n); "${as[@]}" rm -f "$UNITS/sid-judge.socket" "$UNITS/sid-judge@.service" "$UNITS/sidjudge.slice"; ctl daemon-reload || true; ctl reset-failed 'sid-judge*' 2>/dev/null || true
   [ "$MODE" = system ] || rmdir --ignore-fail-on-non-empty "$UNITS" 2>/dev/null || true
-  [ -d "$J" ] && [ ! -L "$J" ] && "${as[@]}" rm -rf --one-file-system "$J"; say 'The room and its compilers are gone. Nothing else was touched.'
+  [ -d "$J" ] && [ ! -L "$J" ] && "${as[@]}" rm -rf --one-file-system "$J"; [ -z "$lingers" ] || loginctl disable-linger "$ME" 2>/dev/null || true      # last: with it the services of this user end, and systemd no longer answers
+  say 'The room and its compilers are gone. Nothing else was touched.'
 }
 
 # Only words that are known here: nothing else is ever taken.
