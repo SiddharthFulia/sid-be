@@ -152,7 +152,7 @@ const BY_ITSELF = [
   /^\/var\/log\/(journal(\/|$)|syslog$|auth\.log$|kern\.log$|daemon\.log$|messages$|wtmp$|btmp$|lastlog$|sysstat(\/|$)|azure|waagent|chrony|cron\.log$|snapd)/,
   /^\/var\/lib\/(systemd|dhcp|NetworkManager|logrotate|update-notifier|private|fwupd|chrony|ubuntu-advantage|PackageKit|upower|command-not-found|apt\/periodic|azure|hyperv)(\/|$)/, /^\/var\/lib\/snapd\/(state\.json|cache|apparmor|seccomp|features|system-key|dbus-1)/,
   /^\/var\/(spool\/cron\/crontabs$|cache\/(snapd|private|ldconfig|apparmor))/, /^\/etc\/(mtab|resolv\.conf)$/,
-  new RegExp(`^${APP}/data/(sid\\.db(-wal|-shm)?$|care(/|$)|copies(/|$)|judge(/|$)|rooms\\.pid$|rooms-running\\.json)`), new RegExp(`^${H}/\\.pm2/`),
+  new RegExp(`^${APP}/data/(sid\\.db(-wal|-shm)?$|care(/|$)|copies(/|$)|(judge|algo)(/|$)|rooms\\.pid$|rooms-running\\.json)`), new RegExp(`^${H}/\\.pm2/`),
 ];
 let pictures = 0;
 /** Every file, folder and link of the disk with size, time, owner and rights, and a sum for everything in the home folder and /etc. */
@@ -161,7 +161,7 @@ export function picture() {
   const skip = SKIP.map((p) => `-path ${quote(p)}`).join(' -o ');
   const r = root(`set -e
     find / ${H} -xdev \\( ${skip} \\) -prune -o -type d -printf '%p\\t%y %m %U:%G\\0' -o -printf '%p\\t%y %s %T@ %m %U:%G %l\\0' 2>/dev/null | sort -zu > ${file} || true
-    find ${H} /etc -xdev \\( ${skip} -o -path ${APP}/data/sid.db\\* -o -path ${APP}/data/care -o -path ${APP}/data/copies -o -path ${APP}/data/judge -o -path ${H}/.pm2 \\) -prune -o -type f -print0 2>/dev/null | xargs -0 -r -P 4 -n 500 sh -c 'sha256sum -z -- "$@" > ${file}.part.$$' x || true
+    find ${H} /etc -xdev \\( ${skip} -o -path ${APP}/data/sid.db\\* -o -path ${APP}/data/care -o -path ${APP}/data/copies -o -path ${APP}/data/judge -o -path ${APP}/data/algo -o -path ${H}/.pm2 \\) -prune -o -type f -print0 2>/dev/null | xargs -0 -r -P 4 -n 500 sh -c 'sha256sum -z -- "$@" > ${file}.part.$$' x || true
     cat ${file}.part.* > ${file}.sums; rm -f ${file}.part.*        # each its own file: four that write into one cut each other's lines
     wc -c ${file} ${file}.sums | head -2`, { ms: 300_000 });
   if (!fs.statSync(file).size) throw new Error(`no picture: ${r.all}`);
