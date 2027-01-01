@@ -29,14 +29,14 @@ async function tryOut(v) {
   const room = await _openRaw({ socket, v, files: { [v.lang.file]: HELLO[v.lang.id] } })
   try {
     const made = await room.compile()
-    if (!made.ok) return { why: `does not compile (${made.end}): ${made.text || made.why || ''}`.slice(0, 1500) }
+    if (!made.ok) return { why: `does not compile (${made.end}): ${made.text || made.detail || ''}`.slice(0, 1500) }
     const costs = []; let said = '', how = null
     for (let i = 0; i < 3; i++) {
       let out = ''
       const proc = room.start({ memory: 256, outputBytes: 1000, cpuMs: 10000, wallMs: 20000, onOut: (b) => { out += b } })
       proc.write('21\n-4\n'); proc.end(); how = await proc.done
       costs.push(how.cpuMs); said = out
-      if (how.end !== 'exit' || how.code !== 0 || out !== '42\n-8\n') return { why: `ends with ${how.end} ${how.code ?? how.signal ?? ''}, says ${JSON.stringify(said.slice(0, 100))} ${how.stderr.slice(0, 800)} ${how.why || ''}` }
+      if (how.end !== 'exit' || how.code !== 0 || out !== '42\n-8\n') return { why: `ends with ${how.end} ${how.code ?? how.signal ?? ''}, says ${JSON.stringify(said.slice(0, 100))} ${how.stderr.slice(0, 800)} ${how.detail || ''}` }
     }
     return { startMs: Math.round(middle(costs)), compileMs: Math.round(made.ms), compileMemory: made.memory, memory: how.memory, rss: how.rss, walls: room.ready.walls }
   } finally { await room.close() }
