@@ -1,9 +1,9 @@
 // Naive Bayes for words: each class keeps a count of every word. A new message goes to the class whose counts make its words most likely.
 // Two ways to look at a message: how often each word stands in it (multinomial), or only which words of the list it has (Bernoulli).
-import { say, someRows, thin } from '../../core/fit.js';
+import { readable, say, someRows, thin } from '../../core/fit.js';
 
 const TONES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'], toneOf = (c) => TONES[c % 8], short = (t, most = 22) => (t.length > most ? `${t.slice(0, most - 1)}…` : t);
-const many = (v, one, more = `${one}s`) => `${v} ${v === 1 ? one : more}`;
+const many = (v, one, more = `${one}s`) => `${typeof v === 'number' ? readable(v) : v} ${Number(v) === 1 ? one : more}`;
 
 /* ── The piles: messages of each class, count of each word in each class, and how much each pile holds ── */
 const empty = (k, d, binary) => ({ k, d, binary, messages: new Float64Array(k), words: new Float64Array(k * d), size: new Float64Array(k), below: 0 });
@@ -120,7 +120,7 @@ function* watched(input) {
   const { X, y, n, d, classes: k, names, columns, params, way, rng, data } = input, { alpha } = params, binary = way === 'bernoulli';
   const full = empty(k, d, binary);
   read(full, X, y, 0, n);
-  const goal = settle(full, params), words = spoken(input), number = (r) => (data?.rows?.[r] ?? r) + 1, there = Array.from(full.messages.keys()).filter((c) => full.messages[c] > 0);
+  const goal = settle(full, params), words = spoken(input), number = (r) => readable((data?.rows?.[r] ?? r) + 1), there = Array.from(full.messages.keys()).filter((c) => full.messages[c] > 0);
   const t = empty(k, d, binary), order = rng.order(n), list = strongest(goal, full), test = someRows(n, 600), part = new Float64Array(test.length * d);
   test.forEach((r, i) => part.set(X.subarray(r * d, r * d + d), i * d));
   const thing = data?.texts ? 'Message' : 'Row', things = data?.texts ? 'messages' : 'rows';
@@ -155,7 +155,7 @@ function* watched(input) {
   const of = of0 + asked.reduce((a, m) => a + 1 + m.items.length, 0) + 1;
 
   let state = settle(t, params, full.messages), step = 0, last = null;
-  if (yield { phase: 'start', step, of, say: `${n} ${things} of ${there.length} classes wait, with ${d} known words. Nothing is counted, so every word is equally likely in each class.${full.below ? ' Values below 0 count as 0.' : ''}`, eq: 'objective', put: { n, J: say(lossOf(full, state, alpha)) }, values: values(state),
+  if (yield { phase: 'start', step, of, say: `${readable(n)} ${things} of ${many(there.length, 'class', 'classes')} wait, with ${many(d, 'known word')}. Nothing is counted, so every word is equally likely in each class.${full.below ? ' Values below 0 count as 0.' : ''}`, eq: 'objective', put: { n, J: say(lossOf(full, state, alpha)) }, values: values(state),
     views: { tokens: { title: `The ${things} as they are read`, rows: [{ label: names[y[order[0]]], items: words(order[0]).map(({ text }) => ({ text, tone: 'quiet' })) }] }, bars: bars(state), 'bars:chance': chances(state.prior, 'Share of each class'), series: follow() } }) return settle(t, params);
   for (let m = 1; m <= n; m++) {
     const r = order[m - 1], c = y[r];
@@ -167,7 +167,7 @@ function* watched(input) {
     rows.unshift({ label: names[c], items: coloured(state, items) });
     if (rows.length > 3) rows.pop();
     const line = binary ? `${thing} ${number(r)}, ${short(names[c])}: each of its ${many(known.size, 'known word')} is now in one ${things === 'messages' ? 'message' : 'row'} more of ${short(names[c])}.` : `${thing} ${number(r)}, ${short(names[c])}: ${many(say(added), 'known word')} ${added === 1 ? 'goes' : 'go'} to its pile. It now holds ${say(t.size[c])}.`;
-    last = { phase: 'read', step, of, say: line, eq: binary ? 'present' : 'count', put: { n_c: t.messages[c], ...(binary ? {} : { N_c: say(t.size[c]) }) }, values: values(state), views: { tokens: { rows: rows.slice() }, bars: bars(state), 'bars:chance': chances(state.prior, `Share of each class after ${m} ${things}`), series: follow() } };
+    last = { phase: 'read', step, of, say: line, eq: binary ? 'present' : 'count', ...(binary ? {} : { put: { N_c: say(t.size[c]) } }), values: values(state), views: { tokens: { rows: rows.slice() }, bars: bars(state), 'bars:chance': chances(state.prior, `Share of each class after ${many(m, things.slice(0, -1), things)}`), series: follow() } };
     if (yield last) return settle(t, params);
   }
   state = goal;
@@ -214,12 +214,12 @@ function* unwatched({ X, y, n, d, classes: k, params, way }) {
 /* ── The same counts out of pieces of a large file: counts only have to be added ── */
 const stream = {
   passes: [1, 1], exact: true,
-  begin: ({ d, classes, params, way }) => ({ ...empty(classes, d, way === 'bernoulli'), params }),
-  piece(t, { X, y, n }, { look, names }) {
+  begin: ({ d, classes, params, way, names }) => ({ ...empty(classes, d, way === 'bernoulli'), params, names }),
+  piece(t, { X, y, n }, { look }) {
     read(t, X, y, 0, n);
     const state = settle(t, t.params), frame = { phase: 'read', values: { loss: lossOf(t, state, t.params.alpha) } }, seen = t.messages.reduce((a, b) => a + b, 0);
     if (!look) return frame;
-    return { ...frame, say: `${n} rows are added to the counts. They now stand for ${seen} rows.`, eq: t.binary ? 'present' : 'count', views: { 'bars:chance': { title: 'Share of each class so far', items: Array.from({ length: Math.min(t.k, 40) }, (_, c) => ({ label: names[c], value: state.prior[c], tone: toneOf(c) })), limit: 1 } } };
+    return { ...frame, say: `${many(n, 'row')} ${n === 1 ? 'is' : 'are'} added to the counts. They now stand for ${many(seen, 'row')}.`, eq: t.binary ? 'present' : 'count', views: { 'bars:chance': { title: 'Share of each class so far', items: Array.from({ length: Math.min(t.k, 40) }, (_, c) => ({ label: t.names[c], value: state.prior[c], tone: toneOf(c) })), limit: 1 } } };
   },
   end: (t) => settle(t, t.params),
   keep: (t) => ({ ...t }),

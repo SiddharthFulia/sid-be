@@ -124,20 +124,24 @@ export function makeLearner(guess, { d, size, rate, rounds, average }) {
   let k = 0;
   return {
     batch,
-    step(fill) {
+    /** share: how much of the whole training lies behind, for the rate. Without it the steps are counted. */
+    step(fill, share = k / rounds) {
       if (mean) net.theta.set(live);
       fill(batch);
       net.start();
       const loss = guess.loss(batch.x, size, batch.time, batch.aim), value = loss.item();
       net.backward(loss);
       const slope = net.clip(20);
-      if (Number.isFinite(value) && Number.isFinite(slope)) go(net.theta, net.grad, schedules.cosine(k, rounds, rate));
+      if (Number.isFinite(value) && Number.isFinite(slope)) go(net.theta, net.grad, schedules.cosine(share, 1, rate));
       k++;
       if (mean) { live.set(net.theta); const keep = Math.min(0.995, k / (k + 9)); for (let i = 0; i < live.length; i++) mean[i] += (1 - keep) * (live[i] - mean[i]); }
       return { loss: value, slope };
     },
     /** From now on the net answers with the weights that are kept. */
     settle() { if (mean) net.theta.set(mean); },
+    /** Everything that is needed to go on after a pause as if there had been none. */
+    keep: () => ({ k, live: mean ? live.slice() : net.theta.slice(), mean: mean?.slice() ?? null, go: go.keep() }),
+    back(kept) { k = kept.k; live.set(kept.live); net.theta.set(kept.live); mean?.set(kept.mean); go.back(kept.go); },
   };
 }
 
@@ -152,9 +156,10 @@ function between(U, u, V, v, d, same) {                  // mean distance of a r
 /**
  * The energy distance 2·E|a − b| − E|a − a′| − E|b − b′| of a sample A to the rows B. It is 0 only when both come from the same distribution. Pairs of
  * a row with itself are left out, so chance can push it below 0; then it says 0. At most `most` rows of each are compared.
+ * these: B is no sample but all there is, the question is how far A is from these very rows. Then b and b′ may be the same row.
  */
-export function energyTo(B, m, d, most = 400) {
-  const [Q, q] = few(B, m, d, most), own = between(Q, q, Q, q, d, true);
+export function energyTo(B, m, d, most = 400, these = false) {
+  const [Q, q] = few(B, m, d, most), own = between(Q, q, Q, q, d, true) * (these ? 1 - 1 / q : 1);
   return (A, n) => { const [P, p] = few(A, n, d, most); return Math.max(0, 2 * between(P, p, Q, q, d, false) - between(P, p, P, p, d, true) - own); };
 }
 export const energy = (A, n, B, m, d, most) => energyTo(B, m, d, most)(A, n);

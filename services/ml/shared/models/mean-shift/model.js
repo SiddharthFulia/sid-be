@@ -277,7 +277,7 @@ export default {
   params: [
     { id: 'pick', label: 'Take the width from the data', kind: 'switch', def: true, say: 'Scott\'s rule: the more rows, the narrower the bell.' },
     { id: 'size', label: 'Part of that width', kind: 'number', min: 0.2, max: 2, step: 0.05, def: 0.8, say: 'Smaller than 1 finds more peaks, greater than 1 fewer. It counts when the width comes from the data.' },
-    { id: 'h', label: 'Width of the window', sign: 'h', kind: 'number', min: 0.02, max: 20, step: 0.01, def: 0.3, log: true, say: 'The width of a bell, or the radius of a flat window. It counts when the switch above is off.' },
+    { id: 'h', label: 'Width of the window', sign: 'h', kind: 'number', min: 0.02, max: 20, step: 0.01, def: 0.3, log: true, say: 'The width of a bell, or the radius of the flat one. It counts when the switch above is off.' },
     { id: 'rounds', label: 'Most rounds', sign: 'T', kind: 'whole', min: 5, max: 1000, step: 5, def: 300, say: 'The climb ends here even if somebody still moves.' },
     { id: 'scale', label: 'Bring columns to one scale', kind: 'switch', def: true, say: 'Every column gets deviation 1 first, so that one width fits all of them.' },
   ],

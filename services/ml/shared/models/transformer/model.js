@@ -182,19 +182,19 @@ function* train(input) {
     if (Number.isFinite(cost) && Number.isFinite(slope) && cost < 50 * (1 + first.loss)) go(net.theta, net.grad, pace);
     else {
       net.theta.set(good); now = exam(s, ...test); mean = now.loss;
-      yield { phase: 'done', step, of: steps, values: values(), ...(watched ? { eq: 'step', put: { eta: say(rate) }, say: 'The steps are too long and the loss explodes. The last good numbers are kept. Take a smaller learning rate.' } : {}) };
+      yield { phase: 'done', step, of: steps, values: values(), ...(watched ? { eq: 'step', put: { '\\eta_t': say(rate) }, say: 'The steps are too long and the loss explodes. The last good numbers are kept. Take a smaller learning rate.' } : {}) };
       return s;
     }
     mean = step === 1 ? cost : mean + (cost - mean) * Math.max(0.03, 1 / step);
     const over = step === steps;
-    if (!keep(step) && !over && !(watched && texts.has(step))) { if (step % one === 0 && (yield { phase: 'step', step, of: steps, values: values(), ...(watched ? { eq: 'step', put: { eta: say(pace) }, say: `Step ${step}: ${B} windows of ${T} signs cost ${say(cost)} a sign.` } : {}) })) return s; continue; }
+    if (!keep(step) && !over && !(watched && texts.has(step))) { if (step % one === 0 && (yield { phase: 'step', step, of: steps, values: values(), ...(watched ? { eq: 'step', put: { '\\eta_t': say(pace) }, say: `Step ${step}: ${B} windows of ${T} signs cost ${say(cost)} a sign.` } : {}) })) return s; continue; }
     now = exam(s, ...test); good.set(net.theta);
     if (!watched) { if (yield { phase: over ? 'done' : 'step', step, of: steps, values: values() }) return s; continue; }
     const seen = paint.see(), views = { ...seen.views, plane: paint.swarm(seen.first) };
     if (s.loops && texts.has(step)) {
       const { text, view } = paint.write(`step ${step}`);
       if (yield { phase: 'write', step, of: steps, eq: 'sample', put: { tau: params.warmth }, values: values(), say: `After ${step} steps it writes: “${text.slice(0, 90)}…”`, views: { ...views, 'tokens:written': view } }) return s;
-    } else if (yield { phase: 'step', step, of: steps, eq: 'step', put: { eta: say(pace) }, values: values(), say: `Step ${step}: ${B} windows of ${T} signs cost ${say(cost)} a sign. A new text costs ${say(now.loss)}, the counts need ${say(rival)}.`, views }) return s;
+    } else if (yield { phase: 'step', step, of: steps, eq: 'step', put: { '\\eta_t': say(pace) }, values: values(), say: `Step ${step}: ${B} windows of ${T} signs cost ${say(cost)} a sign. A new text costs ${say(now.loss)}, the counts need ${say(rival)}.`, views }) return s;
     if (!over) continue;
     for (const { t: time, k, view } of paint.travel(seen.first, params.beta)) if (yield { phase: 'swarm', step, of: steps, eq: 'swarm', put: { beta: params.beta }, values: values(), say: `Time ${say(time)}: if the signs only pulled each other, these ${paint.m} would stand in ${k} ${k === 1 ? 'group' : 'groups'} now.`, views: { plane: view } }) return s;
     if (yield { phase: 'done', step, of: steps, eq: 'loss', put: { L: say(now.loss) }, values: values(), say: `After ${steps} steps a new text costs ${say(now.loss)} a sign, ${than()} than the best counts with ${say(rival)}. ${say(100 * now.right)} % of the signs are guessed.`, views: { plane: paint.swarm(seen.first) } }) return s;
@@ -204,7 +204,7 @@ function* train(input) {
   // The sentence goes through the net once in slow motion, then one batch sends its error back.
   function* closeUp() {
     const seen = paint.see(), { views } = seen, say1 = paint.texts[seen.peak], share = seen.chances[seen.top];
-    yield { phase: 'look', eq: 'attend', put: { T: paint.m }, say: `The last sign, “${paint.texts.at(-1)}”, asks all signs before it. Head 1 looks most at “${say1}”, place ${seen.peak + 1}, with ${say(100 * seen.share)} %.`, views: { pictures: views.pictures, matrix: views.matrix, tokens: views.tokens } };
+    yield { phase: 'look', eq: 'attend', put: { 'a_{ij}': say(seen.share) }, say: `The last sign, “${paint.texts.at(-1)}”, asks all signs before it. Head 1 looks most at “${say1}”, place ${seen.peak + 1}, with ${say(100 * seen.share)} %.`, views: { pictures: views.pictures, matrix: views.matrix, tokens: views.tokens } };
     yield { phase: 'next', eq: 'next', put: { V: classes }, say: `After ${s.blocks} ${s.blocks === 1 ? 'block' : 'blocks'} the last vector becomes ${classes} chances. The likeliest next sign is “${shown(names[seen.top])}” with ${say(100 * share)} %.`, views: { bars: views.bars } };
     net.start();
     const loss = lossOf(s, x, t, B, T);
@@ -308,7 +308,7 @@ export default {
         return { text: `Likeliest next: “${name(order[0])}” with ${say(100 * r.chances[order[0]])} %.`, views: { matrix: { title: `Block ${b + 1}, head ${h + 1}`, rows: m, cols: m, values: Float32Array.from(A), rowNames: texts, colNames: texts, tone: 'one-sided' }, bars: { title: 'Next sign', limit: 1, items: order.map((c) => ({ label: name(c), value: r.chances[c], tone: 'a' })) } } };
       } },
   ],
-  save: (s) => ({ ...Object.fromEntries(KEEP.map((k) => [k, s[k]])), theta: s.net.save().theta, seen: s.seen ? { ids: Array.from(s.seen.ids), next: s.loops ? s.seen.next.at(-1) : Array.from(s.seen.next) } : null }),
+  save: (s) => ({ ...Object.fromEntries(KEEP.filter((k) => s[k] !== null).map((k) => [k, s[k]])), theta: s.net.save().theta, ...(s.seen ? { seen: { ids: Array.from(s.seen.ids), next: s.loops ? s.seen.next.at(-1) : Array.from(s.seen.next) } } : {}) }),
   load(json) {
     const s = { ...build(json), signs: json.signs, values: json.values ?? null, loops: !!json.loops, letters: !!json.letters, order: json.order ?? 0, seen: null };
     s.net.load({ theta: json.theta });

@@ -140,7 +140,7 @@ function painter(arena, me, { params, way, rng, limit }) {
         yield ['act', { say: `Move ${t + 1}: “${actions[a]}” is expected to bring ${say(view.items[a].value)}, more than every other action.`, eq: 'greedy', views: { ...scene(s, a, false), bars: view } }];
       }
       const won = e.R.reduceRight((g, v) => v + gamma * g, 0), first = bars(Float64Array.from(e.S.slice(0, d))).items[e.A[0]].value;
-      yield ['act', { say: `This episode ${e.end ? (arena.lasting ? 'was lost' : e.won ? 'reached the goal' : 'ended') : 'was cut'} after ${many(e.moves, 'move')}. At its start the net promised ${say(first)}, it got ${say(won)} (discounted).`, eq: 'gap', put: {}, views: merge(scene(e.last, null, false), stage.trail(e)) }];
+      yield ['act', { say: `This episode ${e.end ? (arena.lasting ? 'was lost' : e.won ? 'reached the goal' : 'ended') : 'was cut'} after ${many(e.moves, 'move')}. At its start the net promised ${say(first)}, it got ${say(won)} (discounted).`, eq: 'gap', views: merge(scene(e.last, null, false), stage.trail(e)) }];
     },
     /** The first step of learning in its parts. */
     lesson(o) {
@@ -163,6 +163,9 @@ function barsOf(b, arena, unit, s, a) { const q = askNet(b, seeAll(arena, s, 1),
 function greedy(b, arena, S, n) { const q = askNet(b, seeAll(arena, S, n), n); return Int32Array.from({ length: n }, (_, i) => topOf(q, i * b.k, b.k)); }
 const arenaFor = (state) => arenaOf({ world: state.world }, worlds);
 function scoreOf(state, count = 100) { const arena = arenaFor(state); return judgeAgent(arena, (S, n) => greedy(state.b, arena, S, n), makeRng('test'), count); }
+
+/** For the cost: the longest episodes, the most inputs and the most cells of all worlds, because the cost is asked before a world is chosen. */
+const widest = worlds.map((w) => arenaOf({ world: w }, worlds)).reduce((a, b) => ({ inputs: Math.max(a.inputs, b.inputs), cells: Math.max(a.cells ?? 0, b.cells ?? 0), k: Math.max(a.k, b.k), d: Math.max(a.d, b.d), most: Math.max(a.most, b.most) }));
 
 export default {
   slug: 'deep-q-network',
@@ -189,9 +192,10 @@ export default {
     { id: 'neither', label: 'Without both', say: 'The newest moves and its own targets.' },
   ],
   where: ['browser'],
-  seconds: 40,
-  cost({ params: { moves, agents, hidden, batch, every } }) {
-    return { ops: 1e12, bytes: 1e9 };
+  seconds: 20,
+  cost({ params: { moves, agents, hidden, batch, every, memory }, way, look }) {
+    const { inputs, cells = 0, k, d, most } = widest, weights = hidden * (inputs + k + 1) + k, all = weights + hidden * cells, M = Math.min(memory, moves), nets = way === 'double' ? 4 : 3;
+    return { ops: agents * (moves * (5000 + 15 * weights) + (moves / every) * (6e4 + 4 * nets * batch * weights + 12 * all) + 81 * TESTS * most * (800 + 2 * weights)) + (look ? 1e9 : 1e8), bytes: 4e6 + agents * (M * 8 * (2 * d + 2) + 200 * all + batch * 8 * (40 + 20 * hidden)) };
   },
   grads({ params, rng }) {
     const arena = arenaOf(null, worlds), b = build(arena, 6, rng), n = 24, S = new Float64Array(n * arena.d), N = new Float64Array(n * arena.d), R = new Float64Array(n), A = new Int32Array(n), end = new Uint8Array(n);

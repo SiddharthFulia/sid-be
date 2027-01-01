@@ -184,13 +184,13 @@ function* train({ X, y, n, d, classes, names, params, way, rng, look, data }) {
   const test = () => { now = measure(s, Z, y, some); checked = cut ? measure(s, Z, y, held) : null; };
   const valuesOf = () => (checked ? { loss: now.loss, held: checked.loss, right: checked.right } : { loss: now.loss });
   const right = () => (checked ? ` Of ${cut} rows kept aside ${say(100 * checked.right)} % are read right.` : ` ${say(100 * now.right)} % of the rows are read right.`);
-  const rest = (one) => ({ 'pictures:filters': paint.filters(), 'pictures:maps': paint.maps(one.maps), bars: paint.shares(one.shares, y[one.row]), 'matrix:why': paint.why(one.row), ...(cut ? { 'pictures:wrong': paint.wrong(Z, held) } : {}) });
+  const rest = (one, map = true) => ({ ...(map ? { 'matrix:map': { ...paint.map(one.sums, `Map of filter ${k}`), lit: null } } : {}), 'pictures:filters': paint.filters(), 'pictures:maps': paint.maps(one.maps), bars: paint.shares(one.shares, y[one.row]), 'matrix:why': paint.why(one.row), ...(cut ? { 'pictures:wrong': paint.wrong(Z, held) } : {}) });
   test();
   const first = now.loss;
   if (look) {
     const one = paint.inside(Z, watched), shared = paint.shared();
     if (yield { phase: 'start', step: 0, of: rounds, say: `${table ? `The ${d} columns are read as one row` : `The ${d} columns are a picture of ${w} × ${h}`}. ${net.size} weights start at random numbers.${right()}`, eq: 'conv', put: { k }, values: valuesOf(),
-      views: { 'matrix:picture': paint.picture(watched), 'matrix:map': paint.map(new Float32Array(one.sums.length), `Map of filter ${k}`), ...(shared ? { 'matrix:shared': shared } : {}), ...rest(one) } }) return s;
+      views: { 'matrix:picture': paint.picture(watched), 'matrix:map': paint.map(new Float32Array(one.sums.length), `Map of filter ${k}`), ...(shared ? { 'matrix:shared': shared } : {}), ...rest(one, false) } }) return s;
   } else if (yield { phase: 'start', step: 0, of: rounds, values: valuesOf() }) return s;
 
   for (let round = 1; round <= rounds; round++) {

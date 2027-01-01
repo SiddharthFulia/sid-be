@@ -203,7 +203,7 @@ function* learn(s, Z, input, finish) {
     const list = Array.from(one.z.subarray(0, 3), (v) => say(v)).join(', '), on = one.z.filter((v) => v > 0).length;
     if (noisy && (yield { ...here, phase: 'spoil', say: `Every number of ${paint.name(r)} gets noise of deviation ${say(level)}. The noise is ${say(far)} times as long as a usual row.`, eq: 'noise', put: { sigma: say(level) }, views: { net: paint.net([Float64Array.from(seen)], 'forward', 0) } })) return true;
     if (yield { ...here, phase: 'squeeze', say: s.silent ? `${short(paint.name(r), 30)}: ${on} of ${k} units of the middle speak, the others stay at 0.` : `From ${paint.name(r)} only ${k === 1 ? 'one number is' : `${k} numbers are`} left: ${list}${k > 3 ? ' …' : ''}.`, eq: 'encoder', put: { z: `[${list}${k > 3 ? ', …' : ''}]` }, views: { net: paint.net(one.acts.map((a, l) => (l <= L ? a : null)), 'forward', L), plane: { marks: [mark] } } }) return true;
-    if (yield { ...here, phase: 'rebuild', say: `The way back makes ${d} numbers out of ${k === 1 ? 'this one' : `these ${k}`}. In this row ${percent(one.loss)} of the usual variation is wrong.`, eq: 'decoder', put: { L: say(one.loss) }, views: { net: paint.net(one.acts, 'forward', 2 * L) } }) return true;
+    if (yield { ...here, phase: 'rebuild', say: `The way back makes ${d} numbers out of ${k === 1 ? 'this one' : `these ${k}`}. In this row ${percent(one.loss)} of the usual variation is wrong.`, eq: 'decoder', put: { z: `[${list}${k > 3 ? ', …' : ''}]` }, views: { net: paint.net(one.acts, 'forward', 2 * L) } }) return true;
     return yield { ...here, phase: 'blame', say: `The error goes back layer by layer. At the middle it says: a little more of number 1 changes the loss by ${say(one.dz[0])}.`, eq: 'delta', put: { 'dL/dz_1': say(one.dz[0]) }, views: { net: paint.net(one.slopes, 'backward', L), plane: { marks: null } } };
   }
 }
@@ -246,7 +246,7 @@ function* descend(s, Z, input, finish) {
     for (let i = 0; i < S.length; i++) S[i] += part[i] / n;
     if (!look && b < n && (yield { phase: 'start', step: 0, of, values: { loss: 1 } })) return finish(s);
   }
-  const world = spectrumOf(S, d), { values, vectors, lost } = world, paint = look ? painter(s, Z, input, world) : null, rate = pace / (values[0] || 1), J = () => plainLoss(S, d, k, W, D, gW, gD), turned = () => angleTo(vectors, d, k, D);
+  const wide = d > 128, world = look || !wide ? spectrumOf(S, d) : null, { values, vectors, lost } = world ?? {}, paint = look ? painter(s, Z, input, world) : null, rate = pace / (wide ? greatest(S, d) : values[0] || 1), J = () => plainLoss(S, d, k, W, D, gW, gD), turned = () => angleTo(vectors, d, k, D);
   let loss = (2 * J()) / total, low = loss;
   const first = loss, best = net.theta.slice(), say1 = (v) => `${say(v)}°`, see = () => (look ? { loss, angle: turned() } : { loss });
   if (look) paint.setCurve(flowCurve({ values, vectors }, d, k, W, D, rate * steps));
@@ -293,7 +293,7 @@ function* descend(s, Z, input, finish) {
   function* closeUp(at) {
     const r = paint.one, x = Z.slice(r * d, r * d + d), one = paint.inside(x, x, 0), here = { step: at - 1, of, values: see() }, list = Array.from(one.z.subarray(0, 3), (v) => say(v)).join(', ');
     if (yield { ...here, phase: 'squeeze', say: `From ${paint.name(r)} only ${k === 1 ? 'one number is' : `${k} numbers are`} left: ${list}${k > 3 ? ' …' : ''}. Each is a weighted sum.`, eq: 'encoder', put: { z: `[${list}${k > 3 ? ', …' : ''}]` }, views: { net: paint.net(one.acts.map((a, l) => (l < 2 ? a : null)), 'forward', 1), plane: { marks: [{ x: one.at.x[0], y: k === 1 ? one.loss : one.at.y[0], label: 'this row', tone: 'main' }] } } }) return true;
-    if (yield { ...here, phase: 'rebuild', say: `The way back makes ${d} numbers out of ${k === 1 ? 'this one' : `these ${k}`}. In this row ${percent(one.loss)} of the usual variation is wrong.`, eq: 'decoder', put: { L: say(one.loss) }, views: { net: paint.net(one.acts, 'forward', 2) } }) return true;
+    if (yield { ...here, phase: 'rebuild', say: `The way back makes ${d} numbers out of ${k === 1 ? 'this one' : `these ${k}`}. In this row ${percent(one.loss)} of the usual variation is wrong.`, eq: 'decoder', put: { z: `[${list}${k > 3 ? ', …' : ''}]` }, views: { net: paint.net(one.acts, 'forward', 2) } }) return true;
     return yield { ...here, phase: 'blame', say: `The error goes back. At the middle it says: a little more of number 1 changes the loss by ${say(one.dz[0])}.`, eq: 'delta', put: { 'dL/dz_1': say(one.dz[0]) }, views: { net: paint.net(one.slopes, 'backward', 1), plane: { marks: null } } };
   }
 }
@@ -447,7 +447,7 @@ export default {
     const sizes = sizesOf(d, way, params), count = countOf(sizes), units = 2 * sizes.reduce((a, b) => a + b, 0), k = sizes.at(-1), m = Math.min(n, 600);
     const seen = look ? 110 * (2 * m * (count + 20 * units) + m * d * 12 + 40000 + 300 * count) + 12 * d ** 3 + 2 * m * d * d : 0, held = look ? 2e7 + 110 * 8 * (m + 8 * 576 + 3000) : 0;
     const eval1 = 2 * Math.min(n, 1000) * (count + 12 * units), base = 10 * n * d + 4000 * count + 1e6 + (look ? n * (2 * count + 12 * units) : 0);
-    if (way === 'linear') return { ops: params.steps * (6 * k * d * d + 6 * k * k * d) + 0.8 * n * d * d + 14 * d ** 3 + base + seen + (look ? 3200 * 6 * k * k * Math.min(d, 64) : 0), bytes: 8 * (2 * n * d + 8 * d * d + 12 * count + 6 * PART * units) + held + 3e6 };
+    if (way === 'linear') return { ops: params.steps * (10 * k * d * d + 10 * k * k * d) + 1.3 * n * d * d + (look || d <= 128 ? 14 * d ** 3 : 200 * d * d) + base + seen + (look ? 3200 * 6 * k * k * Math.min(d, 64) : 0), bytes: 8 * (2 * n * d + 8 * d * d + 12 * count + 6 * PART * units) + held + 3e6 };
     return { ops: params.rounds * (n * (6.5 * count + 40 * units) + Math.ceil(n / params.size) * (14 * count + 3000) + eval1) + base + seen, bytes: 8 * (2 * n * d + 9 * count + 6 * PART * units + 4000 * d) + held + 4e6 };
   },
   grads({ X, n, d, way, rng, data }) {

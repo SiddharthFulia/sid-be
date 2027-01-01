@@ -229,7 +229,7 @@ function drawTree(tree, { y, classes, kind }, { columns, back }, extra) {
   for (let i of extra) for (; i >= 0; i = parent[i]) { shown.add(i); if (tree.dim[i] >= 0) { shown.add(tree.left[i]); shown.add(tree.right[i]); } }
   const list = [...shown].sort((a, b) => a - b), cutOf = (i) => { const j = tree.dim[i], c = tree.cut[i]; return kind === 3 ? `${columns[j] ?? 'no length'} ${say(c)} of length 1` : `${columns[j]} ${say(back(j, c))}`; };
   const nodes = list.map((i) => {
-    const size = tree.to[i] - tree.from[i], node = { id: i, label: tree.dim[i] < 0 ? `${size} rows` : `cut at ${cutOf(i)}`, n: size };
+    const size = tree.to[i] - tree.from[i], node = { id: i, label: tree.dim[i] < 0 ? 'a box' : cutOf(i), n: size };
     if (parent[i] >= 0) node.parent = parent[i];
     if (classes && classes <= 8) { const share = new Float64Array(classes); for (let r = tree.from[i]; r < tree.to[i]; r++) share[y[tree.order[r]]] += 1 / size; node.share = Array.from(share, (s) => Math.min(1, s)); }
     return node;
@@ -320,7 +320,7 @@ function* watched(input, state, pack) {
     const frame = {
       phase: 'store', step: step++, of, eq: 'error', put: { n: m, E: say(loss) }, values: { loss, distances },
       say: m < n ? `${m} rows are kept, nothing else is learned. With them ${errorSays(loss)}.` : `All ${n} rows are kept. Asked about rows that are left out one by one, ${errorSays(loss)}.`,
-      views: { plane: { ...(s ? {} : { axes: paint.axes }), ...planeOf(pictured), points: paint.points(stored, !s) }, 'series:rows': { title: 'Error by rows kept', x: sizes.slice(), lines: [{ label: classes ? 'share of wrong answers' : 'mean squared error', y: sizes.map((_, i) => curve[i] ?? NaN), tone: 'main' }], axes: { x: 'rows kept', y: classes ? 'wrong' : 'error' } } },
+      views: { plane: { ...(s ? {} : { axes: paint.axes }), ...planeOf(pictured), points: paint.points(stored, !s) }, 'series:rows': { title: 'Error by rows kept', x: sizes.slice(), lines: [{ label: classes ? 'share of wrong answers' : 'mean squared error', y: curve.slice(), tone: 'main' }], axes: { x: 'rows kept', y: classes ? 'wrong' : 'error' } } },
     };
     if (!s) Object.assign(frame.views, { bars: votes(near, far, 0), 'series:k': overK(0), 'series:parts': inParts(0), ...(byTree ? { tree: { title: 'The k-d tree', nodes: [{ id: 0, label: 'all rows', n }] } } : {}) });
     if (yield frame) { state.tree = byTree ? full : null; return pack(); }

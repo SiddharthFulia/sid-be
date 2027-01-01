@@ -1,7 +1,7 @@
 // Autoregression: the next value is a weighted sum of the last ones, if wanted after taking differences (I) and with a memory for the last
 // surprises (MA): ARIMA(p, d, q). Three ways to the weights: Yule and Walker, least squares, and the exact likelihood.
 import { lbfgs } from '../../core/optim.js';
-import { gather, solve } from '../../core/linalg.js';
+import { gather, matMul, solve, transpose } from '../../core/linalg.js';
 import { say, sayPair, thin } from '../../core/fit.js';
 import { before, clockOf, finite, openTimes, packTimes, stepsAhead, timeScores, timesOf, windowOf } from '../_time/clock.js';
 
@@ -58,105 +58,86 @@ function surprises(w, mu, phi, theta, { J = null } = {}) {
 }
 
 /* ── The exact likelihood: a Kalman filter for the ARMA process ── */
+/** X = A·X·Aᵀ + C, the sum over all AᵏC(Aᵏ)ᵀ: each round doubles the number of terms that are in it. Null when it has no end. */
+function atRest(A, C, r) {
+  let X = C;
+  for (let round = 0; round < 64; round++) {
+    const more = matMul(matMul(A, X, r, r, r), transpose(A, r, r), r, r, r);
+    let big = 0, small = 0;
+    X = X.map((v, i) => { const now = v + more[i]; big = Math.max(big, Math.abs(now)); small = Math.max(small, Math.abs(more[i])); return now; });
+    if (!(big < 1e13)) return null;
+    if (small <= 1e-17 * big) return X;
+    A = matMul(A, A, r, r, r);
+  }
+  return null;
+}
 /**
  * −log likelihood per row of z = w − μ for weights φ, θ. The best σ² is known in closed form and put in. The state has r = max(p, q + 1)
- * numbers; its covariance at the start is that of the process at rest, P = TPTᵀ + RRᵀ. Once P stands still only the errors are left to do.
- * D: how φ and θ change with the free numbers u (rows: u, columns: φ then θ); then grad gets the slope with respect to μ and u.
+ * numbers and moves by T: φ in the first column, ones above the diagonal. Its covariance at the start is that of the process at rest,
+ * P = TPTᵀ + RRᵀ with R = (1, θ). Once P stands still only the errors are left to do.
+ * grad gets the slope with respect to μ and to free numbers u: a second pass goes backwards and asks how the end would have changed.
+ * D: how φ and θ change with u (rows: u, columns: φ then θ).
  * keep: { guess, wide } get the guess for z and its variance in units of σ²; then also x, the state for the row after the last, and doubt,
  * how uncertain that state still is beyond the next surprise (nothing, once P stands still).
  */
 function exact(w, mu, phi, theta, { D = null, count = 0, grad = null, keep = null } = {}) {
-  const n = w.length, p = phi.length, q = theta.length, r = Math.max(p, q + 1), N = (r * (r + 1)) / 2, F = new Float64Array(r), R = new Float64Array(r);
-  F.set(phi); R[0] = 1; for (let j = 0; j < q; j++) R[j + 1] = theta[j];
-  // P = TPTᵀ + RRᵀ as N equations for the upper triangle. T has φ in its first column and ones above the diagonal
-  const at = new Int32Array(r * r), rows = [];
-  for (let i = 0, k = 0; i < r; i++) for (let j = i; j < r; j++, k++) { at[i * r + j] = at[j * r + i] = k; rows.push([i, j]); }
-  const A = new Float64Array(N * N), b = new Float64Array(N);
-  rows.forEach(([i, j], k) => {
-    const o = k * N;
-    A[o + k] += 1; A[o + at[0]] -= F[i] * F[j];
-    if (j + 1 < r) A[o + at[j + 1]] -= F[i];
-    if (i + 1 < r) A[o + at[i + 1]] -= F[j];
-    if (i + 1 < r && j + 1 < r) A[o + at[(i + 1) * r + j + 1]] -= 1;
-    b[k] = R[i] * R[j];
-  });
-  const many = grad ? count : 0, sides = 1 + many, B = new Float64Array(N * sides), lu = factor(A, N);
-  if (!lu) return Infinity;
-  for (let k = 0; k < N; k++) B[k * sides] = b[k];
-  if (!lu.solve(B, sides, 0, 1)) return Infinity;
-  const P = new Float64Array(r * r), S = Float64Array.from({ length: N }, (_, k) => B[k * sides]);
-  for (let i = 0; i < r * r; i++) P[i] = S[at[i]];
-  if (!(P[0] >= 1 - 1e-9) || !(P[0] < 1e12)) return Infinity;
-  const dF = [], dR = [], dP = [], dx = [];
-  for (let u = 0; u < many; u++) {
-    const f = new Float64Array(r), g = new Float64Array(r);
-    for (let i = 0; i < p; i++) f[i] = D[u * (p + q) + i];
-    for (let j = 0; j < q; j++) g[j + 1] = D[u * (p + q) + p + j];
-    dF.push(f); dR.push(g); dx.push(new Float64Array(r));
-    rows.forEach(([i, j], k) => { let v = g[i] * R[j] + R[i] * g[j] + (f[i] * F[j] + F[i] * f[j]) * S[0]; if (j + 1 < r) v += f[i] * S[at[j + 1]]; if (i + 1 < r) v += f[j] * S[at[i + 1]]; B[k * sides + 1 + u] = v; });
-  }
-  if (many) lu.solve(B, sides, 1, sides);
-  for (let u = 0; u < many; u++) { const d = new Float64Array(r * r); for (let i = 0; i < r * r; i++) d[i] = B[at[i] * sides + 1 + u]; dP.push(d); }
-
-  const x = new Float64Array(r), dm = new Float64Array(r), K = new Float64Array(r), dK = Array.from({ length: many }, () => new Float64Array(r)), next = new Float64Array(r * r), df = new Float64Array(many), M = new Float64Array(r);
-  const gl = new Float64Array(many), gs = new Float64Array(many + 1);
+  const n = w.length, p = phi.length, q = theta.length, r = Math.max(p, q + 1), F = new Float64Array(r), R = new Float64Array(r), T = new Float64Array(r * r);
+  F.set(phi); R[0] = 1; R.set(theta, 1);
+  for (let i = 0; i < r; i++) { T[i * r] = F[i]; if (i + 1 < r) T[i * r + i + 1] = 1; }
+  let P = atRest(T, Float64Array.from({ length: r * r }, (_, i) => R[Math.floor(i / r)] * R[i % r]), r), next = new Float64Array(r * r);
+  if (!P || !(P[0] >= 1 - 1e-9) || !(P[0] < 1e12)) return Infinity;
+  const x = new Float64Array(r), K = new Float64Array(r), v1 = grad ? new Float64Array(n) : null, x1 = grad ? new Float64Array(n) : null, gains = [], sizes = [];
   let logs = 0, sum = 0, still = false, f = 1;
   for (let t = 0; t < n; t++) {
     if (!still) {
-      // the gain K = T·(first column of P) / f, and how it changes
-      f = P[0];
-      for (let i = 0; i < r; i++) { M[i] = F[i] * P[0] + (i + 1 < r ? P[(i + 1) * r] : 0); K[i] = M[i] / f; }
-      for (let u = 0; u < many; u++) { const d = dP[u]; df[u] = d[0]; for (let i = 0; i < r; i++) dK[u][i] = (dF[u][i] * P[0] + F[i] * d[0] + (i + 1 < r ? d[(i + 1) * r] : 0) - K[i] * d[0]) / f; }
+      f = P[0];                                                                          // the gain: K = T·(first column of P) / f
+      for (let i = 0; i < r; i++) K[i] = (F[i] * f + (i + 1 < r ? P[(i + 1) * r] : 0)) / f;
+      if (grad) { gains.push(Float64Array.from(K)); sizes.push(f); }
     }
-    const v = w[t] - mu - x[0];
-    if (keep) { keep.guess[t] = x[0]; keep.wide[t] = f; }
+    const a = x[0], v = w[t] - mu - a;
+    if (keep) { keep.guess[t] = a; keep.wide[t] = f; }
+    if (grad) { v1[t] = v; x1[t] = a; }
     logs += Math.log(f); sum += (v * v) / f;
-    for (let u = 0; u < many; u++) { const d = dx[u], dv = -d[0], g = (2 * v * dv) / f - (v * v * df[u]) / (f * f), a = x[0], da = d[0], dk = dK[u], fu = dF[u]; gl[u] += df[u] / f; gs[u] += g; for (let i = 0; i < r; i++) d[i] = fu[i] * a + F[i] * da + (i + 1 < r ? d[i + 1] : 0) + dk[i] * v + K[i] * dv; }
-    if (grad) { const dv = -1 - dm[0], a = dm[0]; gs[many] += (2 * v * dv) / f; for (let i = 0; i < r; i++) dm[i] = F[i] * a + (i + 1 < r ? dm[i + 1] : 0) + K[i] * dv; }
-    { const a = x[0]; for (let i = 0; i < r; i++) x[i] = F[i] * a + (i + 1 < r ? x[i + 1] : 0) + K[i] * v; }
+    for (let i = 0; i < r; i++) x[i] = F[i] * a + (i + 1 < r ? x[i + 1] : 0) + K[i] * v;
     if (still) continue;
     // P ← TPTᵀ + RRᵀ − f·KKᵀ, with TPTᵀ written out for this T
     let moved = 0;
-    for (let i = 0; i < r; i++) for (let j = i; j < r; j++) { const a = (i + 1 < r && j + 1 < r ? P[(i + 1) * r + j + 1] : 0) + F[i] * (j + 1 < r ? P[j + 1] : 0) + F[j] * (i + 1 < r ? P[(i + 1) * r] : 0) + F[i] * F[j] * P[0] + R[i] * R[j] - f * K[i] * K[j]; next[i * r + j] = next[j * r + i] = a; }
-    for (let u = 0; u < many; u++) {
-      const d = dP[u], g = dF[u], h = dR[u], k = dK[u], fu = df[u], old = Float64Array.from(d);
-      for (let i = 0; i < r; i++) for (let j = i; j < r; j++) {
-        const Pi = i + 1 < r ? P[(i + 1) * r] : 0, Pj = j + 1 < r ? P[j + 1] : 0;
-        const a = (i + 1 < r && j + 1 < r ? old[(i + 1) * r + j + 1] : 0) + g[i] * Pj + F[i] * (j + 1 < r ? old[j + 1] : 0) + g[j] * Pi + F[j] * (i + 1 < r ? old[(i + 1) * r] : 0)
-          + (g[i] * F[j] + F[i] * g[j]) * P[0] + F[i] * F[j] * old[0] + h[i] * R[j] + R[i] * h[j] - fu * K[i] * K[j] - f * (k[i] * K[j] + K[i] * k[j]);
-        moved = Math.max(moved, Math.abs(a - old[i * r + j])); d[i * r + j] = d[j * r + i] = a;
-      }
+    for (let i = 0; i < r; i++) for (let j = i; j < r; j++) {
+      const now = (j + 1 < r ? P[(i + 1) * r + j + 1] + F[i] * P[j + 1] : 0) + (i + 1 < r ? F[j] * P[(i + 1) * r] : 0) + F[i] * F[j] * f + R[i] * R[j] - f * K[i] * K[j];
+      moved = Math.max(moved, Math.abs(now - P[i * r + j])); next[i * r + j] = next[j * r + i] = now;
     }
-    for (let i = 0; i < r * r; i++) { moved = Math.max(moved, Math.abs(next[i] - P[i])); P[i] = next[i]; }
+    [P, next] = [next, P];
     if (moved < 1e-13) still = true;
   }
   const s2 = sum / n;
   if (!(s2 > 0) || !Number.isFinite(logs)) return Infinity;
-  if (grad) { grad[0] = gs[many] / (2 * n * s2); for (let u = 0; u < many; u++) grad[u + 1] = (gl[u] + gs[u] / s2) / (2 * n); }
   if (keep) { keep.s2 = s2; keep.x = x; keep.doubt = P.map((v, i) => { const d = v - R[Math.floor(i / r)] * R[i % r]; return Math.abs(d) < 1e-12 ? 0 : d; }); }
-  return (Math.log(s2) + LN2PI + 1 + logs / n) / 2;
-}
-// A = LU with row changes, then any number of right sides that stand side by side in B
-function factor(A, n) {
-  const perm = Int32Array.from({ length: n }, (_, i) => i);
-  for (let k = 0; k < n; k++) {
-    let best = k;
-    for (let i = k + 1; i < n; i++) if (Math.abs(A[i * n + k]) > Math.abs(A[best * n + k])) best = i;
-    if (!(Math.abs(A[best * n + k]) > 1e-300)) return null;
-    if (best !== k) { for (let j = 0; j < n; j++) { const t = A[k * n + j]; A[k * n + j] = A[best * n + j]; A[best * n + j] = t; } const t = perm[k]; perm[k] = perm[best]; perm[best] = t; }
-    for (let i = k + 1; i < n; i++) { const o = i * n, f = A[o + k] / A[k * n + k]; if (f === 0) continue; A[o + k] = f; for (let j = k + 1; j < n; j++) A[o + j] -= f * A[k * n + j]; }
+  if (grad) {
+    // backwards: how L changes with the state (xb), with its covariance (Pb), and through them with F, R and μ
+    const cs = 1 / (2 * n * s2), cl = 1 / (2 * n), Fb = new Float64Array(r), Rb = new Float64Array(r), xb = new Float64Array(r), Kb = new Float64Array(r), PK = new Float64Array(r), PF = new Float64Array(r);
+    let Pb = new Float64Array(r * r), old = new Float64Array(r * r), mb = 0;
+    for (let t = n - 1; t >= 0; t--) {
+      const k = Math.min(t, gains.length - 1), g = gains[k], f = sizes[k], v = v1[t];
+      let along = 0, twice = 0, FPF = 0, Fx = 0, FK = 0;
+      for (let i = 0; i < r; i++) { let a = 0, b = 0; for (let j = 0; j < r; j++) { const c = Pb[i * r + j]; a += c * g[j]; b += c * F[j]; } PK[i] = a; PF[i] = b; along += xb[i] * g[i]; twice += a * g[i]; FPF += b * F[i]; Fx += F[i] * xb[i]; }
+      const vb = 2 * cs * v / f + along, fb = cl / f - (cs * v * v) / (f * f) - (along * v) / f + twice;      // with M = K·f held fast
+      for (let i = 0; i < r; i++) { let a = 0; for (let j = 0; j < r; j++) a += Pb[i * r + j] * R[j]; Rb[i] += 2 * a; Kb[i] = (xb[i] * v) / f - 2 * PK[i]; Fb[i] += xb[i] * x1[t] + 2 * PK[i] * f + Kb[i] * f; FK += F[i] * Kb[i]; }
+      mb -= vb;
+      // the same one row earlier: xb ← Tᵀxb − vb in its first number, Pb ← TᵀPbT + what comes through the gain and through f
+      for (let i = r - 1; i > 0; i--) xb[i] = xb[i - 1];
+      xb[0] = Fx - vb;
+      [Pb, old] = [old, Pb];
+      for (let i = 1; i < r; i++) { for (let j = 1; j < r; j++) Pb[i * r + j] = old[(i - 1) * r + j - 1]; Pb[i * r] = Pb[i] = PF[i - 1] + Kb[i - 1] / 2; }
+      Pb[0] = FPF + FK + fb;
+    }
+    // the covariance at the start depends on F and R too
+    const back = atRest(transpose(T, r, r), Pb, r);
+    if (!back) return Infinity;
+    for (let i = 0; i < r; i++) { let a = 0, b = 0; for (let j = 0; j < r; j++) { a += back[i * r + j] * gains[0][j] * sizes[0]; b += back[i * r + j] * R[j]; } Fb[i] += 2 * a; Rb[i] += 2 * b; }
+    grad[0] = mb;
+    for (let u = 0; u < count; u++) { let g = 0; for (let i = 0; i < p; i++) g += D[u * (p + q) + i] * Fb[i]; for (let j = 0; j < q; j++) g += D[u * (p + q) + p + j] * Rb[j + 1]; grad[u + 1] = g; }
   }
-  return {
-    solve(B, sides, from, to) {
-      const x = new Float64Array(n);
-      for (let s = from; s < to; s++) {
-        for (let i = 0; i < n; i++) { let v = B[perm[i] * sides + s]; for (let j = 0; j < i; j++) v -= A[i * n + j] * x[j]; x[i] = v; }
-        for (let i = n - 1; i >= 0; i--) { let v = x[i]; for (let j = i + 1; j < n; j++) v -= A[i * n + j] * x[j]; x[i] = v / A[i * n + i]; if (!Number.isFinite(x[i])) return false; }
-        for (let i = 0; i < n; i++) B[i * sides + s] = x[i];
-      }
-      return true;
-    },
-  };
+  return (Math.log(s2) + LN2PI + 1 + logs / n) / 2;
 }
 
 /* ── Free numbers for weights that keep the series at rest: u → partial autocorrelation tanh(u) → weights ── */
@@ -409,9 +390,9 @@ export default {
   ],
   where: ['browser', 'server'],
   cost({ n, params: { p, q, rounds }, way, look }) {
-    const r = Math.max(p, q + 1), c = 1 + p + q, N = (r * (r + 1)) / 2, seen = look ? 1e7 + n * 40 * (p + q + 4) * 4 : 0;
-    const one = way === 'likelihood' ? n * c * (r + 3) * 3 + (N * N * N) / 2 + c * N * N * 2 + 4 * (r + 30) * c * r * r * 8 : n * c * c * 6;
-    return { ops: 2e5 + n * (p + 30) * 12 + seen + (way === 'yule' ? 0 : (way === 'least' ? (q ? rounds : 2) : rounds * 1.6) * one), bytes: 2e6 + 8 * n * 10 + (way === 'least' && q ? 16 * n * c : 0) + 16 * N * (N + c) + (look ? 6e6 : 0) };
+    const r = Math.max(p, q + 1), c = 1 + p + q, seen = look ? 4e7 + n * 40 * (p + q + 4) * 4 : 0;
+    const one = way === 'likelihood' ? n * (13 * r * r + 25 * r + 60) + 250 * r * r * r + 1e5 : n * (8 * c * c + 150);
+    return { ops: 2e6 + n * (p + 30) * 45 + seen + (way === 'yule' ? 0 : (way === 'least' ? (q ? rounds : 2) : rounds * 1.6) * one), bytes: 2e6 + 8 * n * 10 + (way === 'least' && q ? 16 * n * c : 0) + (way === 'likelihood' ? 4e6 + 8 * n * (r + 3) : 0) + (look ? 6e6 : 0) };
   },
   grads: ({ X, y, n, d: cols, params, way, rng, columns }) => {
     clockOf({ X, n, d: cols, columns });
@@ -463,11 +444,11 @@ export default {
     const wideRaw = Math.sqrt(correlations(y, 0).c[0]);
     if (yield {
       phase: 'difference', step, of, eq: 'difference', put: { d: 0 }, values: values(), say: [`${n} rows. The values (${target}) have a spread of ${say(wideRaw)}.`, ...notes].join(' ').slice(0, 160),
-      views: { series: paint.raw(0), 'bars:lags': paint.lags(correlations(y, K).r, 0, 'the series'), 'plane:roots': paint.roots([]), 'series:echo': paint.echo([], []) },
+      views: { series: paint.raw(0), 'bars:lags': paint.lags(correlations(y, K).r, 0), 'plane:roots': paint.roots([]), 'series:echo': paint.echo([], []) },
     }) return S;
     for (let k = 1; k <= d; k++) {
       const v = differences(y, k), sd = Math.sqrt(correlations(v, 0).c[0]); step++;
-      if (yield { phase: 'difference', step, of, eq: 'difference', put: { d: k }, values: values(), say: `${k === 1 ? 'Each row minus the one before' : 'And the same once more'}: the mean step is ${say(meanOf(v))}, the spread ${say(sd)}.`, views: { series: paint.raw(k), 'bars:lags': paint.lags(correlations(v, K).r, 0, k === 1 ? 'the steps' : 'the steps of the steps') } }) return S;
+      if (yield { phase: 'difference', step, of, eq: 'difference', put: { d: k }, values: values(), say: `${k === 1 ? 'Each row minus the one before' : 'And the same once more'}: the mean step is ${say(meanOf(v))}, the spread ${say(sd)}.`, views: { series: paint.raw(k), 'bars:lags': paint.lags(correlations(v, K).r, 0) } }) return S;
     }
 
     /* how each value goes with earlier ones */
@@ -479,7 +460,7 @@ export default {
       step++;
       if (!shown.has(k)) continue;
       const v = R.r[k];
-      if (yield { phase: 'correlate', step, of, eq: 'acf', put: { k, r_k: say(v) }, values: values(), say: `${k} ${k === 1 ? 'row' : 'rows'} apart the values have correlation ${say(v, 2)}, ${Math.abs(v) > limit ? 'more than chance would give' : 'which may be chance'} (limit ${say(limit, 2)}).`, views: { 'bars:lags': paint.lags(R.r, k, d ? 'the steps' : 'the series') } }) return S;
+      if (yield { phase: 'correlate', step, of, eq: 'acf', put: { k, r_k: say(v) }, values: values(), say: `${k} ${k === 1 ? 'row' : 'rows'} apart the values have correlation ${say(v, 2)}, ${Math.abs(v) > limit ? 'more than chance would give' : 'which may be chance'} (limit ${say(limit, 2)}).`, views: { 'bars:lags': paint.lags(R.r, k) } }) return S;
     }
     step = d + K;
 
@@ -515,7 +496,7 @@ export default {
     let out = 0;
     for (let k = 1; k <= K; k++) if (Math.abs(left.r[k]) > limit) out++;
     step++;
-    if (yield { phase: 'check', step, of, eq: 'acf', put: { k: 1, r_k: say(left.r[1]) }, values: values(), say: `What is left over: ${out} of ${K} correlations pass the limit. Chance alone gives about ${say(K * 0.05, 2)}.`, views: { 'bars:lags': paint.lags(left.r, 0, 'the errors') } }) return S;
+    if (yield { phase: 'check', step, of, eq: 'acf', put: { k: 1, r_k: say(left.r[1]) }, values: values(), say: `What is left over: ${out} of ${K} correlations pass the limit. Chance alone gives about ${say(K * 0.05, 2)}.`, views: { 'bars:lags': paint.lags(left.r, 0) } }) return S;
     step++;
 
     /* a few rows by hand, then ahead */
@@ -566,13 +547,13 @@ export default {
 /* ── The pictures ── */
 function painter({ clock, y, w, d, target, params }) {
   const n = y.length, H = params.ahead, W = windowOf(clock, y, H, target), past = W.line((i, row) => y[row], W.count), circle = Array.from({ length: 65 }, (_, k) => [Math.cos((k * Math.PI) / 32), Math.sin((k * Math.PI) / 32)]);
-  const title = W.cut ? `The series, ${W.cut}` : 'The series, guessed one step ahead';
+  const title = W.cut ? `The series, ${W.cut}` : 'The series';
   return {
     /** The series before the fit, or its differences. */
     raw(k) {
       if (!k) return { title: W.cut ? `The series, ${W.cut}` : 'The series', x: W.x.slice(0, W.count), axes: W.axes, lines: [{ label: 'measured', y: past, tone: 'main' }], band: null, at: null };
       const v = differences(y, k), from = Math.max(0, W.from - k), x = clock.t.slice(from + k);
-      return { title: k === 1 ? 'The steps from row to row' : 'The steps of the steps', x, axes: { x: W.axes.x, y: 'step' }, lines: [{ label: k === 1 ? 'row minus the row before' : 'step minus the step before', y: Float32Array.from(v.subarray(from)), tone: 'main' }, { label: 'mean', y: new Float32Array(x.length).fill(meanOf(v)), tone: 'quiet', dash: true }], band: null, at: null };
+      return { title: k === 1 ? 'The steps' : 'Steps of the steps', x, axes: { x: W.axes.x, y: 'step' }, lines: [{ label: k === 1 ? 'row minus the row before' : 'step minus the step before', y: Float32Array.from(v.subarray(from)), tone: 'main' }, { label: 'mean', y: new Float32Array(x.length).fill(meanOf(v)), tone: 'quiet', dash: true }], band: null, at: null };
     },
     /** Guesses for the rows, and the forecast with h steps shown. */
     series(S, row = n - 1, h = H) {
@@ -580,19 +561,19 @@ function painter({ clock, y, w, d, target, params }) {
       const stop = W.count + (row < n - 1 ? 0 : h), mean = (i, r) => (r < n ? S.guess[r] : ahead[Math.min(r - n, h - 1)]), wide = (i, r) => Z * (r < n ? (r < d ? 0 : Math.sqrt(S.s2 * S.wide[r - d])) : sd[Math.min(r - n, h - 1)]);
       return {
         title, x: W.x, axes: W.axes, at: clock.t[row],
-        lines: [{ label: 'measured', y: past, tone: 'quiet' }, { label: 'guessed from the rows before', y: W.line(mean, stop), tone: 'main' }],
+        lines: [{ label: 'measured', y: past, tone: 'quiet' }, { label: 'guessed from the rows before', y: W.trace(mean, stop), tone: 'main' }],
         band: { low: W.line((i, r) => mean(i, r) - wide(i, r)), high: W.line((i, r) => mean(i, r) + wide(i, r)), tone: 'main' },
       };
     },
     /** Correlations at 1 … K rows apart, up to `upto` lit. The bounds are where chance alone ends in 95 of 100 cases. */
-    lags(r, upto, what) {
+    lags(r, upto) {
       const limit = Z / Math.sqrt(w.length);
-      return { title: `Autocorrelation of ${what}. Beyond ±${say(limit, 2)} it is hardly chance`, limit: 1, items: Array.from({ length: r.length - 1 }, (_, k) => ({ label: `${k + 1}`, value: r[k + 1], tone: upto && k + 1 > upto ? 'quiet' : Math.abs(r[k + 1]) > limit ? 'main' : 'quiet' })) };
+      return { title: 'Autocorrelation', limit: 1, items: Array.from({ length: r.length - 1 }, (_, k) => ({ label: `${k + 1}`, value: r[k + 1], tone: upto && k + 1 > upto ? 'quiet' : Math.abs(r[k + 1]) > limit ? 'main' : 'quiet' })) };
     },
     roots(phi) {
       const z = rootsOf(Float64Array.from(phi)), far = Math.max(1.15, ...z.map(([a, b]) => Math.hypot(a, b) * 1.1)), box = Math.min(far, 3);
       const inside = z.filter(([a, b]) => Math.hypot(a, b) <= 3);
-      return { title: 'The roots: inside the circle the series comes to rest', points: { x: Float64Array.from(inside, (v) => v[0]), y: Float64Array.from(inside, (v) => v[1]), c: Float64Array.from(inside, ([a, b]) => (Math.hypot(a, b) < 1 ? 0 : 1)) }, lines: [{ points: circle, tone: 'quiet', label: 'distance 1' }, { points: [[-box, 0], [box, 0]], tone: 'quiet', dash: true }, { points: [[0, -box], [0, box]], tone: 'quiet', dash: true }], axes: { x: 'real part', y: 'imaginary part' } };
+      return { title: 'The roots', points: { x: Float64Array.from(inside, (v) => v[0]), y: Float64Array.from(inside, (v) => v[1]), c: Float64Array.from(inside, ([a, b]) => (Math.hypot(a, b) < 1 ? 0 : 1)) }, lines: [{ points: circle, tone: 'quiet', label: 'distance 1' }, { points: [[-box, 0], [box, 0]], tone: 'quiet', dash: true }, { points: [[0, -box], [0, box]], tone: 'quiet', dash: true }], axes: { x: 'real part', y: 'imaginary part' } };
     },
     /** One surprise of size 1 and how it lives on in the rows after it; the curve is the differential equation that the roots stand for. */
     echo(phi, theta) {
@@ -600,7 +581,7 @@ function painter({ clock, y, w, d, target, params }) {
       const lines = [{ label: 'row by row', y: Float64Array.from(x, (t) => { const k = Math.min(T - 1, Math.floor(t)), g = t - k; return psi[k] * (1 - g) + psi[k + 1] * g; }), tone: 'b' }];
       // two roots on one spot have no such sum: then only the rows are drawn
       if (f && psi.every((v, k) => k < theta.length - phi.length + 1 || Math.abs(f(k) - v) < 1e-5 * (1 + Math.abs(v)))) lines.push({ label: 'its differential equation', y: Float64Array.from(x, (t) => Math.max(-1e6, Math.min(1e6, f(t)))), tone: 'main', dash: true });
-      return { title: 'How one surprise of size 1 lives on', x, axes: { x: 'rows later', y: 'share that is left' }, lines };
+      return { title: 'One surprise of 1', x, axes: { x: 'rows later', y: 'share that is left' }, lines };
     },
   };
 }

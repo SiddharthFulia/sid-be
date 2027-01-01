@@ -324,7 +324,7 @@ function* byEm(y, h, move, q, r, rounds) {
 /* ── The pictures ── */
 function painter({ clock, y, h, move, target, params, data, learns }) {
   const n = y.length, ahead = params.ahead, W = windowOf(clock, y, ahead, target), { from, count, size } = W;
-  const truth = hiddenPlace(data?.hidden, y), title = W.cut ? `Measured, and the 95 % band of the true place: ${W.cut}` : 'Measured, and the 95 % band of the true place';
+  const truth = hiddenPlace(data?.hidden, y), title = W.cut ? `Place and band, ${W.cut}` : 'Place and its band';
   const past = W.line((i, row) => y[row], count), real = truth ? W.line((i, row) => truth[row], count) : null;
   // the loss over both noise levels. For one ratio λ it is logs + N log r + squares / r, so the whole relief needs few passes
   const path = [], log10 = Math.log10;
@@ -344,7 +344,7 @@ function painter({ clock, y, h, move, target, params, data, learns }) {
     const high = low + Math.max(1.5, 1.3 * (pass(y, h, move, q, r) - low));
     for (let i = 0; i < grid.z.length; i++) if (!(grid.z[i] < high)) grid.z[i] = high;
     memory = new Map();
-    return { ...grid, axes: { x: 'log10 of the push q', y: 'log10 of the measuring noise r' }, title: 'Minus log likelihood per row over both noise levels' };
+    return { ...grid, axes: { x: 'log10 of the push q', y: 'log10 of the measuring noise r' }, title: 'Both noise levels' };
   }
   const inside = (v, [l, u]) => Math.min(u, Math.max(l, v));
   const T = Math.max(4, Math.min(30, n - 1)), parts = 8;
@@ -357,7 +357,7 @@ function painter({ clock, y, h, move, target, params, data, learns }) {
       const wide = (i, row) => { if (row <= t) return Z * Math.sqrt(Math.max(0, B && row >= to ? B.a[row] : K.a[row])); const g = (W.x[i] - clock.t[t]) / clock.unit, [q1] = pushed(move, g); return Z * Math.sqrt(Math.max(0, last.a + f * g * (2 * last.b + g * last.c) + q * q1)); };
       const lines = [{ label: 'measured', y: past, tone: 'quiet' }];
       if (real) lines.push({ label: 'the true place', y: real, tone: 'c', dash: true });
-      lines.push({ label: B ? 'smoothed, then forecast' : 'filtered, then forecast', y: W.line(mean), tone: 'main' });
+      lines.push({ label: B ? 'smoothed, then forecast' : 'filtered, then forecast', y: W.trace(mean), tone: 'main' });
       return { title, x: W.x, axes: W.axes, lines, band: { low: W.line((i, row) => mean(i, row) - wide(i, row)), high: W.line((i, row) => mean(i, row) + wide(i, row)), tone: 'main' }, at: clock.t[B ? to : t] };
     },
     surface(q, r, whole = false) {
@@ -376,12 +376,12 @@ function painter({ clock, y, h, move, target, params, data, learns }) {
         a = (pa * r) / z; b = (pb * r) / z; c = pc - (pb * pb) / z;
         saw[t * parts] = a;
       }
-      return { title: 'Variance of the place, for even steps', x, axes: { x: 'steps', y: 'variance' }, lines: [{ label: 'the filter: grows, then a measurement', y: saw, tone: 'b' }, { label: 'Riccati equation', y: R.a, tone: 'main' }, { label: 'its steady state', y: new Float64Array(x.length).fill(R.steady), tone: 'quiet', dash: true }] };
+      return { title: 'How uncertain', x, axes: { x: 'steps of even length', y: 'variance of the place' }, lines: [{ label: 'the filter: grows, then a measurement', y: saw, tone: 'b' }, { label: 'Riccati equation', y: R.a, tone: 'main' }, { label: 'its steady state', y: new Float64Array(x.length).fill(R.steady), tone: 'quiet', dash: true }] };
     },
     bars(K, r, t, phase) {
       const e = K.e[t], p = Z * Math.sqrt(K.pa[t]), m = Z * Math.sqrt(r), x = (K.pa[t] / K.s[t]) * e, a = Z * Math.sqrt(K.a[t]), items = [{ label: 'predicted', value: 0, low: -p, high: p, tone: 'b' }];
       if (phase === 'correct') items.push({ label: 'measured', value: e, low: e - m, high: e + m, tone: 'd' }, { label: 'corrected', value: x, low: x - a, high: x + a, tone: 'main' });
-      return { title: `Row ${t + 1}, distance from the prediction`, items };
+      return { title: 'One row, close up', items };
     },
   };
 }

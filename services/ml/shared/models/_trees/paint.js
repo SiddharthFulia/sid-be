@@ -28,6 +28,7 @@ export function treeView(tree, { names = null, columns, most = 300 }) {
 /**
  * The borders between the leaves as lines in the plane of two columns. Cuts of other columns are not seen there: the walk goes to the side on which `base` lies.
  * node: the cut that is marked. wall: true when the plane has the answer upwards (one column only): every cut is an upright line.
+ * With more than 20 of them only the marked one is left, because they would hide the points, and the steps show where the others are.
  */
 export function borders(tree, [i, j], box, base, { node = -1, wall = false } = {}) {
   const lines = [], rest = [[0, box.x0, box.x1, box.y0, box.y1]];
@@ -45,11 +46,11 @@ export function borders(tree, [i, j], box, base, { node = -1, wall = false } = {
       if (c < y1) rest.push([r, x0, x1, Math.max(y0, c), y1]);
     } else rest.push([base[f] <= c ? l : r, x0, x1, y0, y1]);
   }
-  return lines;
+  return wall && lines.length > 20 ? lines.filter((l) => l.tone === 'main') : lines;
 }
 
 /** The plane of two columns (or one column and the answer) for trees: whole() for the first frame, now(answer, lines) for the others. */
-export function planeOf({ X, y, n, d, classes, columns, target, show, w = 64, h = 48 }) {
+export function planeOf({ X, y, n, d, classes, columns, target, show, w = 112, h = 84 }) {
   const rows = someRows(n, 1200), m = rows.length, { mean } = spread(X, n, d), [i, j] = [show[0], d > 1 ? show[1] : 0], one = d === 1 || i === j, sorts = classes > 0;
   const x = Float64Array.from(rows, (r) => X[r * d + i]), real = Float64Array.from(rows, (r) => y[r]);
   // one column and classes: every class gets a lane of its own, and the points are spread a little inside it
@@ -74,7 +75,7 @@ export function planeOf({ X, y, n, d, classes, columns, target, show, w = 64, h 
     /** the steps of a tree over one column as a line */
     stairs(V, label = 'the tree', tone = 'main') { const points = []; for (let k = 0; k < 400; k++) { const q = line[k * d + i]; if (!k || V[k] !== V[k - 1]) { if (k) { const mid = (q + line[(k - 1) * d + i]) / 2; points.push([mid, V[k - 1]], [mid, V[k]]); } else points.push([box.x0, V[k]]); } } points.push([box.x1, V[399]]); return { points, tone, label }; },
     /** which of the shown points belong to these rows */
-    lit: (list) => { const out = []; for (const r of list) if (place[r] >= 0) out.push(place[r]); return out.length > 400 ? out.filter((_, k) => k % Math.ceil(out.length / 400) === 0) : out; },
+    lit: (list) => { if (list.length >= n) return null; const out = []; for (const r of list) if (place[r] >= 0) out.push(place[r]); return out.length > 400 ? out.filter((_, k) => k % Math.ceil(out.length / 400) === 0) : out; },
   };
 }
 
@@ -92,7 +93,7 @@ export function trials(g, id, weight, most = 240) {
   return out.sort((p, q) => q.gain - p.gain || p.column - q.column);
 }
 /** One column on trial as the `series` view. */
-export const gainView = (e, columns, title = 'Gain of every cut of one column') => ({ title, x: e.x, lines: [{ label: `gain when cut at ${short(columns[e.column], 40)}`, y: e.y, tone: 'a' }], at: e.cut, axes: { x: String(columns[e.column]), y: 'gain' } });
+export const gainView = (e, columns, title = 'Gain of each cut') => ({ title, x: e.x, lines: [{ label: `gain when cut at ${short(columns[e.column], 40)}`, y: e.y, tone: 'a' }], at: e.cut, axes: { x: String(columns[e.column]), y: 'gain' } });
 /** The best gain of each column, or its share of all gains so far. */
 export function columnBars(items, columns, title, best = -1) {
   const list = [...items].sort((p, q) => q.value - p.value || p.column - q.column).slice(0, 14);

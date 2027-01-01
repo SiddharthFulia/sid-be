@@ -216,7 +216,7 @@ function* train({ X, y, n, d, columns, target, params, way, rng, look, show }) {
   if (yield first(rounds)) return plain(theta, S, d);
   for (let round = 1, t = 0; round <= rounds; round++) {
     const near = look && round <= 3, j = show[0], before = loss, tidy = (v) => say(Math.abs(v) < 1e-12 * level ? 0 : v);      // rounding is no slope
-    if (near) yield { phase: 'slope', step: round - 1, of: rounds, say: `Along ${columns[j]} the loss changes by ${tidy(grad[j])} per unit of weight, along b by ${tidy(grad[d])}.`, eq: 'slope', put: { 'dJ/dw': tidy(grad[j]), 'dJ/db': tidy(grad[d]) }, values: { loss, slope } };
+    if (near) yield { phase: 'slope', step: round - 1, of: rounds, say: `Along ${columns[j]} the loss changes by ${tidy(grad[j])} per unit of weight, along b by ${tidy(grad[d])}.`, eq: 'slope', put: { '\\partial J / \\partial w_j': tidy(grad[j]), '\\partial J / \\partial b': tidy(grad[d]) }, values: { loss, slope } };
     old.set(theta);
     if (small) for (const rows of batches(n, size, rng)) { lossAt(Z, y, n, d, alpha, theta, grad, rows); axpy(-(fall ? schedules.cosine(t, all, pace) : pace), grad, theta); t++; }
     else axpy(-pace, grad, theta);
@@ -291,6 +291,7 @@ const stream = {
       for (let k = 0; k < all; k++) { lossAt(Z, y, n, d, alpha, s.theta, grad, order.subarray(k * size, Math.min(n, (k + 1) * size))); axpy(-(way === 'batch' && params.fall ? schedules.cosine(step + k / all, steps, pace) : pace), grad, s.theta); }
       s.t += all;
     }
+    if (!n && look) out.say = way === 'newton' && last ? `Pass ${pass + 1}: all rows are in, and the weights take one Newton step.` : 'All rows of this part are held back for the test, so there is nothing new to learn from.';
     if (!look || !n) return out;
     Object.assign(out, way === 'newton' ? { say: `Pass ${pass + 1}: ${last ? 'all rows are in, and the weights take one Newton step.' : 'slope and bend of these rows are added up.'} Half the mean deviance is ${say(loss)} here.`, eq: 'newton', put: { J: say(loss) } }
       : { say: `Pass ${pass + 1}: ${many(s.t)} steps so far. Half the mean deviance of the newest rows was ${say(loss)}.`, eq: way === 'batch' ? 'batch' : 'step', put: { eta: params.rate } });

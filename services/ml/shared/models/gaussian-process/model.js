@@ -365,7 +365,7 @@ export default {
   cost({ n, d, params, way, look }) {
     const m = Math.min(n, CLIMB), q = params.each && d > 1 && way !== 'fixed' ? 2.5 * d : 0, one = m ** 3 * 0.75 + m * m * (35 + q) + 2e4, looks = way === 'fixed' ? 1 : way === 'ascent' ? params.rounds + 2 : params.starts * Math.min(params.rounds * 1.6, 90);
     const places = d === 1 ? 96 : 588, land = Math.min(m, LAND), draw = look ? 100 * (m * m * places * 0.7 + m * places * (40 + 3 * d) + m ** 3 / 4) * 0.6 + 25 * (2 * land ** 3 + land * land * 30 + 25 * 22 * land * 20) + (way === 'ascent' && m <= 110 ? 240 * one : 0) + 3e7 : 0;
-    return { ops: looks * one + n ** 3 / 3 + n * n * (40 + 2 * d) + 30 * n * d + draw + 3e6, bytes: 8 * (n * n * 1.1 + 4 * m * m + 6 * n * d + 10 * n) + 1.2e7 + (look ? 3e7 + 8 * m * places : 0) };
+    return { ops: looks * one + n ** 3 / 3 + n * n * (40 + 2 * d) + 30 * n * d + draw + 3e6, bytes: 8 * (n * n * 1.1 + 4 * m * m + 6 * n * d + 10 * n) + 2e7 + (look ? 3e7 + 8 * m * places : 0) };
   },
   grads({ X, y, n, d, params }) {
     const S = standardise(X, n, d, true), t = standardise(y, n, 1, true).X, part = { Z: S.X, t, n, d, kernel: params.kernel };

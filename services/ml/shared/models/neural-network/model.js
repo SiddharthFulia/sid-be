@@ -9,6 +9,7 @@ import { asFunction, makeNet, norm } from '../../core/nn/index.js';
 const PART = 1024;                                       // rows that go through the net at the same time
 const DRAWN = 32;                                        // units of a layer that are sent to the picture
 const count = (k, word) => `${readable(k)} ${word}${k === 1 ? '' : 's'}`;
+const fits = (...says) => says.find((text) => text.length <= 160) ?? says.at(-1);      // the longest sentence that there is room for, longest first
 const STEPS = { descent: 'gd', batch: 'gd', momentum: 'momentum', adam: 'adam' };
 
 /** The net with its first weights. base and unit bring a number to predict to one scale; for classes they are 0 and 1. */
@@ -114,7 +115,7 @@ function painter(s, { X, y, n, d, columns, target, names, show, data }) {
         text: data?.picture ? `A picture of ${data.picture.join(' × ')} points` : `A row with ${[i, ...(flat || i === j ? [] : [j])].map((c) => `${short(columns[c])} ${say(X[row * d + c])}`).join(' and ')}`, truth: y[row] };
     },
     net: (acts, pass, lit) => ({ layers: layers(acts ?? []), weights: weights(pass === 'backward' ? 'grad' : 'data'), pass, lit }),
-    slopes: () => ({ title: 'Length of the gradient in each layer', items: f.layers.map(({ W }, l) => ({ label: f.layers.length === 1 ? 'weights' : `into ${label(l + 1)}`, value: norm(W.grad), tone: l === f.layers.length - 1 ? 'b' : 'a' })) }),
+    slopes: (share = 1) => ({ title: 'Length of the gradient in each layer', items: f.layers.map(({ W }, l) => ({ label: f.layers.length === 1 ? 'weights' : `into ${label(l + 1)}`, value: share * norm(W.grad), tone: l === f.layers.length - 1 ? 'b' : 'a' })) }),
     /** The weight of the first layer with the steepest slope: what a step does to it is told with its numbers. */
     steepest() {
       const { W } = f.layers[0], cols = sizes[1];
@@ -148,7 +149,7 @@ function* train(input) {
   const early = Int32Array.from(someRows(n, 512));
   for (const done of gradient(s, Z, t, early, 0, early.length)) work += done * net.size;
   slope = norm(net.grad);                                // how long the gradient is before the first step
-  const first = now.loss, valuesOf = () => (classes ? { loss: now.loss, right: now.right, slope } : { loss: now.loss, slope });
+  const first = now.loss, bar = limitOf(first), valuesOf = () => (classes ? { loss: now.loss, right: now.right, slope } : { loss: now.loss, slope });
   const right = (which = 'rows') => (classes ? ` ${say(100 * now.right)} % of the ${which} are right.` : '');
   const last = n % size, steps = many === 1 ? `one step with ${n === 1 ? 'the only row' : `all ${readable(n)} rows`}` : `${readable(many)} steps with ${count(size, 'row')} each${last ? `, ${readable(last)} in the last` : ''}`;
   const eta = way === 'descent' ? '\\eta' : '\\eta_t';
@@ -158,10 +159,11 @@ function* train(input) {
 
   for (let round = 1; round <= rounds; round++) {
     const close = look && (round <= 3 || round === middle), old = now.loss;
-    let stop = false;
+    let stop = false, blown = false;
     before.set(net.theta);
+    const calm = slope;
     if (!all) chance.shuffle(order);
-    for (let from = 0; from < n && !stop; from += size) {
+    for (let from = 0; from < n && !stop && !blown; from += size) {
       const to = Math.min(n, from + size), one = close && from === 0 ? paint.inside(Z, t, order[0]) : null, walk = gradient(s, Z, t, order, from, to);
       let part = walk.next();
       for (; !part.done; part = walk.next()) {
@@ -170,6 +172,7 @@ function* train(input) {
       }
       if (stop) break;                                   // half a gradient is no gradient: this step is left out
       slope = norm(net.grad);
+      if (!(part.value < bar)) { blown = true; break; }
       if (one) for (const frame of closeUp(one, part.value, to - from)) if (yield { step: round - 1, of: rounds, values: valuesOf(), ...frame }) { stop = true; break; }
       if (stop) break;
       const weight = one ? paint.steepest() : null;
@@ -181,11 +184,12 @@ function* train(input) {
     if (stop) return s;
     const slopes = look ? paint.slopes() : null;
     now = measure(s, Z, t, some);
-    if (!(now.loss < 1e4 * (first + 1)) || !Number.isFinite(norm(net.theta))) {
+    if (blown || !(now.loss < bar) || !Number.isFinite(norm(net.theta))) {
       net.theta.set(before);
+      slope = calm;
       now = measure(s, Z, t, some);
       yield look
-        ? { phase: 'done', step: round, of: rounds, say: 'The steps are too long: the loss explodes instead of falling. The last good weights are kept. Take a smaller learning rate.', eq: EQ[way], put: { [eta]: say(used) }, values: valuesOf(), views: { plane: paint.plane(false), net: paint.net(null, null, null) } }
+        ? { phase: 'done', step: round, of: rounds, say: `${BLOWN} The last good weights are kept. Take a smaller learning rate.`, eq: EQ[way], put: { [eta]: say(used) }, values: valuesOf(), views: { plane: paint.plane(false), net: paint.net(null, null, null) } }
         : { phase: 'done', step: round, of: rounds, values: valuesOf() };
       return s;
     }
@@ -202,29 +206,38 @@ function* train(input) {
   // The three frames in front of a step: one row goes forward, costs something, and sends its error back.
   function* closeUp(one, loss, m) {
     const top = classes ? best(one.shares, 0, classes) : 0, share = classes ? one.shares[one.truth] : 0, L = sizes.length - 1;
-    const goes = `${one.text} goes in.`, sums = ` Unit 1 adds up ${say(one.z)} and bends it to ${say(one.a)}.`, tail = m === 1 ? '' : ` The mean over ${readable(m)} rows is ${say(loss)}.`;
+    const goes = `${one.text} is scaled and goes in.`, sums = ` Unit 1 adds up ${say(one.z)} and bends it to ${say(one.a)}.`, tail = m === 1 ? '' : ` The mean over ${readable(m)} rows is ${say(loss)}.`;
     const says = classes ? ` The net says ${paint.name(top)} with ${say(100 * one.shares[top])} %, true is ${paint.name(one.truth)}.` : ` The net says ${say(one.out * unit + base)}, true is ${say(one.truth)}.`;
-    yield { phase: 'forward', say: goes.length + sums.length + says.length > 160 ? goes + says : goes + sums + says,
+    yield { phase: 'forward', say: fits(goes + sums + says, goes + says),
       eq: 'layer', put: { l: 1, 'z_1': say(one.z), 'a_1': say(one.a) }, views: { net: paint.net(one.acts, 'forward', L), plane: { marks: [one.mark] } } };
     yield { phase: 'loss', say: classes ? `The true class got a share of ${share > 0.9999 ? 'more than 0.9999' : say(share, share > 0.99 ? 4 : 3)}. Minus its logarithm is the cost: ${say(one.loss)}.${tail}` : `The error is ${say(one.out - (one.truth - base) / unit)} in units of the spread. Half its square is the cost: ${say(one.loss)}.${tail}`,
       eq: classes ? 'cross' : 'square', put: classes ? { [SHARE]: say(share), [LOSS]: say(loss) } : { 'z_i - t_i': say(one.out - (one.truth - base) / unit), [LOSS]: say(loss) }, views: { net: paint.net(one.acts, 'forward', L) } };
     const ends = paint.slopes().items, error = one.deltas[L][classes ? one.truth : 0];
-    yield { phase: 'backward', say: `${classes && share < 0.99 ? `Share minus truth is ${say(share)} − 1 = ${say(error)}. This error` : `The error ${say(error)}`} goes back through the weights. All slopes together have the length ${say(ends.at(-1).value)} in the last layer, ${say(ends[0].value)} in the first.`,
+    const back = `${classes && share > 1e-4 && share < 0.99 ? `Share minus truth is ${say(share)} − 1 = ${say(error)}. This error` : `The error ${say(error)}`} goes back layer by layer.`;
+    yield { phase: 'backward', say: fits(`${back} The slopes have the length ${say(ends.at(-1).value)} in the last layer, ${say(ends[0].value)} in the first.`, back),
       eq: 'delta', put: { l: L, delta: say(error) }, views: { net: paint.net(one.deltas, 'backward', 1), 'bars:slopes': paint.slopes() } };
   }
 }
 /** What one step did to one weight, and why. */
 function moved({ slope, old, now, from, unit }, way) {
   const text = sayPair(old, now()), against = (now() - old) * slope < 0;
-  const lead = !text.startsWith('goes') ? 'It' : against ? 'So it' : way === 'momentum' || way === 'adam' ? 'Earlier steps still carry it: it' : 'The pull towards 0 is stronger: it';
-  return `The weight from ${from} to unit ${unit} has the slope ${say(slope)}: a larger weight would ${slope > 0 ? 'raise' : 'lower'} the loss. ${lead} ${text}.`;
+  const lead = text.startsWith('stays') ? 'It' : against ? 'So it' : way === 'momentum' || way === 'adam' ? 'Earlier steps still carry it: it' : 'The pull towards 0 is stronger: it';
+  const has = `The weight from ${from} (scaled) to unit ${unit} has the slope ${say(slope)}`, then = text.startsWith('hardly') ? `This step hardly moves it, it is ${say(now())}` : `${lead} ${text}`;
+  return fits(`${has}: a larger weight would ${slope > 0 ? 'raise' : 'lower'} the loss. ${then}.`, `${has}. ${then}.`);
 }
+const limitOf = (loss) => 1e4 * (loss + 1), BLOWN = 'The steps are too long: the loss explodes instead of falling.';
 const LOSS = '\\mathcal L', SHARE = 'p_{i,\\,y_i}';      // signs as page.js writes them, so that they light up in the formula
 const EQ = { descent: 'step', batch: 'batch', momentum: 'momentum', adam: 'adam' };
 
 /* ── Training in pieces: every call brings some rows, and none of them is kept ── */
-const fresh = ({ params, way, passes, names, columns, target, show }, net) => ({ params, way, passes, rate: way === 'adam' ? params.pace : params.rate, steps: 0, rows: 0, loss: 0, right: 0, slope: 0,
+const fresh = ({ params, way, passes, names, columns, target, show }, net) => ({ params, way, passes, rate: way === 'adam' ? params.pace : params.rate, steps: 0, rows: 0, loss: 0, right: 0, slope: 0, bar: Infinity,
   go: makeOptimiser(STEPS[way], { rate: params.rate, decay: params.decay, momentum: params.beta }, net.size), paint: null, words: { names, columns, target, show }, Z: new Float64Array(0), t: null, order: null });
+/** The rows of a call on the scale of the net, in arrays that are used again. */
+function bring({ d, classes, mean, scale, base, unit, learn: l }, { X, y, n }) {
+  if (l.order === null || l.order.length < n) { l.Z = new Float64Array(n * d); l.t = new Float64Array(n); l.order = new Int32Array(n); }
+  for (let i = 0, p = 0; i < n; i++) { for (let j = 0; j < d; j++, p++) l.Z[p] = (X[p] - mean[j]) / scale[j]; l.t[i] = classes ? y[i] : (y[i] - base) / unit; l.order[i] = i; }
+  return l;
+}
 const pieces = {
   passes: ({ way }) => (way === 'descent' ? [1, 300, 60] : [1, 50, 5]),
   mix: ({ way }) => way !== 'descent',
@@ -239,21 +252,26 @@ const pieces = {
   },
   first(s, { look, sample }) {
     if (!look) return null;
-    if (sample) s.learn.paint = painter(s, { ...s.learn.words, ...sample, d: s.d });
+    if (sample) {
+      s.learn.paint = painter(s, { ...s.learn.words, ...sample, d: s.d });
+      const { Z, t } = bring(s, sample), some = Int32Array.from(someRows(sample.n, 512));
+      s.net.start();
+      s.net.backward(lossOf(s, Z, t, some, 0, some.length));       // only for the picture, the first piece starts from zero
+    }
     const paint = s.learn.paint ?? painter(s, { ...s.learn.words, X: new Float64Array(s.d), y: new Float64Array(1), n: 1, d: s.d });
     return { phase: 'start', say: `${begins(s.sizes)} Now the rows come in pieces.`, eq: 'layer', put: { l: 1 }, views: { ...(sample ? { plane: paint.plane(true) } : {}), net: paint.net(null, null, 0), 'bars:slopes': paint.slopes() } };
   },
   piece(s, { X, y, n }, c) {
-    const { net, d, classes, mean, scale, base, unit, learn: l } = s, { way, go, params } = l, all = way === 'descent', rateAt = (share) => (params.fall && !all ? schedules.cosine(c.step + share, c.steps, l.rate) : l.rate);
-    if (l.Z.length < n * d) { l.Z = new Float64Array(n * d); l.t = new Float64Array(n); l.order = new Int32Array(n); }
-    const { Z, t, order } = l;
-    for (let i = 0, p = 0; i < n; i++) { for (let j = 0; j < d; j++, p++) Z[p] = (X[p] - mean[j]) / scale[j]; t[i] = classes ? y[i] : (y[i] - base) / unit; order[i] = i; }
+    const { net, d, classes, learn: l } = s, { way, go, params } = l, all = way === 'descent', rateAt = (share) => (params.fall && !all ? schedules.cosine(c.step + share, c.steps, l.rate) : l.rate);
+    const { Z, t, order } = bring(s, { X, y, n });
     const many = n ? Math.max(1, Math.round(n / (all ? PART : Math.min(PART, params.size)))) : 0;
     if (!all) { c.rng.shuffle(order.subarray(0, n)); l.rows = l.loss = l.right = 0; }
     for (let q = 0; q < many; q++) {
       const from = Math.floor((n * q) / many), to = Math.floor((n * (q + 1)) / many);
       net.start({ keep: all && l.rows > 0 });
       const cost = lossOf(s, Z, t, order, from, to);
+      if (l.bar === Infinity) l.bar = limitOf(cost.item());
+      if (!(cost.item() < l.bar)) throw Object.assign(new Error(`${BLOWN} Take a smaller learning rate.`), { code: 'numbers' });
       l.loss += cost.item() * (to - from); l.right += hits(s, t, order, from, to); l.rows += to - from;
       net.backward(all ? net.scale(cost, to - from) : cost);
       if (all) continue;                                 // the gradients of all pieces are added up first
@@ -267,6 +285,8 @@ const pieces = {
       go(net.theta, net.grad, l.rate);
       l.rows = l.loss = l.right = 0;
     }
+    const share = all && !c.last && rows ? 1 / rows : 1;         // while the gradient is half added up, its mean so far
+    if (all && !c.last) l.slope = share * norm(net.grad);
     if (rows) l.values = classes ? { loss, right, slope: l.slope } : { loss, slope: l.slope };
     const phase = over ? 'done' : step ? 'step' : 'backward';
     if (!c.look) return { phase, values: l.values };
@@ -274,14 +294,14 @@ const pieces = {
     if (whole) l.paint = painter(s, { ...l.words, X, y, n, d });
     const { paint } = l, pass = `Pass ${c.pass + 1} of ${c.passes}`, hit = classes && rows ? ` ${say(100 * right)} % were right.` : '', eq = step ? EQ[way] : 'delta';
     const text = over ? `After ${c.passes} ${c.passes === 1 ? 'pass' : 'passes'} and ${count(l.steps, 'step')} the last ${count(rows, 'row')} cost ${say(loss)} on average.${hit}`
-      : all ? (step ? `${pass}: all ${rows} rows together gave one step. They cost ${say(loss)} on average.${hit}` : `${pass}: ${rows} rows have sent back their errors. The step waits for the others.`)
-        : `${pass}: ${many} ${many === 1 ? 'step' : 'steps'}. Before learning from them, these ${n} rows cost ${say(loss)} on average.${hit}`;
-    return { phase, values: l.values, say: text, eq, put: step ? { [way === 'descent' ? '\\eta' : '\\eta_t']: say(rateAt(many ? (many - 1) / many : 1)) } : {}, ...(paint ? { views: { plane: paint.plane(whole), net: paint.net(null, null, null), 'bars:slopes': paint.slopes() } } : {}) };
+      : all ? (step ? `${pass}: all ${count(rows, 'row')} together gave one step. They cost ${say(loss)} on average.${hit}` : `${pass}: ${count(rows, 'row')} ${rows === 1 ? 'has' : 'have'} sent back ${rows === 1 ? 'its error' : 'their errors'}. The step waits for the others.`)
+        : `${pass}: ${many} ${many === 1 ? 'step' : 'steps'}. ${n === 1 ? 'Before learning from it, this row' : `Before learning from them, these ${readable(n)} rows`} cost ${say(loss)} on average.${hit}`;
+    return { phase, values: l.values, say: text, eq, put: step ? { [way === 'descent' ? '\\eta' : '\\eta_t']: say(rateAt(many ? (many - 1) / many : 1)) } : {}, ...(paint ? { views: { plane: paint.plane(whole), net: paint.net(null, null, null), 'bars:slopes': paint.slopes(share) } } : {}) };
   },
   end: ({ learn, ...s }) => s,
-  keep: (s) => { const { go, steps, rows, loss, right, slope, values } = s.learn; return { ...plain(s), theta: s.net.theta, go: go.keep(), steps, rows, loss, right, slope, values, grad: rows && s.learn.way === 'descent' ? s.net.grad : null }; },
-  back({ go, steps, rows, loss, right, slope, values, grad, ...json }, context) {
-    const s = revive(json), learn = { ...fresh(context, s.net), steps, rows, loss, right, slope, values };
+  keep: (s) => { const { go, steps, rows, loss, right, slope, bar, values } = s.learn; return { ...plain(s), theta: s.net.theta, go: go.keep(), steps, rows, loss, right, slope, bar: Number.isFinite(bar) ? bar : null, values, grad: rows && s.learn.way === 'descent' ? s.net.grad : null }; },
+  back({ go, steps, rows, loss, right, slope, bar, values, grad, ...json }, context) {
+    const s = revive(json), learn = { ...fresh(context, s.net), steps, rows, loss, right, slope, bar: bar ?? Infinity, values };
     learn.go.back(go);
     if (grad) s.net.grad.set(grad);
     return { ...s, learn };

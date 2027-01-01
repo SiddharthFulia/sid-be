@@ -115,7 +115,7 @@ function* train({ X, n, d, columns, params, way, rng, show, look }) {
       over = look
         ? yield {
           phase: 'place', step, of, values, eq: way === 'random' || c === 0 ? 'objective' : 'chance',
-          say: c === 0 ? `Centre 1 is put on row ${row + 1}, picked by chance.` : way === 'random' ? `Centre ${c + 1} is put on row ${row + 1}, picked by chance.` : `Centre ${c + 1} is put on row ${row + 1}, ${say(Math.sqrt(from))} away from the nearest centre. Far rows are picked more often.`,
+          say: c === 0 ? `Centre 1 is put on row ${row + 1}, picked by chance.` : way === 'random' ? `Centre ${c + 1} is put on row ${row + 1}, picked by chance.` : !(from > 0) ? `Centre ${c + 1} is put on row ${row + 1}. Every row stands on a centre already.` : `Centre ${c + 1} is put on row ${row + 1}, ${say(Math.sqrt(from))} away from the nearest centre. Far rows are picked more often.`,
           put: way === 'random' || c === 0 ? { k, n, J: say(sum / n) } : { 'D(x)': say(Math.sqrt(from)) },
           views: { plane: { marks: paint.marks(C, c + 1), field: paint.area(C, c + 1) } },
         }
@@ -141,7 +141,7 @@ function* train({ X, n, d, columns, params, way, rng, show, look }) {
         if (!keep(round)) continue;
         over = yield {
           phase: 'nudge', step, of, eq: 'nudge', put: { n_j: seen[0] }, values: { loss, moved },
-          say: `Batch ${round}: ${m} random rows pull their centres. Centre 1 has seen ${rowsOf(seen[0])}, so the next one moves it by 1/${seen[0] + 1} of the way.`,
+          say: `Batch ${round}: ${m === 1 ? '1 random row pulls its centre' : `${m} random rows pull their centres`}. Centre 1 ${seen[0] ? `has seen ${rowsOf(seen[0])}, so the next one moves it by 1/${seen[0] + 1} of the way` : 'has seen no row yet, the first one moves it the whole way'}.`,
           views: { plane: { points: paint.colours(predict(pack(C), X, n)), marks: paint.marks(C), field: paint.area(C), links: paint.ways(old, C) }, flow: { at: path[path.length - 1], paths: [{ points: path.slice(), tone: 'a', label: 'centre 1' }] } },
         };
       }

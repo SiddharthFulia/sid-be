@@ -67,10 +67,10 @@ const scenesFor = ({ lambda, gamma }, bins) => {
         },
         frames(tree) {
           const out = [], col = columns[column], L = leafSaid;
-          if (bins && sums) out.push({ phase: 'bins', eq: 'histogram', put: { B: sums.length }, say: `${col} has ${sums.length} bins. For each bin the slopes and curvatures of its rows are added up, so only ${sums.length - 1} cuts are left to try.`, views: { 'bars:bins': later['bars:bins'] } });
+          if (bins && sums) out.push({ phase: 'bins', eq: 'histogram', put: { G_b: say(sums[0][2]), H_b: say(sums[0][3]) }, say: `${col} has ${sums.length} bins, which leaves ${sums.length === 2 ? 'one cut' : `${sums.length - 1} cuts`} to try. Slopes and curvatures are added up in each, in the first to ${say(sums[0][2])} and ${say(sums[0][3])}.`, views: { 'bars:bins': later['bars:bins'] } });
           if (tree.size === 1) out.push({ phase: 'cut', tree: true, eq: 'gain', put: { G: say(G0), H: say(H0) }, say: gamma > 0 ? `No cut gains more than its price of ${say(gamma)}, so the tree stays a single leaf.` : 'No cut gains anything, so the tree stays a single leaf.', views: {} });
-          else out.push({ phase: 'cut', tree: true, eq: 'gain', put: { G: say(G0), H: say(H0), gain: say(tree.gain[0] / 2 - gamma) }, say: `The best first cut is ${columns[tree.feature[0]]} at ${say(tree.cut[0])}, with a gain of ${say(tree.gain[0] / 2 - gamma)}. The tree ends with ${tree.feature.filter((f) => f < 0).length} leaves.`, views: { 'series:gain': later['series:gain'] ?? null } });
-          out.push({ phase: 'leaf', tree: true, eq: 'leaf', put: { G_j: say(L.G), H_j: say(L.H), '\\lambda': lambda, w_j: say(L.to) }, say: `The leaf that helps most has ${L.n} rows with G = ${say(L.G)} and H = ${say(L.H)}. It answers ${say(L.to)}.`, views: { ...(later['series:leaf'] ? { 'series:leaf': later['series:leaf'] } : {}), tree: { lit: [L.top] } } });
+          else out.push({ phase: 'cut', tree: true, eq: 'gain', put: { G: say(G0), H: say(H0), '\\text{gain}': say(tree.gain[0] / 2 - gamma) }, say: `The best first cut is ${columns[tree.feature[0]]} at ${say(tree.cut[0])}, with a gain of ${say(tree.gain[0] / 2 - gamma)}. The tree ends with ${tree.feature.filter((f) => f < 0).length} leaves.`, views: { 'series:gain': later['series:gain'] ?? null } });
+          out.push({ phase: 'leaf', tree: true, eq: 'leaf', put: { G_j: say(L.G), H_j: say(L.H), '\\lambda': lambda, 'w_j^*': say(L.to) }, say: `The leaf that helps most has ${L.n} ${L.n === 1 ? 'row' : 'rows'} with G = ${say(L.G)} and H = ${say(L.H)}. It answers ${say(L.to)}.`, views: { ...(later['series:leaf'] ? { 'series:leaf': later['series:leaf'] } : {}), tree: { lit: [L.top] } } });
           return out;
         },
       };

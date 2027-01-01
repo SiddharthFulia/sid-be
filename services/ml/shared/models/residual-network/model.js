@@ -133,7 +133,7 @@ function painter(s, { X, y, n, d, columns, names, show, rounds }, Z, watched) {
     },
     /** Lengths of the gradient by block, as powers of ten. from: blocks that are not reached yet on the way back are left out. */
     arrive: (own, other, from = 0) => ({ title: 'Gradient by block', x: blocks, span: [0, L], axes: { x: 'block', y: 'length, power of ten' }, at: from,
-      lines: [own, other].filter(Boolean).map((a, q) => { const there = blocks.filter((l) => l >= from && a[l] > 0); return { label: called[q], tone: q ? 'quiet' : 'main', dots: true, x: there, y: there.map((l) => Math.log10(a[l])) }; }) }),
+      lines: [own, other].filter(Boolean).map((a, q) => { const there = blocks.filter((l) => l >= from && a[l] > 0); return { label: called[q], tone: q ? 'quiet' : 'main', x: there, y: there.map((l) => Math.log10(a[l])) }; }) }),
     both(round, own, other) {
       curves[0][round] = own; curves[1][round] = other;
       return { title: 'Loss of both nets', x: time, axes: { x: 'round', y: 'loss' }, lines: curves.map((c, q) => ({ label: called[q], tone: q ? 'quiet' : 'main', y: c.slice(0, round + 1) })) };
@@ -191,7 +191,7 @@ function* train({ X, y, n, d, classes, names, columns, params, way, rng, look, s
       const gap = compare();
       if (yield { phase: 'solve', step: round, of: rounds, say: `With every block cut into ${FINE} shorter steps, ${share(gap.same)} of ${gap.rows} rows keep their class. The end moves by ${share(gap.off)} of the way.`, eq: 'euler', put: { tau: say(s.hop) }, values: valuesOf() }) return s;
     }
-    yield { phase: 'done', step: round, of: rounds, say: `After ${round} rounds the loss is ${say(now.loss)}, ${paint.called[1]} ${say(other.loss)}. ${scores()}`, eq: 'loss', put: { L: say(now.loss) }, values: valuesOf() };
+    yield { phase: 'done', step: round, of: rounds, say: `After ${round} rounds the loss is ${say(now.loss)}, ${paint.called[1]} ${say(other.loss)}. ${scores()}`, eq: 'loss', put: { '\\mathcal L': say(now.loss) }, values: valuesOf() };
   }
   return s;
 
@@ -217,7 +217,7 @@ function* train({ X, y, n, d, classes, names, columns, params, way, rng, look, s
       eq: s.sums ? 'block' : 'plain', put: { l }, views: { flow: paint.flow(states, l, l) } };
     net.start();
     const cost = lossOf(s, Z, y, [watched], 0, 1), p = Float64Array.from(cost.aux.subarray(0, classes)), top = best(p, 0, classes), truth = y[watched];
-    yield { phase: 'decide', say: `The net says ${paint.short(top)} with ${share(p[top])}${top === truth ? ', and that is right' : `, true is ${paint.short(truth)} with ${share(p[truth])}`}. That costs ${say(cost.item())}.`, eq: 'loss', put: { p_y: say(p[truth]), L: say(cost.item()) } };
+    yield { phase: 'decide', say: `The net says ${paint.short(top)} with ${share(p[top])}${top === truth ? ', and that is right' : `, true is ${paint.short(truth)} with ${share(p[truth])}`}. That costs ${say(cost.item())}.`, eq: 'loss', put: { p_y: say(p[truth]), '\\mathcal L': say(cost.item()) } };
     const own = arriving(s, Z, y, probe), its = arriving(twin, Z, y, probe);
     for (const l of stops(long ? 8 : 3).reverse().concat(0)) yield { phase: 'back', say: `On the way back, ${l ? `after block ${l}` : 'in front of block 1'}, the gradient has the length ${say(own[l])}. In the net ${paint.called[1]} it is ${say(its[l])}.`,
       eq: s.sums ? 'arrive' : 'fade', put: { l, 'delta_l': say(own[l]) }, views: { 'series:arrive': paint.arrive(own, its, l) } };

@@ -78,12 +78,12 @@ function* train({ params, way, rng, look }) {
   if (look) walk.add(theta);
   const opening = way === 'search' || way === 'steepest' ? `The start is ${spot(theta)}, the loss ${num(loss)}. Here the ground bends by up to ${num(big)} near the lowest place.`
     : `The start is ${spot(theta)}, the loss ${num(loss)}. The limit 2/λ is ${num(limit)}, the rate is ${num(eta)}.`;
-  if (yield look ? { phase: 'start', step: 0, of: rounds, say: opening, eq: 'limit', put: { lambda: num(big), eta: num(eta) }, values: values(), views: views(true, lineFrom(land, theta, g), eta) }
+  if (yield look ? { phase: 'start', step: 0, of: rounds, say: opening, eq: 'limit', put: { '\\lambda_{\\max}': num(big), ...(way === 'search' || way === 'steepest' ? {} : { eta: num(eta) }) }, values: values(), views: views(true, lineFrom(land, theta, g), eta) }
     : { phase: 'start', step: 0, of: rounds, values: values() }) return result();
 
   for (let round = 1; round <= rounds; round++) {
-    const near = look && round <= 3, before = loss, line = lineFrom(land, theta, g), old = [...theta], steep = length(g);
-    if (near) yield { phase: 'slope', step: round - 1, of: rounds, say: `At ${spot(theta)} the loss changes by ${num(g[0])} per unit of a and by ${num(g[1])} per unit of b.`, eq: 'slope', put: { a: num(g[0]), b: num(g[1]) }, values: values(), views: along(line, way === 'search' || way === 'steepest' ? t : eta) };
+    const near = look && round <= 3, before = loss, line = lineFrom(land, theta, g), old = [...theta];
+    if (near) yield { phase: 'slope', step: round - 1, of: rounds, say: `At ${spot(theta)} the loss changes by ${num(g[0])} per unit of a and by ${num(g[1])} per unit of b.`, eq: 'slope', put: { '\\partial L/\\partial a': num(g[0]), '\\partial L/\\partial b': num(g[1]) }, values: values(), views: along(line, way === 'search' || way === 'steepest' ? t : eta) };
     let tries = 1;
     if (way === 'search') { ({ t, tries } = searched(line, loss, round === 1 ? eta : 2 * t)); } else if (way === 'steepest') ({ t, tries } = lowestAlong(line, t || eta));
     else t = eta;
@@ -102,14 +102,14 @@ function* train({ params, way, rng, look }) {
     if (!look) { if (over || round % 1000 === 0) { if (yield { phase: over ? 'done' : 'step', step: round, of: rounds, values: values() }) break; } if (over) break; continue; }
     if (!lost) walk.add(theta, near || over || keep(round));
     if (lost) {
-      yield { phase: 'done', step: round, of: rounds, say: `The steps are too long: after ${round} rounds the loss is 10,000 times as high as at the start. The best place so far is kept.`, eq: 'limit', put: { eta: num(eta), limit: num(limit) }, values: values(), views: { bars: bars() } };
+      yield { phase: 'done', step: round, of: rounds, say: `The steps are too long: after ${round} rounds the loss is more than 10,000 times as high as at the start. The best place so far is kept.`, eq: 'limit', put: { eta: num(eta), '\\lambda_{\\max}': num(big) }, values: values(), views: { bars: bars() } };
       break;
     }
     if (!(near || over || keep(round))) continue;
     const frame = { phase: over ? 'done' : 'step', step: round, of: rounds, values: values(), views: views(false, over ? null : line, t) };
-    if (over) Object.assign(frame, { say: ending(round, slow), eq: flows ? 'euler' : 'rate', put: flows ? { gap: num(far(theta, round)) } : { k: round, L: num(loss) } });
-    else if (flows) Object.assign(frame, { phase: round % 2 || near ? 'step' : 'compare', say: round % 2 || near ? `Time ${num(round * eta)}: the full steps stand at ${spot(theta)}, the flow at ${spot(flows[round])}.` : `Time ${num(round * eta)}: full steps are ${num(far(theta, round))} away from the flow, steps of 1/8 only ${num(far(crowd[2].theta, round))}.`, eq: round % 2 || near ? 'step' : 'euler', put: { t: num(round * eta) } });
-    else Object.assign(frame, { say: `Round ${round}: ${between(old, theta)}. The loss ${pair(before, loss)}.`, eq: 'step', put: { eta: num(t), slope: num(steep) } });
+    if (over) Object.assign(frame, { say: ending(round, slow), eq: flows ? 'euler' : 'rate', put: flows ? { k: round, eta: num(eta) } : { k: round } });
+    else if (flows) Object.assign(frame, { phase: round % 2 || near ? 'step' : 'compare', say: round % 2 || near ? `Time ${num(round * eta)}: the full steps stand at ${spot(theta)}, the flow at ${spot(flows[round])}.` : `Time ${num(round * eta)}: full steps are ${num(far(theta, round))} away from the flow, steps of 1/8 only ${num(far(crowd[2].theta, round))}.`, eq: round % 2 || near ? 'step' : 'euler', put: round % 2 || near ? { eta: num(eta) } : { k: round, eta: num(eta) } });
+    else Object.assign(frame, { say: `Round ${round}: ${between(old, theta)}. The loss ${pair(before, loss)}.`, eq: 'step', put: { eta: num(t) } });
     if (yield frame) break;
     if (over) break;
   }

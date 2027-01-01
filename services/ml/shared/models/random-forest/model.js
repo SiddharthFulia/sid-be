@@ -42,12 +42,12 @@ function* train({ X, y, n, d, classes, names, columns, target, params, way, rng,
   const values = () => ({ loss, tree: judged ? singles / judged : first });
 
   // ── pictures ──
-  const plane = look ? planeOf({ X, y, n, d, classes, columns, target, show }) : null, oobLine = [first], treeLine = [first];
-  const size = look ? plane.rows.length : 0, air = { title: 'Gain of every cut of one column', x: [0], lines: [{ label: 'no cut yet', y: [0], tone: 'a' }], axes: { x: String(columns[0]), y: 'gain' } };
+  const plane = look ? planeOf({ X, y, n, d, classes, columns, target, show }) : null, oobLine = [], treeLine = [];
+  const size = look ? plane.rows.length : 0, air = { title: 'Gain of each cut', x: [0], lines: [{ label: 'no cut yet', y: [0], tone: 'a' }], axes: { x: String(columns[0]), y: 'gain' } };
   let ground = null, kept = null;
   const areas = () => { const V = ground.map((v) => v / trees.length); return plane.wall ? { lines: [plane.stairs(V, 'the forest')] } : { field: plane.field(V) }; };
-  const errors = () => ({ title: 'Error on the rows that a tree has not seen', x: Array.from({ length: B + 1 }, (_, b) => b), lines: [{ label: 'the forest so far', y: [...oobLine], tone: 'main' }, { label: 'one tree, on average', y: [...treeLine], tone: 'quiet', dash: true }], axes: { x: 'trees', y: err } });
-  const shares = (title = 'Share of the gain that came from each column') => { let s = 0; for (const v of gains) s += v; return columnBars(Array.from(gains, (v, column) => ({ column, value: s ? v / s : 0 })), columns, title); };
+  const errors = () => ({ title: 'Out-of-bag error', x: Array.from({ length: B }, (_, b) => b + 1), lines: [{ label: 'the forest so far', y: oobLine.length ? [...oobLine] : [first], tone: 'main' }, { label: 'one tree, on average', y: treeLine.length ? [...treeLine] : [first], tone: 'quiet', dash: true }], axes: { x: 'trees', y: err } });
+  const shares = (title = 'Gain by column') => { let s = 0; for (const v of gains) s += v; return columnBars(Array.from(gains, (v, column) => ({ column, value: s ? v / s : 0 })), columns, title); };
   const nameOf = (c) => short(names[c]), drawnOf = (w) => Float64Array.from(plane.rows, (i) => w[i]);
   if (look) {                                                          // rows on which columns are shuffled at the end, and who has not seen them
     const some = rng.fork('picture').some(n, Math.min(n, 400)); kept = { rows: some, out: [] };
@@ -55,7 +55,7 @@ function* train({ X, y, n, d, classes, names, columns, target, params, way, rng,
 
   if (yield look
     ? { phase: 'start', step: 0, of: B, eq: 'forest', put: { B }, values: values(), say: `${n} rows, and ${B === 1 ? 'one tree' : `${B} trees`} to grow. ${sorts ? `Always saying ${nameOf(top(counts(), 0, K))} would be wrong for ${percent(first)} of the rows.` : `Always saying the mean would give a squared error of ${say(first)}.`}`,
-      views: { plane: { ...plane.first, points: { ...plane.first.points, size: new Float64Array(size).fill(1) } }, tree: { nodes: [{ id: 0, n, label: 'no tree yet' }] }, 'series:oob': errors(), bars: shares(), 'series:gain': air } }
+      views: { plane: plane.first, tree: { nodes: [{ id: 0, n, label: 'no tree yet' }] }, 'series:oob': errors(), bars: shares(), 'series:gain': air } }
     : { phase: 'start', step: 0, of: B, values: values() }) return state();
 
   const told = look ? thin(B, 60) : null, every = n * d > 2e5;
@@ -67,7 +67,7 @@ function* train({ X, y, n, d, classes, names, columns, target, params, way, rng,
       if (way !== 'bagging' && b === 1) {
         // the same chance once more, so that the root on show looks at the same columns as the root of this tree
         const g = growerOf(draw(b)), list = trials(g, 0, n), all = list.map((e) => short(columns[e.column], 22));
-        if (list.length && (yield { phase: 'columns', step: b - 1, of: B, eq: 'columns', put: { m, d }, values: values(), say: `${m === d ? (d === 1 ? 'There is only one column' : `All ${d} columns are tried`) : `Of ${d} columns the first cut may look at ${m}`}: ${all.slice(0, 2).join(', ')}${all.length > 2 ? ' …' : ''}. Best: ${all[0]} at ${say(list[0].cut, 4)}.`, views: { 'series:gain': gainView(list[0], columns, way === 'extra' ? 'The random cut of each column' : undefined) } })) return state();
+        if (list.length && (yield { phase: 'columns', step: b - 1, of: B, eq: 'columns', put: { m, d }, values: values(), say: `${m === d ? (d === 1 ? 'There is only one column' : `All ${d} columns are tried`) : `Of ${d} columns the first cut may look at ${m}`}: ${all.slice(0, 2).join(', ')}${all.length > 2 ? ' …' : ''}. Best: ${all[0]} at ${say(list[0].cut, 4)}.`, views: { 'series:gain': gainView(list[0], columns, way === 'extra' ? 'Random cuts' : undefined) } })) return state();
       }
     }
     const g = growerOf({ own, w });
@@ -89,7 +89,7 @@ function* train({ X, y, n, d, classes, names, columns, target, params, way, rng,
     if (near && (yield { phase: 'grow', step: b, of: B, eq: 'tree', put: { b, e_b: words(out ? wrong / out : 0) }, values: values(), say: `Tree ${b} is grown: ${ends === 1 ? '1 leaf' : `${ends} leaves`}. ${out ? `On the ${out} rows it has not seen ${sorts ? `it is wrong ${wrong === 1 ? 'once' : `${wrong} times`}` : `its squared error is ${say(wrong / out)}`}.` : 'It has seen every row.'}`, views: { plane: { ...(plane.wall ? { lines: [plane.stairs(V, `tree ${b}`)] } : { field: plane.field(V) }), lit: null }, tree: treeView(tree, { names: sorts ? names : null, columns }) } })) return state();
     if (!told(b)) continue;
     const heard = count();
-    if (yield { phase: 'vote', step: b, of: B, eq: 'oob', put: { B: b, E: words(loss) }, values: values(), say: b === 1 ? `With one tree the forest is that tree. ${heard} of ${n} rows have been left out at least once.` : `${b} trees together ${sorts ? `are wrong on ${percent(loss)} of the rows they have not seen` : `have a squared error of ${say(loss)} on rows they have not seen`}, one tree alone ${sorts ? 'on' : 'has'} ${words(values().tree)}.`, views: { plane: { ...areas(), points: { size: drawnOf(w) } }, ...(b > 3 ? { tree: treeView(tree, { names: sorts ? names : null, columns, most: 160 }) } : {}), 'series:oob': errors(), bars: shares() } }) return state();
+    if (yield { phase: 'vote', step: b, of: B, eq: 'oob', put: { B: b, E: words(loss) }, values: values(), say: b === 1 ? `With one tree the forest is that tree. ${heard} of ${n} rows have been left out at least once.` : `${b} trees together ${sorts ? `are wrong on ${percent(loss)} of the rows they have not seen` : `have a squared error of ${say(loss)} on rows they have not seen`}, one tree alone ${sorts ? 'on' : 'has'} ${words(values().tree)}.`, views: { plane: { ...areas(), ...(b === 4 ? { points: { size: null } } : {}) }, ...(b > 3 ? { tree: treeView(tree, { names: sorts ? names : null, columns, most: 160 }) } : {}), 'series:oob': errors(), bars: shares() } }) return state();
   }
   if (!look) { yield { phase: 'done', step: B, of: B, values: values() }; return state(); }
 
@@ -98,7 +98,7 @@ function* train({ X, y, n, d, classes, names, columns, target, params, way, rng,
     const S = kept.rows, chance = rng.fork('picture').fork('shuffle'), before = shaken(-1), best = Array.from(gains, (v, j) => [v, j]).sort((a, b) => b[0] - a[0]).slice(0, 5), rise = [];
     for (const [, j] of best) {
       const now = shaken(j), up = Math.max(0, now - before); rise.push({ column: j, value: up });
-      if (yield { phase: 'weigh', step: B, of: B, eq: 'weigh', put: { j: short(columns[j]), V_j: words(up) }, values: values(), say: up > 0 ? `Shuffle ${short(columns[j])} among the rows: the error of the forest rises from ${words(before)} to ${words(now)}.` : `Shuffle ${short(columns[j])} among the rows: the error of the forest stays at ${words(before)}.`, views: { plane: { points: { size: new Float64Array(size).fill(1) } }, bars: columnBars(rise, columns, 'How much the error rises when a column is shuffled', j) } }) return state();
+      if (yield { phase: 'weigh', step: B, of: B, eq: 'weigh', put: { j: short(columns[j]), V_j: words(up) }, values: values(), say: up > 0 ? `Shuffle ${short(columns[j])} among the rows: the error of the forest rises from ${words(before)} to ${words(now)}.` : `Shuffle ${short(columns[j])} among the rows: the error of the forest stays at ${words(before)}.`, views: { plane: { points: { size: null } }, bars: columnBars(rise, columns, 'Shuffled columns', j) } }) return state();
     }
     function shaken(j) {
       const from = j < 0 ? null : chance.order(S.length), x = new Float64Array(d), add = new Float64Array(S.length * K), times = new Int32Array(S.length);
@@ -122,12 +122,12 @@ function* train({ X, y, n, d, classes, names, columns, target, params, way, rng,
     if (sorts) {
       const votes = new Float64Array(K); for (const v of said) votes[v]++;
       const list = Array.from(votes, (v, k) => [v, k]).sort((a, b) => b[0] - a[0] || a[1] - b[1]), b = top(all, 0, K); answer = nameOf(b);
-      bars = { title: 'Votes of the trees for this row', items: list.slice(0, 8).map(([v, k]) => ({ label: nameOf(k), value: v, tone: toneOf(k) })) };
+      bars = { title: 'Votes', items: list.slice(0, 8).map(([v, k]) => ({ label: nameOf(k), value: v, tone: toneOf(k) })) };
       text = `${who}: ${list.filter(([v]) => v).slice(0, 2).map(([v, k]) => `${v} say ${short(names[k], 18)}`).join(', ')}. Mean share for ${short(names[b], 18)}: ${percent(all[b])}. It is ${short(names[y[pick]], 18)}.`;
     } else {
       let low = Infinity, high = -Infinity; for (const v of said) { low = Math.min(low, v); high = Math.max(high, v); }
       const parts = high > low ? 7 : 1, box = new Float64Array(parts); for (const v of said) box[Math.min(parts - 1, Math.floor(((v - low) / (high - low || 1)) * parts))]++;
-      answer = say(all[0]); bars = { title: 'How many trees say about so much', items: Array.from(box, (v, k) => ({ label: say(low + ((k + 0.5) / parts) * (high - low)), value: v, tone: 'a' })) };
+      answer = say(all[0]); bars = { title: 'What the trees say', items: Array.from(box, (v, k) => ({ label: say(low + ((k + 0.5) / parts) * (high - low)), value: v, tone: 'a' })) };
       text = `${who}. They say ${say(low)} to ${say(high)}, and the mean is ${answer}. The true value is ${say(y[pick])}.`;
     }
     if (yield { phase: 'ask', step: B, of: B, eq: 'forest', put: { B: said.length, [sorts ? 'P_k' : 'F']: sorts ? percent(Math.max(...all)) : answer }, values: values(), say: text, views: { plane: { lit: plane.lit([pick]) }, bars } }) return state();

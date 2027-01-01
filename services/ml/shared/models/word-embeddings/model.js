@@ -4,7 +4,7 @@ import { fitTo, flowOf, say, thin } from '../../core/fit.js';
 import { dot, eigSym } from '../../core/linalg.js';
 import { planeOf, spotOf } from '../_sequences/flat.js';
 
-const MOST = 1200, EVEN = 0.75, SHOWN = 46, SMALL = 14;
+const MOST = 1200, EVEN = 0.75, SHOWN = 20, SMALL = 14;
 const sigmoid = (x) => 1 / (1 + Math.exp(-x));
 const fail = (text) => Object.assign(new Error(text), { code: 'input' });
 
@@ -102,7 +102,7 @@ export function solve(s, a, b, c, k = 5) {
 function painter(T, s, params, rng) {
   const wish = T.place.get(params.word.trim().toLowerCase()), { V, words } = T, d = s.d;
   const plain = Array.from({ length: V }, (_, w) => w).filter((w) => T.often[w] < T.often[0] * 0.25 || V < 30), mine = wish ?? plain.find((w) => words[w].length > 3) ?? plain[0] ?? 0;
-  const shown = [...new Set([mine, ...plain])].slice(0, SHOWN), dots = Int32Array.from({ length: Math.min(V, 600) }, (_, w) => w), grid = [...new Set([mine, ...plain])].slice(0, Math.min(SMALL, V));
+  const shown = [...new Set([mine, ...plain.filter((w) => words[w].length > 3 || V < 30)])].slice(0, SHOWN), dots = Int32Array.from({ length: Math.min(V, 600) }, (_, w) => w), grid = [...new Set([mine, ...plain])].slice(0, Math.min(SMALL, V));
   const names = grid.map((w) => words[w]), sentence = T.ids.find((x) => x.length > 3 && x.length < 16 && x.includes(mine)) ?? T.ids.find((x) => x.length > 2) ?? T.ids[0];
   const real = new Float32Array(grid.length ** 2), path = [];
   const cellOf = (w, c) => { for (let at = T.from[w]; at < T.from[w + 1]; at++) if (T.col[at] === c) return at; return -1; };
@@ -206,7 +206,7 @@ function* skipGram(job) {
       }
       if (yield step === of
         ? { phase: 'done', step, of, eq: 'optimum', put: { k }, values: values(), say: `The vectors are kept. u · v follows PMI with a correlation of ${say(s.fit)}. Nearest to “${paint.word}”: ${list3(view.bars)}.`, views: { ...view, 'matrix:said': paint.said(C), flow } }
-        : { phase: 'pull', step, of, eq: 'update', put: { eta: say(rate * Math.max(0.02, 1 - seen / all)), p: say(p) }, values: values(), say: `${say(seen / ids.length)} rounds over the text, loss ${say(loss)}. “${T.words[x[i]]}” and “${T.words[c]}” are held for neighbours with ${say(100 * p)} %.`, views: { ...view, 'matrix:said': paint.said(C), tokens: paint.around(x, i, window, drawn), flow } }) return s;
+        : { phase: 'pull', step, of, eq: 'update', put: { eta: say(rate * Math.max(0.02, 1 - seen / all)), p: say(p) }, values: values(), say: `Round ${say(seen / ids.length)} over the text, loss ${say(loss)}. “${T.words[x[i]]}” and “${T.words[c]}” are held for neighbours with ${say(100 * p)} %.`, views: { ...view, 'matrix:said': paint.said(C), tokens: paint.around(x, i, window, drawn), flow } }) return s;
     }
   }
   return s;

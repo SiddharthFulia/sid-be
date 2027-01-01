@@ -462,7 +462,7 @@ export default {
       return {
         text: `The best story: ${runs.slice(0, 6).map(([a, b, i]) => `${names[i]} in ${a === b ? `row ${a}` : `rows ${a} to ${b}`}`).join(', then ')}${runs.length > 6 ? ', and so on' : ''}.`,
         views: {
-          tokens: { title: 'The best story', rows: [{ label: 'seen', items: Array.from(x, (s) => ({ text: s < 0 ? '?' : signs[s] })) }, { label: 'guess', items: Array.from(path, (i) => ({ text: names[i], tone: TONES[i] })) }] },
+          tokens: { title: 'The best story', rows: [{ label: 'seen', items: Array.from(x, (s) => ({ text: s < 0 ? '?' : signs[s] })) }, { label: 'guess', items: Array.from(path, (i) => ({ text: state.counted ? names[i] : String(i + 1), tone: TONES[i] })) }] },
           matrix: { title: 'Chance of each state', rows: K, cols: n, values, tone: 'one-sided', rowNames: names, colNames: Array.from(x, (s) => (s < 0 ? '?' : signs[s])), lit: Array.from(path, (i, t) => [i, t]) },
         },
       };

@@ -28,7 +28,7 @@ const scenes = {
         for (let t = 0; t < tree.size; t++) if (tree.feature[t] < 0 && (top < 0 || Math.abs(tree.value[t]) > Math.abs(tree.value[top]))) top = t;
         return [
           { phase: 'tree', tree: true, eq: 'fit', put: { m: round }, say: `A tree with ${leaves} leaves is fitted to the errors of ${took} rows. Its first question: is ${columns[tree.feature[0]]} at most ${say(tree.cut[0])}?` },
-          { phase: 'leaf', tree: true, eq: loss.id === 'classes' ? 'newton' : 'leaf', put: { '\\gamma_j': say(tree.value[top] / rate) }, say: `The leaf with the longest step holds ${tree.n[top]} rows. The best answer for all of them at once is ${say(tree.value[top] / rate)}.`, views: { tree: { lit: [top] } } },
+          { phase: 'leaf', tree: true, eq: loss.id === 'classes' ? 'newton' : 'leaf', put: { [loss.id === 'classes' ? '\\gamma_{jk}' : '\\gamma_j']: say(tree.value[top] / rate) }, say: `The leaf with the longest step holds ${tree.n[top] === 1 ? '1 row' : `${tree.n[top]} rows`}. The best single answer there is ${say(tree.value[top] / rate)}.`, views: { tree: { lit: [top] } } },
         ];
       },
     };

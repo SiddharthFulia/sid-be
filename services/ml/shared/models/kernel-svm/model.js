@@ -249,9 +249,9 @@ function painter({ X, y, n, d, k, columns, names, target, show, S, kernel, C, nu
       for (let i = 0; i < m; i++) K.set(fill(kernel, A, q, m, d, A, i * d, new Float64Array(m)), i * m);
       return {
         plane: { points, marks: [], lines: [], lit: [], axes: { x: columns[a], y: flat ? target : columns[b] }, field: { ...box, c: new Uint8Array(cells), p: new Float32Array(cells).fill(1 / Math.max(2, k)) } },
-        'plane:box': { title: 'Box of the two weights', points: { x: [], y: [] }, axes: { x: 'weight α of the first row', y: 'weight α of the second row' }, lines: [{ points: wide, tone: 'quiet', label: 'the box' }] },
+        'plane:box': { title: 'Box of the two weights', points: { x: [], y: [] }, axes: { x: 'weight α of the first row', y: 'weight α of the second row' }, box: [-0.35 * C, 1.35 * C, -0.35 * C, 1.35 * C], lines: [{ points: wide, tone: 'quiet', label: 'the box' }] },
         matrix: { title: `Kernel of ${m} rows`, rows: m, cols: m, values: K, tone: kernel.kind === 'rbf' ? 'one-sided' : 'two-sided' },
-        'plane:kkt': { title: 'Weight and margin', points: { x: [], y: [] }, axes: { x: 'weight α of a row', y: `its margin, cut at ${LOW} and ${HIGH}` }, box: [-0.06 * C, 1.06 * C, LOW - 0.15, HIGH + 0.15], lines: [{ points: [[0, HIGH], [0, 1], [C, 1], [C, LOW]], tone: 'quiet', label: 'where every row must end' }] },
+        'plane:kkt': { title: 'Weight and margin', points: { x: [], y: [] }, axes: { x: 'weight α of a row', y: `its margin, cut at ${LOW} and ${HIGH}` }, box: [-0.06 * C, 1.06 * C, LOW - 0.15, HIGH + 0.15], lines: [{ points: [[0, HIGH], [0, 1], [C, 1], [C, LOW]], tone: 'quiet', wide: 1, dash: true, label: 'where every row must end' }] },
         ...(pair ? { flow: { title: 'Flow of the two weights', x: [0, C], y: [0, C], axes: { x: 'weight α of the first row', y: 'weight α of the second row' }, ...example(pair), at: [0, 0], paths: [] } } : {}),
       };
     },
@@ -266,15 +266,15 @@ function painter({ X, y, n, d, k, columns, names, target, show, S, kernel, C, nu
         const lit = [];
         for (let t = 0; t < P.m; t++) if (alpha[t] > 0) { const i = placeOf.get(rowsOf[t]); if (i !== undefined) lit.push(i); }
         const view = { plane: { field: { ...box, c, p }, lines, lit, marks: marked ? [P.i, P.j].map((t, i) => ({ ...at(rowsOf[t]), label: `${i ? 'second' : 'first'}: ${who(t)}`, tone: 'main' })) : null } };
-        const few = someRows(P.m, 360);
+        const few = someRows(P.m, 200);
         view['plane:kkt'] = { points: { x: Float32Array.from(few, (t) => alpha[t]), y: Float32Array.from(few, (t) => clip(1 - side[t] * (P.F[t] - shiftBy), LOW, HIGH)), c: Uint8Array.from(few, (t) => (side[t] > 0 ? top : low)) } };
         if (!pair) return view;
-        const { i, j, was, delta, free } = P, si = side[i], sj = side[j], edge = 0.05 * C, go = (v) => [was[0] + si * v, was[1] - sj * v];
-        const far = (s, v) => (s > 0 ? C + edge - v : v + edge), most = Math.min(far(si, was[0]), far(-sj, was[1])), back = Math.min(far(-si, was[0]), far(sj, was[1]));
+        const { i, j, was, delta, free } = P, si = side[i], sj = side[j], go = (v) => [was[0] + si * v, was[1] - sj * v];
+        const far = (s, v, edge) => (s > 0 ? C - v : v) + edge * C, ahead = (edge) => Math.min(far(si, was[0], edge), far(-sj, was[1], edge)), back = Math.min(far(-si, was[0], 0.35), far(sj, was[1], 0.35)), most = ahead(0.2);
         const marks = [{ x: was[0], y: was[1], label: 'before', tone: 'quiet' }];
         if (free > delta) { const [x, v] = go(Math.min(free, most)); marks.push({ x, y: v, label: free > most ? 'best, far outside' : 'best without the box', tone: 'bad' }); }
         marks.push({ x: alpha[i], y: alpha[j], label: 'after', tone: 'main' });
-        view['plane:box'] = { lines: [{ points: wide, tone: 'quiet', label: 'the box' }, { points: [go(-back), go(most)], tone: 'main', dash: true, label: 'where the sum stays 0' }], marks };
+        view['plane:box'] = { lines: [{ points: wide, tone: 'quiet', label: 'the box' }, { points: [go(-back), go(ahead(0.35))], tone: 'main', dash: true, label: 'where the sum stays 0' }], marks };
         view.flow = { arrows: arrows(si, sj, P.F[i], P.F[j], alpha[i], alpha[j], P.diag[i], P.diag[j], P.row(i)[j]), at: [alpha[i], alpha[j]], paths: [{ points: [was.slice(), [alpha[i], alpha[j]]], tone: 'main', label: 'this step' }] };
         return view;
       };
@@ -320,7 +320,7 @@ function* train({ X, y, n, d, classes: k, names, columns, target, params, way, r
     const begin = step;
     while (P.step < P.most && pick(P)) {
       const t = P.step + 1, near = look && !q && t <= 6, due = look && (near || t >= next);
-      if (near && (yield { phase: 'pick', step: begin + P.step, of, say: `${whose}rows ${numberOf(rows[P.i])} and ${numberOf(rows[P.j])} are chosen. ${way === 'random' ? 'They are' : 'The worst pair is'} off by ${say(way === 'random' ? P.F[P.i] - P.F[P.j] : P.high - P.low)}.`.replace(/^r/, 'R'), eq: way === 'second' ? 'second' : 'pick', put: way === 'second' ? { i: numberOf(rows[P.i]), j: numberOf(rows[P.j]) } : { F_i: say(P.F[P.i]), F_j: say(P.F[P.j]) }, values: values(now, P.high - P.low), views: { plane: draw(false, true).plane } })) { over = true; break; }
+      if (near && (yield { phase: 'pick', step: begin + P.step, of, say: `${whose}rows ${numberOf(rows[P.i])} and ${numberOf(rows[P.j])} are chosen. ${way === 'random' ? 'They are' : 'The worst pair is'} off by ${say(way === 'random' ? P.F[P.i] - P.F[P.j] : P.high - P.low)}.`.replace(/^r/, 'R'), eq: { second: 'second', first: 'pick', random: 'clip' }[way], put: way === 'second' ? { i: numberOf(rows[P.i]), j: numberOf(rows[P.j]) } : way === 'first' ? { F_i: say(P.F[P.i]), F_j: say(P.F[P.j]) } : { 'F_i - F_j': say(P.F[P.i] - P.F[P.j]) }, values: values(now, P.high - P.low), views: { plane: draw(false, true).plane } })) { over = true; break; }
       const off = P.high - P.low;
       move(P);
       work += m * (way === 'second' ? 7 : 5) + (P.row.made > (P.seen ?? 0) ? 2 * m * (d + 12) : 0); P.seen = P.row.made;

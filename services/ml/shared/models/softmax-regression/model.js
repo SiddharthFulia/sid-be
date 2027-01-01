@@ -218,11 +218,11 @@ function* train(input) {
   function* tell() {
     ask();
     const frame = (phase, more) => ({ phase, step, of: rounds, values: values(), ...more }), list = three(z), up = three(p)[1], g = { c: 0, j: 0, v: 0 };
-    if (yield frame('scores', { eq: 'score', put: { 'z_k': say(z[own]) }, views: { plane: { lit: paint.lit } }, say: `Row ${number} is ${told}. Its scores: ${list.map((c) => `${short(names[c])} (${say(z[c])})`).join(', ')}.` })) return true;
-    if (yield frame('share', { eq: 'softmax', put: { 'p_k': say(p[own]) }, views: { bars: paint.shares(p), 'matrix:jacobian': paint.jacobian(p) }, say: `The softmax turns them into shares: ${list.map((c) => `${short(names[c])} (${say(p[c])})`).join(', ')}.` })) return true;
-    if (yield frame('miss', { eq: 'miss', put: { 'p_k': say(p[own]), 't_k': 1 }, say: `The share of ${told} should be 1, so its score is pushed up by ${say(1 - p[own])}. That of ${short(names[up])} is pushed down by ${say(p[up])}.` })) return true;
+    if (yield frame('scores', { eq: 'score', put: { 'z_{ik}': say(z[own]) }, views: { plane: { lit: paint.lit } }, say: `Row ${number} is ${told}. Its scores: ${list.map((c) => `${short(names[c])} (${say(z[c])})`).join(', ')}.` })) return true;
+    if (yield frame('share', { eq: 'softmax', put: { 'p_{ik}': say(p[own]) }, views: { bars: paint.shares(p), 'matrix:jacobian': paint.jacobian(p) }, say: `The softmax turns them into shares: ${list.map((c) => `${short(names[c])} (${say(p[c])})`).join(', ')}.` })) return true;
+    if (yield frame('miss', { eq: 'miss', put: { 'p_{ik}': say(p[own]), 't_{ik}': 1 }, say: `The share of ${told} should be 1, so its score is pushed up by ${say(1 - p[own])}. That of ${short(names[up])} is pushed down by ${say(p[up])}.` })) return true;
     for (let c = 0; c < k; c++) for (let j = 0; j < d; j++) if (Math.abs(G[c * w + j]) > Math.abs(g.v)) Object.assign(g, { c, j, v: G[c * w + j] });
-    return yield frame('slope', { eq: 'slope', put: { 'dJ/dw': say(g.v) }, say: `The mean over all rows is the slope. Steepest is the weight of ${short(columns[g.j])} for ${short(names[g.c])}, with ${say(g.v)}.` });
+    return yield frame('slope', { eq: 'slope', put: { '\\partial J / \\partial w_{kj}': say(g.v) }, say: `The mean over all rows is the slope. Steepest is the weight of ${short(columns[g.j])} for ${short(names[g.c])}, with ${say(g.v)}.` });
   }
 
   const keep = look ? thin(rounds, 100) : null, many = way === 'batch' ? Math.ceil(n / Math.min(n, params.size)) : 1, fast = way === 'batch' ? makeOptimiser('momentum', { rate, momentum: params.beta }, m) : null, mine = fast ? new Float64Array(m) : null;
@@ -301,7 +301,7 @@ const stream = {
   first: (s, { rows }) => ({ phase: 'start', values: { loss: s.loss }, eq: 'objective', put: { J: say(s.loss) }, say: `About ${rows} rows come in pieces. All ${s.k} classes start with the same share, ${say(1 / s.k)}.` }),
   piece(s, { X, y, n }, { step, steps, look, rng }) {
     const { d, k, names, columns, show, W, v, mean, scale, params: { rate, beta, size, lambda } } = s, m = W.length, G = new Float64Array(m), tally = {}, Z = new Float64Array(n * d), share = (q) => Math.min(1, Math.max(0, (step + q) / Math.max(1, steps)));
-    if (!n) return { phase: 'step', values: { loss: s.loss } };
+    if (!n) return { phase: 'step', values: { loss: s.loss }, ...(look ? { say: 'All rows of this part are held back for the test, so there is nothing new to learn from.' } : {}) };
     for (let i = 0, q = 0; i < n; i++) for (let j = 0; j < d; j++, q++) Z[q] = (X[q] - mean[j]) / scale[j];
     const order = rng.order(n);
     let sum = 0, right = 0;

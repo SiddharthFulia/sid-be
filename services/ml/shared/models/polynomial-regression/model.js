@@ -162,7 +162,7 @@ function conditionOf(T, m) {
 function profileOf({ X, y, n, d, low, high }, shape, ridge) {
   const top = d === 1 ? 30 : Math.max(shape.q, greatestDegree(d, 30, Math.min(150, room(d, n)))), s = shapeOf({ basis: ridge > 0 ? shape.basis : 'chebyshev', d, degree: top, n, low, high });
   const { m, degree } = s.terms, rows = someRows(n, Math.min(5000, Math.max(200, Math.floor(3e8 / (m * m))))), N = rows.length, c = m + 1, T = triangleOf(s, X, y, n, rows, ridge).triangle();
-  const Q = s.q, seen = new Float64Array(Q + 1), left = new Float64Array(Q + 1), alone = new Uint8Array(Q + 1), worst = new Float64Array(Q + 1), who = new Int32Array(Q + 1);
+  const Q = s.q, seen = new Float64Array(Q + 1), left = new Float64Array(Q + 1), alone = new Uint8Array(Q + 1), worst = new Float64Array(Q + 1), miss = new Float64Array(Q + 1), who = new Int32Array(Q + 1);
   const part = new Float64Array(d), phi = new Float64Array(m), q = new Float64Array(m), free = new Uint8Array(m);
   for (let t = 0; t < m; t++) { let len = 0; for (let i = 0; i <= t; i++) len += T[i * c + t] ** 2; free[t] = Math.abs(T[t * c + t]) > 1e-10 * Math.sqrt(len) ? 1 : 0; }
   for (let i = 0; i < N; i++) {
@@ -176,7 +176,7 @@ function profileOf({ X, y, n, d, low, high }, shape, ridge) {
       const g = degree[t], e = y[rows[i]] - fit, out = e / (1 - h);
       seen[g] += (e * e) / N;
       if (h > 1 - 1e-9) alone[g] = 1;                     // the curve goes through this row whatever its value is: nothing to measure
-      else { left[g] += (out * out) / N; if (Math.abs(out) > worst[g]) { worst[g] = Math.abs(out); who[g] = rows[i]; } }
+      else { left[g] += (out * out) / N; if (Math.abs(out) > worst[g]) { worst[g] = Math.abs(out); miss[g] = out; who[g] = rows[i]; } }
     }
   }
   let end = Q + 1;
@@ -186,7 +186,7 @@ function profileOf({ X, y, n, d, low, high }, shape, ridge) {
   const limit = 4 * (left[0] || 1e-12);
   let shown = 0;
   while (shown < end && left[shown] <= limit) shown++;
-  return { seen, left, best, who, worst, end, rows: N, view: (at) => ({
+  return { seen, left, best, who, worst, miss, end, rows: N, view: (at) => ({
     title: `Mean squared error for every degree${N < n ? `, on ${N} of the rows` : ''}`, x: Array.from({ length: Q + 1 }, (_, g) => g), at: Math.min(at, Q),
     lines: [{ label: 'on the rows of the fit', y: Array.from(seen), tone: 'a' }, { label: 'on a row that was left out', y: Array.from(left.subarray(0, shown)), tone: 'b' }],
   }) };
@@ -327,20 +327,20 @@ function* train(input) {
     if (!look) { yield { phase: 'done', step: of, of, values: { loss: Math.max(0, squares + dot(w, matG(G, w, m)) - 2 * dot(w, g)) } }; return pack(w); }
     for (let k = m - 1; L && k >= 1 && back && !over; k--) {
       const part = w.slice().fill(0, 0, k);
-      over = yield { phase: 'solve', step: ++step, of, eq: 'back', put: { i: k + 1, w: say(w[k]) }, values: { loss: first }, views: { 'bars:weights': paint.weights(part), matrix: { lit: k < 13 ? [[k, k]] : null } }, say: `${k === m - 1 ? 'The last row has one unknown' : `Row ${k + 1} has one unknown left`}: the weight of ${paint.labels[k]} is ${say(w[k])}.` };
+      over = yield { phase: 'solve', step: ++step, of, eq: 'back', put: { k: k + 1, w_k: say(w[k]) }, values: { loss: first }, views: { 'bars:weights': paint.weights(part), matrix: { lit: k < 13 ? [[k, k]] : null } }, say: `${k === m - 1 ? 'The last row has one unknown' : `Row ${k + 1} has one unknown left`}: the weight of ${paint.labels[k]} is ${say(w[k])}.` };
     }
     const loss = errorOf(pack(w), X, y, n) + ridge * sizeOf(w), exact = triangleOf(shape, X, y, n, null, ridge).solve({ tol }).x, a = predict(pack(w), X, n), b = predict(pack(exact), X, n);
     let gap = 0;
     for (let i = 0; i < n; i++) gap = Math.max(gap, Math.abs(a[i] - b[i]));
     least = errorOf(pack(exact), X, y, n) + ridge * sizeOf(exact); step = parts + back + 1;
-    if (!over) over = yield { phase: 'solve', step: ++step, of, eq: 'normal', put: { J: say(loss) }, values: { loss }, say: L ? `All weights are known. The curve is at most ${say(gap, 2)} away from the one QR finds.` : `Rounding has spoiled the table. What is left of it gives a curve that is up to ${say(gap, 2)} away from the one QR finds.`, views: { plane: paint.plane(w), 'bars:weights': paint.weights(w), matrix: { lit: null } } };
+    if (!over) over = yield { phase: 'solve', step: ++step, of, eq: 'objective', put: { J: say(loss) }, values: { loss }, say: L ? `All weights are known. The curve is at most ${say(gap, 2)} away from the one QR finds.` : `Rounding has spoiled the table. What is left of it gives a curve that is up to ${say(gap, 2)} away from the one QR finds.`, views: { plane: paint.plane(w), 'bars:weights': paint.weights(w), matrix: { lit: null } } };
   } else {
     const top = 2 * greatestEigen(G, m), keep = look ? thin(params.rounds, 110) : () => true;
     let loss = first, kept = begin;
     for (const now of downhill(G, g, squares, begin, { first, top, ...params })) {
       const { round, slopes: r, slope, lost, end } = now;
       if (now.before) {
-        if (look && round <= 3) over = yield { phase: 'slope', step, of, eq: 'slope', put: { 'dJ/dw': say(r[1]) }, values: { loss }, say: `The error changes by ${say(r[1])} per unit of the weight of ${paint.labels[1]}${m > 2 ? `, and by ${say(r[m - 1])} for ${paint.labels[m - 1]}` : ''}.` };
+        if (look && round <= 3) over = yield { phase: 'slope', step, of, eq: 'slope', put: { '\\partial J / \\partial w_t': say(r[1]) }, values: { loss }, say: `The error changes by ${say(r[1])} per unit of the weight of ${paint.labels[1]}${m > 2 ? `, and by ${say(r[m - 1])} for ${paint.labels[m - 1]}` : ''}.` };
         if (over) break;
         continue;
       }
@@ -364,7 +364,7 @@ function* train(input) {
   const state = pack(w), loss = errorOf(state, X, y, n) + ridge * sizeOf(w), g1 = Math.min(Q, profile.end - 1), row = profile.who[g1], { best } = profile, behind = way !== 'qr' && loss > 1.01 * least + 1e-12 * (first + squares);
   if (over) return state;
   over = yield {
-    phase: 'errors', step: ++step, of, eq: 'left', put: { i: row + 1, e: say(profile.worst[g1]) }, values: { loss }, views: { series: profile.view(Q), plane: { ...paint.plane(w), lit: [paint.shown(row)] } },
+    phase: 'errors', step: ++step, of, eq: 'left', put: { i: row + 1, 'e_{(i)}': say(profile.miss[g1]) }, values: { loss }, views: { series: profile.view(Q), plane: { ...paint.plane(w), lit: [paint.shown(row)] } },
     say: profile.end <= Q ? `With ${n} rows and ${m} terms the curve can go through points. No row can be left out to test it.` : `Without the row at ${short(columns[show[0]])} = ${say(X[row * d + show[0]])} the best curve of degree ${Q} misses it by ${say(profile.worst[Q])}, the most of all rows.`,
   };
   if (over) return state;
@@ -466,6 +466,7 @@ const stream = {
     if (s.n && (last || m <= 60)) s.w = answerOf(s, !last);
     if (before !== null && n) s.loss = before; else if (s.w && n) s.loss = Math.max(0, lossFrom(s));       // the error on new rows, before they are taken in
     const frame = { phase: 'rows', values: { loss: s.loss } };
+    if (!n && look) frame.say = 'All rows of this part are held back for the test, so there is nothing new to learn from.';
     if (!look || !n) return frame;
     const few = Math.min(n, 800);
     s.paint ??= painter({ X: X.slice(0, few * shape.d), y: y.slice(0, few), n: few, d: shape.d, columns: L.columns, target: L.target, show: L.show }, shape, L.low, L.high);

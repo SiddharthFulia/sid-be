@@ -248,7 +248,7 @@ function* byGrid(y, kind, m, start, a, rounds) {
 /* ── The pictures ── */
 function painter({ clock, y, kind, m, start, target, params, way }) {
   const n = y.length, H = params.ahead, W = windowOf(clock, y, H, target), { from, count } = W, past = W.line((i, row) => y[row], count), path = [];
-  const title = W.cut ? `The series, ${W.cut}` : 'The series, guessed one step ahead';
+  const title = W.cut ? `The series, ${W.cut}` : 'The series';
   let relief = null, fixed = null;
   const inside = (v, [l, h]) => Math.min(h, Math.max(l, v)), heights = (a, from = start) => Math.min(1e37, pass(y, kind, m, a, from));          // the relief is kept in short numbers
   function ground(a, loss) {
@@ -262,7 +262,7 @@ function painter({ clock, y, kind, m, start, target, params, way }) {
     for (const z of grid.z) if (z < low) low = z;
     const high = low + Math.max(4 * low, Math.min(40 * low, 1.3 * (loss - low)), 1e-12);                 // high walls are cut, or the valley would look flat
     for (let i = 0; i < grid.z.length; i++) if (!(grid.z[i] < high)) grid.z[i] = high;
-    return { ...grid, axes: kind === 'level' ? { x: 'share α', y: 'level at the start' } : { x: 'share α', y: 'share β' }, title: kind === 'season' ? `Half the mean square error, with γ = ${say(fixed, 2)}` : 'Half the mean square error, one step ahead' };
+    return { ...grid, axes: kind === 'level' ? { x: 'share α', y: 'level at the start' } : { x: 'share α', y: 'share β' }, title: kind === 'season' ? `Error, γ = ${say(fixed, 2)}` : 'Error by shares' };
   }
   return {
     win: W,
@@ -275,7 +275,7 @@ function painter({ clock, y, kind, m, start, target, params, way }) {
       const mean = (i, row) => (row <= t ? S.guess[row] : l + (row - t) * b + (seasonNow ? seasonNow[row % m] : 0)), wide = (i, row) => Z * S.sd * (row <= t ? 1 : ends[row - t]);
       return {
         title, x: W.x, axes: W.axes, at: clock.t[Math.max(0, t)],
-        lines: [{ label: 'measured', y: past, tone: 'quiet' }, { label: 'guessed from the rows before', y: W.line(mean), tone: 'main' }],
+        lines: [{ label: 'measured', y: past, tone: 'quiet' }, { label: 'guessed from the rows before', y: W.trace(mean), tone: 'main' }],
         band: { low: W.line((i, row) => mean(i, row) - wide(i, row)), high: W.line((i, row) => mean(i, row) + wide(i, row)), tone: 'main' },
       };
     },
@@ -284,9 +284,9 @@ function painter({ clock, y, kind, m, start, target, params, way }) {
       const K = kind === 'season' ? Math.min(40, Math.max(16, m + 4)) : 16, one = new Float64Array(K + 1), keep = { guess: new Float64Array(K + 1), level: new Float64Array(K + 1), rise: new Float64Array(K + 1), year: new Float64Array(K + 1) };
       one[0] = 1;
       pass(one, kind, m, a, { l: 0, b: 0, s: new Float64Array(kind === 'season' ? m : 1) }, { keep });
-      return { title: 'How much each past value counts in the next guess', items: Array.from({ length: K }, (_, k) => ({ label: k ? `${k + 1} back` : 'newest', value: keep.guess[k + 1], tone: keep.guess[k + 1] < 0 ? 'b' : 'a' })) };
+      return { title: 'How the past counts', items: Array.from({ length: K }, (_, k) => ({ label: k ? `${k + 1} back` : 'newest', value: keep.guess[k + 1], tone: keep.guess[k + 1] < 0 ? 'b' : 'a' })) };
     },
-    season(S, t) { return { title: 'The season, in every place of the period', items: Array.from({ length: m }, (_, j) => { const k = t - ((((t - j) % m) + m) % m), v = k >= 0 ? S.year[k] : start.s[j]; return { label: String(j + 1), value: v, tone: v < 0 ? 'b' : 'a' }; }) }; },
+    season(S, t) { return { title: 'The season', items: Array.from({ length: m }, (_, j) => { const k = t - ((((t - j) % m) + m) % m), v = k >= 0 ? S.year[k] : start.s[j]; return { label: String(j + 1), value: v, tone: v < 0 ? 'b' : 'a' }; }) }; },
     surface(a, loss, whole = false) {
       if (whole) relief = ground(a, loss);
       path.push([inside(a[0], relief.x), inside(kind === 'level' ? start.l : a[1], relief.y)]);
@@ -299,7 +299,7 @@ function painter({ clock, y, kind, m, start, target, params, way }) {
       for (let t = 1; t <= T; t++) { for (let k = 0; k < parts; k++) steps[(t - 1) * parts + k] = l; const e = 1 - l - b; l += b + A * e; b += ab * e; }
       steps[T * parts] = l;
       const rate = kind === 'level' ? -Math.log(1 - A) : A, flow = rk4(([u, v], t, out) => { out[0] = v + rate * (1 - u); out[1] = ab * (1 - u); }, [0, 0], T, T * parts * 4);
-      return { title: 'The series jumps from 0 to 1: how the level follows', x, axes: { x: 'steps after the jump', y: 'level' }, lines: [{ label: 'the series', y: new Float64Array(x.length).fill(1), tone: 'quiet' }, { label: 'the level, step by step', y: steps, tone: 'b' }, { label: 'its differential equation', y: Float64Array.from(x, (_, i) => flow[i * 4][0]), tone: 'main', dash: true }] };
+      return { title: 'A jump from 0 to 1', x, axes: { x: 'steps after the jump', y: 'level' }, lines: [{ label: 'the series', y: new Float64Array(x.length).fill(1), tone: 'quiet' }, { label: 'the level, step by step', y: steps, tone: 'b' }, { label: 'its differential equation', y: Float64Array.from(x, (_, i) => flow[i * 4][0]), tone: 'main', dash: true }] };
     },
   };
 }

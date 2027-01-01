@@ -9,7 +9,7 @@ import { say as three, thin } from '../../core/fit.js';
 const say = (v, digits = 3) => three(v, Math.abs(v) < 0.001 ? 2 : digits), percent = (v) => `${three(100 * v, 3)} %`;
 const truth = (x) => Math.sin(1.5 * Math.PI * x);
 const PLACES = 100, GRID = Float64Array.from({ length: PLACES }, (_, i) => -1 + (2 * i + 1) / PLACES);
-const MOST = 60;                                       // rows that the picture of the folds shows
+const MOST = 120;                                      // columns in the picture of the folds: with more rows, every second, third … one
 const DEGREES = 10, PENALTIES = [0.1, 0.3, 1, 3, 10], INNER = 5;                     // the models that the nested way chooses from
 const CANDIDATES = (DEGREES + 1) * PENALTIES.length;
 const SHIFT = [1.6, 1.2];                                // where the rare class lies
@@ -129,9 +129,9 @@ function given(place, n) {
 const byTime = (n, k) => { const size = Math.floor(n / (k + 1)); return Array.from({ length: k }, (_, j) => { const from = n - (k - j) * size; return { train: every(from), test: every(size).map((i) => i + from) }; }); };
 /** Who is held out in which round: 1 held out, −1 learned from, 0 not used. Rounds to come are pale. */
 function matrix(list, n, now, title, inside = null) {
-  const cols = Math.min(n, MOST), all = inside ? [...list, ...inside] : list, shown = all.slice(0, MOST), values = new Float32Array(shown.length * cols);
-  shown.forEach(({ train, test }, r) => { const ink = r <= now || r >= list.length ? 1 : 0.3; for (const i of train) if (i < cols) values[r * cols + i] = -ink; for (const i of test) if (i < cols) values[r * cols + i] = ink; });
-  return { rows: shown.length, cols, values, tone: 'two-sided', title, ...(shown.length <= 25 ? { rowNames: shown.map((_, r) => (r < list.length ? `round ${r + 1}` : `inner ${r - list.length + 1}`)) } : {}), axes: { x: n > cols ? `the first ${cols} of ${n} rows` : 'rows', y: 'rounds' } };
+  const step = Math.ceil(n / MOST), cols = Math.ceil(n / step), all = inside ? [...list, ...inside] : list, skip = all.length > 30 ? step : 1, shown = all.filter((_, r) => r % skip === 0), values = new Float32Array(shown.length * cols);
+  shown.forEach(({ train, test }, r) => { const ink = r * skip <= now || r >= list.length ? 1 : 0.3, put = (rows, v) => { for (const i of rows) if (i % step === 0) values[r * cols + i / step] = v; }; put(train, -ink); put(test, ink); });
+  return { rows: shown.length, cols, values, tone: 'two-sided', title, ...(shown.length <= 25 ? { rowNames: shown.map((_, r) => (r < list.length ? `round ${r + 1}` : `inner ${r - list.length + 1}`)) } : {}), axes: { x: step > 1 ? `rows, one in ${step} shown` : 'rows', y: 'rounds' } };
 }
 const bars = (items, title, line) => ({ items, title, ...(line ? { line } : {}) });
 const spreadBar = (label, a, tone) => { const m = mean(a), s = swing(a); return { label, value: m, low: Math.max(0, m - s), high: m + s, tone }; };
@@ -157,13 +157,13 @@ function* curve({ X, y, n: own, d, data, params, way, rng, look }) {
   const foldBars = () => (loo ? bars(['really left out', 'by the shortcut', 'with the row kept in'].map((label) => ({ label, value: 0 })), 'This round') : bars(list.map((_, j) => ({ label: `fold ${j + 1}`, value: scores[j] ?? 0, tone: 'main' })), 'Each fold'));
   const nameOf = (v) => (v === n ? 'one row at a time' : `${v} folds`), againBars = () => bars(ks.map((v) => spreadBar(nameOf(v), study[v], v === (loo ? n : params.folds) ? 'main' : 'quiet')), 'On new rows', reals.length ? { value: mean(reals), label: 'true error' } : null);
   const grid = (now) => matrix(list, n, now, 'Folds');
-  if (yield tell('split', { loss }, () => ({ say: loo ? `${n} rows make ${n} rounds. In each round one row is held out and the model learns from the other ${n - 1}.` : `${n} rows are cut by chance into ${k} folds. Each fold is held out once, while the model learns from the others.`, eq: 'folds', put: { n, k }, views: { plane: { points: { x: R.x, y: R.y, c: new Float64Array(n) }, lines: lines(null), axes: { x: 'x', y: 'y' } }, matrix: grid(-1), 'bars:folds': foldBars(), 'bars:again': againBars() } }))) return save();
+  if (yield tell('split', { loss }, () => ({ say: loo ? `${n} rows make ${n} rounds. In each round one row is held out and the model learns from the other ${n - 1}.` : `${n} rows are cut by chance into ${k} folds. Each fold is held out once, while the model learns from the others.`, eq: 'folds', put: { n, k }, views: { plane: { title: 'Rows and curve', points: { x: R.x, y: R.y }, lines: lines(null), axes: { x: 'x', y: 'y' } }, matrix: grid(-1), 'bars:folds': foldBars(), 'bars:again': againBars() } }))) return save();
   for (let j = 0; j < k; j++) {
     const { train, test } = list[j], theta = ridge(sums(R.A, R.y, c, train), c, alpha);
     for (const i of test) errors[i] = R.y[i] - at(R.A, c, i, theta);
     const own = missOn(R.A, R.y, c, train, theta) / train.length, one = missOn(R.A, R.y, c, test, theta) / test.length;
-    const plane = () => ({ points: { x: R.x, y: R.y, c: Float64Array.from({ length: n }, (_, i) => (test.includes(i) ? 1 : 0)) }, lit: Array.from(test), lines: lines(theta, loo ? `without row ${j + 1}` : `without fold ${j + 1}`) });
-    if (!loo && (yield tell('fold', { loss: own, ...(scores.length ? { held: mean(errorsSoFar()) } : {}) }, () => ({ say: `Round ${j + 1}: the model learns from ${train.length} rows. The ${test.length} bright rows of fold ${j + 1} are kept away from it.`, eq: 'folds', put: { n, k, j: j + 1 }, views: { plane: plane(), matrix: grid(j) } })))) return save();
+    const plane = () => ({ lit: Array.from(test), lines: lines(theta, loo ? `without row ${j + 1}` : `without fold ${j + 1}`) });
+    if (!loo && (yield tell('fold', { loss: own, ...(scores.length ? { held: mean(errorsSoFar()) } : {}) }, () => ({ say: `Round ${j + 1}: the model learns from ${train.length} rows. The ${test.length} ringed rows of fold ${j + 1} are kept away from it.`, eq: 'folds', put: { n, k, j: j + 1 }, views: { plane: plane(), matrix: grid(j) } })))) return save();
     scores.push(one);
     if (loo && !show(j + 1)) continue;
     const held = loo ? mean(scores) : mean(errorsSoFar());
@@ -174,9 +174,10 @@ function* curve({ X, y, n: own, d, data, params, way, rng, look }) {
   const estimate = loo ? mean(scores) : mean(errorsSoFar());
   let apart = 0;
   if (loo) for (let i = 0; i < n; i++) apart = Math.max(apart, Math.abs(errors[i] - short.errors[i]));
-  if (yield tell('mean', { loss, held: estimate }, () => ({ say: `${loo ? `${n} rounds and the shortcut agree to ${say(apart, 2)}.` : 'Every row was held out once.'} The estimate is ${say(estimate)}, the error on rows learned from ${say(loss)}${made ? `, the true one ${say(real)}` : ''}.`, eq: 'folds', put: { n, k, 'E_{\\text{cv}}': say(estimate) }, views: { plane: { points: { x: R.x, y: R.y, c: new Float64Array(n) }, lit: [], lines: lines(whole, 'trained on all rows') }, matrix: grid(k) } }))) return save();
+  if (yield tell('mean', { loss, held: estimate }, () => ({ say: `${loo ? `${n} rounds and the shortcut agree to ${say(apart, 2)}.` : 'Every row was held out once.'} The estimate is ${say(estimate)}, the error on rows learned from ${say(loss)}${made ? `, the true one ${say(real)}` : ''}.`, eq: 'folds', put: { n, k, 'E_{\\text{cv}}': say(estimate) }, views: { plane: { lit: [], lines: lines(whole, 'trained on all rows') }, matrix: grid(k) } }))) return save();
+  const main = loo ? n : params.folds;
   if (made) {
-    const pause = pauses(again), main = loo ? n : params.folds;
+    const pause = pauses(again);
     for (let b = 0; b < again; b++) {
       const g = rng.fork(`again ${b}`), Q = draw(g);
       reals.push(trueError(P, c, ridge(sums(Q.A, Q.y, c, every(n)), c, alpha), sigma));
@@ -184,7 +185,7 @@ function* curve({ X, y, n: own, d, data, params, way, rng, look }) {
       if (pause(b + 1) && (yield tell('repeat', { loss, held: mean(study[main]), truth: mean(reals) }, () => ({ say: `${b + 1} new sets of ${n} rows. With ${nameOf(main)}, the estimate is ${say(mean(study[main]))} on average and swings by ±${say(swing(study[main]))}. The true error is ${say(mean(reals))}.`, eq: 'spread', put: { M: b + 1, '\\bar E': say(mean(study[main])), S: say(swing(study[main])) }, views: { 'bars:again': againBars() } })))) return save();
     }
   }
-  yield tell('done', { loss, held: estimate, ...(made ? { truth: mean(reals) } : {}) }, () => ({ say: made ? `On average: ${say(mean(study[2]))} with 2 folds, ${say(mean(study[n]))} with one row at a time. The truth is ${say(mean(reals))}. The model that is used learns from all ${n} rows.` : `The estimate is ${say(estimate)}. The model that is used afterwards learns from all ${n} rows.`, eq: 'folds', put: { n, k, 'E_{\\text{cv}}': say(estimate) } }));
+  yield tell('done', { loss, held: made ? mean(study[main]) : estimate, ...(made ? { truth: mean(reals) } : {}) }, () => ({ say: made ? `On average: ${say(mean(study[2]))} with 2 folds, ${say(mean(study[n]))} with one row at a time. The truth is ${say(mean(reals))}. The model that is used learns from all ${n} rows.` : `The estimate is ${say(estimate)}. The model that is used afterwards learns from all ${n} rows.`, eq: 'folds', put: { n, k, 'E_{\\text{cv}}': say(estimate) } }));
   return save();
 }
 
@@ -209,13 +210,13 @@ function* stratified({ X, y, n: own, d, data, params, rng, look }) {
   const wall = ({ w, b }, label) => { const l = Math.hypot(...w); if (!(l > 0)) return []; const x0 = (-b * w[0]) / (l * l), y0 = (-b * w[1]) / (l * l), u = (12 * -w[1]) / l, v = (12 * w[0]) / l; return [{ points: [[x0 - u, y0 - v], [x0 + u, y0 + v]], tone: 'main', label }]; };
   const names = { plain: 'plain folds', stratified: 'stratified' }, rareBars = () => bars(kinds.flatMap(([kind]) => Array.from({ length: k }, (_, j) => ({ label: `${kind} ${j + 1}`, value: done[kind].there[j] ?? 0, tone: kind === 'plain' ? 'b' : 'a' }))), 'Rare rows per fold');
   const againBars = () => bars(['plain', 'stratified'].map((kind) => spreadBar(names[kind], study[kind], kind === 'plain' ? 'b' : 'a')), 'Rare rows missed', made ? { value: real, label: 'true share' } : null);
-  if (yield tell('split', { loss }, () => ({ say: `${n} rows, only ${rare} of them from the rare class. Cut into ${k} folds by chance, a fold has none of them with probability ${percent(none)}.`, eq: 'rare', put: { n, r: rare, m: first }, views: { plane: { points: { x: Z.filter((_, i) => i % 2 === 0), y: Z.filter((_, i) => i % 2 === 1), c: t }, lines: [], axes: { x: 'first column', y: 'second column' } }, matrix: matrix(kinds[0][1], n, -1, 'Folds'), 'bars:folds': rareBars(), 'bars:again': againBars() } }))) return save();
+  if (yield tell('split', { loss }, () => ({ say: `${n} rows, only ${rare} of them from the rare class 1. Cut into ${k} folds by chance, a fold has none of them with probability ${percent(none)}.`, eq: 'rare', put: { n, r: rare, m: first }, views: { plane: { title: 'Rows and border', points: { x: Z.filter((_, i) => i % 2 === 0), y: Z.filter((_, i) => i % 2 === 1), c: t }, lines: [], axes: { x: 'first column', y: 'second column' } }, matrix: matrix(kinds[0][1], n, -1, 'Folds'), 'bars:folds': rareBars(), 'bars:again': againBars() } }))) return save();
   for (const [kind, list] of kinds) for (let j = 0; j < k; j++) {
     const { train, test } = list[j], s = discriminant(Z, t, train), [m, a] = rareMissed(s, Z, t, test), [q, all] = rareMissed(s, Z, t, train), o = done[kind];
     o.missed.push(m); o.there.push(a);
-    if (yield tell('fold', { loss: all ? q / all : 1, held: score(o) }, () => ({ say: a ? `${kind === 'plain' ? 'Plain' : 'Stratified'} fold ${j + 1} holds ${a} of the ${rare} rare rows. The model that never saw them misses ${m}.` : `Plain fold ${j + 1} holds no rare row at all. Nothing can be said about the rare class in this round.`, eq: 'rare', put: { n, r: rare, m: test.length }, views: { plane: { lit: Array.from(test), lines: wall(s, `without fold ${j + 1}`) }, matrix: matrix(list, n, j, kind === 'plain' ? 'Plain folds' : 'Stratified folds'), 'bars:folds': rareBars() } }))) return save();
+    if (yield tell('fold', { loss: all ? q / all : 1, [kind === 'plain' ? 'plain' : 'held']: score(o) }, () => ({ say: a ? `${kind === 'plain' ? 'Plain' : 'Stratified'} fold ${j + 1} holds ${a} of the ${rare} rare rows. The model that never saw them misses ${m}.` : `Plain fold ${j + 1} holds no rare row at all. Nothing can be said about the rare class in this round.`, eq: 'rare', put: { n, r: rare, m: test.length }, views: { plane: { lit: Array.from(test), lines: wall(s, `without fold ${j + 1}`) }, matrix: matrix(list, n, j, kind === 'plain' ? 'Plain folds' : 'Stratified folds'), 'bars:folds': rareBars() } }))) return save();
   }
-  if (yield tell('mean', { loss, held: score(done.stratified) }, () => ({ say: `Share of rare rows missed: ${percent(score(done.plain))} by plain folds, ${percent(score(done.stratified))} by stratified ones${made ? `. On endless new rows it is ${percent(real)}` : ''}.`, eq: 'folds', put: { n, k }, views: { plane: { lit: [], lines: wall(whole, 'trained on all rows') } } }))) return save();
+  if (yield tell('mean', { loss, held: score(done.stratified), plain: score(done.plain) }, () => ({ say: `Share of rare rows missed: ${percent(score(done.plain))} by plain folds, ${percent(score(done.stratified))} by stratified ones${made ? `. On endless new rows it is ${percent(real)}` : ''}.`, eq: 'folds', put: { n, k }, views: { plane: { lit: [], lines: wall(whole, 'trained on all rows') } } }))) return save();
   if (made) {
     const pause = pauses(again);
     for (let b = 0; b < again; b++) {
@@ -224,7 +225,7 @@ function* stratified({ X, y, n: own, d, data, params, rng, look }) {
       if (pause(b + 1) && (yield tell('repeat', { loss, held: mean(study.stratified), plain: mean(study.plain) }, () => ({ say: `The same rows, cut ${b + 1} times: plain folds swing by ±${percent(swing(study.plain))}, stratified ones by ±${percent(swing(study.stratified))}. ${percent(empty / sets)} of the plain cuts had an empty fold.`, eq: 'spread', put: { M: b + 1, '\\bar E': say(mean(study.stratified)), S: say(swing(study.stratified)) }, views: { 'bars:again': againBars() } })))) return save();
     }
   }
-  yield tell('done', { loss, held: made ? mean(study.stratified) : score(done.stratified) }, () => ({ say: made ? `Same rows, same model: the cut alone moves the answer by ±${percent(swing(study.plain))} with plain folds and by ±${percent(swing(study.stratified))} with stratified ones.` : 'Every row was held out once by both kinds of folds.', eq: 'rare', put: { n, r: rare, m: first } }));
+  yield tell('done', { loss, held: made ? mean(study.stratified) : score(done.stratified), plain: made ? mean(study.plain) : score(done.plain) }, () => ({ say: made ? `Same rows, same model: the cut alone moves the answer by ±${percent(swing(study.plain))} with plain folds and by ±${percent(swing(study.stratified))} with stratified ones.` : 'Every row was held out once by both kinds of folds.', eq: 'rare', put: { n, r: rare, m: first } }));
   return save();
 }
 
@@ -244,22 +245,22 @@ function* time({ y, n: own, data, params, rng, look }) {
   const foldBars = () => bars(kinds.flatMap(([kind]) => Array.from({ length: k }, (_, j) => ({ label: `${kind} ${j + 1}`, value: done[kind][j] ?? 0, tone: kind === 'random' ? 'b' : 'a' }))), 'Each round');
   const againBars = () => bars([['random', 'random folds', 'b'], ['forward', 'forward folds', 'a']].map(([kind, label, tone]) => spreadBar(label, study[kind], tone)), 'On new series', study.real.length ? { value: mean(study.real), label: 'the next values' } : null);
   const names = { random: 'Random', forward: 'Forward' };
-  if (yield tell('split', { loss }, () => ({ say: `${n} values in order. Each one is guessed by the mean of the ${m} nearest in time that may be used. Random folds come first.`, eq: 'folds', put: { n, k }, views: { plane: { points: { x: Float64Array.from({ length: n }, (_, i) => i), y: Float64Array.from(Y), c: new Float64Array(n) }, lines: [{ points: Array.from(Y, (v, i) => [i, v]), tone: 'quiet', label: 'the series' }], axes: { x: 'time', y: 'value' } }, matrix: matrix(kinds[0][1], n, -1, 'Folds'), 'bars:folds': foldBars(), 'bars:again': againBars() } }))) return save();
+  if (yield tell('split', { loss }, () => ({ say: `${n} values in order. Each one is guessed by the mean of the ${m} nearest in time that may be used. Random folds come first.`, eq: 'folds', put: { n, k }, views: { plane: { title: 'The series', points: { x: Float64Array.from({ length: n }, (_, i) => i), y: Float64Array.from(Y) }, lines: [{ points: Array.from(Y, (v, i) => [i, v]), tone: 'quiet', label: 'the series' }], axes: { x: 'time', y: 'value' } }, matrix: matrix(kinds[0][1], n, -1, 'Folds'), 'bars:folds': foldBars(), 'bars:again': againBars() } }))) return save();
   for (const [kind, list] of kinds) for (let j = 0; j < k; j++) {
     const { train, test } = list[j], p = guess(Y, train, test), e = off(Y, test, p);
     done[kind].push(e);
-    if (yield tell('fold', { loss: off(Y, train, guess(Y, train, train)), held: mean(done[kind]) }, () => ({ say: kind === 'random' ? `Random fold ${j + 1}: almost every held-out value has neighbours in time that were learned from. Error ${say(e)}.` : `Forward round ${j + 1}: learns from the first ${train.length} values and guesses the next ${test.length}. Error ${say(e)}.`, eq: kind === 'random' ? 'folds' : 'forward', put: kind === 'random' ? { n, k, j: j + 1 } : { j: j + 1, 't_j': train.length, h: test.length }, views: { plane: { lit: Array.from(test), lines: [{ points: Array.from(Y, (v, i) => [i, v]), tone: 'quiet', label: 'the series' }, { points: Array.from(test, (t, i) => [t, p[i]]), tone: kind === 'random' ? 'b' : 'a', label: 'the guesses' }] }, matrix: matrix(list, n, j, `${names[kind]} folds`), 'bars:folds': foldBars() } }))) return save();
+    if (yield tell('fold', { loss: off(Y, train, guess(Y, train, train)), [kind === 'random' ? 'random' : 'held']: mean(done[kind]) }, () => ({ say: kind === 'random' ? `Random fold ${j + 1}: almost every held-out value has neighbours in time that were learned from. Error ${say(e)}.` : `Forward round ${j + 1}: learns from the first ${train.length} values and guesses the next ${test.length}. Error ${say(e)}.`, eq: kind === 'random' ? 'folds' : 'forward', put: kind === 'random' ? { n, k, j: j + 1 } : { j: j + 1, 't_j': train.length, h: test.length }, views: { plane: { lit: Array.from(test), lines: [{ points: Array.from(Y, (v, i) => [i, v]), tone: 'quiet', label: 'the series' }, { points: Array.from(test, (t, i) => [t, p[i]]), tone: kind === 'random' ? 'b' : 'a', label: 'the guesses' }] }, matrix: matrix(list, n, j, `${names[kind]} folds`), 'bars:folds': foldBars() } }))) return save();
   }
-  if (yield tell('mean', { loss, held: mean(done.forward) }, () => ({ say: `Random folds say ${say(mean(done.random))}, forward folds ${say(mean(done.forward))}.${made ? ` Then the next ${size} values arrive, and the error on them is ${say(real)}.` : ''}`, eq: 'forward', put: { k, h: size }, views: { plane: { lit: [], lines: [{ points: Array.from(Y, (v, i) => [i, v]), tone: 'quiet', label: 'the series' }] } } }))) return save();
+  if (yield tell('mean', { loss, held: mean(done.forward), random: mean(done.random) }, () => ({ say: `Random folds say ${say(mean(done.random))}, forward folds ${say(mean(done.forward))}.${made ? ` Then the next ${size} values arrive, and the error on them is ${say(real)}.` : ''}`, eq: 'forward', put: { k, h: size }, views: { plane: { lit: [], lines: [{ points: Array.from(Y, (v, i) => [i, v]), tone: 'quiet', label: 'the series' }] } } }))) return save();
   if (made) {
     const pause = pauses(again);
     for (let b = 0; b < again; b++) {
       const g = rng.fork(`again ${b}`), a = draw(g), v = a.subarray(0, n);
       study.random.push(mean(folds({ n, k, rng: g }).map(({ train, test }) => off(v, test, guess(v, train, test))))); study.forward.push(mean(byTime(n, k).map(({ train, test }) => off(v, test, guess(v, train, test))))); study.real.push(final(a));
-      if (pause(b + 1) && (yield tell('repeat', { loss, held: mean(study.forward), truth: mean(study.real) }, () => ({ say: `${b + 1} new series: random folds say ${say(mean(study.random))}, forward folds ${say(mean(study.forward))}. The error on the values that really come next is ${say(mean(study.real))}.`, eq: 'spread', put: { M: b + 1, '\\bar E': say(mean(study.forward)), S: say(swing(study.forward)) }, views: { 'bars:again': againBars() } })))) return save();
+      if (pause(b + 1) && (yield tell('repeat', { loss, held: mean(study.forward), random: mean(study.random), truth: mean(study.real) }, () => ({ say: `${b + 1} new series: random folds say ${say(mean(study.random))}, forward folds ${say(mean(study.forward))}. The error on the values that really come next is ${say(mean(study.real))}.`, eq: 'spread', put: { M: b + 1, '\\bar E': say(mean(study.forward)), S: say(swing(study.forward)) }, views: { 'bars:again': againBars() } })))) return save();
     }
   }
-  yield tell('done', { loss, held: made ? mean(study.forward) : mean(done.forward), ...(made ? { truth: mean(study.real) } : {}) }, () => ({ say: made ? `Random folds promise an error ${say(mean(study.real) / mean(study.random), 2)} times smaller than the one that comes. Folds that only look back tell it about right.` : `Random folds say ${say(mean(done.random))}, folds that only look back ${say(mean(done.forward))}.`, eq: 'forward', put: { k, h: size } }));
+  yield tell('done', { loss, held: made ? mean(study.forward) : mean(done.forward), random: made ? mean(study.random) : mean(done.random), ...(made ? { truth: mean(study.real) } : {}) }, () => ({ say: made ? `Random folds promise an error ${say(mean(study.real) / mean(study.random), 2)} times smaller than the one that comes. Folds that only look back tell it about right.` : `Random folds say ${say(mean(done.random))}, folds that only look back ${say(mean(done.forward))}.`, eq: 'forward', put: { k, h: size } }));
   return save();
 }
 
@@ -292,19 +293,18 @@ function* nested({ X, y, n: own, d, data, params, rng, look }) {
   const parts = made ? rounds(again) : 0, tell = teller(2 * k + parts + 3, look);
   const save = () => ({ kind: 'curve', theta: whole, pick, scores, best: scores[pick], loss, errors: errors.slice(), picks: picks.slice(), inner: innerBest.slice(), ...(seen ? { estimate: sum / seen } : {}), ...(made ? { real } : {}), ...(study.real.length ? { studied: { best: [mean(study.best), swing(study.best)], nested: [mean(study.nested), swing(study.nested)], real: [mean(study.real), swing(study.real)], sets: study.real.length } } : {}) });
   const line = (theta) => Array.from(GRID, (x, i) => [x, at(P, C, i, theta)]), back = made ? [{ points: Array.from(GRID, (x) => [x, truth(x)]), tone: 'good', label: 'the truth' }] : [];
-  const points = (test) => ({ x: R.x, y: R.y, c: Float64Array.from({ length: n }, (_, i) => (test?.includes(i) ? 1 : 0)) });
   const foldBars = () => bars(outer.map((_, j) => ({ label: `outer fold ${j + 1}`, value: errors[j] ?? 0, tone: 'main' })), 'Each outer fold', picks.length || errors.length ? { value: scores[pick], label: 'best score' } : null);
   const againBars = () => bars([spreadBar(`best score of ${CANDIDATES}`, study.best, 'b'), spreadBar('nested', study.nested, 'a')], 'On new rows', study.real.length ? { value: mean(study.real), label: 'true error' } : null);
-  if (yield tell('split', { loss }, () => ({ say: `${n} rows in ${k} outer folds. Each time, ${INNER} inner folds will choose one of ${CANDIDATES} models, without the outer fold.`, eq: 'nested', put: { k, m: CANDIDATES }, views: { plane: { points: points(null), lines: back, axes: { x: 'x', y: 'y' } }, matrix: matrix(outer, n, -1, 'Outer and inner folds'), 'bars:folds': foldBars(), 'bars:again': againBars() } }))) return save();
+  if (yield tell('split', { loss }, () => ({ say: `${n} rows in ${k} outer folds. Each time, ${INNER} inner folds will choose one of ${CANDIDATES} models, without the outer fold.`, eq: 'nested', put: { k, m: CANDIDATES }, views: { plane: { title: 'Rows and curves', points: { x: R.x, y: R.y }, lines: back, axes: { x: 'x', y: 'y' } }, matrix: matrix(outer, n, -1, 'Outer and inner folds'), 'bars:folds': foldBars(), 'bars:again': againBars() } }))) return save();
   if (yield tell('pick', { loss, held: scores[pick] }, () => ({ say: `The short way: of ${CANDIDATES} models, ${nameOf(pick)} has the lowest error over the folds, ${say(scores[pick])}. It was picked for being low.`, eq: 'least', put: { m: CANDIDATES, 'c^*': pick + 1 }, views: { plane: { lines: [...back, { points: line(whole), tone: 'b', label: 'best over the folds' }] } } }))) return save();
   for (let j = 0; j < k; j++) {
     const { train, test } = outer[j], list = data?.inner?.[j]?.length === n ? given(data.inner[j], n) : inside(train, deep), t = table(R.A, R.y, list), i = lowest(t), theta = fitOf(R.A, R.y, train, i), e = missOn(R.A, R.y, C, test, theta), own = missOn(R.A, R.y, C, train, theta) / train.length;
     picks.push(i); innerBest.push(t[i]);
-    if (yield tell('pick', { loss: own, held: seen ? sum / seen : t[i] }, () => ({ say: `Outer round ${j + 1}: on the other ${train.length} rows, the inner folds choose ${nameOf(i)}. Its inner score is ${say(t[i])}.`, eq: 'least', put: { m: CANDIDATES, 'c^*': i + 1 }, views: { plane: { points: points(test), lit: [], lines: [...back, { points: line(theta), tone: 'main', label: `chosen without fold ${j + 1}` }] }, matrix: matrix(outer, n, j, 'Outer and inner folds', list) } }))) return save();
+    if (yield tell('pick', { loss: own, held: seen ? sum / seen : t[i] }, () => ({ say: `Outer round ${j + 1}: on the other ${train.length} rows, the inner folds choose ${nameOf(i)}. Its inner score is ${say(t[i])}.`, eq: 'least', put: { m: CANDIDATES, 'c^*': i + 1 }, views: { plane: { lit: [], lines: [...back, { points: line(theta), tone: 'main', label: `chosen without fold ${j + 1}` }] }, matrix: matrix(outer, n, j, 'Outer and inner folds', list) } }))) return save();
     errors.push(e / test.length); sum += e; seen += test.length;
     if (yield tell('fold', { loss: own, held: sum / seen }, () => ({ say: `Outer fold ${j + 1} now judges that model: ${say(e / test.length)}. These ${test.length} rows had no say in the choice.`, eq: 'nested', put: { k, j: j + 1 }, views: { plane: { lit: Array.from(test) }, 'bars:folds': foldBars() } }))) return save();
   }
-  if (yield tell('mean', { loss, held: sum / seen }, () => ({ say: `The best score says ${say(scores[pick])}, the nested one ${say(sum / seen)}${made ? `. The true error of the chosen model is ${say(real)}` : ''}.`, eq: 'nested', put: { k, m: CANDIDATES }, views: { plane: { points: points(null), lit: [], lines: [...back, { points: line(whole), tone: 'main', label: 'the model that is used' }] } } }))) return save();
+  if (yield tell('mean', { loss, held: sum / seen }, () => ({ say: `The best score says ${say(scores[pick])}, the nested one ${say(sum / seen)}${made ? `. The true error of the chosen model is ${say(real)}` : ''}.`, eq: 'nested', put: { k, m: CANDIDATES }, views: { plane: { lit: [], lines: [...back, { points: line(whole), tone: 'main', label: 'the model that is used' }] } } }))) return save();
   if (made) {
     const pause = pauses(again);
     for (let b = 0; b < again; b++) {
@@ -337,15 +337,15 @@ function* leak({ X, y, n: own, d: width, data, params, rng, look }) {
   for (let j = 0; j < k; j++) {
     const { train, test } = list[j], s = middles(R.X, R.y, d, train, early.columns), w = wrongOn(s, R.X, R.y, d, test);
     wrong.leak.push(w);
-    if (yield tell('fold', { loss: wrongOn(s, R.X, R.y, d, train) / train.length, held: share(wrong.leak) }, () => ({ say: `Columns chosen early, round ${j + 1}: ${w} of ${test.length} held-out rows are wrong. It looks very good, but these rows helped to choose.`, eq: 'folds', put: { n, k, j: j + 1 }, views: { plane: plane(s, test), matrix: grid(j), 'bars:folds': foldBars() } }))) return save();
+    if (yield tell('fold', { loss: wrongOn(s, R.X, R.y, d, train) / train.length, leak: share(wrong.leak) }, () => ({ say: `Columns chosen early, round ${j + 1}: ${w} of ${test.length} held-out rows are wrong. It looks very good, but these rows helped to choose.`, eq: 'folds', put: { n, k, j: j + 1 }, views: { plane: plane(s, test), matrix: grid(j), 'bars:folds': foldBars() } }))) return save();
   }
   for (let j = 0; j < k; j++) {
     const { train, test } = list[j], c = bestColumns(R.X, R.y, d, train, q), s = middles(R.X, R.y, d, train, c.columns), w = wrongOn(s, R.X, R.y, d, test), own = wrongOn(s, R.X, R.y, d, train) / train.length, same = c.columns.filter((v) => early.columns.includes(v)).length;
-    if (yield tell('pick', { loss: own, held: share(wrong.leak) }, () => ({ say: `Done right, round ${j + 1}: the columns are chosen from the ${train.length} rows learned from. Only ${same} of the ${q} are the same as before.`, eq: 'leak', put: { d, n: train.length, 'r_{\\max}': say(c.r) }, views: { plane: plane(s, null), matrix: grid(j) } }))) return save();
+    if (yield tell('pick', { loss: own, ...(j ? { held: share(wrong.honest) } : {}), leak: share(wrong.leak) }, () => ({ say: `Done right, round ${j + 1}: the columns are chosen from the ${train.length} rows learned from. Only ${same} of the ${q} are the same as before.`, eq: 'leak', put: { d, n: train.length, 'r_{\\max}': say(c.r) }, views: { plane: plane(s, null), matrix: grid(j) } }))) return save();
     wrong.honest.push(w);
-    if (yield tell('fold', { loss: own, held: share(wrong.honest) }, () => ({ say: `Columns chosen inside, round ${j + 1}: ${w} of ${test.length} held-out rows are wrong.`, eq: 'folds', put: { n, k, j: j + 1 }, views: { plane: plane(s, test), 'bars:folds': foldBars() } }))) return save();
+    if (yield tell('fold', { loss: own, held: share(wrong.honest), leak: share(wrong.leak) }, () => ({ say: `Columns chosen inside, round ${j + 1}: ${w} of ${test.length} held-out rows are wrong.`, eq: 'folds', put: { n, k, j: j + 1 }, views: { plane: plane(s, test), 'bars:folds': foldBars() } }))) return save();
   }
-  if (yield tell('mean', { loss, held: share(wrong.honest) }, () => ({ say: `Same rows, same folds, same model: ${percent(share(wrong.leak))} wrong with the leak, ${percent(share(wrong.honest))} without it. The truth is 50 %.`, eq: 'folds', put: { n, k }, views: { plane: plane(whole, null) } }))) return save();
+  if (yield tell('mean', { loss, held: share(wrong.honest), leak: share(wrong.leak) }, () => ({ say: `Same rows, same folds, same model: ${percent(share(wrong.leak))} wrong with the leak, ${percent(share(wrong.honest))} without it. The truth is 50 %.`, eq: 'folds', put: { n, k }, views: { plane: plane(whole, null) } }))) return save();
   if (made) {
     const pause = pauses(again);
     for (let b = 0; b < again; b++) {
@@ -356,7 +356,7 @@ function* leak({ X, y, n: own, d: width, data, params, rng, look }) {
       if ((pause(b + 1) || n * d > 2e5) && (yield tell('repeat', { loss, held: mean(study.honest), leak: mean(study.leak) }, () => ({ say: `${b + 1} new sets of pure chance: ${percent(mean(study.leak))} wrong with the leak, ${percent(mean(study.honest))} without.`, eq: 'spread', put: { M: b + 1, '\\bar E': say(mean(study.honest)), S: say(swing(study.honest)) }, views: { 'bars:again': againBars() } })))) return save();
     }
   }
-  yield tell('done', { loss, held: made ? mean(study.honest) : share(wrong.honest), ...(made ? { leak: mean(study.leak) } : {}) }, () => ({ say: made ? `There is nothing to learn here. Choosing the columns too early makes it look as if ${percent(1 - mean(study.leak))} of the answers were right.` : `${percent(share(wrong.leak))} wrong with the leak, ${percent(share(wrong.honest))} without.`, eq: 'leak', put: { d, n, 'r_{\\max}': say(early.r) } }));
+  yield tell('done', { loss, held: made ? mean(study.honest) : share(wrong.honest), leak: made ? mean(study.leak) : share(wrong.leak) }, () => ({ say: made ? `There is nothing to learn here. Choosing the columns too early makes it look as if ${percent(1 - mean(study.leak))} of the answers were right.` : `${percent(share(wrong.leak))} wrong with the leak, ${percent(share(wrong.honest))} without.`, eq: 'leak', put: { d, n, 'r_{\\max}': say(early.r) } }));
   return save();
 }
 

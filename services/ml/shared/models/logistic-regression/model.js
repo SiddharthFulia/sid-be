@@ -147,14 +147,14 @@ function* train({ X, y, n, d, classes, names, columns, params, way, rng, show, l
     if (!lost && loss <= best) { best = loss; bestAt = round; lowest.set(T); }
     calm = Math.abs(before - loss) <= 1e-15 * (1 + loss) && slope >= least ? calm + 1 : 0; // the loss is flat long before the weights stand still
     least = Math.min(least, slope);
-    const over = lost || slope <= 1e-10 || round === rounds || length === 0 || (way !== 'batch' && calm >= 3), back = over && way !== 'newton' && (lost || loss > best * (1 + 1e-9) + 1e-13);
+    const over = lost || slope <= 1e-10 || round === rounds || length === 0 || (way !== 'batch' && calm >= 3), back = over && way !== 'newton' && (lost || loss > best + 1e-13 * (1 + best)), worse = back && loss > best * 1.001 + 1e-12;
     if (back) { T.set(lowest); loss = total(); slope = Math.sqrt(dot(G, G)); }        // the last frame shows the weights that come back
     if (look ? near || over || keep(round) : over || heavy || round % 50 === 0) {
       const frame = { phase: over ? 'done' : 'step', step: round, of: rounds, values: { loss, slope } };
       if (look) {
         const seen = chance();
         Object.assign(frame, { views: draw() }, over
-          ? { eq: 'objective', put: { J: say(loss) }, say: lost || (back && !fast) ? `The steps are too long: the loss grows instead of falling. The best weights are kept, those ${bestAt ? `of round ${bestAt}` : 'of the start'}.` : back ? `The steps shake to the end. The weights of round ${bestAt} are kept, the loss there is ${say(loss)}.` : `After ${round} rounds the loss is ${say(loss)}, of which the price on weights is ${say(price())}. Guessing 0.5 for all would give ${say(first)}.` }
+          ? { eq: 'objective', put: { J: say(loss) }, say: lost || (worse && !fast) ? `The steps are too long: the loss grows instead of falling. The best weights are kept, those ${bestAt ? `of round ${bestAt}` : 'of the start'}.` : worse ? `The steps shake to the end. The weights of round ${bestAt} are kept, the loss there is ${say(loss)}.` : `After ${round === 1 ? '1 round' : `${round} rounds`} the loss is ${say(loss)}, of which the price on weights is ${say(price())}. Guessing 0.5 for all would give ${say(first)}.` }
           : way === 'newton' ? { eq: 'newton', say: `Round ${round}: ${length < 1 ? `the whole step was too long, 1/${Math.round(1 / length)} of it is taken. R` : 'r'}ow ${row + 1} ${sayPair(was, seen)} for ${told}. The loss is ${say(loss)}, the slope ${say(slope)}.` }
             : { eq: way === 'batch' ? 'momentum' : 'step', put: { [fast ? '\\eta_t' : 'eta']: say(now) }, say: way === 'batch' ? `Round ${round}: ${many} batches push the weights. Row ${row + 1} now gets ${say(seen)} for ${told}, the loss is ${say(loss)}.` : `Round ${round}: row ${row + 1} ${sayPair(was, seen)} for ${told}. The loss is ${say(loss)}.` });
       }
@@ -188,7 +188,7 @@ export default {
   params: [
     { id: 'lambda', label: 'Hold weights small', sign: '\\lambda', kind: 'number', min: 0.000001, max: 1, step: 0.000001, def: 0.001, log: true, say: 'A price on large weights. Without it they grow without end when the classes can be separated.' },
     { id: 'rate', label: 'Learning rate', sign: '\\eta', kind: 'number', min: 0.001, max: 10, step: 0.001, def: 0.5, log: true, ways: ['descent', 'batch'], say: 'How far each step goes downhill.' },
-    { id: 'rounds', label: 'Rounds', sign: 'T', kind: 'whole', min: 5, max: 2000, step: 5, def: 200, say: 'How many times all rows are seen. Newton stops by itself, usually after less than ten.' },
+    { id: 'rounds', label: 'Rounds', sign: 'T', kind: 'whole', min: 5, max: 2000, step: 5, def: 200, say: 'How many times all rows are seen. Newton stops by itself, usually after about ten.' },
     { id: 'size', label: 'Rows in a batch', sign: 'm', kind: 'whole', min: 1, max: 512, step: 1, def: 32, ways: ['batch'], say: 'How many rows decide one step.' },
     { id: 'beta', label: 'Momentum', sign: '\\beta', kind: 'number', min: 0, max: 0.99, step: 0.01, def: 0.9, ways: ['batch'], say: 'How much of the last step is kept in the next one.' },
     { id: 'scale', label: 'Bring columns to one scale', kind: 'switch', def: true, say: 'Every column gets mean 0 and deviation 1 before the training.' },

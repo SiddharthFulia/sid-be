@@ -63,25 +63,26 @@ function proba(s, X, n) {
 
 /* ── Pictures ── */
 function painter(s, { X, n, d, columns, show }, y, learn) {
-  const { sizes, layers } = s, [i, j] = show, k = sizes.at(-1), flat = d === 1, rows = learn.slice(0, 1200), L = layers.length;
+  const { sizes, layers, way } = s, [i, j] = show, k = sizes.at(-1), flat = d === 1, rows = learn.slice(0, 1200), L = layers.length;
   const x = Float64Array.from(rows, (r) => X[r * d + i]), up = Float64Array.from(rows, (r) => (flat ? y[r] : X[r * d + j])), c = Float64Array.from(rows, (r) => y[r]);
   const box = fitTo({ x, y: up }, { air: 0.08 }), name = (l) => `layer ${l + 1}`;
   return {
     plane(whole) {
       let P = null;
       const field = fieldOf((Q, m) => { P = proba(s, Q, m); return Float64Array.from({ length: m }, (_, q) => best(P, q * k, k)); }, box, 48, flat ? 12 : 36, { d, show: flat ? [0, 0] : show, base: s.mean, classes: true, proba: () => P, k });
-      return { field, ...(whole ? { title: 'The net in use, and the rows it learns from', points: { x, y: up, c }, axes: { x: columns[i], y: flat ? 'class' : columns[j] } } : {}) };
+      return { field, ...(whole ? { title: 'The net in use and its rows', points: { x, y: up, c }, axes: { x: columns[i], y: flat ? 'class' : columns[j] } } : {}) };
     },
-    loss: (curve) => ({ title: 'Loss of the rows it learns from and of rows kept aside', x: Float64Array.from(curve, (r) => r[0]), axes: { x: 'round', y: 'loss in use' }, lines: [{ label: 'learned', y: Float64Array.from(curve, (r) => r[1]), tone: 'main' }, { label: 'kept aside', y: Float64Array.from(curve, (r) => r[2]), tone: 'b' }] }),
-    spread: (at) => ({ title: 'Spread of the signals that arrive at the bend', items: Array.from({ length: L }, (_, l) => ({ label: name(l), value: at ? at[l] : 0, tone: 'a' })) }),
-    slopes: (at) => ({ title: 'Length of the gradient in each layer', items: Array.from({ length: L + 1 }, (_, l) => ({ label: l < L ? name(l) : 'output', value: at ? at[l] : 0, tone: l < L ? 'b' : 'main' })) }),
+    loss: (curve) => ({ title: 'Loss by round', x: Float64Array.from(curve, (r) => r[0]), axes: { x: 'round', y: 'loss in use' }, lines: [{ label: 'learned', y: Float64Array.from(curve, (r) => r[1]), tone: 'main' }, { label: 'kept aside', y: Float64Array.from(curve, (r) => r[2]), tone: 'b' }] }),
+    spread: (at) => ({ title: 'Spread of the signals', items: Array.from({ length: L }, (_, l) => ({ label: name(l), value: at ? at[l] : 0, tone: 'a' })) }),
+    slopes: (at) => ({ title: 'Length of the gradient', items: Array.from({ length: L + 1 }, (_, l) => ({ label: l < L ? name(l) : 'output', value: at ? at[l] : 0, tone: l < L ? 'b' : 'main' })) }),
     /** The numbers of one unit over the batch, or of one row over the units, before and after. */
-    inside(before, after, over, title) {
+    inside(before, after) {
+      const rowwise = way === 'layer' || way === 'drop', title = rowwise ? 'One row, unit by unit' : 'One unit, row by row', over = rowwise ? 'units, in order' : 'rows, in order';
       const order = Array.from(before, (_, q) => q).sort((a, b) => before[a] - before[b]);
       return { title, x: Float64Array.from(order, (_, q) => q + 1), axes: { x: over, y: 'signal' }, lines: [{ label: 'before', y: Float64Array.from(order, (q) => before[q]), tone: 'quiet', dots: true }, ...(after ? [{ label: 'after', y: Float64Array.from(order, (q) => after[q]), tone: 'main', dots: true }] : [])] };
     },
-    use: (asked, fixed, cls) => ({ title: 'One row, asked again and again', items: [...Array.from({ length: ASKED }, (_, q) => ({ label: `learning ${q + 1}`, value: asked ? asked[q] : 0, tone: 'a' })), { label: 'in use', value: fixed ?? 0, tone: 'main' }], ...(asked ? { line: { value: 0.5, label: `share of ${cls}` } } : {}) }),
-    lengths: (track) => ({ title: 'Squared length of the weights in the first layer', x: Float64Array.from(track, (r) => r[0]), axes: { x: 'round', y: 'squared length' }, lines: [{ label: 'measured', y: Float64Array.from(track, (r) => r[1]), tone: 'main' }, { label: 'start plus all steps squared', y: Float64Array.from(track, (r) => r[2]), tone: 'quiet', dash: true }] }),
+    use: (asked, fixed, cls) => ({ title: `One row, asked ${ASKED} times`, items: [...Array.from({ length: ASKED }, (_, q) => ({ label: `learning ${q + 1}`, value: asked ? asked[q] : 0, tone: 'a' })), { label: 'in use', value: fixed ?? 0, tone: 'main' }], ...(asked ? { line: { value: 0.5, label: `share of ${cls}` } } : {}) }),
+    lengths: (track) => ({ title: 'Squared length of the weights', x: Float64Array.from(track, (r) => r[0]), axes: { x: 'round', y: 'squared length, first layer' }, lines: [{ label: 'measured', y: Float64Array.from(track, (r) => r[1]), tone: 'main' }, { label: 'start plus all steps squared', y: Float64Array.from(track, (r) => r[2]), tone: 'quiet', dash: true }] }),
   };
 }
 
@@ -99,12 +100,12 @@ function* train(input) {
   let now = measure(s, Z, taught, learn), out = measure(s, Z, y, aside), step = 0;
   const begin = long(s, 'data'), first = now.loss, curve = [[0, now.loss, out.loss, now.right, out.right]], track = [[0, begin, begin]];
   let paid = begin;
-  Object.assign(s, { aside: held ? Array.from(aside) : [], curve, lengths: { start: begin, now: begin, steps: 0 }, asked: null });
+  Object.assign(s, { aside: held ? Array.from(aside) : [], curve, lengths: { start: begin, now: begin, steps: 0 }, asked: [] });
   const valuesOf = () => ({ loss: now.loss, aside: out.loss, right: out.right }), pct = (v) => `${say(100 * v)} %`;
   if (yield look ? {
     phase: 'start', step: 0, of: rounds, eq: 'layer', put: { L }, values: valuesOf(),
     say: `${net.size} weights in ${L} hidden ${L === 1 ? 'layer' : 'layers'}. ${m} rows to learn from${wrong ? `, ${wrong} of them with a wrong class` : ''}${held ? `, ${held} kept aside` : ''}. The loss is ${say(now.loss)}.`,
-    views: { plane: paint.plane(true), 'series:loss': paint.loss(curve), 'bars:spread': paint.spread(null), 'bars:slopes': paint.slopes(null), 'series:inside': paint.inside(Float64Array.of(0, 0), null, 'row', 'Nothing has gone through yet'), 'bars:use': paint.use(null), 'series:length': paint.lengths(track) },
+    views: { plane: paint.plane(true), 'series:loss': paint.loss(curve), 'bars:spread': paint.spread(null), 'bars:slopes': paint.slopes(null), 'series:inside': paint.inside(Float64Array.of(0, 0), null), 'bars:use': paint.use(null), 'series:length': paint.lengths(track) },
   } : { phase: 'start', step: 0, of: rounds, values: valuesOf() }) return s;
 
   for (let round = 1; round <= rounds; round++) {
@@ -164,19 +165,19 @@ function* train(input) {
   // One batch on its way there and back: signals, what the norm or the dropout does, and the gradient
   function* closeUp(b, { spread: wide, slopes }, loss) {
     const w = sizes[1], a = f.sums[0].data, h = f.outs[0].data, c = (data, unit) => Float64Array.from({ length: b }, (_, q) => data[q * w + unit]);
-    yield { phase: 'signals', eq: 'layer', put: { l: 1, L }, say: `${b} rows go through. The signals at the bend have the spread ${say(wide[0])} in the first layer${L > 1 ? ` and ${say(wide.at(-1))} in layer ${L}` : ''}. The loss of these rows is ${say(loss)}.`, views: { 'bars:spread': paint.spread(wide), ...(way === 'plain' ? { 'series:inside': paint.inside(c(a, 0), null, 'rows of the batch, in order', 'Unit 1 of the first layer: nothing is changed') } : {}) } };
+    yield { phase: 'signals', eq: 'layer', put: { l: 1, L }, say: `${b} rows go through. The signals at the bend have the spread ${say(wide[0])} in the first layer${L > 1 ? ` and ${say(wide.at(-1))} in layer ${L}` : ''}. The loss of these rows is ${say(loss)}.`, views: { 'bars:spread': paint.spread(wide), ...(way === 'plain' ? { 'series:inside': paint.inside(c(a, 0), null) } : {}) } };
     if (way === 'batch') {
       let unit = 0; for (let q = 1; q < w; q++) if (Math.abs(mid(c(a, q))) > Math.abs(mid(c(a, unit)))) unit = q; // the unit that sits furthest off
       const u = c(a, unit), g = s.layers[0].fix;
-      yield { phase: 'norm', eq: 'batch', put: { mu: say(mid(u)), sigma: say(deviation(u)), gamma: say(g.scale.data[unit]), beta: say(g.shift.data[unit]) }, say: `Unit ${unit + 1} of layer 1: over the ${b} rows its mean is ${say(mid(u))}, its spread ${say(deviation(u))}. Each row: minus the mean, divided by the spread.`, views: { 'series:inside': paint.inside(u, c(h, unit), 'rows of the batch, in order', `Unit ${unit + 1} of the first layer, over the batch`) } };
+      yield { phase: 'norm', eq: 'batch', put: { mu: say(mid(u)), sigma: say(deviation(u)), gamma: say(g.scale.data[unit]), beta: say(g.shift.data[unit]) }, say: `Unit ${unit + 1} of layer 1: over the ${b} rows its mean is ${say(mid(u))}, its spread ${say(deviation(u))}. Each row: minus the mean, divided by the spread.`, views: { 'series:inside': paint.inside(u, c(h, unit)) } };
     }
     if (way === 'layer') {
       const u = a.slice(0, w);
-      yield { phase: 'norm', eq: 'layernorm', put: { mu: say(mid(u)), sigma: say(deviation(u)) }, say: `The first row: its ${w} ${w === 1 ? 'unit has' : 'units have'} the mean ${say(mid(u))} and the spread ${say(deviation(u))}. They are brought to 0 and 1, without looking at any other row.`, views: { 'series:inside': paint.inside(u, h.slice(0, w), 'units of the layer, in order', 'The first row, over the units of the first layer') } };
+      yield { phase: 'norm', eq: 'layernorm', put: { mu: say(mid(u)), sigma: say(deviation(u)) }, say: `The first row: its ${w} ${w === 1 ? 'unit has' : 'units have'} the mean ${say(mid(u))} and the spread ${say(deviation(u))}. They are brought to 0 and 1, without looking at any other row.`, views: { 'series:inside': paint.inside(u, h.slice(0, w)) } };
     }
     if (way === 'drop') {
       const [bent, next] = f.acts[0].map((x) => x.data.slice(0, w)), off = Array.from(f.acts[0][1].aux?.slice(0, w) ?? []).filter((v) => v === 0).length;
-      yield { phase: 'drop', eq: 'drop', put: { p: s.p }, say: `The first row: ${off} of ${w} units of layer 1 ${off === 1 ? 'is' : 'are'} switched off. The others are multiplied by 1 / (1 - ${say(s.p)}) = ${say(1 / (1 - s.p))}.`, views: { 'series:inside': paint.inside(bent, next, 'units of the layer, in order', 'The first row, over the units of the first layer') } };
+      yield { phase: 'drop', eq: 'drop', put: { p: s.p }, say: `The first row: ${off} of ${w} units of layer 1 ${off === 1 ? 'is' : 'are'} switched off. The others are multiplied by 1 / (1 - ${say(s.p)}) = ${say(1 / (1 - s.p))}.`, views: { 'series:inside': paint.inside(bent, next) } };
     }
     yield { phase: 'backward', eq: way === 'batch' ? 'batchback' : 'loss', put: way === 'batch' ? {} : { J: say(loss) }, say: L > 1 ? `The gradient has the length ${say(slopes[L - 1])} in layer ${L} and ${say(slopes[0])} in layer 1${times(slopes[0], slopes[L - 1])}.` : `The gradient has the length ${say(slopes[0])} in the hidden layer and ${say(slopes[1])} in the output.`, views: { 'bars:slopes': paint.slopes(slopes) } };
   }

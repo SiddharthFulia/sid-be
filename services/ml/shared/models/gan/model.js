@@ -11,6 +11,7 @@ const LOOKS = 80;                                        // how often the made r
 const MADE = 400;                                        // made rows that are measured
 const DRAWN = 300;                                       // made rows in the picture
 const SLOW = 0.1;                                        // the judge's speed, in rates of the maker, while groups are forgotten on purpose
+const SW = '\\mathrm{SW}';                                // the sign of the distance in page.js
 const LOGS = new Set(['original', 'nonsaturating']);     // the ways whose judge gives a probability
 
 /* ── The two nets ── */
@@ -203,7 +204,7 @@ function planeOf(s, { X, n, d, columns, show }, ruler) {
   const { mean } = spread(ruler.P, ruler.R, d), Q = Float64Array.from(ruler.P, (v, q) => v - mean[q % d]), { vectors } = eigSym(gram(Q, ruler.R, d), d);
   const on = (F, r, k) => { let sum = 0; for (let q = 0; q < d; q++) sum += (F[r * d + q] - mean[q]) * vectors[k * d + q]; return sum; };
   return {
-    axes: { x: 'direction 1', y: 'direction 2' }, title: 'The two directions in which the real pictures differ most',
+    axes: { x: 'direction 1', y: 'direction 2' }, title: 'Seen along the two widest directions',
     at: (F, r) => [on(F, r, 0), on(F, r, 1)], back: (u, v, out, o) => { for (let q = 0; q < d; q++) out[o + q] = mean[q] + u * vectors[q] + v * vectors[d + q]; },
   };
 }
@@ -244,18 +245,18 @@ function painter(s, input, ruler, params) {
         return { ...(whole ? { title: 'The made value for every noise', axes: { x: 'noise', y: input.columns[0] }, points: { x: [], y: [] } } : {}), lines: [{ points, tone: 'b', label: 'the maker' }] };
       }
       return {
-        ...(whole ? { title: 'The sheet of noise, bent by the maker', axes: plane.axes, box: frame, points: { x: Float32Array.from(real, (p) => p[0]), y: Float32Array.from(real, (p) => p[1]), c: new Float32Array(few) } } : {}),
+        ...(whole ? { title: 'The bent sheet of noise', axes: plane.axes, box: frame, points: { x: Float32Array.from(real, (p) => p[0]), y: Float32Array.from(real, (p) => p[1]), c: new Float32Array(few) } } : {}),
         lines: Array.from({ length: lines.many }, (_, l) => ({ points: Array.from({ length: lines.long }, (_, i) => at(l * lines.long + i)), tone: l % 2 ? 'b' : 'c', ...(l === 0 ? { label: 'first noise' } : l === 1 ? { label: 'second noise' } : {}) })),
       };
     },
     bars(now) {
-      if (!ruler.group) return { title: 'Measured against the real rows', limit: 1, items: [{ label: 'made rows that fit', value: now.fits, tone: 'b' }, { label: 'real rows that are reached', value: now.covered, tone: 'a' }] };
-      return { title: 'Share of the made rows near each group', limit: 0.5, items: Array.from(now.near, (v, c) => ({ label: String(names[c]), value: v, tone: now.share[c] >= ruler.fair[c] / 4 && ruler.fair[c] > 0 ? 'good' : 'bad' })) };
+      if (!ruler.group) return { title: 'Fit and reach', limit: 1, items: [{ label: 'made rows that fit', value: now.fits, tone: 'b' }, { label: 'real rows that are reached', value: now.covered, tone: 'a' }] };
+      return { title: 'Made rows near each group', limit: 0.5, items: Array.from(now.near, (v, c) => ({ label: String(names[c]), value: v, tone: now.share[c] >= ruler.fair[c] / 4 && ruler.fair[c] > 0 ? 'good' : 'bad' })) };
     },
     pictures(F) {
       const [ph, pw] = s.picture, count = 24, values = new Uint8Array(count * d);
       for (let i = 0; i < count * d; i++) values[i] = Math.round(127.5 * (Math.min(1, Math.max(-1, F[i])) + 1));
-      return { title: 'Made from the same 24 pieces of noise', w: pw, h: ph, count, values };
+      return { title: '24 made pictures', w: pw, h: ph, count, values };
     },
     flow: game,
   };
@@ -268,10 +269,11 @@ function sheetOf(noise) {
 }
 /**
  * The smallest game, V = x·y: the maker has one number x and goes down, the judge has one number y and goes up. The exact solution is a
- * circle. Each call makes one more step of both at once (Euler's method) and of one after the other, as the training does it.
+ * circle. Each call makes one more step of both at once (Euler's method) and of one after the other, as the training does it. The penalty at
+ * the real rows is γ/2·y² here and pulls y to 0, that of Wasserstein is λ(|y| − 1)² and pulls it to 1 or −1.
  */
-function circles({ calm }, W) {
-  const h = 0.15, edge = [-3.4, 3.4], arrows = flowOf((x, y) => [-y, x], { x: edge, y: edge }, 15, 13), exact = [], keep = !W && calm > 0 ? Math.min(2, calm) : 0;
+function circles({ calm, hold }, W) {
+  const h = 0.15, edge = [-3.4, 3.4], arrows = flowOf((x, y) => [-y, x], { x: edge, y: edge }, 15, 13), exact = [], keep = W ? Math.min(0.4, hold) : Math.min(2, calm), brake = (y) => (W ? 2 * keep * (Math.abs(y) - 1) * Math.sign(y) : keep * y);
   const both = [[1, 0]], turns = [[1, 0]], held = [[1, 0]], inside = ([x, y]) => Math.abs(x) <= edge[1] && Math.abs(y) <= edge[1];
   for (let i = 0; i <= 72; i++) exact.push([Math.cos((i * Math.PI) / 36), Math.sin((i * Math.PI) / 36)]);
   return {
@@ -280,7 +282,7 @@ function circles({ calm }, W) {
         const [x, y] = both.at(-1), next = [x - h * y, y + h * x];
         if (inside(next)) both.push(next);
         { const [u, v] = turns.at(-1), up = v + h * u; turns.push([u - h * up, up]); }
-        if (keep) { const [u, v] = held.at(-1), up = v + h * (u - keep * v); held.push([u - h * up, up]); }
+        if (keep) { const [u, v] = held.at(-1), up = v + h * (u - brake(v)); held.push([u - h * up, up]); }
       }
       const tail = turns.slice(-60);
       return {
@@ -327,7 +329,7 @@ function* train(input) {
       const { real: a, made: b, slope } = seen, held = W || params.calm > 0;
       if (yield { phase: 'judge', step, of: rounds, eq: JUDGE[way], put: { [LOGS.has(way) ? 'D(x)' : 's(x)']: say(a), [LOGS.has(way) ? 'D(G(z))' : 's(G(z))']: say(b), L_D: say(t.now.judge) }, values: valuesOf(),
         say: LOGS.has(way) ? `The judge sees ${m} real and ${m} made rows. It gives the real ones a chance of ${pc(a)} to be real, the made ones ${pc(b)}.` : `The judge sees ${m} real and ${m} made rows. It gives ${say(a)} to the real ones and ${say(b)} to the made ones.`, views: { plane: paint.plane(F, false) } }) return end();
-      if (held && !slow && (yield { phase: 'slope', step, of: rounds, eq: W ? 'hold' : 'calm', put: { [W ? 'g' : 's']: say(slope) }, values: valuesOf(),
+      if (held && !slow && (yield { phase: 'slope', step, of: rounds, eq: W ? 'hold' : 'calm', put: { g: say(slope) }, values: valuesOf(),
         say: W ? `Between real and made rows the judge's slope is ${say(slope)} long on average. The penalty pulls it towards 1.` : `At the real rows the judge's slope is ${say(slope)} long on average. The penalty pulls it towards 0.` })) return end();
     }
     t.maker(chance, how, close ? (told) => { seen.pull = told; } : null);
@@ -349,7 +351,7 @@ function* train(input) {
     const frame = { phase: slow ? 'forget' : 'play', step: round, of: rounds, values: valuesOf() };
     if (look) {
       const most = ruler.group ? now.near.indexOf(Math.max(...now.near)) : 0;
-      Object.assign(frame, { eq: slow ? 'groups' : 'distance', put: slow ? (ruler.group ? { 'K': now.groups } : {}) : { SW: say(now.distance) }, views: views(false) });
+      Object.assign(frame, { eq: slow ? 'groups' : 'distance', put: slow ? (ruler.group ? { 'K': now.groups } : {}) : { [SW]: say(now.distance) }, views: views(false) });
       if (slow) frame.say = ruler.group ? `Round ${round}: the judge is too slow. ${pc(now.near[most])} of the made rows crowd near group ${short(names[most])}. They reach ${reach()}.` : `Round ${round}: the judge is too slow. Only ${pc(now.covered)} of the real rows have a made row nearby.`;
       else frame.say = ruler.group && now.groups < last.groups ? `Round ${round}: the made rows moved on, and ${last.groups - now.groups} ${last.groups - now.groups === 1 ? 'group is' : 'groups are'} lost again. ${now.groups} of ${all} are left.` : `Round ${round}: the made rows reach ${reach()}. They lie ${say(now.distance)} from the real ones, and ${pc(now.fits)} of them fit.`;
     }
@@ -358,7 +360,7 @@ function* train(input) {
   end(); now = best.now;
   if (look) F = rowsFrom(s, eye, MADE);
   yield look
-    ? { phase: 'done', step: rounds, of: rounds, eq: 'distance', put: { SW: say(now.distance) }, values: valuesOf(), views: views(false),
+    ? { phase: 'done', step: rounds, of: rounds, eq: 'distance', put: { [SW]: say(now.distance) }, values: valuesOf(), views: views(false),
       say: `The maker of round ${s.round} was the best and is kept. Its rows lie ${say(now.distance)} from the real ones and reach ${reach()}. Two real samples differ by ${say(ruler.floor)}.` }
     : { phase: 'done', step: rounds, of: rounds, values: valuesOf() };
   return s;
@@ -390,7 +392,7 @@ const stream = {
     if (!Number.isFinite(norm(net.theta))) throw new Error('The steps are too long: the nets run away from each other. Take a smaller learning rate.');
     const { distance, fits, covered } = now, values = { distance, fits, covered, judge: learn.now.judge, maker: learn.now.maker };
     s.told = values; s.round = Math.floor(s.count / params.turns);
-    return look ? { phase, values, say: `${rows + n} rows seen, ${s.round} rounds. Before this piece the made rows lay ${say(distance)} from its real ones, and ${say(100 * fits, 2)} % of them fitted.`, eq: 'distance', put: { SW: say(distance) } } : { phase, values };
+    return look ? { phase, values, say: `${rows + n} rows seen, ${s.round} rounds. Before this piece the made rows lay ${say(distance)} from its real ones, and ${say(100 * fits, 2)} % of them fitted.`, eq: 'distance', put: { [SW]: say(distance) } } : { phase, values };
   },
   end: (s) => s,
   keep: ({ d, noise, width, way, mean, scale, net, learn, count, told, round }) => ({ d, noise, width, way, mean, scale, theta: net.theta.slice(), goMaker: learn.goMaker.keep(), goJudge: learn.goJudge.keep(), count, told: told ?? null, round }),
@@ -459,7 +461,7 @@ export default {
       const text = `${count} rows on the way. The longest step between two of them is ${say(Math.max(...jump))}, the mean step ${say(meanOf(jump))}.`, back = unapply(F, count, s.d, s);
       if (s.picture) return { text, views: { pictures: { title: 'From the first noise to the last', w: s.picture[1], h: s.picture[0], count, values: Uint8Array.from(F, (v) => Math.round(127.5 * (v + 1))) } } };
       const at = (i) => (s.d === 1 ? [i, back[i]] : [back[i * s.d], back[i * s.d + 1]]), cloud = more(s, DRAWN, makeRng('cloud')), pick = (q) => Float32Array.from({ length: DRAWN }, (_, i) => cloud[i * s.d + q]);
-      return { text, views: { plane: { title: 'The made rows, and the way through them', points: s.d === 1 ? { x: [], y: [] } : { x: pick(0), y: pick(1) }, lines: [{ points: Array.from({ length: count }, (_, i) => at(i)), tone: 'main', label: 'the way', wide: 3 }] } } };
+      return { text, views: { plane: { title: 'The made rows, and the way through them', axes: s.d === 1 ? { x: 'step of the way', y: 'made value' } : { x: 'column 1', y: 'column 2' }, points: s.d === 1 ? { x: [], y: [] } : { x: pick(0), y: pick(1) }, lines: [{ points: Array.from({ length: count }, (_, i) => at(i)), tone: 'main', label: 'the way', wide: 3 }] } } };
     },
   }],
   /** What the judge thinks of a row: the chance that it is real, or for the squares and Wasserstein ways its plain number. */
@@ -467,7 +469,7 @@ export default {
   score(s, { X, y, n, d, classes }) {
     if (!n) return {};
     const ruler = rulerOf(scaled(s, X, n), y, n, d, classes), now = ruler.of(rowsFrom(s, noiseOf(MADE, s.noise, makeRng('score')), MADE), MADE);
-    return { distance: now.distance, fits: now.fits, covered: now.covered, ...(ruler.group ? { groups: now.groups } : {}) };
+    return { distance: now.distance, ...(ruler.group ? { groups: now.groups } : {}), fits: now.fits, covered: now.covered };
   },
   scoreNames: {
     distance: { label: 'Distance to the real rows', better: 'down', form: 'number' },
@@ -475,6 +477,6 @@ export default {
     fits: { label: 'Made rows that fit', better: 'up', form: 'percent' },
     covered: { label: 'Real rows that are reached', better: 'up', form: 'percent' },
   },
-  save: ({ d, noise, width, way, picture, mean, scale, net, round }) => ({ d, noise, width, way, picture, mean: Array.from(mean), scale: Array.from(scale), round, theta: net.save().theta }),
-  load(json) { const s = build({ ...json, mean: Float64Array.from(json.mean), scale: Float64Array.from(json.scale) }); s.net.load(json); s.round = json.round; return s; },
+  save: ({ d, noise, width, way, picture, mean, scale, net, round }) => ({ d, noise, width, way, picture: picture ?? false, mean: Array.from(mean), scale: Array.from(scale), round, theta: net.save().theta }),
+  load(json) { const s = build({ ...json, picture: json.picture || null, mean: Float64Array.from(json.mean), scale: Float64Array.from(json.scale) }); s.net.load(json); s.round = json.round; return s; },
 };

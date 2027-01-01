@@ -162,9 +162,9 @@ function painter({ X, Z, y, n, d, k, columns, names, target, show, S, seen }) {
         for (let m = 0; m < k; m++) { const f = parts[m][0] * u + parts[m][1] * v + parts[m][2]; if (seen[m] && f > best) { best = f; c[i] = m; } }
         p[i] = clip((best + 1) / 2, 1 / k, 1);
       }
-      const lines = [], line = (one, level, more) => { const two = crossing(one[0], one[1], one[2] - level, box); if (two) lines.push({ points: two, ...more }); };
+      const lines = [], line = (one, level, more, turn) => { const two = crossing(one[0], one[1], one[2] - level, box); if (two) lines.push({ points: turn ? two.reverse() : two, ...more }); };
       if (k === 1) { line(parts[0], 1, { tone: 'b', dash: true, label: 'f = 1' }); line(parts[0], -1, { tone: 'a', dash: true, label: 'f = -1' }); }
-      else if (few) for (let m = 0; m < k; m++) line(parts[m], 0, { tone: 'abcdefgh'[m], dash: true, label: `${names[m]} or not` });
+      else if (few) for (let m = 0; m < k; m++) line(parts[m], 0, { tone: 'abcdefgh'[m], dash: true, label: `${names[m]} or not` }, m % 2);      // the name stands at the last point: not all at the same side
       const lit = [];
       for (let q = 0; q < rows.length; q++) { const i = rows[q]; for (let m = 0; m < k; m++) { let f = theta[m * (d + 1) + d]; for (let j = 0; j < d; j++) f += theta[m * (d + 1) + j] * Z[i * d + j]; if (sideOf(y[i], m, k) * f <= 1 + ON) { lit.push(q); break; } } }
       const view = { field: { w, h, ...box, c, p }, lines, lit, marks: null };
@@ -210,12 +210,13 @@ function landscape(Z, y, n, d, k, C, { columns, names, show, on, rng }) {
   const of = (i, j) => (j === d ? 1 : A[i * d + j]);
   const height = (u, v) => { let J = fixed + 0.5 * (u * u + v * v); for (let i = 0; i < m; i++) { const q = rest[i] + D.side[i] * (u * of(i, a) + v * of(i, b)); if (q < 1) J += much * (1 - q); } return J; };
   const down = (u, v) => { let p = -u, q = -v; for (let i = 0; i < m; i++) if (rest[i] + D.side[i] * (u * of(i, a) + v * of(i, b)) < 1) { p += much * D.side[i] * of(i, a); q += much * D.side[i] * of(i, b); } return [p, q]; };
-  const seen = curve.map((q) => [q[a], q[b]]), box = fitTo([seen, [[0, 0], [1.6 * best[a], 1.6 * best[b]]]], { air: 0.2 }), x = [box.x0, box.x1], yy = [box.y0, box.y1];
+  const reach = Math.max(1.6 * Math.abs(best[a]), 1.6 * Math.abs(best[b]), 0.35 * best.reduce((v, w) => Math.max(v, Math.abs(w)), 0), 1e-3);      // the same in both directions, the best place in the middle
+  const seen = curve.map((q) => [q[a], q[b]]), box = fitTo([seen, [[0, 0], [best[a] - reach, best[b] - reach], [best[a] + reach, best[b] + reach]]], { air: 0.02 }), x = [box.x0, box.x1], yy = [box.y0, box.y1];
   const whose = k > 1 ? ` (${names[0]})` : '', name = (j) => `${j === d ? 'b' : `weight of ${columns[j]}${on ? ', scaled' : ''}`}${whose}`, axes = { x: name(a), y: name(b) };
-  const path = [], inside = (v, [l, h]) => clip(v, l, h);
+  const path = [], inside = (v, [l, h]) => clip(v, l - 0.15 * (h - l), h + 0.15 * (h - l));      // the map cuts the way at its edge, far away need not be exact
   return {
     add(theta) { path.push([inside(theta[a], x), inside(theta[b], yy)]); },
-    surface: (whole) => ({ ...(whole ? { title: d > 1 ? 'The price over two weights, the rest at its best' : 'The price over the weight and b', ...surfaceOf(height, { x, y: yy }), axes, others: [{ label: 'gradient flow', path: seen }] } : {}), at: path.at(-1), path: path.slice() }),
+    surface: (whole) => ({ ...(whole ? { title: d > 1 ? 'Price over two weights' : 'Price over w and b', ...surfaceOf(height, { x, y: yy }), axes, others: [{ label: 'gradient flow', path: seen }] } : {}), at: path.at(-1), path: path.slice() }),
     flow: (whole) => ({ ...(whole ? { title: 'The gradient flow', x, y: yy, axes, arrows: flowOf(down, { x, y: yy }) } : {}), at: path.at(-1), paths: [{ points: seen, tone: 'quiet', label: 'gradient flow', dash: true }, { points: path.slice(), tone: 'main', label: 'the steps' }] }),
   };
 }

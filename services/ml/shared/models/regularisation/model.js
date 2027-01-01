@@ -180,7 +180,7 @@ function painter({ way, list, P, c, truth, sigma, samples }) {
   const x = places(PLACES), f = Array.from(x, (v, i) => [v, truth[i]]), line = (F, b = 0) => Array.from(x, (v, i) => [v, F[b * PLACES + i]]);
   const at = list.map((s) => s.at), done = { bias: [], variance: [], total: [], fresh: [], twin: [] };
   return {
-    points: (px, y) => ({ points: { x: Float64Array.from(px), y: Float64Array.from(y) }, axes: { x: 'x', y: 'y' } }),
+    points: (px, y) => ({ title: 'Rows and curves', points: { x: Float64Array.from(px), y: Float64Array.from(y) }, axes: { x: 'x', y: 'y' } }),
     truth: { points: f, tone: 'good', label: 'the truth' },
     line,
     fits: (one, mean) => [...Array.from({ length: Math.min(CURVES, samples) }, (_, b) => ({ points: line(one.curves, b), tone: 'quiet' })), { points: f, tone: 'good', label: 'the truth' }, ...(mean ? [{ points: line(one.mean), tone: 'main', label: `mean of ${samples} curves` }] : [])],
@@ -281,8 +281,15 @@ function* train({ params, way, rng, look, data }) {
   if (look) {
     const fine = places(4000), F = columnsAt(fine, top), real = tMatVec(F, Float64Array.from(fine, f), 4000, c), order = Array.from({ length: top }, (_, j) => j + 1).sort((a, b) => Math.abs(real[b]) - Math.abs(real[a]) || a - b);
     for (let j = 0; j < c; j++) real[j] /= 4000;
-    const two = top > 1 ? [order[0], order[1]].sort((a, b) => a - b) : null, paths = [];
-    flow = two ? (set, one, s) => current({ way, A: s.A, y: s.Y.subarray(0, set.n), n: set.n, c, two, real, paths })(set, one.thetas.subarray(0, c), one.G && way === 'noise' ? { G: one.G, r: one.r } : null) : () => undefined;
+    const paths = [], aim = Float64Array.from(real);
+    let two = null;
+    const choose = (theta) => {                         // the two that matter most. With sizes: the one that matters most, and the one that only follows the noise
+      let idle = 0;
+      if (way === 'l1') for (let j = 1; j <= top; j++) if (Math.abs(real[j]) < 0.05 * Math.abs(real[order[0]]) && (!idle || Math.abs(theta[j]) > Math.abs(theta[idle]))) idle = j;
+      if (idle) aim[idle] = theta[idle] * 0.75;
+      return [order[0], idle || order[1]].sort((a, b) => a - b);
+    };
+    flow = top > 1 ? (set, one, s) => current({ way, A: s.A, y: s.Y.subarray(0, set.n), n: set.n, c, two: (two ??= choose(one.thetas)), real: aim, paths })(set, one.thetas.subarray(0, c), one.G && way === 'noise' ? { G: one.G, r: one.r } : null) : () => undefined;
   }
   const view = (o) => { for (const k in o) if (o[k] === undefined) delete o[k]; return o; };
 
@@ -336,10 +343,10 @@ function* train({ params, way, rng, look, data }) {
   const last = table[table.length - 1], start = table[0];
   if (!ended) {
     yield look
-      ? { phase: 'choose', step: of, of, values: { loss: best.train, held: best.total, bias: best.bias, variance: best.variance }, eq: 'split', put: { 'B^2': say(best.bias), V: say(best.variance), 'sigma^2': say(sigma * sigma) },
+      ? { phase: 'choose', step: of, of, values: { loss: last.train, held: last.total, bias: last.bias, variance: last.variance }, eq: 'split', put: { 'B^2': say(best.bias), V: say(best.variance), 'sigma^2': say(sigma * sigma) },
         say: `Lowest error on new rows: ${say(best.total)}, at ${best.set.name.replace(/^[NL](?=o)/, (s) => s.toLowerCase())}. The first setting had ${say(start.total)}, the last ${say(last.total)}.`,
         views: view({ plane: { ...paint.points(places(best.set.n), best.set.n === now.x.length ? now.Y.subarray(0, best.set.n) : draw(best.set.n).Y.subarray(0, best.set.n)), lines: paint.fits(best, true) }, bars: paint.bars(best.thetas), series: { at: best.set.at } }) }
-      : { phase: 'choose', step: of, of, values: { loss: best.train, held: best.total, bias: best.bias, variance: best.variance } };
+      : { phase: 'choose', step: of, of, values: { loss: last.train, held: last.total, bias: last.bias, variance: last.variance } };
   }
   return pack();
 }

@@ -70,7 +70,7 @@ function* train({ params, way, rng, look }) {
   const result = () => { const at = lost ? kept : [...theta], b = calm(0), safe = (v) => (Number.isFinite(v) ? v : -1); return { ground, size, theta: Float64Array.from(at), loss: full(at), middle: seen ? [...middle] : at, steps: done, rate: eta, ball: { equation: safe(b.equation), steps: safe(b.steps) } }; };
   const scene = look ? pictures() : null, values = () => ({ loss, ...(scene ? scene.values() : {}), rate: rateAt(Math.min(done, of - 1), fall) });
 
-  if (yield look ? { phase: 'start', step: 0, of, say: `The start is ${spot(start)}, the loss ${num(loss)}. Each step sees ${size} of ${land.rows} rows, the rate is ${num(eta)}.`, eq: 'risk', put: { n: land.rows, m: size }, values: values(), views: scene.views(true) }
+  if (yield look ? { phase: 'start', step: 0, of, say: `The start is ${spot(start)}, the loss ${num(loss)}. Each step sees ${size} of ${land.rows} rows, the rate is ${num(eta)}.`, eq: 'risk', put: { n: land.rows }, values: values(), views: scene.views(true) }
     : { phase: 'start', step: 0, of, values: values() }) return result();
   const keep = look ? thin(of, 96) : () => false;
   let shown = 0;
@@ -82,7 +82,7 @@ function* train({ params, way, rng, look }) {
       if (near) {
         const d = land.slope(...old), S = land.spread(...old);
         yield { phase: 'drift', step: t, of, say: `The slope of all rows pulls by ${spot([-now * d[0], -now * d[1]])} in the time ${num(now)}.`, eq: 'equation', put: { eta: num(now), m: size }, values: values(), views: {} };
-        yield { phase: 'shake', step: t, of, say: `Chance adds a push. Its usual size in this time is ${num(now * Math.sqrt(S[0] / size))} along a and ${num(now * Math.sqrt(S[2] / size))} along b.`, eq: 'noise', put: { m: size }, values: values(), views: {} };
+        yield { phase: 'shake', step: t, of, say: `Chance adds a push. Its usual size in this time is ${num(now * Math.sqrt(S[0] / size))} along a and ${num(now * Math.sqrt(S[2] / size))} along b.`, eq: 'noise', put: { eta: num(now), m: size }, values: values(), views: {} };
       }
       drift(land, theta, now, size, rng, parts);
     } else {
@@ -90,7 +90,7 @@ function* train({ params, way, rng, look }) {
       land.part(theta, g, rows);
       if (near) {
         const d = land.slope(...old), list = Array.from(rows, (r) => r + 1);
-        yield { phase: 'draw', step: t, of, say: `Step ${step} takes ${list.length === 1 ? 'row' : `${list.length} of the ${land.rows} rows:`} ${list.slice(0, 6).join(', ')}${list.length > 6 ? ' and more' : ''}.`, eq: 'risk', put: { m: list.length }, values: values(), views: { 'plane:slopes': scene.slopes(old, rows) } };
+        yield { phase: 'draw', step: t, of, say: `Step ${step} takes ${list.length === 1 ? 'row' : `${list.length} of the ${land.rows} rows:`} ${list.slice(0, 6).join(', ')}${list.length > 6 ? ' and more' : ''}.`, eq: 'estimate', put: { m: list.length }, values: values(), views: { 'plane:slopes': scene.slopes(old, rows) } };
         yield { phase: 'slope', step: t, of, say: `The slope of these rows is ${spot(g)}, that of all rows is ${spot(d)}. It is off by ${num(Math.hypot(g[0] - d[0], g[1] - d[1]))}.`, eq: 'estimate', put: { g: spot(g) }, values: values(), views: { 'plane:slopes': scene.slopes(old, rows, g) } };
       }
       theta[0] -= now * g[0]; theta[1] -= now * g[1];

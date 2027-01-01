@@ -381,7 +381,7 @@ function* train({ X, n, d, columns, params, way, rng, show, look }) {
       const frame = { phase: 'count', step, of, values: { loss: -(known?.like ?? like) + units } };
       if (look) Object.assign(frame, {
         eq: 'bic', put: { K: c, p: free(c, d, shape), n: m, '\\mathrm{BIC}': say(bic.y[c - 1], 5) }, views: { 'series:bic': chart(best) },
-        say: `${c} ${c > 1 ? 'groups have' : 'group has'} ${free(c, d, shape)} free numbers and a BIC of ${say(bic.y[c - 1], 5)}${rows ? ` on ${m} of the rows` : ''}. ${best === c ? 'The least so far.' : `Least is ${say(bic.y[best - 1], 5)} with ${best}.`}`,
+        say: `${c} ${c > 1 ? 'groups have' : 'group has'} ${free(c, d, shape)} free numbers${pieces ? ' and, in full rounds,' : ' and'} a BIC of ${say(bic.y[c - 1], 5)}${rows ? ` on ${m} of the rows` : ''}. ${best === c ? 'The least so far.' : `Least is ${say(bic.y[best - 1], 5)} with ${best}.`}`,
       });
       over = (yield frame) || over;
     }
@@ -494,12 +494,12 @@ function* train({ X, n, d, columns, params, way, rng, show, look }) {
   }
   const { g, like, who, go } = best;
   inLine(g, who);
-  if (look && !choose && !over) yield* count({ k, like });
+  if (look && !choose && !over) yield* count({ k: pieces ? 0 : k, like }); // a run in pieces is no measure for the others, they are all done in full rounds
   const value = bicOf(like - units, n, k, d, shape), least = bic.y.indexOf(Math.min(...bic.y)) + 1;
   const last = { phase: 'done', step: Math.min(of, step + 1), of, values: { loss: units - like } };
   if (look) Object.assign(last, {
     eq: 'model', put: { K: k }, views: { plane: { ...paint.shapes(g), field: paint.ground(g), points: paint.colours(who), lit: null }, bars: paint.bars(g) },
-    say: `${tries > 1 ? `Start ${go} is kept` : 'The groups are kept'}: mean log likelihood ${say(like - units, 4)}, BIC ${say(value, 5)}.${bic.y.length === most && !choose ? least === k ? ` No other number up to ${most} has less.` : ` With ${least} ${least > 1 ? 'groups' : 'group'} BIC would be less.` : ''}`,
+    say: `${tries > 1 ? `Start ${go} is kept` : 'The groups are kept'}: mean log likelihood ${say(like - units, 4)}, BIC ${say(value, 5)}.${bic.y.length === most && !choose ? pieces && n <= 2000 && value - bic.y[k - 1] > 1 ? ` Full rounds get ${say(bic.y[k - 1], 5)} with as many groups.` : least === k ? ` No other number up to ${most} has less.` : ` With ${least} ${least > 1 ? 'groups' : 'group'} BIC would be less.` : ''}`,
   });
   yield last;
   return pack(g);

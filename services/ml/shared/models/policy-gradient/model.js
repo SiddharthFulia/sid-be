@@ -254,6 +254,9 @@ const arenaFor = (state) => arenaOf({ world: state.world }, worlds);
 /** What the most likely actions are worth. */
 function scoreOf(state, count = 100) { const arena = arenaFor(state); return judgeAgent(arena, (S, n) => greedy(state.b, arena, S, n), makeRng('test'), count); }
 
+/** For the cost: the longest episodes, the most inputs and the most cells of all worlds, because the cost is asked before a world is chosen. */
+const widest = worlds.map((w) => arenaOf({ world: w }, worlds)).reduce((a, b) => ({ inputs: Math.max(a.inputs, b.inputs), cells: Math.max(a.cells ?? 0, b.cells ?? 0), k: Math.max(a.k, b.k), d: Math.max(a.d, b.d), most: Math.max(a.most, b.most) }));
+
 export default {
   slug: 'policy-gradient',
   task: 'control',
@@ -280,9 +283,11 @@ export default {
     { id: 'ppo', label: 'PPO, clipped steps', say: 'The same moves are used several times, and no step may go too far.' },
   ],
   where: ['browser'],
-  seconds: 20,
-  cost({ params: { moves, agents, hidden, epochs, stretch, episodes }, way, look }) {
-    return { ops: 1e12, bytes: 1e9 };
+  seconds: 12,
+  cost({ params: { moves, agents, hidden, epochs, study, stretch, episodes }, way, look }) {
+    const { inputs, cells = 0, k, d, most } = widest, n = way === 'reinforce' || way === 'baseline' ? episodes * most : SIDE * stretch, weights = hidden * (2 * inputs + k + 5) + k + 1, all = weights + 2 * hidden * cells;
+    const passes = way === 'ppo' ? epochs : way === 'actor' ? 1 + study / 2 : 1, steps = moves / Math.min(n, 8 * 20) * (way === 'ppo' ? 4 * epochs : passes);
+    return { ops: agents * (moves * (4000 + 20 * hidden + passes * (1500 + 15 * weights)) + steps * 8 * all) + (look ? 2e9 : 2e8), bytes: 4e6 + agents * (400 * all + n * 8 * (3 * d + 2 * inputs + 30 * hidden / (way === 'ppo' ? 4 : 1) + 40)) };
   },
   grads({ params, way, rng }) {
     const arena = arenaOf(null, worlds), b = build(arena, 6, rng), n = 24, S = new Float64Array(n * arena.d), { actor } = b;

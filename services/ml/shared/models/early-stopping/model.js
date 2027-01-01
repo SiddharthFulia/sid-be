@@ -82,7 +82,7 @@ function network(R, { hidden, speed }, rng, start) {
     round() { s.net.start(); const loss = s.net.scale(s.net.mse(s.f(s.net.rows(X, 1, 0, n)), s.net.input(t, [n, 1])), 0.5); s.net.backward(loss); go(s.net.theta, s.net.grad); },
     train: () => meanSquare(askNet(s, R.u), R.t),
     held: () => meanSquare(askNet(s, R.hu), R.ht),
-    curve: () => askNet(s, R.grid),
+    curve: (v) => { if (!v) return askNet(s, R.grid); const keep = Float64Array.from(s.net.theta), c = askNet(now(v), R.grid); now(keep); return c; },
     keep: (v) => ({ kind: 'network', w: Float64Array.from(now(v).net.theta), b: s.base, hidden, low: R.low, high: R.high }),
   };
 }
@@ -110,14 +110,14 @@ function painter(R, L, E, { way, rate, T, real }) {
   let pair = null;
   if (E) {
     const end = E.flow(T), best = (from, to) => { let b = from; for (let j = from; j < to; j++) if (Math.abs(end[j]) > Math.abs(end[b])) b = j; return b; };
-    if (L.p > 1) pair = L.p > 8 ? [best(0, 4), best(7, L.p)] : [0, L.p - 1];
+    if (L.p > 1) pair = L.p > 8 ? [best(0, 4), best(4, Math.min(12, L.p))] : [0, L.p - 1];
   }
   const spot = (w) => [w[pair[0]], w[pair[1]]], path = [], known = E ? E.s.filter((v) => v > 1e-9 * E.s[0]) : null;
   let box = null;
   const times = Array.from({ length: 61 }, (_, k) => T * (k / 60) ** 4);
   return {
     line,
-    rows: () => ({ points: { x: R.x, y: R.y, c }, axes: { x: 'x', y: 'y' } }),
+    rows: () => ({ title: 'Rows and curve', points: { x: R.x, y: R.y, c }, axes: { x: 'x', y: 'y' } }),
     curves: (...list) => [...truth, ...list],
     shares(time, rounds) {
       const k = known.length, x1 = Float64Array.from({ length: k }, (_, i) => i + 1), steps = rounds !== null;
@@ -130,7 +130,7 @@ function painter(R, L, E, { way, rate, T, real }) {
         ],
       };
     },
-    flow(w, whole) {
+    flow(w, whole, aside) {                              // aside: the kept weights, beside the path of the steps
       if (!pair) return undefined;
       const [a, b] = pair, now = spot(w), walk = times.map((t) => spot(E.flow(t))), rope = times.map((t) => spot(t > 0 ? E.ridge(1 / t) : new Float64Array(L.p)));
       if (!box) {
@@ -138,12 +138,12 @@ function painter(R, L, E, { way, rate, T, real }) {
         box = { x: [r.x0, r.x1], y: [r.y0, r.y1] };
       }
       const inside = ([u, v]) => [Math.min(box.x[1], Math.max(box.x[0], u)), Math.min(box.y[1], Math.max(box.y[0], v))], g = E.flow(1e12), { H } = E, p = L.p;
-      path.push(inside(now));
+      if (!aside) path.push(inside(now));
       const paths = [{ points: walk, tone: 'quiet', label: 'gradient flow', dash: true }, { points: rope, tone: 'c', label: 'ridge, λ from strong to weak', dash: true }, { points: path.slice(), tone: 'main', label: way === 'flow' ? 'the flow so far' : 'the steps' }];
       if (real) paths.push({ points: [[real[a], real[b]], [real[a] + 1e-4 * (box.x[1] - box.x[0]), real[b]]], tone: 'good', label: 'true weights' });
       return {
         ...(whole ? { title: 'Two weights', ...box, axes: { x: `weight of wave ${a + 1}`, y: `weight of wave ${b + 1}` }, arrows: flowOf((u, v) => { const q = u - g[a], r = v - g[b]; return [-(H[a * p + a] * q + H[a * p + b] * r), -(H[b * p + a] * q + H[b * p + b] * r)]; }, box) } : {}),
-        at: path[path.length - 1], paths,
+        at: inside(now), paths,
       };
     },
   };
@@ -173,10 +173,10 @@ function* learn(input, R) {
   };
   const extra = {};
   const values = (m, curve = null) => { const e = curve && error(curve); return { loss: m.loss, held: m.held, ...(e === null || curve === null ? {} : { newRows: e }), waited }; };
-  const views = (round, curve, whole = false, more = []) => clean({
+  const views = (round, curve, whole = false, more = [], aside = false) => clean({
     plane: { ...(whole ? paint.rows() : {}), lines: paint.curves(...more, { points: paint.line(curve), tone: 'main', label: 'the model' }) },
     series: net ? undefined : paint.shares(unit * round, way === 'descent' ? round : null),
-    flow: net ? undefined : paint.flow(L.w, whole),
+    flow: net ? undefined : paint.flow(L.w, whole, aside),
   });
   const curve0 = L.curve();
   if (yield look
@@ -206,10 +206,11 @@ function* learn(input, R) {
   const was = Float64Array.from(L.w), kindOfStop = lost ? 'lost' : stopped ? 'patience' : 'rounds';
   L.w.set(kept);
   const good = measure(), goodCurve = L.curve(), goodError = error(goodCurve);
+  let last = look ? L.curve(was) : null;                 // the curve of the last round, the picture of the two errors ends with it
   Object.assign(extra, { trainBest: good.loss, ...(goodError === null ? {} : { newRowsBest: goodError }) });
   if (ended) return state(stopped);
   if (look && stopped) {
-    ended = yield { phase: 'back', step: stopped, of: rounds, eq: 'patience', put: { k: stopped, 'k^*': at, P: patience }, values: { ...values(good, goodCurve), waited }, say: `${patience} rounds without a new best. Training stops, and the weights of round ${at} come back: held-out error ${say(best)}.`, views: views(at, goodCurve) };
+    ended = yield { phase: 'back', step: stopped, of: rounds, eq: 'patience', put: { k: stopped, 'k^*': at, P: patience }, values: values(now, L.curve(was)), say: `${patience} rounds without a new best. Training stops, and the weights of round ${at} come back: held-out error ${say(best)}.`, views: views(at, goodCurve, false, [], true) };
     if (ended) return state(stopped);
   }
   /* what would have come: the same training goes on from where it stood, only to compare */
@@ -228,17 +229,17 @@ function* learn(input, R) {
           : { phase: 'beyond', step: round, of: rounds, values: values(now) };
       }
     }
-    const e = error(L.curve());
+    const e = error(last = L.curve());
     Object.assign(extra, { trainEnd: now.loss, heldEnd: now.held, ...(e === null ? {} : { newRowsEnd: e }) });
   }
   const end = { ...extra }, text = lost && !stopped ? `The steps are too long, the error grows without end. The weights of round ${at} are kept, held-out error ${say(best)}.`
     : end.newRowsEnd !== undefined ? `Error on new rows: ${say(end.newRowsBest)} with the weights of round ${at}, ${say(end.newRowsEnd)} after all ${round} rounds. The noise alone is ${say(R.sigma ** 2)}.`
       : end.heldEnd !== undefined ? `Held-out error: ${say(best)} with the weights of round ${at}, ${say(end.heldEnd)} after all ${round} rounds.`
         : `The best held-out error is ${say(best)}, in round ${at}. ${stopped ? `Training stopped in round ${stopped}.` : `The rounds ended before ${patience} had passed without a new best.`}`;
-  waited = 0;
+  waited = 0; L.w.set(kept);
   yield look
-    ? { phase: 'done', step: rounds, of: rounds, eq: 'patience', put: { 'k^*': at, P: patience }, values: values(good, goodCurve), say: text, views: views(at, goodCurve) }
-    : { phase: 'done', step: rounds, of: rounds, values: values(good) };
+    ? { phase: 'done', step: rounds, of: rounds, eq: 'patience', put: { 'k^*': at, P: patience }, values: values(now, last), say: text, views: views(at, goodCurve, false, [], true) }
+    : { phase: 'done', step: rounds, of: rounds, values: values(now) };
   return { ...state(stopped), end: kindOfStop };
 }
 
@@ -254,23 +255,24 @@ function* compare(input, R) {
     ? { phase: 'start', step: 0, of, say: `${R.learn.length} rows to learn from, ${R.ht.length} are held back. At time 0 all ${L.p} weights are 0 and the curve is flat at ${say(L.base)}.`, eq: 'objective', put: { n: R.learn.length, p: L.p }, values: { loss: L.train(kept), held: L.held(kept), gap: 0 }, views: clean({ plane: { ...paint.rows(), lines: paint.curves({ points: paint.line(zero), tone: 'main', label: 'the flow' }) }, series: paint.shares(0, null), flow: paint.flow(kept, true) }) }
     : { phase: 'start', step: 0, of, values: { loss: L.train(kept), held: L.held(kept), gap: 0 } }) return pack();
   let most = 0;
+  let ending = {};
   for (let k = 1; k <= of; k++) {
     const t = 10 ** (low + ((high - low) * (k - 1)) / (of - 1)), w = E.flow(t), r = E.ridge(1 / t), cw = L.curve(w), cr = L.curve(r), held = L.held(w), other = L.held(r), gap = Math.sqrt(meanSquare(cw, cr));
     table.time.push(t); table.flowHeld.push(held); table.ridgeHeld.push(other); table.gap.push(gap);
     if (R.truth) { table.flowNew.push(error(cw)); table.ridgeNew.push(error(cr)); }
     if (held < best) { best = held; at = t; kept = w; }
     if (other < ridgeBest) { ridgeBest = other; ridgeAt = 1 / t; }
-    most = Math.max(most, gap);
+    most = Math.max(most, gap); ending = { loss: L.train(w), held, gap };
     if (yield look
-      ? { phase: 'compare', step: k, of, eq: k % 2 ? 'shares' : 'both', put: k % 2 ? { t: say(t), lambda: say(1 / t) } : { t: say(t) }, values: { loss: L.train(w), held, gap },
+      ? { phase: 'compare', step: k, of, eq: k % 2 ? 'shares' : 'both', put: k % 2 ? { t: say(t), lambda: say(1 / t) } : { t: say(t) }, values: ending,
         say: `Time ${say(t)}: held-out error ${say(held)}. Ridge with λ = 1/${say(t)} = ${say(1 / t)} has ${say(other)}. The two curves are ${say(gap)} apart.`,
         views: clean({ plane: { lines: paint.curves({ points: paint.line(cw), tone: 'main', label: 'the flow' }, { points: paint.line(cr), tone: 'c', label: 'ridge, λ = 1/t', dash: true }) }, series: paint.shares(t, null), flow: paint.flow(w, false) }) }
-      : { phase: 'compare', step: k, of, values: { loss: L.train(w), held, gap } }) return pack();
+      : { phase: 'compare', step: k, of, values: ending }) return pack();
   }
   yield look
-    ? { phase: 'done', step: of, of, eq: 'both', put: { t: say(at) }, values: { loss: L.train(kept), held: best, gap: most }, say: `Lowest held-out error: ${say(best)} when the flow stops at ${say(at)}, ${say(ridgeBest)} for ridge with λ = ${say(ridgeAt)}. The curves were at most ${say(most)} apart.`,
-      views: clean({ plane: { lines: paint.curves({ points: paint.line(L.curve(kept)), tone: 'main', label: 'the flow' }, { points: paint.line(L.curve(E.ridge(ridgeAt))), tone: 'c', label: 'best ridge', dash: true }) }, series: paint.shares(at, null), flow: paint.flow(kept, false) }) }
-    : { phase: 'done', step: of, of, values: { loss: L.train(kept), held: best, gap: most } };
+    ? { phase: 'done', step: of, of, eq: 'both', put: { t: say(at) }, values: ending, say: `Lowest held-out error: ${say(best)} when the flow stops at ${say(at)}, ${say(ridgeBest)} for ridge with λ = ${say(ridgeAt)}. The curves were at most ${say(most)} apart.`,
+      views: clean({ plane: { lines: paint.curves({ points: paint.line(L.curve(kept)), tone: 'main', label: 'the flow' }, { points: paint.line(L.curve(E.ridge(ridgeAt))), tone: 'c', label: 'best ridge', dash: true }) }, series: paint.shares(at, null), flow: paint.flow(kept, false, true) }) }
+    : { phase: 'done', step: of, of, values: ending };
   return pack();
 }
 

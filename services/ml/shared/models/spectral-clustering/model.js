@@ -171,7 +171,7 @@ function* train({ X, n, d, columns, params, way, rng, show, look }) {
   for (let i = 1; i < n; i++) { if (degree[i] > degree[most]) most = i; if (degree[i] < degree[least]) least = i; }
   step++;
   if (yield {
-    phase: 'degree', step, of, eq: 'laplacian', put: { i: most + 1, d_i: say(degree[most]) }, values: first,
+    phase: 'degree', step, of, eq: 'degree', put: { i: most + 1, d_i: say(degree[most]) }, values: first,
     say: `Row ${most + 1} has the greatest degree, ${say(degree[most])}, and row ${least + 1} the smallest, ${say(degree[least])}. The graph ${c === 1 ? 'hangs together' : `has ${c} separate parts`}.`,
     views: { plane: { points: paint.shade(degree), links: paint.links(Infinity) } },
   }) return half;

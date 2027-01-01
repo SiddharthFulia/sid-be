@@ -2,7 +2,8 @@
 // heavier, and the trees vote, better ones louder. Ways: whole votes, shares of the classes as votes, or rows drawn by their weight.
 import { split, take, takeRows } from '../../core/data.js';
 import { flowOf, say, thin } from '../../core/fit.js';
-import { addAnswers, grow, leavesOf, openTree, packTree, tableOf } from '../_trees/grow.js';
+import { addAnswers, grow, leavesOf, openTree, packTree } from '../_trees/grow.js';
+import { tableFor } from '../_boost/boost.js';
 import { painter } from '../_boost/paint.js';
 import { treeView } from '../_boost/tree-view.js';
 
@@ -72,7 +73,7 @@ function* train({ X: whole, y: truth, n: rowsAll, d, classes, names, columns, ta
   const w = new Float64Array(n).fill(1 / n), S = new Float64Array(n * K), Sh = new Float64Array(nh * K), state = { trees: [], K, d, best: 0 }, draws = rng.fork('draw');
   const heavy = n * d > 20000, steps = of + 1, floor = 1 / (2 * n);
   let values = { loss: 1, error: wrongShare(S, y, n, K), ...(nh ? { errorHeld: wrongShare(Sh, yh, nh, K) } : {}) }, over = false, top = 0, best = nh ? values.errorHeld : values.error, all = 0, kept = null;
-  const course = { train: [values.error], held: nh ? [values.errorHeld] : null };
+  const course = { all: [values], train: [values.error], held: nh ? [values.errorHeld] : null };
   const draw = look ? pictures({ X, y, n, d, K, names, columns, target, show, of }) : null, keep = look ? thin(of, 76) : null;
   if (look) {
     kept = Float64Array.from(draw.paint.sum);
@@ -81,7 +82,8 @@ function* train({ X: whole, y: truth, n: rowsAll, d, classes, names, columns, ta
       views: { plane: { title: 'All votes', ...draw.points(), ...draw.paint.sumView(draw.loss) }, 'plane:weights': draw.vote(w), series: draw.errors(course.train, course.held, 0), flow: draw.flow(true), 'series:margin': draw.margins(S, 0).view, tree: { title: 'New tree', nodes: [{ id: 0, label: 'no tree yet', n }] } },
     };
   } else over = yield { phase: 'start', step: 0, of: steps, values };
-  const table = tableOf(X, n, d, { bins: n > 20000 ? 255 : 0 }), options = { depth };
+  const table = yield* tableFor(X, n, d, n > 20000 ? 255 : 0, look ? null : () => ({ phase: 'start', step: 0, of: steps, values })), options = { depth };
+  if (!table) over = true;
   let why = null;
   for (let round = 1; round <= of && !over && !why; round++) {
     const close = look && round <= 4, shown = look && (close || keep(round) || round === of);
@@ -136,7 +138,7 @@ function* train({ X: whole, y: truth, n: rowsAll, d, classes, names, columns, ta
     addAnswers(tree, X, n, S, 1); if (nh) addAnswers(tree, Xh, nh, Sh, 1);
     state.trees.push(tree); all += span;
     values = { loss: Math.min(1e300, expLoss(S, y, n, K)), error: wrongShare(S, y, n, K), ...(nh ? { errorHeld: wrongShare(Sh, yh, nh, K) } : {}), weak: error };
-    course.train.push(values.error); course.held?.push(values.errorHeld);
+    course.all.push(values); course.train.push(values.error); course.held?.push(values.errorHeld);
     const judge = nh ? values.errorHeld : values.error;
     if (judge < best) { best = judge; top = round; }
     if (error <= 0) why = { say: `Tree ${round} makes no error at all. Nothing is left to weigh, so the training ends.`, e: error };
@@ -149,7 +151,7 @@ function* train({ X: whole, y: truth, n: rowsAll, d, classes, names, columns, ta
     for (let i = 1; i < n; i++) if (w[i] > w[heavyRow]) heavyRow = i;
     over = yield {
       phase: 'weigh', step: round, of: steps, values, eq: way === 'shares' ? 'loss' : 'weigh', put: way === 'shares' ? { K } : { '\\alpha_m': say(alpha), w_i: say(w[heavyRow]) },
-      say: `Round ${round}: row ${numbers[heavyRow] + 1} is now the heaviest, ${say(w[heavyRow] * n)} times the usual weight. All trees together are wrong on ${say(values.error * 100)} % of the rows.`,
+      say: `Round ${round}: ${w[heavyRow] * n < 1.0005 ? 'all rows still weigh the same' : `row ${numbers[heavyRow] + 1} is now the heaviest, ${say(w[heavyRow] * n)} times the usual weight`}. All trees together are wrong on ${say(values.error * 100)} % of the rows.`,
       views: {
         plane: draw.paint.sumView(draw.loss), 'plane:weights': close ? draw.weights(w, heavyRow) : draw.vote(w, draw.alone(tree), heavyRow), series: draw.errors(course.train, course.held, top), 'series:margin': draw.margins(S, all).view,
         ...(close ? {} : { tree: draw.tree(tree, `Tree ${round}`), ...(way === 'shares' ? {} : { flow: draw.flow(false, error, alpha) }) }),
@@ -160,7 +162,7 @@ function* train({ X: whole, y: truth, n: rowsAll, d, classes, names, columns, ta
   state.best = top;
   if (!grown) state.trees.push(lonely(y, n, K, d));
   if (drop) state.trees.length = top;
-  const end = { phase: 'done', step: Math.min(steps, grown + 1), of: steps, values: drop ? { ...values, error: course.train[top], errorHeld: course.held[top] } : values };
+  const end = { phase: 'done', step: Math.min(steps, grown + 1), of: steps, values: drop ? course.all[top] : values };
   if (look) {
     if (drop) draw.paint.sum.set(kept);
     const m = draw.margins(S, all);

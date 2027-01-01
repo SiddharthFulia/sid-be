@@ -246,30 +246,31 @@ function prepare({ params, way, rng, data }) {
 function painter({ E, s, inside, start, side, measured }) {
   const two = E.d === 2, names = { x: 'time', y: two ? 'place' : 'swing' }, W = two ? 48 : 161, H = two ? 32 : 1, box = two ? [0, E.T, ...E.x] : null;
   const G = two ? every(E, W, H, (j, i) => [E.x[0] + ((i + 0.5) / H) * (E.x[1] - E.x[0]), ((j + 0.5) / W) * E.T]) : { x: null, t: Float64Array.from({ length: W }, (_, i) => (i / (W - 1)) * E.T) };
-  const edge = two ? [start, side] : [], more = measured ? [measured] : [], size = inside.t.length, seen = Math.min(size, 600);
-  const join = (f) => Float64Array.from([...f(inside, 0).subarray(0, seen), ...edge.flatMap((l) => [...f(l, 1)]), ...more.flatMap((l) => [...f(l, 2)])]), kind = join((l, k) => new Float64Array(l.t.length).fill(k));
+  const more = measured ? [measured] : [], size = inside.t.length, seen = Math.min(size, 600), known = two ? [start, side, ...more] : [start, ...more];            // what is drawn into the solution: the places with a known value
+  const join = (f) => Float64Array.from(known.flatMap((l) => [...f(l).subarray(0, 600)])), kind = Float64Array.from(known.flatMap((l) => Array(Math.min(600, l.t.length)).fill(l === measured ? 2 : 1)));
   const field = (v) => ({ w: W, h: H, x0: 0, x1: E.T, y0: E.x[0], y1: E.x[1], v });
   const profileX = Float64Array.from({ length: 61 }, (_, i) => E.x[0] + (i / 60) * (E.x[1] - E.x[0])), times = [0, 0.25, 1].map((v) => v * E.T), three = two ? { x: Float64Array.from([...profileX, ...profileX, ...profileX]), t: Float64Array.from({ length: 183 }, (_, i) => times[Math.floor(i / 61)]) } : null;
   const line = (u) => Array.from(G.t, (t, i) => [t, u[i]]), right = two ? null : line(Float64Array.from(G.t, (t) => E.exact(0, t, s.truth, s.w)));
   const lines = (u) => times.map((t, k) => ({ label: `net, time ${say(t)}`, y: Float32Array.from(u.subarray(61 * k, 61 * k + 61)), tone: 'main' }));
   return function draw(P, parts, weight) {
-    const all = look(s, G, true), here = look(s, inside, true), r = Float32Array.from(all.r, Math.abs), at = Float64Array.from(here.r, Math.abs), views = {};
-    const sized = new Float32Array(kind.length); { let mean = 0; for (const v of at) mean += v / size; sized.fill(mean); for (let i = 0; i < seen; i++) sized[i] = at[i]; }
+    const all = look(s, G, true), here = look(s, inside, true), r = Float32Array.from(all.r, Math.abs), sized = Float32Array.from(here.r.subarray(0, seen), Math.abs), views = {};
     if (two) {
-      const points = P ? { x: join((l) => l.t), y: join((l) => l.x), c: kind, size: sized } : { size: sized };
-      views.plane = { ...(P === 'first' ? { title: 'The net over place and time', axes: names, box } : {}), points, field: field(Float32Array.from(all.u)) };
+      const points = P ? { x: inside.t.slice(0, seen), y: inside.x.slice(0, seen), c: new Float64Array(seen), size: sized } : { size: sized }, v = Float32Array.from(all.u), [low, high] = v.reduce(([a, b], w) => [Math.min(a, w), Math.max(b, w)], [0, 0]);
+      if (low > -0.03 * high) for (let i = 0; i < v.length; i++) v[i] = Math.max(0, v[i]);                                       // a trace below 0 would get the other colour
+      views.plane = { ...(P === 'first' ? { title: 'The net over place and time', axes: names, box, points: { x: join((l) => l.t), y: join((l) => l.x), c: kind } } : {}), field: field(v) };
       let most = 0; for (const v of r) most += v / r.length;
       views['plane:wrong'] = { ...(P === 'first' ? { title: 'Residual', axes: names, box } : {}), points, field: field(r.map((v) => Math.min(v, 6 * most))) };
       const u = look(s, three).u;
       views.series = P === 'first' ? { title: 'Three moments', x: profileX, axes: { x: 'place', y: 'value' }, lines: [...lines(u), ...times.map((t) => ({ label: `true, time ${say(t)}`, y: Float32Array.from(profileX, (x) => E.exact(x, t, s.truth)), tone: 'good', dash: true }))] } : { lines: lines(u) };
     } else {
-      const k = 1 / (s.w * s.w), dots = (u) => ({ x: join((l) => l.t), y: Float64Array.from([...u.subarray(0, seen), ...more.flatMap((l) => [...l.u])]), c: kind, size: sized });
-      views.plane = { ...(P === 'first' ? { title: 'The swing: net and truth', axes: names } : {}), points: dots(here.u), lines: [{ points: right, tone: 'good', dash: true, label: 'true' }, { points: line(all.u), tone: 'main', label: 'net' }] };
-      views['plane:wrong'] = { ...(P === 'first' ? { title: 'Residual', axes: { x: 'time', y: 'residual' } } : {}), points: { ...dots(here.r), x: Float64Array.from(inside.t.subarray(0, seen)), y: here.r.slice(0, seen), c: new Float64Array(seen), size: sized.slice(0, seen) }, lines: [{ points: line(all.r), tone: 'bad', label: 'residual' }] };
+      const k = 1 / (s.w * s.w), dots = { x: join((l) => l.t), y: join((l) => l.u), c: kind };
+      views.plane = { ...(P === 'first' ? { title: 'The swing: net and truth', axes: names, box: [0, E.T, -1.2, 1.2] } : {}), points: dots, lines: [{ points: right, tone: 'good', dash: true, label: 'true' }, { points: line(all.u), tone: 'main', label: 'net' }] };
+      views['plane:wrong'] = { ...(P === 'first' ? { title: 'Residual', axes: { x: 'time', y: 'residual' } } : {}), points: { x: inside.t.slice(0, seen), y: here.r.slice(0, seen), c: new Float64Array(seen), size: sized }, lines: [{ points: line(all.r), tone: 'bad', label: 'residual' }] };
       views.series = { ...(P === 'first' ? { title: 'Terms, sum 0', x: G.t, axes: { x: 'time', y: 'share' } } : {}), lines: [{ label: 'bend', y: Float32Array.from(all.uaa, (v) => v * k), tone: 'a' }, { label: 'friction', y: Float32Array.from(all.ua, (v) => v * k * s.c), tone: 'b' }, { label: 'pull back', y: Float32Array.from(all.u), tone: 'c' }] };
     }
     const items = [{ label: 'equation', value: parts.equation, tone: 'a' }, ...(s.hard ? [] : [{ label: 'start', value: weight.start * parts.start, tone: 'b' }, ...(two ? [{ label: 'border', value: weight.border * parts.border, tone: 'c' }] : [])]), ...(measured ? [{ label: 'measured', value: weight.start * parts.measured, tone: 'd' }] : [])];
-    views['bars:parts'] = { ...(P === 'first' ? { title: 'Parts of the loss' } : {}), items };
+    const sum = items.reduce((v, i) => v + i.value, 0) || 1;
+    views['bars:parts'] = { ...(P === 'first' ? { title: 'Shares of the loss', limit: 1 } : {}), items: items.map((i) => ({ ...i, value: i.value / sum })) };
     return views;
   };
 }
@@ -296,7 +297,7 @@ function* train(input) {
       value = part(theta, grad);
       const one = { x: inside.x?.slice(0, 1) ?? null, t: inside.t.slice(0, 1) }, v = look(s, one, true), base = { step: round - 1, of: rounds, values: values() }, two = E.d === 2;
       if (yield { ...base, phase: 'points', say: `The equation is asked at ${points} points inside${s.hard ? '. Start and border are built into the net' : two ? `, the start at ${params.edge} and the border at ${2 * Math.max(1, params.edge >> 1)}` : ', the start at one'}${measured ? `. ${params.measured} values were measured` : ''}.`, eq: 'sampling', put: { n: points } }) return s;
-      if (yield { ...base, phase: 'residual', say: `${two ? `At place ${say(one.x[0])} and time ${say(one.t[0])}` : `At time ${say(one.t[0])}`} the net gives ${say(v.u[0])}. Put into the equation, ${say(v.r[0])} is left over, and it should be 0.`, eq: 'taylor', put: two ? { u: say(v.u[0]), u_x: say(v.ua[0]), 'u_{xx}': say(v.uaa[0]), u_t: say(v.ub[0]), r: say(v.r[0]) } : { u: say(v.u[0]), u_t: say(v.ua[0]), 'u_{tt}': say(v.uaa[0]), r: say(v.r[0]) } }) return s;
+      if (yield { ...base, phase: 'residual', say: `${two ? `At place ${say(one.x[0])} and time ${say(one.t[0])}` : `At time ${say(one.t[0])}`} the net gives ${say(v.u[0])}. Put into the equation, ${say(v.r[0])} is left over, and it should be 0.`, eq: 'residual', put: two ? { u: say(v.u[0]), u_x: say(v.ua[0]), 'u_{xx}': say(v.uaa[0]), u_t: say(v.ub[0]), r: say(v.r[0]) } : { u: say(v.u[0]), u_t: say(v.ua[0]), 'u_{tt}': say(v.uaa[0]), r: say(v.r[0]) } }) return s;
       if (yield { ...base, phase: 'parts', say: `The parts of the loss: equation ${say(parts.equation)}${s.hard ? '. Start and border hold by themselves' : `, start ${say(parts.start)}${two ? `, border ${say(parts.border)}` : ''}`}${measured ? `, measured ${say(parts.measured)}` : ''}.`, eq: s.hard ? 'hard' : s.looks ? 'unknown' : 'objective', put: s.looks ? { L: say(value), c: say(s.c) } : s.hard ? { r: say(v.r[0]) } : { L: say(value) } }) return s;
     }
     old.set(theta);
@@ -338,7 +339,7 @@ const predict = (s, X, n) => { const two = equationOf(s).d === 2 && X.length ===
 
 export default {
   slug: 'physics-informed-network',
-  task: 'simulation',
+  task: 'lesson',
   needs: null,
   worlds: [
     { id: 'heat', title: 'Heat in a rod', about: 'A rod with warm and cool places, both ends kept at 0. The heat spreads and leaves.', kind: 'equation', equation: 'u_t = c\\,u_{xx}' },

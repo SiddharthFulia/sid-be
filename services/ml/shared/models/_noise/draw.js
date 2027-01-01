@@ -72,14 +72,14 @@ export function painter({ n, d, columns, classes, y, show }, { Z, mean, scale },
           let top = 1e-9;
           for (const q of v) if (q > top) top = q;
           for (let o = 0; o < v.length; o++) values[at + o] = Math.round(255 * Math.sqrt(v[o] / top));
-          return { title: 'Above: rows into noise. Below: noise into new rows', w: side, h: side, count: 2 * half, cols: half, values: values.slice() };
+          return { title: 'Into noise, and back', w: side, h: side, count: 2 * half, cols: half, values: values.slice() };
         },
       };
     },
     spot: (x, q) => [place(x, q * d, 0) * unit[0] + zero[0], place(x, q * d, 1) * unit[1] + zero[1]],
     /** The first rows as pictures, grey from 0 to 255. */
     pictures(x, k, most) {
-      const size = d, list = Math.min(k, 20), values = new Uint8Array(list * size);
+      const size = d, list = Math.min(k, 40), values = new Uint8Array(list * size);
       for (let o = 0; o < values.length; o++) { const v = (x[o] * scale[o % d] + mean[o % d]) / most; values[o] = Math.max(0, Math.min(255, Math.round(255 * v))); }
       return { w: picture[1], h: picture[0], count: list, cols: 10, values };
     },

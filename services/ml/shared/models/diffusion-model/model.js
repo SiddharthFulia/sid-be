@@ -7,6 +7,7 @@ import { makeRng } from '../../core/rng.js';
 import { boundOf, carried, energy, energyTo, frameOf, groupsField, makeGuess, makeLearner, rowsField, weightsOf } from '../_noise/field.js';
 import { painter, sheet } from '../_noise/draw.js';
 import { closeUp, examCost, examOf, fillerOf, missOf, nearest } from '../_noise/exam.js';
+import { piecesOf } from '../_noise/pieces.js';
 
 const DISSOLVE = 24, END = 0.01, MADE = 240, KNOWN = 2000;
 /** Rows made for the pictures: fewer when they have many columns. */
@@ -108,7 +109,7 @@ function* train({ X, y, n, d, classes, columns, params, way, rng, look, show, da
   const unit = 4 * weightsOf(d, width) + 40 * d + 300;
   let loss = exam.loss(), off = exam.off(), slope = 0, work = 0;
   const floor = exam.floor(), first = loss, valuesOf = (more) => ({ loss, ...(floor === null || !net ? {} : { floor }), ...(off === null ? {} : { off }), ...more });
-  const apart = energyTo(Z, n, d, count);
+  const apart = energyTo(Z, n, d, 400, true);
 
   /* rows into noise: the steps of the forward equation, which are known exactly */
   const m = look ? paint.count : 0, x = look ? Float64Array.from(paint.clean) : null, walks = look ? Array.from({ length: paint.walks }, (_, r) => [paint.spot(x, r)]) : null, film = look ? paint.film() : null;
@@ -116,7 +117,7 @@ function* train({ X, y, n, d, classes, columns, params, way, rng, look, show, da
   const images = (title, z, k, place) => (picture ? { pictures: { ...paint.pictures(z, k, s.most), title } } : { pictures: film.put(z, k, place) });
   if (yield look
     ? { phase: 'dissolve', step: 0, of, eq: 'forward', put: { t: 0 }, say: `${n} rows, not changed yet. From here on noise is mixed in, little by little, until nothing of them is left.`, values: valuesOf({ apart: 0 }),
-      views: { plane: paint.plane(x, m, 1, 0, { title: 'The rows over their density', c: paint.known, whole: true }), flow: paint.flow(pull(0.02), 'Going forward: a pull to the middle, and chance', walks, walks[0][0]), series: paint.series(x, m, 1, 0, true), ...images('Rows into noise', x, m, 0), 'bars:steps': compare(net ? 'before the training' : null) } }
+      views: { plane: paint.plane(x, m, 1, 0, { title: 'The rows over their density', c: paint.known, whole: true }), flow: paint.flow(pull(0.02), 'Forward: pull, chance', walks, walks[0][0]), series: paint.series(x, m, 1, 0, true), ...images('Rows into noise', x, m, 0), 'bars:steps': compare(net ? 'before the training' : null) } }
     : { phase: 'dissolve', step: 0, of, values: valuesOf() }) return s;
   if (look) for (let k = 1; k <= DISSOLVE; k++) {
     const A = k > 1 ? mixAt(schedule, (k - 1) / DISSOLVE) : { a: 1, s: 0 }, B = mixAt(schedule, k / DISSOLVE), r = B.a / A.a, w = Math.sqrt(Math.max(0, B.s * B.s - r * r * A.s * A.s));
@@ -124,7 +125,7 @@ function* train({ X, y, n, d, classes, columns, params, way, rng, look, show, da
     walks.forEach((p, i) => p.push(paint.spot(x, i)));
     if (yield { phase: 'dissolve', step: k, of, eq: k % 2 ? 'forward' : 'closed', put: k % 2 ? { t: say(B.t), '\\beta(t)': say(GROW[schedule].beta(B.t)) } : { t: say(B.t), '\\bar\\alpha_t': say(B.a * B.a) },
       say: `t = ${say(B.t, 2)}: a row still counts ${say(100 * B.a, 2)} % of itself, and the noise in it has the strength ${say(B.s, 2)}.`, values: valuesOf({ apart: apart(x, m) }),
-      views: { plane: paint.plane(x, m, B.a, B.s, { title: `The rows with noise, t = ${say(B.t, 2)}`, c: paint.known }), flow: paint.flow(pull(B.t), 'Going forward: a pull to the middle, and chance', walks, walks[0][k]), series: paint.series(x, m, B.a, B.s), ...images(`Rows into noise, t = ${say(B.t, 2)}`, x, m, 0.999 * k / DISSOLVE) } }) return s;
+      views: { plane: paint.plane(x, m, B.a, B.s, { title: `The rows with noise, t = ${say(B.t, 2)}`, c: paint.known }), flow: paint.flow(pull(B.t), 'Forward: pull, chance', walks, walks[0][k]), series: paint.series(x, m, B.a, B.s), ...images(`Rows into noise, t = ${say(B.t, 2)}`, x, m, 0.999 * k / DISSOLVE) } }) return s;
   }
 
   if (net) {
@@ -151,7 +152,7 @@ function* train({ X, y, n, d, classes, columns, params, way, rng, look, show, da
       const mix = mixAt(schedule, 0.25);
       if (yield { phase: 'learn', step, of, eq: 'loss', put: { L: say(loss) }, values: valuesOf({ apart: apart(z, count), slope }),
         say: `Step ${round}: the net misses the ${WORDS[way]} by ${say(loss)} on average, squared.${off === null ? '' : ` Its field is ${say(100 * off, 2)} % off the true one.`}${floor === null ? '' : ` The best possible is ${say(floor)}.`}`,
-        views: { plane: paint.plane(z, count, 1, 0, { title: 'What the net of this moment would make, in 5 steps' }), flow: paint.flow(against(mix), 'The learned field at t = 0.25: where more likely places are'), series: paint.series(z, count, 1, 0), ...(picture ? images('What the net of this moment would make, in 5 steps', z, count) : {}) } }) return s;
+        views: { plane: paint.plane(z, count, 1, 0, { title: 'What the net of this moment would make, in 5 steps' }), flow: paint.flow(against(mix), 'Learned field, t = 0.25'), series: paint.series(z, count, 1, 0), ...(picture ? images('What the net of this moment would make, in 5 steps', z, count) : {}) } }) return s;
       if (round === middle && round < rounds && (yield near(step, 'Half way'))) return s;
     }
     if (look && (yield near(DISSOLVE + rounds, 'After the training'))) return s;
@@ -161,7 +162,7 @@ function* train({ X, y, n, d, classes, columns, params, way, rng, look, show, da
   const steer = rng.fork('walk'), z = noiseOf(count, d, steer), shownBack = look ? thin(steps, 64) : () => false, trail = look ? Array.from({ length: paint.walks }, (_, r) => [paint.spot(z, r)]) : null, base = DISSOLVE + rounds, cost = count * (net ? 1.6 * weightsOf(d, width) + 400 : 3 * (rows.length + rows.length / d)) * (sampler === 'heun' ? 2 : 1);
   if (look) {
     if (yield { phase: 'back', step: base, of, eq: EQ[sampler], put: { t: 1 }, values: valuesOf({ apart: apart(z, count) }), say: `${count} points of pure noise. ${net ? 'The net' : 'The formula'} says for each of them which clean row it expects, and the walk back begins.`,
-      views: { plane: paint.plane(z, count, ...pairAt(1), { title: 'Pure noise, t = 1' }), flow: paint.flow(against(mixAt(schedule, 1)), 'The field at t = 1, and seven walks back', trail, trail[0][0]), series: paint.series(z, count, ...pairAt(1)), ...images('Pure noise, t = 1', z, count, 1) } }) return s;
+      views: { plane: paint.plane(z, count, ...pairAt(1), { title: 'Pure noise, t = 1' }), flow: paint.flow(against(mixAt(schedule, 1)), 'Field, 7 walks, t = 1', trail, trail[0][0]), series: paint.series(z, count, ...pairAt(1)), ...images('Pure noise, t = 1', z, count, 1) } }) return s;
   }
   let old = look ? z.slice(0, d) : null;
   for (const { k, now, next, C, jump } of walk(s, z, count, steer)) {
@@ -175,13 +176,13 @@ function* train({ X, y, n, d, classes, columns, params, way, rng, look, show, da
     const word = d <= 3 ? `(${Array.from(C.subarray(0, d), (v, j) => say(v * s.scale[j] + s.mean[j], 2)).join(', ')})` : `a row ${say(Math.sqrt(went), 2)} away`;
     if (yield { phase: 'back', step, of, eq: EQ[sampler], put: { t: say(now.t), '\\bar\\alpha_t': say(now.a * now.a), ...(jump > 0 ? { '\\tilde\\sigma_t': say(jump) } : {}) }, values: valuesOf({ apart: apart(z, count) }),
       say: d <= 3 ? `t = ${say(next.t, 2)}: for point 1 a clean row at ${word} is expected. It moves by ${say(Math.sqrt(went), 2)}${jump > 0 ? `, chance with the strength ${say(jump, 2)} included` : ', without chance'}.` : `t = ${say(next.t, 2)}: point 1 moves by ${say(Math.sqrt(went), 2)} towards the clean row that is expected${jump > 0 ? `, chance with the strength ${say(jump, 2)} included` : ''}.`,
-      views: { plane: paint.plane(z, count, next.a, next.s, { title: `New rows on the way, t = ${say(next.t, 2)}` }), flow: paint.flow(against(next.t > 0 ? next : now), `The field at t = ${say(next.t, 2)}, and seven walks back`, trail, trail[0].at(-1)), series: paint.series(z, count, next.a, next.s), ...images(`The way back, t = ${say(next.t, 2)}`, z, count, 1 + 0.999 * (steps - k + 1) / steps) } }) return s;
+      views: { plane: paint.plane(z, count, next.a, next.s, { title: `New rows on the way, t = ${say(next.t, 2)}` }), flow: paint.flow(against(next.t > 0 ? next : now), `Field, 7 walks, t = ${say(next.t, 2)}`, trail, trail[0].at(-1)), series: paint.series(z, count, next.a, next.s), ...images(`The way back, t = ${say(next.t, 2)}`, z, count, 1 + 0.999 * (steps - k + 1) / steps) } }) return s;
     old = z.slice(0, d);
   }
   s.made = z;
   const end = apart(z, count);
   yield look
-    ? { phase: 'done', step: of, of, eq: 'energy', put: { D: say(end) }, values: valuesOf({ apart: end }), say: net ? `${count} new rows, their energy distance to the data is ${say(end)}. ${nearest(z, count, Z, n, d)}` : `${count} new rows. ${nearest(z, count, Z, n, d)}`,
+    ? { phase: 'done', step: of, of, eq: 'energy', put: { D: end ? say(end) : 'about 0' }, values: valuesOf({ apart: end }), say: net ? `${count} new rows, ${end ? `their energy distance to the data is ${say(end)}` : 'too near the data for so few to show a distance'}. ${nearest(z, count, Z, n, d)}` : `${count} new rows. ${nearest(z, count, Z, n, d)}`,
       views: { plane: paint.plane(z, count, 1, 0, { title: 'New rows over the density of the old ones' }), series: paint.series(z, count, 1, 0), 'bars:steps': compare(null) } }
     : { phase: 'done', step: of, of, values: valuesOf({ apart: end }) };
   return s;
@@ -191,9 +192,9 @@ function* train({ X, y, n, d, classes, columns, params, way, rng, look, show, da
   function against(mix) { return (g, k, out) => { see(s, g, k, mix, new Float64Array(k * d), out); for (let q = 0; q < k * d; q++) out[q] = -out[q]; }; }
   /** How good the new rows are after 1, 2, 5, 10 and 25 steps, with chance and without. */
   function compare(when) {
-    const items = [], k = Math.min(count, 160), judge = makeRng('steps');
+    const items = [], k = d > 8 ? Math.min(count, 160) : 400, judge = makeRng('steps');
     for (const K of [1, 2, 5, 10, 25]) for (const how of ['ddim', 'ddpm']) items.push({ label: `${K} ${K === 1 ? 'step' : 'steps'}, ${how.toUpperCase()}`, value: apart(make(s, k, judge.fork('one cloud'), K, how), k), tone: how === 'ddim' ? 'a' : 'b' });
-    return { title: `Distance to the data by number of steps${when ? `, ${when}` : ''}`, items };
+    return { title: `Distance by steps${when ? `, ${when}` : ''}`, items };
   }
   /** One row, its noise, and what the net makes of it. */
   function near(step, when) {
@@ -201,7 +202,7 @@ function* train({ X, y, n, d, classes, columns, params, way, rng, look, show, da
     return {
       phase: 'guess', step, of, eq: 'loss', put: { t: 0.3, L: say(q.one) }, values: valuesOf({ slope }),
       say: d <= 3 ? `${when}: the noise in the marked row is ${q.true}, the net sees ${q.seen}. That is a miss of ${say(q.one)}, and ${say(q.all)} over all rows.` : `${when}: the net misses the ${d} numbers of noise in one row by ${say(q.one)} on average, squared, and by ${say(q.all)} over all rows.`,
-      views: { plane: { ...paint.plane(q.at, m, mix.a, mix.s, { title: 'Rows with noise at t = 0.3, and one guess', c: paint.known }), ...q.marks }, flow: paint.flow(against(mix), 'The field at t = 0.3'), series: paint.series(q.at, m, mix.a, mix.s) },
+      views: { plane: { ...paint.plane(q.at, m, mix.a, mix.s, { title: 'Rows with noise at t = 0.3, and one guess', c: paint.known }), ...q.marks }, flow: paint.flow(against(mix), 'Field, t = 0.3'), series: paint.series(q.at, m, mix.a, mix.s) },
     };
   }
 }
@@ -247,6 +248,11 @@ export default {
     return [asFunction(`mean squared miss of the ${WORDS[way]}`, s.guess.net, () => s.guess.loss(q.x, size, q.time, q.aim))];
   },
   train,
+  stream: piecesOf({
+    make: build, noiseOf, mixOf: (s) => (t) => mixAt(s.schedule, t), coefs: (s) => coefsOf(s.way), see: (...a) => see(...a),
+    sample(s, x, n) { for (const _ of walk(s, x, n, null, 5, 'ddim')); },                                                    // eslint-disable-line no-unused-vars
+    arrows: (s) => ({ title: 'Learned field, t = 0.25', push: (g, k, out) => { see(s, g, k, mixAt(s.schedule, 0.25), new Float64Array(k * s.d), out); for (let q = 0; q < k * s.d; q++) out[q] = -out[q]; } }),
+  }),
   predict,
   more: (s, m, rng) => more(s, m, rng),
   score(s, { X, n }) {

@@ -449,6 +449,7 @@ const stream = {
         for (let l = 0; l < 3; l++) { pinballAt(A, a, m, d, levels[l], s.lines[l], none); axpy(-s.rate / Math.sqrt(s.t), none, s.lines[l]); for (let j = 0; j < c; j++) s.mean[l][j] += ((s.lines[l][j] - s.mean[l][j]) * 4) / (s.t + 3); }
       }
     }
+    if (!fits && look) out.say = way === 'smooth' && last ? `Pass ${pass + 1}: all rows are in, and each line takes its Newton step.` : 'All rows of this part are held back for the test, so there is nothing new to learn from.';
     if (!fits) return out;
     out.values = { loss: (unit * (fits[0].loss + fits[1].loss + fits[2].loss)) / 3, tau: unit * fits[0].loss };
     if (!look) return out;

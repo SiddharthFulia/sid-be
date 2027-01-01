@@ -2,7 +2,7 @@
 // says how unsure it is. Two precisions rule it: α of the prior and β of the noise. They are given, or taken where the evidence is greatest.
 import { dot, eigSym, matMul, transpose } from '../../core/linalg.js';
 import { spread } from '../../core/data.js';
-import { fitTo, flowOf, say, sayPair, someRows, surfaceOf, thin } from '../../core/fit.js';
+import { fitTo, flowOf, readable, say, sayPair, someRows, surfaceOf, thin } from '../../core/fit.js';
 
 const LOG_TAU = Math.log(2 * Math.PI), LN10 = Math.log(10), LOW = 1e-8, HIGH = 1e8, MOST = 301;
 const inside = (v, low, high) => Math.min(high, Math.max(low, v)), short = (t, most = 24) => (t.length > most ? `${t.slice(0, most - 1)}…` : t);
@@ -185,7 +185,7 @@ function* rowByRow(input, s) {
     Q = m === n ? T : turned(mean);
     fresh = m;
     const [value, give] = slopeText(Q), views = paint.look(Q, alpha, beta);
-    if (yield { phase: 'row', step: m, of, say: `Row ${(input.data?.rows?.[r] ?? r) + 1}: ${short(target)} should be ${say(guess)}, give or take ${say(wide)}, and is ${say(y[r])}. The slope is now ${value}, give or take ${give}.`, eq: 'update', put: { 'm^\\top \\varphi': say(guess), y: say(y[r]) }, values: numbers(Q, Math.log(s.wide) - judge(Q, alpha, beta).evidence / m),
+    if (yield { phase: 'row', step: m, of, say: `Row ${readable((input.data?.rows?.[r] ?? r) + 1)}: ${short(target)} should be ${say(guess)}, give or take ${say(wide)}, and is ${say(y[r])}. The slope is now ${value}, give or take ${give}.`, eq: 'update', put: { 'm^\\top \\varphi': say(guess), y: say(y[r]) }, values: numbers(Q, Math.log(s.wide) - judge(Q, alpha, beta).evidence / m),
       views: { ...views, plane: { ...views.plane, points: { size: size.slice() }, lit: spot.has(r) ? [spot.get(r)] : null } } }) return end(T);
   }
   const state = end(T), values = numbers(T, Math.log(s.wide) - judge(T, alpha, beta).evidence / n);
@@ -201,7 +201,7 @@ function* band(state, paint, s, { step: from, of, values }) {
   const [x0, x1] = paint.box, D = s.D, places = [['At the left edge', x0], ['In the middle', s.mean[paint.i]], ['At the right edge', x1]], noise = s.wide / Math.sqrt(state.beta);
   for (let k = 0; k < 3; k++) {
     const [where, x] = places[k], phi = paint.place(x), y = paint.real(dot(phi, state.w, D)), own = s.wide * Math.sqrt(doubt(state.S, phi, D)), all = Math.hypot(own, noise);
-    if (yield { phase: 'band', step: from + k + 1, of, say: `${where}, ${short(paint.axes.x)} = ${say(x)}: ${say(y)}. Noise gives ${say(noise)}, doubt about the line ${say(own)}, together ${say(all)}.`, eq: 'predictive', put: { '\\beta': say(state.beta), '\\varphi^\\top S \\varphi': say((own / s.wide) ** 2) }, values,
+    if (yield { phase: 'band', step: from + k + 1, of, say: `${where}, ${short(paint.axes.x)} = ${say(x)}: ${say(y)}. Noise gives ${say(noise)}, doubt about the line ${say(own)}, together ${say(all)}.`, eq: 'predictive', put: { '1/\\beta': say(noise ** 2), '\\varphi^\\top S \\varphi': say(own ** 2) }, values,
       views: { plane: { lit: null, ...(k ? {} : { points: { size: null } }), marks: [{ x, y, label: `${say(y)} ± ${say(1.96 * all)}`, tone: 'd' }], links: [[x, y - 1.96 * all, x, y + 1.96 * all, 'd']] } } }) return;
   }
 }
@@ -216,10 +216,10 @@ function* climbing(input, s) {
   const values = () => ({ loss: lossOf(j), alpha, beta, gamma: j.gamma }), log = () => say(j.evidence - n * Math.log(s.wide), 4);
   const gain = (v) => (v >= 0 ? `The log evidence grows by ${say(v, 2)} to ` : `The log evidence falls by ${say(-v, 2)} to `);
   world.add(alpha, beta);
-  if (yield { phase: 'start', step: 0, of, say: `All ${n} rows are gathered in two small tables. Start with α = ${say(alpha)} and β = ${say(beta)}: the log evidence is ${log()}.`, eq: 'evidence', put: { '\\alpha': say(alpha), '\\beta': say(beta) }, values: values(), views: { ...paint.look(T, alpha, beta, true), ...world.views(true) } }) return stateOf(s, T, alpha, beta);
+  if (yield { phase: 'start', step: 0, of, say: `${n === 1 ? 'The only row is' : `All ${readable(n)} rows are`} gathered in two small tables. Start with α = ${say(alpha)} and β = ${say(beta)}: the log evidence is ${log()}.`, eq: 'evidence', put: { '\\alpha': say(alpha), '\\beta': say(beta) }, values: values(), views: { ...paint.look(T, alpha, beta, true), ...world.views(true) } }) return stateOf(s, T, alpha, beta);
   for (round = 1; round <= turns; round++) {
     const near = round <= 3 && fresh > 0.002;
-    if (near && (yield { phase: 'belief', step: round - 1, of, say: `With these precisions the rows decide ${say(j.gamma)} of the ${s.D} weights, the prior decides the rest. The squared error is ${say(j.error * s.wide * s.wide)}.`, eq: 'gamma', put: { '\\gamma': say(j.gamma), '\\alpha': say(alpha), '\\beta': say(beta) }, values: values(), views: paint.look(T, alpha, beta) })) return stateOf(s, T, alpha, beta);
+    if (near && (yield { phase: 'belief', step: round - 1, of, say: `With these precisions the rows decide ${say(j.gamma)} of the ${readable(s.D)} weights, the prior decides the rest. The squared error is ${say(j.error * s.wide * s.wide)}.`, eq: 'gamma', put: { '\\gamma': say(j.gamma), '\\alpha': say(alpha), '\\beta': say(beta) }, values: values(), views: paint.look(T, alpha, beta) })) return stateOf(s, T, alpha, beta);
     const old = [alpha, beta], was = j.evidence;
     [alpha, beta] = step(way, T, j, beta);
     fresh = Math.abs(Math.log(alpha / old[0])) + Math.abs(Math.log(beta / old[1]));
@@ -227,12 +227,12 @@ function* climbing(input, s) {
     world.add(alpha, beta);
     if (round < turns && !near && !(keep(round) && fresh > 1e-5)) continue;              // rounds in which nothing moves are not shown
     const end = round === turns && (alpha >= HIGH || beta >= HIGH) ? ' It stops at the limit.' : '';
-    if (yield { phase: 'precision', step: round, of, say: `Round ${round}: ${fresh > 1e-5 ? `α ${sayPair(old[0], alpha)}, β ${sayPair(old[1], beta)}. ${gain(j.evidence - was)}` : 'the two precisions hardly move any more. The log evidence is '}${log()}.${end}`, eq: way === 'em' ? 'em' : 'fixed', put: { '\\alpha': say(alpha), '\\beta': say(beta) }, values: values(), views: { ...paint.look(T, alpha, beta), ...world.views() } }) return stateOf(s, T, alpha, beta);
+    if (yield { phase: 'precision', step: round, of, say: `Round ${readable(round)}: ${fresh > 1e-5 ? `α ${sayPair(old[0], alpha)}, β ${sayPair(old[1], beta)}. ${gain(j.evidence - was)}` : 'the two precisions hardly move any more. The log evidence is '}${log()}.${end}`, eq: way === 'em' ? 'em' : 'fixed', put: { '\\alpha': say(alpha), '\\beta': say(beta) }, values: values(), views: { ...paint.look(T, alpha, beta), ...world.views() } }) return stateOf(s, T, alpha, beta);
   }
   const state = stateOf(s, T, alpha, beta);
   yield* band(state, paint, s, { step: turns, of, values: values() });
   const gap = goal.evidence - j.evidence;
-  yield { phase: 'done', step: of, of, say: `After ${turns} ${turns === 1 ? 'round' : 'rounds'} α = ${say(alpha)} and β = ${say(beta)}: noise of ${say(s.wide / Math.sqrt(beta))} in ${short(input.target)}. ${gap > 1e-6 ? `The top is ${say(gap)} higher.` : 'This is the top of the evidence.'}`, eq: 'evidence', put: { '\\alpha': say(alpha), '\\beta': say(beta) }, values: values(), views: world.views() };
+  yield { phase: 'done', step: of, of, say: `After ${readable(turns)} ${turns === 1 ? 'round' : 'rounds'} α = ${say(alpha)} and β = ${say(beta)}: noise of ${say(s.wide / Math.sqrt(beta))} in ${short(input.target)}. ${gap > 1e-6 ? `The top is ${say(gap)} higher.` : 'This is the top of the evidence.'}`, eq: 'evidence', put: { '\\alpha': say(alpha), '\\beta': say(beta) }, values: values(), views: world.views() };
   return state;
 }
 
@@ -275,16 +275,21 @@ function rescaled(s) {
 const stream = {
   passes: [1, 1], exact: true,
   rows: ({ d, params }) => [1, inside(Math.floor(1e8 / (1 + d * powersFor(d, params?.degree ?? 1)) ** 2), 64, 65536)],
-  begin: ({ d, params, way, stats }) => ({ way, params, up: 0, ...sums({ d, powers: powersFor(d, params.degree), mean: Float64Array.from(stats.mean), scale: Float64Array.from(stats.scale), middle: stats.target?.mean ?? 0, wide: stats.target?.scale || 1 }) }),
+  begin({ d, params, way, stats, columns, target, look, show, sample, rng }) {
+    const s = { way, params, up: 0, column: String(columns?.[0] ?? 'the first column'), ...sums({ d, powers: powersFor(d, params.degree), mean: Float64Array.from(stats.mean), scale: Float64Array.from(stats.scale), middle: stats.target?.mean ?? 0, wide: stats.target?.scale || 1 }) };
+    if (look && sample?.n && s.D <= 120) s.paint = painter({ X: sample.X, y: sample.y, n: sample.n, d, columns, target, show, rng }, s);
+    return s;
+  },
+  first: (s, { rows }) => ({ phase: 'start', values: {}, say: `${readable(rows)} rows come in pieces. Of all of them only two tables of sums are kept.`, eq: 'prior', put: { '\\alpha': say(s.params.alpha) }, ...(s.paint ? { views: s.paint.look(turned(s), s.params.alpha, s.params.beta, true) } : {}) }),
   piece(s, { X, y, n }, { look }) {
     for (let i = 0; i < n; i++) s.up += addRow(s, X, y, i);
-    if (!s.n || s.D > 120) return { phase: 'start', values: {}, ...(look ? { say: `${s.n} rows are in the two tables of sums.` } : {}) };
-    const { state, loss } = finish(rescaled(s), 'rows', s.params), out = { phase: 'start', values: { loss } }, k = 1, D = s.D;
-    return look ? { ...out, say: `${s.n} rows are in the sums. The first weight is ${say((state.wide / state.scale[0]) * state.w[k])}, give or take ${say((state.wide / state.scale[0]) * Math.sqrt(state.S[k * D + k]))}.`, eq: 'posterior' } : out;
+    if (!s.n || s.D > 120) return { phase: 'start', values: {}, ...(look ? { say: `${readable(s.n)} rows are in the two tables of sums.` } : {}) };
+    const { state, loss } = finish(rescaled(s), 'rows', s.params), out = { phase: 'start', values: { loss } }, D = s.D, tilt = state.wide / state.scale[0];
+    return look ? { ...out, say: `${readable(s.n)} rows are in the sums. With your precisions the slope of ${short(s.column)} is ${say(tilt * state.w[1])}, give or take ${say(tilt * Math.sqrt(state.S[D + 1]))}.`, eq: 'posterior', ...(s.paint ? { views: s.paint.look(turned(s), s.params.alpha, s.params.beta) } : {}) } : out;
   },
   end: (s) => finish(rescaled(s), s.way, s.params).state,
-  keep: ({ phi, ...s }) => s,
-  back: (s) => ({ ...s, phi: new Float64Array(s.D) }),
+  keep: ({ phi, paint, ...s }) => s,
+  back: (s, c) => ({ ...stream.begin(c), ...s }),
 };
 
 const triangle = (S, D) => { const out = []; for (let a = 0; a < D; a++) for (let b = a; b < D; b++) out.push(S[a * D + b]); return out; };

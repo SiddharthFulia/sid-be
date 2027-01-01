@@ -3,7 +3,7 @@
 // curvature), in how it chooses its cuts, and in what a leaf answers. Here is the walk, the two model.js say what is special.
 import { split, take, takeRows } from '../../core/data.js';
 import { say, sayPair, thin } from '../../core/fit.js';
-import { addAnswers, grower, leavesOf, packTree, openTree, tableOf } from '../_trees/grow.js';
+import { addAnswers, grower, leavesOf, packTree, openTree, tableSteps } from '../_trees/grow.js';
 import { lossOf } from './loss.js';
 import { flowFor } from './flow.js';
 import { painter } from './paint.js';
@@ -11,6 +11,7 @@ import { treeView } from './tree-view.js';
 
 const part = (v) => `${say(v * 100)} %`;
 const many = (n, one, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
+const when = (rounds) => (rounds ? `after ${many(rounds, 'round')}` : 'before the first tree');
 
 /** The scores of all rows: start + Σ of the trees. `upTo` rounds only, for the curve over the rounds. */
 export function scoresOf({ start, rounds, outs }, X, n, upTo = rounds.length) {
@@ -31,6 +32,12 @@ export function costOf({ n, d, classes, look }, { rounds, depth, leaves, bins, s
   const table = n * d * (bins ? 120 : 30 + 9 * Math.log2(n + 2)), tree = n * d * depth * (bins ? 15 : 42) + n * (90 + 12 * depth + (sorts ? 40 * Math.log2(n + 2) : 0)) + few * d * (bins ? 10 * Math.min(bins, n) + 300 : 200) + 6e4;
   const paint = look ? 2e7 + trees * 3072 * 40 + Math.min(rounds, 80) * 1.2e6 : 0;
   return { ops: 2e7 + 1.5 * (table + tree * trees * again + paint), bytes: 4e6 + Math.min(4e7, trees * n * 110) + n * d * (hold ? 8 : 0) + n * d * (bins ? 4 : 24) + n * K * 60 + n * 60 + trees * (4000 + few * 2 * 110) + (look ? 1.2e7 : 0) };
+}
+
+/** The table for all trees of a run. On large data it gives a sign of life after each column, and null when the run was stopped there. */
+export function* tableFor(X, n, d, bins, beat) {
+  const work = tableSteps(X, n, d, { bins });
+  for (;;) { const { done, value } = work.next(); if (done) return value; if (beat && n * d > 4e5 && (yield beat())) return null; }
 }
 
 /** One tree on the slopes of one score. Gives the tree with the answers of its leaves (rate not yet in them) and the leaf of every row. */
@@ -90,7 +97,8 @@ export function* boost({ X: whole, y: truth, n: rowsAll, d, classes, names, colu
     over = yield { phase: 'start', step: 0, of: steps, say: aim === 'number' ? `Before any tree every row gets ${say(start[0])}, the ${loss.id === 'squares' ? 'mean' : 'median'} of ${target}. The loss is ${say(values.loss)}.` : `Before any tree every row gets the shares of the ${classes} classes. The log loss is ${say(values.loss)}.`, eq: 'start', put: { F_0: Array.from(start, (v) => say(v)).join(', ') }, values, views: first };
   } else over = yield { phase: 'start', step: 0, of: steps, values };
 
-  const table = tableOf(X, n, d, { bins: how.bins }), chance = rng.fork('trees');
+  const table = yield* tableFor(X, n, d, how.bins, look ? null : () => ({ phase: 'start', step: 0, of: steps, values })), chance = rng.fork('trees');
+  if (!table) return state;
   if (!over && !look && heavy) over = yield { phase: 'start', step: 0, of: steps, values };
   const took = Math.max(1, Math.round(how.share * n)), used = Math.max(1, Math.round(how.columns * d));
   for (let round = 1; round <= of && !over; round++) {
@@ -143,7 +151,7 @@ export function* boost({ X: whole, y: truth, n: rowsAll, d, classes, names, colu
     tries.push(line);
     let low = 0;
     for (let i = 1; i < line.y.length; i++) if (line.y[i] < line.y[low]) low = i;
-    over = yield { phase: 'compare', step, of: steps, say: `With ${extra.name} ${t.label} the ${nh ? 'held-out' : 'training'} loss is lowest after ${many(low, 'round')}, at ${say(line.y[low])}.`, eq: extra.eq, put: { [extra.sign]: t.label }, values, views: { 'series:compare': compareView(extra, xs, tries, nh, loss) } };
+    over = yield { phase: 'compare', step, of: steps, say: `With ${extra.name} ${t.label} the ${nh ? 'held-out' : 'training'} loss is lowest ${when(low)}, at ${say(line.y[low])}.`, eq: extra.eq, put: { [extra.sign]: t.label }, values, views: { 'series:compare': compareView(extra, xs, tries, nh, loss) } };
     if (over) break;
   }
 
@@ -155,7 +163,7 @@ export function* boost({ X: whole, y: truth, n: rowsAll, d, classes, names, colu
   if (look) {
     if (drop) paint.sum.set(kept);
     Object.assign(end, {
-      say: drop ? `The held-out loss was lowest after ${many(top, 'round')}, at ${say(best)}. ${all - top === 1 ? 'The round after it is' : `The ${all - top} rounds after it are`} dropped.` : nh ? `All ${many(all, 'round')} are kept. The held-out loss was lowest after ${many(top, 'round')}, at ${say(best)}.` : `All ${many(all, 'round')} are kept. No rows were held out, so only the training loss is known: ${say(values.loss)}.`,
+      say: drop ? `The held-out loss was lowest ${when(top)}, at ${say(best)}. ${all - top === 1 ? 'The round after it is' : `The ${all - top} rounds after it are`} dropped.` : nh ? `${all === 1 ? 'The one round is' : `All ${all} rounds are`} kept. The held-out loss was lowest ${when(top)}, at ${say(best)}.` : `${all === 1 ? 'The one round is' : `All ${all} rounds are`} kept. No rows were held out, so only the training loss is known: ${say(values.loss)}.`,
       eq: 'best', put: { 'M^*': drop || nh ? top : all }, views: { plane: paint.sumView(loss), series: lines() },
     });
   }

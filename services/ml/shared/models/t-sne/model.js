@@ -57,7 +57,7 @@ function* train(input) {
   if (!look) { if (yield { phase: 'start', step: 0, of, values: now }) return end(); } else for (const frame of scene.opening(pairs, sum, now)) if (yield frame) return end();
 
   /* the walk */
-  const keep = look ? thin(rounds, full && n > 1000 ? 64 : 110) : null, slow = tree ? n * 2000 + 2e5 : n * n * 3, group = Math.max(1, Math.floor(1e8 / slow));
+  const keep = look ? thin(rounds, full && n > 1000 ? 40 : 110) : null, slow = tree ? n * 2000 + 2e5 : n * n * 3, group = Math.max(1, Math.floor(1e8 / slow));
   for (let t = 1; t <= rounds; t++) {
     const early = t <= first, strong = early ? params.squeeze : 1, step = (rate * n) / (4 * strong), mu = early ? 0.5 : 0.8, over = t === rounds, phase = over ? 'done' : early ? 'squeeze' : 'settle';
     if (t === first + 1) { speed.fill(0); gain.fill(1); }

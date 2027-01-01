@@ -1,11 +1,14 @@
 // Gaussian naive Bayes: one bell curve for each column and each class. A new row goes to the class under whose curves it fits best,
 // weighted by how frequent the class is. Nothing is searched for: counts, means and spreads are the whole training.
 import { spread, standardise } from '../../core/data.js';
-import { columnsOf, fieldOf, fitTo, flowOf, say, sayPair, someRows, thin } from '../../core/fit.js';
+import { columnsOf, fieldOf, fitTo, flowOf, readable, say, sayPair, someRows, thin } from '../../core/fit.js';
 
 const LOG_TAU = Math.log(2 * Math.PI), TONES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
 /** A value of a column with as many digits as the spread of the column makes sensible. */
-const fine = (v, spread, more = 0) => { const d = Math.ceil(1 - Math.log10(spread || Math.abs(v) || 1)) + more; return d > 5 || Math.abs(v) >= 1e9 ? say(v, 2) : String(Number(v.toFixed(Math.max(0, d)))); };
+const fine = (v, spread, more = 0) => { const d = Math.ceil(1 - Math.log10(spread || Math.abs(v) || 1)) + more; return d > 5 || Math.abs(v) >= 1e9 ? say(v, 2) : readable(Number(v.toFixed(Math.max(0, d)))); };
+/** The number of a row as it stands in the whole set, for a reader. */
+const numberOf = (data, r) => readable((data?.rows?.[r] ?? r) + 1);
+const many = (v, one, more = `${one}s`) => `${readable(v)} ${v === 1 ? one : more}`;
 const toneOf = (c) => TONES[c % 8], short = (t, most = 26) => (t.length > most ? `${t.slice(0, most - 1)}…` : t);
 
 /* ── What is known after some rows: for each class the number of rows, and for each of its columns the mean and the sum of squared distances from it ── */
@@ -143,11 +146,11 @@ function* atOnce(input) {
   const paint = painter(input, whole), asked = Math.min(d, 12), of = there.length * (1 + 2 * d) + 3 + asked, keep = thin(of - asked - 3, 200);
   let step = 0, last = show[0];
   const values = () => ({ loss: lossOf(t, now), accuracy: paint.right(ready(now)) });
-  if (yield { phase: 'start', step, of, say: `${n} rows in ${there.length} classes. Nothing is counted yet, so all classes share the same curve for each column.`, eq: 'objective', put: { J: say(lossOf(t, now)), n }, values: values(),
+  if (yield { phase: 'start', step, of, say: `${many(n, 'row')} in ${many(there.length, 'class', 'classes')}. Nothing is counted yet, so ${there.length > 1 ? 'all classes share the same curve' : 'the curves are those of all rows'} for each column.`, eq: 'objective', put: { J: say(lossOf(t, now)), n }, values: values(),
     views: { plane: { points: paint.points, axes: paint.axes, box: paint.box, rings: [{ ...paint.rings(now)[0], tone: 'quiet' }] }, series: paint.curves(now, last), bars: paint.bars(now.prior, 'Share of each class') } }) return goal;
   for (const c of there) {
     now.prior[c] = goal.prior[c]; step++;
-    const frame = { phase: 'count', step, of, say: params.prior === 'equal' ? `${short(names[c])} has ${count[c]} of ${n} rows. By your setting every class counts the same, ${say(goal.prior[c])}.` : `${short(names[c])} has ${count[c]} of ${n} rows, so its share is ${say(goal.prior[c])}.`, eq: 'prior', put: { n_c: count[c], n, '\\pi_c': say(goal.prior[c]) }, values: {}, views: { bars: paint.bars(now.prior, 'Share of each class'), series: paint.curves(now, last) } };
+    const frame = { phase: 'count', step, of, say: params.prior === 'equal' ? `${short(names[c])} has ${readable(count[c])} of ${readable(n)} rows. By your setting every class counts the same, ${say(goal.prior[c])}.` : `${short(names[c])} has ${readable(count[c])} of ${readable(n)} rows, so its share is ${say(goal.prior[c])}.`, eq: 'prior', put: { n_c: count[c], n, '\\pi_c': say(goal.prior[c]) }, values: {}, views: { bars: paint.bars(now.prior, 'Share of each class'), series: paint.curves(now, last) } };
     if (c === there.at(-1)) frame.values = values();
     if (keep(step) && (yield frame)) return goal;
   }
@@ -169,6 +172,7 @@ function* atOnce(input) {
 
 /* ── One row after the other ── */
 function* rowByRow(input) {
+  const number = (r) => numberOf(input.data, r);
   const { X, y, n, d, classes: k, names, columns, params, rng, look, show } = input, t = empty(k, d);
   if (!look) {
     if (yield { phase: 'start', step: 0, of: n, values: {} }) { addRow(t, X, 0, y[0]); return settle(t, params); }
@@ -188,7 +192,7 @@ function* rowByRow(input) {
   const star = full.count.indexOf(Math.max(...full.count)), world = walk(full, star, i, names, columns), blank = { k, d, prior: new Float64Array(k).fill(1 / k), mean: Float64Array.from({ length: k * d }, (_, q) => whole.mean[q % d]), vari: Float64Array.from({ length: k * d }, (_, q) => whole.vari[q % d] + 1e-9) };
   const enough = () => full.count.every((m, c) => t.count[c] >= Math.min(m, 5)), shown = (s) => ({ ...s, prior: Float64Array.from(s.prior, (p, c) => (t.count[c] > 1 ? p : 0)) });
   const none = { ...blank, prior: new Float64Array(k) };
-  if (yield { phase: 'start', step: 0, of, say: `${n} rows wait in random order. No class has a mean or a spread yet, and no row is kept after it was used.`, eq: 'running', put: { m: 0 }, values: {},
+  if (yield { phase: 'start', step: 0, of, say: `${readable(n)} rows wait in random order. No class has a mean or a spread yet, and no row is kept after it was used.`, eq: 'running', put: { m: 0 }, values: {},
     views: { plane: { points: { ...paint.points, size: size.slice() }, axes: paint.axes, box: paint.box, rings: [] }, series: paint.curves(none, i), bars: paint.bars(none.prior, 'Share of each class so far'), flow: world.view(true) } }) { addRow(t, X, order[0] * d, y[order[0]]); return settle(t, params); }
   let state = null, one = 1, last = i;
   for (let m = 1; m <= n; m++) {
@@ -199,9 +203,9 @@ function* rowByRow(input) {
     if (!keep(m)) continue;
     state = settle(t, params);
     const values = enough() ? { loss: lossOf(full, state), accuracy: paint.right(state) } : {}, x = X[r * d + i], seen = shown(state);
-    const line = t.count[c] === 1 ? `Row ${m} is the first of ${short(names[c])}: its ${short(columns[i])}, ${fine(x, wide)}, is the mean for now.` : `Row ${m}, ${short(names[c])}: ${short(columns[i])} is ${fine(x, wide)}. The mean ${sayPair(before, t.mean[q], { verb: 'moves', show: (v, k) => fine(v, wide, k - 2) })}.`;
+    const line = t.count[c] === 1 ? `Row ${number(r)} is the first of ${short(names[c])}: its ${short(columns[i])}, ${fine(x, wide)}, is the mean for now.` : `Row ${number(r)}, ${short(names[c])}: ${short(columns[i])} is ${fine(x, wide)}. The mean ${sayPair(before, t.mean[q], { verb: 'moves', show: (v, k) => fine(v, wide, k - 2) })}.`;
     const frame = { phase: 'row', step: m, of, say: line, eq: 'running', put: { m: t.count[c], x_m: fine(x, wide), '\\mu^{(m)}': fine(t.mean[q], wide, 1) }, values,
-      views: { plane: { points: { size: size.slice() }, rings: paint.rings(seen), lit: place.has(r) ? [place.get(r)] : null }, series: paint.curves(seen, i, x, last), bars: paint.bars(state.prior, `Share of each class after ${m} rows`), flow: world.view() } };
+      views: { plane: { points: { size: size.slice() }, rings: paint.rings(seen), lit: place.has(r) ? [place.get(r)] : null }, series: paint.curves(seen, i, x, last), bars: paint.bars(state.prior, `Share of each class after ${many(m, 'row')}`), flow: world.view() } };
     one = m; last = i;
     if (yield frame) return state;
   }
@@ -233,7 +237,7 @@ function* finish({ X, y, n, d, classes: k, names, columns, params, show, data },
   const P = new Float64Array(paint.rows.length * k);
   let ask = 0, least = Infinity;
   paint.rows.forEach((r, i) => { const p = proba(goal, X.subarray(r * d, r * d + d), 1); P.set(p, i * k); const top = Math.max(...p); if (top < least) { least = top; ask = i; } });
-  const r = paint.rows[ask], row = (data?.rows?.[r] ?? r) + 1, x = X.subarray(r * d, r * d + d), L = Float64Array.from(goal.prior, Math.log), gain = (c, j) => { const q = c * d + j, gap = x[j] - goal.mean[q]; return -0.5 * (LOG_TAU + Math.log(goal.vari[q]) + gap * gap * goal.inv[q]); };
+  const r = paint.rows[ask], row = numberOf(data, r), x = X.subarray(r * d, r * d + d), L = Float64Array.from(goal.prior, Math.log), gain = (c, j) => { const q = c * d + j, gap = x[j] - goal.mean[q]; return -0.5 * (LOG_TAU + Math.log(goal.vari[q]) + gap * gap * goal.inv[q]); };
   const says = (j) => { let low = Infinity, high = -Infinity; for (let c = 0; c < k; c++) if (goal.prior[c] > 0) { const g = gain(c, j); low = Math.min(low, g); high = Math.max(high, g); } return high - low; };
   const list = Array.from({ length: d }, (_, j) => j);
   if (d > asked) { const w = list.map(says); list.sort((a, b) => w[b] - w[a] || a - b); }
@@ -241,7 +245,7 @@ function* finish({ X, y, n, d, classes: k, names, columns, params, show, data },
     const rest = d > asked && i === asked - 1, those = rest ? list.slice(i) : [list[i]], j = list[i];
     for (const q of those) for (let c = 0; c < k; c++) if (goal.prior[c] > 0) L[c] += gain(c, q);
     const p = shares(L.slice(), 1, k), best = greatest(p, 0, k);
-    const line = rest ? `The other ${those.length} columns together: now ${short(names[best])} has ${say(p[best])}.` : `Row ${row}: ${short(columns[j])} is ${fine(x[j], paint.wide[j])}. Multiplied in, ${short(names[best])} is ahead with ${say(p[best])}.`;
+    const line = rest ? `${those.length === 1 ? 'The last column' : `The other ${readable(those.length)} columns together`}: now ${short(names[best])} has ${say(p[best])}.` : `Row ${row}: ${short(columns[j])} is ${fine(x[j], paint.wide[j])}. Multiplied in, ${short(names[best])} is ahead with ${say(p[best])}.`;
     if (yield { phase: 'ask', step: ++step, of, say: line, eq: 'bayes', put: { ...(rest ? {} : { x_j: fine(x[j], paint.wide[j]) }), 'P(c \\mid x)': say(p[best]) }, values, views: { plane: { lit: [ask] }, series: paint.curves(goal, j, x[j], last), bars: paint.bars(p, `Row ${row}: chance of each class`) } }) return goal;
     last = j;
   }
@@ -253,21 +257,21 @@ function* finish({ X, y, n, d, classes: k, names, columns, params, show, data },
 /* ── The same numbers out of pieces of a large file ── */
 const stream = {
   passes: [1, 1], exact: true,
-  begin: ({ d, classes, params }) => ({ ...empty(classes, d), params }),
-  first: (t, { look, rows, names }) => (look ? { phase: 'start', values: {}, say: `${rows} rows come in pieces. Of each class only the number of rows, the means and the spreads are kept.`, eq: 'merge', put: { n_a: 0 }, views: { bars: piles(t, names) } } : { phase: 'start', values: {} }),
-  piece(t, { X, y, n }, { look, names, columns, show, stats }) {
+  begin: ({ d, classes, params, look, names, columns, show, stats }) => ({ ...empty(classes, d), params, eye: look ? { names, columns, show, stats } : null }),
+  first: (t, { look, rows }) => (look ? { phase: 'start', values: {}, say: `${readable(rows)} rows come in pieces. Of each class only the number of rows, the means and the spreads are kept.`, eq: 'merge', put: { n_a: 0 }, views: { bars: piles(t, t.eye.names) } } : { phase: 'start', values: {} }),
+  piece(t, { X, y, n }, { look }) {
     const part = empty(t.k, t.d);
     twoPasses(part, X, y, 0, n);
     merge(t, part);
     const seen = t.count.reduce((a, b) => a + b, 0), state = settle(t, t.params), frame = { phase: 'row', values: { loss: lossOf(t, state) } };
     if (!look) return frame;
-    const j = show[0], views = { bars: piles(t, names) };
+    const { names, columns, show, stats } = t.eye, j = show[0], views = { bars: piles(t, names) };
     if (stats) views.series = curvesOf(state, j, stats.min[j], stats.max[j], names, columns[j]);
-    return { ...frame, views, say: `${n} rows are merged into the means and spreads. Now they stand for ${seen} rows.`, eq: 'merge', put: { n_a: seen - n, n_b: n } };
+    return { ...frame, views, say: `${many(n, 'row')} ${n === 1 ? 'is' : 'are'} merged into the means and spreads. Now they stand for ${readable(seen)} rows.`, eq: 'merge', put: { n_a: seen - n, n_b: n } };
   },
   end: (t) => settle(t, t.params),
   keep: ({ k, d, count, mean, sum, params }) => ({ k, d, count: Array.from(count), mean: Array.from(mean), sum: Array.from(sum), params }),
-  back: ({ k, d, count, mean, sum, params }) => ({ k, d, count: Float64Array.from(count), mean: Float64Array.from(mean), sum: Float64Array.from(sum), params }),
+  back: ({ count, mean, sum }, c) => ({ ...stream.begin(c), count: Float64Array.from(count), mean: Float64Array.from(mean), sum: Float64Array.from(sum) }),
 };
 
 export default {

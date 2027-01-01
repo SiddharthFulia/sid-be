@@ -8,15 +8,18 @@ export const examCost = (n, d) => EXAM * Math.min(n, KNOWN) * (4 * d + 12);
 
 /**
  * 320 questions that stay the same. mixOf(t) → { t, a, s }, coefs(mix) → [α, β], see(x, n, mix, C, E): the clean rows and the noise that the model sees,
- * ask(x, n, time, out): what the net says, null without a net. truth: the field of the source of the rows, when it is known.
+ * ask(x, n, time, out): what the net says, null without a net. truth: the field of the source of the rows, when it is known. pair, mate: as for a batch.
  */
-export function examOf({ Z, n, d, rng, truth, mixOf, coefs, see, ask }) {
-  const m = EXAM, x = new Float64Array(m * d), aim = new Float64Array(m * d), time = new Float64Array(m), mixes = [];
+export function examOf({ Z, n, d, rng, truth, mixOf, coefs, see, ask, pair = null, mate = null }) {
+  const m = EXAM, x = new Float64Array(m * d), aim = new Float64Array(m * d), time = new Float64Array(m), mixes = [], row = new Float64Array(m * d), mixed = new Float64Array(m * d);
+  const times = pair ? rng.order(m) : null;              // partners are dealt out in teams, and every team has to see all times
   for (let i = 0; i < m; i++) {
-    const mix = mixOf(FIRST + (1 - 2 * FIRST) * ((i + 0.5) / m)), r = rng.int(n), [u, v] = coefs(mix);
+    const mix = mixOf(FIRST + (1 - 2 * FIRST) * (((times ? times[i] : i) + 0.5) / m)), r = rng.int(n);
     mixes.push(mix); time[i] = mix.t;
-    for (let j = 0, q = i * d; j < d; j++, q++) { const e = rng.normal(), z = Z[r * d + j]; x[q] = mix.a * z + mix.s * e; aim[q] = u * z + v * e; }
+    for (let j = 0, q = i * d; j < d; j++, q++) { row[q] = Z[r * d + j]; mixed[q] = mate ? mate[r * d + j] : rng.normal(); }
   }
+  if (pair) pair(row, mixed, m);
+  for (let i = 0, q = 0; i < m; i++) { const { a, s } = mixes[i], [u, v] = coefs(mixes[i]); for (let j = 0; j < d; j++, q++) { x[q] = a * row[q] + s * mixed[q]; aim[q] = u * row[q] + v * mixed[q]; } }
   const out = new Float64Array(m * d), C = new Float64Array(d), E = new Float64Array(d), noise = truth ? new Float64Array(m * d) : null;
   const exact = (field, put) => { for (let i = 0; i < m; i++) { const { a, s } = mixes[i], p = i * d, [u, v] = coefs(mixes[i]); field.clean(x.subarray(p, p + d), 1, a, s, C); for (let j = 0; j < d; j++) put(p + j, C[j], (x[p + j] - a * C[j]) / s, u, v); } };
   const answer = (q, z, e, u, v) => { out[q] = u * z + v * e; }, miss = () => { let sum = 0; for (let q = 0; q < out.length; q++) sum += (out[q] - aim[q]) ** 2; return sum / out.length; };
@@ -39,12 +42,15 @@ export function examOf({ Z, n, d, rng, truth, mixOf, coefs, see, ask }) {
 /** The mean squared miss on these rows over 1,600 questions, always with the same noise. */
 export function missOf(c) { const parts = 5; let sum = 0; for (let k = 0; k < parts; k++) sum += examOf({ ...c, rng: makeRng('miss').fork(String(k)), truth: null }).loss() / parts; return sum; }
 
-/** Fills a batch: a row by chance, a time of its own (spread evenly over the batch), noise. pair(z, e) may deal the noises out anew, mate has a fixed noise for every row. */
-export function fillerOf({ Z, n, d, size, rng, mixOf, coefs, pair = null, mate = null }) {
+/**
+ * Fills a batch: a row by chance, a time of its own (spread evenly over the batch), noise. pair(z, e, size) may deal the noises out anew, mate has a fixed noise for every row, pick() names
+ * the next row when chance should not.
+ */
+export function fillerOf({ Z, n, d, size, rng, mixOf, coefs, pair = null, mate = null, pick = null }) {
   const z = new Float64Array(size * d), e = new Float64Array(size * d);
   return ({ x, time, aim }) => {
-    for (let i = 0, q = 0; i < size; i++) { time[i] = FIRST + (1 - FIRST) * ((i + rng.next()) / size); const r = rng.int(n) * d; for (let j = 0; j < d; j++, q++) { z[q] = Z[r + j]; e[q] = mate ? mate[r + j] : rng.normal(); } }
-    if (pair) pair(z, e);
+    for (let i = 0, q = 0; i < size; i++) { time[i] = FIRST + (1 - FIRST) * ((i + rng.next()) / size); const r = (pick ? pick() : rng.int(n)) * d; for (let j = 0; j < d; j++, q++) { z[q] = Z[r + j]; e[q] = mate ? mate[r + j] : rng.normal(); } }
+    if (pair) pair(z, e, size);
     for (let i = 0, q = 0; i < size; i++) { const mix = mixOf(time[i]), [u, v] = coefs(mix), { a, s } = mix; for (let j = 0; j < d; j++, q++) { x[q] = a * z[q] + s * e[q]; aim[q] = u * z[q] + v * e[q]; } }
   };
 }

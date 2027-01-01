@@ -40,7 +40,7 @@ export function* trainTree({ X, y, n, d, classes, names, columns, target, params
   const values = () => (sorts ? { loss, leaves, wrong: wrong / n } : { loss, leaves });
   const plane = look ? planeOf({ X, y, n, d, classes, columns, target, show }) : null, gains = new Float64Array(d);
   const kindOf = (t) => (sorts ? short(names[top(tree.value, t * classes, classes)]) : say(tree.value[t]));
-  const pathView = (more = {}) => { const k = sizes.length, keep = thin(k - 1, 150), list = sizes.map((_, i) => i).filter((i) => keep(i)); return { title: `${Low} left against the size of the tree`, x: list.map((i) => sizes[i]), lines: [{ label: 'on the rows it learned from', y: list.map((i) => risks[i]), tone: 'a' }], axes: { x: 'leaves', y: one }, ...more }; };
+  const pathView = (more = {}) => { const k = sizes.length, keep = thin(k - 1, 150), list = sizes.map((_, i) => i).filter((i) => keep(i)); return { title: `${Low} by size`, x: list.map((i) => sizes[i]), lines: [{ label: 'on the rows it learned from', y: list.map((i) => risks[i]), tone: 'a' }], axes: { x: 'leaves', y: one }, ...more }; };
   const planeNow = (t, node) => { const V = plane.answer(t); return plane.wall ? { lines: [plane.stairs(V), ...borders(t, plane.show, plane.box, plane.base, { node, wall: true })] } : { field: plane.field(V), lines: borders(t, plane.show, plane.box, plane.base, { node }) }; };
   // how a node is called in a sentence: by the last question on the way to it
   const who = (t) => { const p = tree.parent[t]; return p < 0 ? `All ${rowsOf(tree.n[t])}` : `The ${rowsOf(tree.n[t])} with ${short(columns[tree.feature[p]])} ${tree.left[p] === t ? 'at most' : 'above'} ${say(tree.cut[p], 4)}`; };
@@ -50,8 +50,8 @@ export function* trainTree({ X, y, n, d, classes, names, columns, target, params
   const treeNow = (t, on = null, path = null) => { const view = treeView(t, { names: sorts ? names : null, columns }), there = new Set(view.nodes.map((e) => e.id)), some = (list) => { const out = list?.filter((id) => there.has(id)); return out?.length ? out : null; }; shownNodes = there; return { ...view, lit: some(on), path: some(path) }; };
   const mark = (t) => ({ lit: shownNodes.has(t) ? [t] : null });
 
-  const open = look ? trials(g, 0, n) : [], blank = { title: 'Gain of every cut of one column', x: [0], lines: [{ label: 'no cut is possible', y: [0], tone: 'a' }], axes: { x: String(columns[0]), y: 'gain' } };
-  const bestOf = (list, best) => columnBars(list.map((e) => ({ column: e.column, value: e.gain })), columns, 'Best gain of each column in this node', best);
+  const open = look ? trials(g, 0, n) : [], blank = { title: 'Gain of each cut', x: [0], lines: [{ label: 'no cut is possible', y: [0], tone: 'a' }], axes: { x: String(columns[0]), y: 'gain' } };
+  const bestOf = (list, best) => columnBars(list.map((e) => ({ column: e.column, value: e.gain })), columns, 'Best of each column', best);
   if (yield look
     ? { phase: 'start', step, of: most, eq: kind, put: measured(0), values: values(), say: sorts ? `All ${n} rows begin in one node. ${kindOf(0)} is the largest class with ${percent(tree.value[top(tree.value, 0, classes)])}. The ${one} is ${say(loss)}.` : `All ${n} rows begin in one node. Its answer is ${say(tree.value[0])}, and the ${one} is ${say(loss)}.`,
       views: { plane: { ...plane.first, ...planeNow(tree, -1) }, tree: treeNow(tree, [0]), 'series:gain': open.length ? gainView(open[0], columns) : blank, 'series:path': pathView(), bars: bestOf(open, open[0]?.column) } }
@@ -67,7 +67,7 @@ export function* trainTree({ X, y, n, d, classes, names, columns, target, params
     if (before) {                                                      // the node that comes next, seen closely: each column on trial, then the cut
       const list = trials(g, before.id, tree.n[before.id]), t = before.id;
       if (list.length) {
-        if (way === 'best') { const w = g.waiting().sort((a, b) => b.gain - a.gain).slice(0, 12); if (yield { phase: 'pick', step, of: most, eq: 'pick', put: { Delta_t: say(before.gain / n), '|T|': leaves }, values: values(), say: w.length === 1 ? `Only one leaf can be cut. Its best cut lowers the ${low} of the whole tree by ${say(before.gain / n)}.` : `${w.length} leaves could be cut. This one is taken first: its cut lowers the ${low} of the whole tree most, by ${say(before.gain / n)}.`, views: { plane: { lit: lit(t) }, tree: mark(t), bars: { title: 'What a cut of each open leaf would bring', items: w.map((e, k) => ({ label: `${kindOf(e.id)}, ${rowsOf(tree.n[e.id])}`, value: e.gain / n, tone: k ? 'a' : 'main' })) } } }) return state(); }
+        if (way === 'best') { const w = g.waiting().sort((a, b) => b.gain - a.gain).slice(0, 12); if (yield { phase: 'pick', step, of: most, eq: 'pick', put: { Delta_t: say(before.gain / n), '|T|': leaves }, values: values(), say: w.length === 1 ? `Only one leaf can be cut. Its best cut lowers the ${low} of the whole tree by ${say(before.gain / n)}.` : `${w.length} leaves could be cut. This one is taken first: its cut lowers the ${low} of the whole tree most, by ${say(before.gain / n)}.`, views: { plane: { lit: lit(t) }, tree: mark(t), bars: { title: 'Open leaves', items: w.map((e, k) => ({ label: `${kindOf(e.id)}, ${rowsOf(tree.n[e.id])}`, value: e.gain / n, tone: k ? 'a' : 'main' })) } } }) return state(); }
         const few = cuts === 0 ? list.slice(0, 4).reverse() : list.slice(0, 1);
         for (const e of few) {
           const last = e === few[few.length - 1];
@@ -106,16 +106,16 @@ export function* trainTree({ X, y, n, d, classes, names, columns, target, params
   const turns = path.slice(0, -1).map((t) => `${short(columns[tree.feature[t]], 16)} ${X[row * d + tree.feature[t]] <= tree.cut[t] ? '≤' : '>'} ${say(tree.cut[t], 4)}`);
   let text = `Row ${row + 1}: ${turns.slice(0, 3).join(', ')}${turns.length > 3 ? ' …' : ''}${turns.length ? ', so ' : ''}the answer is ${kindOf(end)}${sorts ? ` with ${percent(tree.value[end * classes + top(tree.value, end * classes, classes)])}` : ''}. It is ${sorts ? short(names[y[row]]) : say(y[row])}.`;
   if (text.length > 160) text = `Row ${row + 1} answers ${turns.length} questions and ends in a leaf that says ${kindOf(end)}. It is ${sorts ? short(names[y[row]]) : say(y[row])}.`;
-  yield { phase: 'walk', step, of: most, eq: 'leaf', put: sorts ? { p_k: shares(end), c_t: kindOf(end) } : { n_t: tree.n[end], c_t: kindOf(end) }, values: values(), say: text, views: { plane: { lit: plane.lit([row]), lines: planeNow(tree, -1).lines }, tree: treeNow(tree, [end], path) } };
+  yield { phase: 'walk', step, of: most, eq: 'leaf', put: sorts ? { p_k: shares(end), c_t: kindOf(end) } : { c_t: kindOf(end) }, values: values(), say: text, views: { plane: { lit: plane.lit([row]), lines: planeNow(tree, -1).lines }, tree: treeNow(tree, [end], path) } };
   const share = importanceOf(tree);
-  yield { phase: 'done', step, of: most, eq: 'cost', put: { R: say(loss), '|T|': leaves }, values: values(), say: `The tree has ${leaves === 1 ? 'one leaf' : `${leaves} leaves`} and asks at most ${deep === 1 ? '1 question' : `${deep} questions`}. The ${one} fell from ${say(first)} to ${say(loss)}${!sorts ? '' : wrong ? `, and ${percent(wrong / n)} of these rows are wrong` : ', and none of these rows is wrong'}.`, views: { plane: { lit: null }, tree: { lit: null, path: null }, bars: columnBars(Array.from(share, (value, column) => ({ column, value })), columns, 'Share of all the gain that came from each column') } };
+  yield { phase: 'done', step, of: most, eq: 'cost', put: { R: say(loss), '|T|': leaves }, values: values(), say: `The tree has ${leaves === 1 ? 'one leaf' : `${leaves} leaves`} and asks at most ${deep === 1 ? '1 question' : `${deep} questions`}. The ${one} fell from ${say(first)} to ${say(loss)}${!sorts ? '' : wrong ? `, and ${percent(wrong / n)} of these rows are wrong` : ', and none of these rows is wrong'}.`, views: { plane: { lit: null }, tree: { lit: null, path: null }, bars: columnBars(Array.from(share, (value, column) => ({ column, value })), columns, 'Gain by column') } };
   return state();
 
   function state() { return { tree: way === 'prune' && note ? tree : g.tree(), classes }; }
   function next() { const id = g.next(); return id < 0 ? null : { id, gain: g.waiting().find((e) => e.id === id)?.gain ?? 0 }; }
   function leafFrame(t) {
     const why = { pure: sorts ? `are all ${kindOf(t)}` : `all have the value ${kindOf(t)}`, deep: `are ${tree.depth[t]} questions deep, the limit`, small: 'are too few to be cut again', same: 'are equal in every column', full: 'stay together: the tree has all its leaves', poor: 'gain nothing from a cut', light: 'weigh too little' }[g.why[t]] ?? 'stay together';
-    return { phase: 'leaf', step, of: most, eq: 'leaf', put: sorts ? { p_k: shares(t), c_t: kindOf(t) } : { n_t: tree.n[t], c_t: kindOf(t) }, values: values(), say: `${who(t)} ${tree.n[t] === 1 && g.why[t] === 'pure' ? 'can\'t be cut' : why}. The node becomes a leaf that says ${kindOf(t)}.`, views: { plane: { lit: lit(t) }, tree: mark(t) } };
+    return { phase: 'leaf', step, of: most, eq: 'leaf', put: sorts ? { p_k: shares(t), c_t: kindOf(t) } : { c_t: kindOf(t) }, values: values(), say: `${who(t)} ${tree.n[t] === 1 && g.why[t] === 'pure' ? 'can\'t be cut' : why}. The node becomes a leaf that says ${kindOf(t)}.`, views: { plane: { lit: lit(t) }, tree: mark(t) } };
   }
 
   // ── pruning: the branch that buys the least for each of its leaves goes first ──
@@ -126,7 +126,7 @@ export function* trainTree({ X, y, n, d, classes, names, columns, target, params
     const line = { label: `${low} left, same rows`, y: ys, tone: 'a' };
     if (look) {
       const a = path[1];
-      if (yield { phase: 'test', step, of: most, eq: 'alpha', put: a ? { alpha_t: say(a.alpha), '|T|': full0.leaves } : { '|T|': 1 }, values: values(), say: a ? `The full tree has ${full0.leaves} leaves. Its weakest branch lowers the ${low} by only ${say(a.alpha)} for each leaf it adds.` : 'The full tree is a single leaf, there is nothing to prune.', views: { plane: { lit: a ? lit(a.node) : null }, tree: a ? mark(a.node) : { lit: null }, 'series:path': { ...pathView(), title: `${Low} left against the size of the pruned tree`, x: xs, lines: [line] } } }) return { stop: true };
+      if (yield { phase: 'test', step, of: most, eq: 'alpha', put: a ? { alpha_t: say(a.alpha), '|T|': full0.leaves } : { '|T|': 1 }, values: values(), say: a ? `The full tree has ${full0.leaves} leaves. Its weakest branch lowers the ${low} by only ${say(a.alpha)} for each leaf it adds.` : 'The full tree is a single leaf, there is nothing to prune.', views: { plane: { ...planeNow(tree, -1), lit: a ? lit(a.node) : null }, tree: a ? mark(a.node) : { lit: null }, 'series:path': { ...pathView(), title: `${Low} by size`, x: xs, lines: [line] } } }) return { stop: true };
     }
     // the steps with one alpha belong together: each of the trees that are left is the smallest one that is best for its alpha
     const stages = [];
@@ -164,7 +164,7 @@ export function* trainTree({ X, y, n, d, classes, names, columns, target, params
       let pick = low;
       if (params.choose === 'simple') for (let k = B - 1; k > low; k--) if (mean[k] <= mean[low] + se[low]) { pick = k; break; }
       alpha = list[pick].alpha;
-      if (look && (yield { phase: 'test', step, of: most, eq: 'test', put: { alpha_t: say(alpha), E: say(mean[pick]) }, values: values(), say: pick === low ? `The ${err} on unseen rows is lowest with ${path[list[pick].to].leaves} leaves: ${say(mean[pick])}. That is alpha ${say(alpha)}.` : `Lowest error: ${say(mean[low])} with ${path[list[low].to].leaves} leaves. Within one error bar of it, ${path[list[pick].to].leaves} leaves are enough (${say(mean[pick])}).`, views: { plane: { lit: null }, 'series:path': { ...cv(list, mean, se), at: path[list[pick].to].leaves } } })) return { stop: true };
+      if (look && (yield { phase: 'test', step, of: most, eq: 'test', put: { alpha: say(alpha), E: say(mean[pick]) }, values: values(), say: pick === low ? `The ${err} on unseen rows is lowest with ${path[list[pick].to].leaves} leaves: ${say(mean[pick])}. That is alpha ${say(alpha)}.` : `Lowest error: ${say(mean[low])} with ${path[list[low].to].leaves} leaves. Within one error bar of it, ${path[list[pick].to].leaves} leaves are enough (${say(mean[pick])}).`, views: { plane: { lit: null }, 'series:path': { ...cv(list, mean, se), at: path[list[pick].to].leaves } } })) return { stop: true };
     } else if (look && params.choose !== 'fixed' && (yield { phase: 'test', step, of: most, eq: 'test', put: { E: '?' }, values: values(), say: 'There is too little to test, so the tree stays as it is.' })) return { stop: true };
     const gone = path.filter((p) => p.node >= 0 && p.alpha <= alpha * (1 + 1e-12)), seenCut = look ? thin(Math.max(1, gone.length), 40) : null;
     for (let k = 0; k < gone.length; k++) {
@@ -182,7 +182,7 @@ export function* trainTree({ X, y, n, d, classes, names, columns, target, params
     function count() { if (!sorts) return; wrong = 0; for (let t = 0; t < tree.size; t++) if (tree.feature[t] < 0) wrong += wrongIn(t); }
     function lit2(list) { return plane.lit(list); }
     function cv(list, mean, se) {
-      const k = list.map((_, i) => B2(list.length - 1 - i)), x = k.map((i) => path[list[i].to].leaves), view = { title: `Error on unseen rows against the size of the pruned tree`, x, lines: [{ label: 'error on rows left out', y: k.map((i) => mean[i]), tone: 'main' }, { label: sorts ? 'impurity left, same rows' : 'error on the same rows', y: k.map((i) => path[list[i].to].risk), tone: 'a', dash: true }], axes: { x: 'leaves', y: err } };
+      const k = list.map((_, i) => B2(list.length - 1 - i)), x = k.map((i) => path[list[i].to].leaves), view = { title: 'Error by size', x, lines: [{ label: 'error on rows left out', y: k.map((i) => mean[i]), tone: 'main' }, { label: sorts ? 'impurity left, same rows' : 'error on the same rows', y: k.map((i) => path[list[i].to].risk), tone: 'a', dash: true }], axes: { x: 'leaves', y: err } };
       if (se) view.band = { low: k.map((i) => Math.max(0, mean[i] - se[i])), high: k.map((i) => mean[i] + se[i]), tone: 'main' };
       return view;
       function B2(i) { return i; }

@@ -16,7 +16,6 @@ const DOWN = '₀₁₂₃₄₅₆₇₈₉', sub = (i) => [...String(i)].map((
 const par = (v) => (v < 0 ? `(${say(v)})` : say(v));       // a factor in a sentence
 const countOf = (H) => 4 * H + 1;
 const namesOf = (H) => { const j = Array.from({ length: H }, (_, q) => q + 1); return [...j.map((q) => `w${sub(`1${q}`)}`), ...j.map((q) => `w${sub(`2${q}`)}`), ...j.map((q) => `b${sub(q)}`), ...j.map((q) => `v${sub(q)}`), 'c']; };
-const texOf = (H) => { const j = Array.from({ length: H }, (_, q) => q + 1); return [...j.map((q) => `w_{1${q}}`), ...j.map((q) => `w_{2${q}}`), ...j.map((q) => `b_${q}`), ...j.map((q) => `v_${q}`), 'c']; };
 function firstWeights(H, start, rng) {
   if (start === 'chance') return Float64Array.from({ length: countOf(H) }, () => Math.round(12 * rng.normal()) / 10 || 0.5);
   const theta = new Float64Array(countOf(H));
@@ -30,22 +29,22 @@ function firstWeights(H, start, rng) {
  * and the local slopes by every parent. Nothing else is needed for a pass back or a pass forwards.
  */
 function graphOf(H, act) {
-  const [bend, slope] = BENDS[act], nodes = [], at = {}, names = namesOf(H), tex = texOf(H);
-  const add = (id, name, t, kind, x, y, from = [], make = null, local = null) => { at[id] = nodes.length; nodes.push({ id, i: nodes.length, name, tex: t, kind, x, y, from: from.map((f) => at[f]), make, local }); };
+  const [bend, slope] = BENDS[act], nodes = [], at = {}, names = namesOf(H);
+  const add = (id, name, kind, x, y, from = [], make = null, local = null) => { at[id] = nodes.length; nodes.push({ id, i: nodes.length, name, kind, x, y, from: from.map((f) => at[f]), make, local }); };
   const mid = (j) => 3 * (H - 1 - j);
-  add('x1', 'x₁', 'x_1', 'input', 0, 3 * (H - 1) * 0.75 + 0.5); add('x2', 'x₂', 'x_2', 'input', 0, 3 * (H - 1) * 0.25 - 0.5); add('y', 'y', 'y', 'input', 6, 1.5 * (H - 1) - 1.6);
-  for (let j = 0; j < H; j++) { add(`w1${j}`, names[j], tex[j], 'weight', 1.1, mid(j) + 1); add(`w2${j}`, names[H + j], tex[H + j], 'weight', 1.1, mid(j)); add(`b${j}`, names[2 * H + j], tex[2 * H + j], 'weight', 1.1, mid(j) - 1); }
-  for (let j = 0; j < H; j++) add(`v${j}`, names[3 * H + j], tex[3 * H + j], 'weight', 3.9, mid(j) + 1);
-  add('c', 'c', 'c', 'weight', 3.9, -1.2);
+  add('x1', 'x₁', 'input', 0, 3 * (H - 1) * 0.75 + 0.5); add('x2', 'x₂', 'input', 0, 3 * (H - 1) * 0.25 - 0.5); add('y', 'y', 'input', 6, 1.5 * (H - 1) - 1.6);
+  for (let j = 0; j < H; j++) { add(`w1${j}`, names[j], 'weight', 1.1, mid(j) + 1); add(`w2${j}`, names[H + j], 'weight', 1.1, mid(j)); add(`b${j}`, names[2 * H + j], 'weight', 1.1, mid(j) - 1); }
+  for (let j = 0; j < H; j++) add(`v${j}`, names[3 * H + j], 'weight', 3.9, mid(j) + 1);
+  add('c', 'c', 'weight', 3.9, -1.2);
   for (let j = 0; j < H; j++) {
-    add(`a${j}`, `a${sub(j + 1)}`, `a_${j + 1}`, 'sum', 2.2, mid(j), [`w1${j}`, 'x1', `w2${j}`, 'x2', `b${j}`], (v) => v[0] * v[1] + v[2] * v[3] + v[4], (v) => [v[1], v[0], v[3], v[2], 1]);
-    add(`h${j}`, `h${sub(j + 1)}`, `h_${j + 1}`, 'bend', 3.1, mid(j), [`a${j}`], (v) => bend(v[0]), (v) => [slope(bend(v[0]))]);
+    add(`a${j}`, `a${sub(j + 1)}`, 'sum', 2.2, mid(j), [`w1${j}`, 'x1', `w2${j}`, 'x2', `b${j}`], (v) => v[0] * v[1] + v[2] * v[3] + v[4], (v) => [v[1], v[0], v[3], v[2], 1]);
+    add(`h${j}`, `h${sub(j + 1)}`, 'bend', 3.1, mid(j), [`a${j}`], (v) => bend(v[0]), (v) => [slope(bend(v[0]))]);
   }
   const ends = Array.from({ length: H }, (_, j) => [`v${j}`, `h${j}`]).flat();
-  add('out', 'ŷ', '\\hat y', 'answer', 5, 1.5 * (H - 1), [...ends, 'c'],
+  add('out', 'ŷ', 'answer', 5, 1.5 * (H - 1), [...ends, 'c'],
     (v) => { let s = v[2 * H]; for (let j = 0; j < H; j++) s += v[2 * j] * v[2 * j + 1]; return s; },
     (v) => { const l = []; for (let j = 0; j < H; j++) l.push(v[2 * j + 1], v[2 * j]); l.push(1); return l; });
-  add('L', 'L', 'L', 'loss', 6, 1.5 * (H - 1), ['out', 'y'], (v) => (v[0] - v[1]) ** 2 / 2, (v) => [v[0] - v[1], v[1] - v[0]]);
+  add('L', 'L', 'loss', 6, 1.5 * (H - 1), ['out', 'y'], (v) => (v[0] - v[1]) ** 2 / 2, (v) => [v[0] - v[1], v[1] - v[0]]);
   const leaf = [];                                       // leaf[i]: the node of weight i
   for (const kind of ['w1', 'w2', 'b', 'v']) for (let j = 0; j < H; j++) leaf.push(at[`${kind}${j}`]);
   leaf.push(at.c);
@@ -164,7 +163,7 @@ function flowPicture(z0, y, w, b, K, from = 0) {
 }
 
 /* ── What all ways share: the check by finite differences, the price, and some steps downhill ── */
-function* check(s, f, names, tex, look, count, picture) {
+function* check(s, f, names, look, count, picture) {
   const { grad, eps, start } = s, n = start.length, keep = look ? thin(n, 40) : null;
   s.numeric = new Float64Array(n);
   for (let i = 0; i < n; i++) {
@@ -173,7 +172,7 @@ function* check(s, f, names, tex, look, count, picture) {
     count(2);
     if (!look || !keep(i)) continue;
     if (yield {
-      phase: 'check', eq: 'differences', put: { 'L_+': say(up, 5), 'L_-': say(down, 5), [`\\partial L/\\partial ${tex[i]}`]: say(slope, 4) },
+      phase: 'check', eq: 'differences', put: { 'L_+': say(up, 8), 'L_-': say(down, 8), '\\partial L/\\partial \\theta_i': say(slope, 4) },
       say: `Nudge ${names[i]} up and down by ${say(eps)}: the loss gives the slope ${say(slope, 4)}. The pass said ${say(grad[i], 4)}.`, views: picture(i),
     }) return true;
   }
@@ -201,7 +200,7 @@ function* downhill(s, f, gradAt, { rate, rounds }, look, count, picture, price =
         : { phase: 'step', values: { loss, slope } }) return true;
     }
   }
-  if (lost && look) yield { phase: 'step', eq: 'step', put: { eta: rate }, say: 'The steps are too long: the loss explodes. The last good weights are kept. Take a smaller learning rate.', values: { loss } };
+  if (lost && look) yield { phase: 'step', eq: 'step', put: { eta: rate }, say: 'The steps are too long: the loss explodes, so the run ends here. Take a smaller learning rate.', values: { loss } };
   return false;
 }
 /** Gives every frame its step, and adds the values that all frames have. */
@@ -213,7 +212,7 @@ function* numbered(frames, of, more) {
 
 /* ── Node by node, backwards or forwards ── */
 function* small({ params, way, rng, look }) {
-  const { act, hidden: H, rate, rounds, nudge: eps } = params, g = graphOf(H, act), names = namesOf(H), tex = texOf(H), P = names.length, W = g.work.length;
+  const { act, hidden: H, rate, rounds, nudge: eps } = params, g = graphOf(H, act), names = namesOf(H), P = names.length, W = g.work.length;
   const x = [params.x1, params.x2], y = params.y, start = firstWeights(H, params.start, rng), s = { way, H, act, eps, start, theta: start, grad: new Float64Array(P), numeric: new Float64Array(P), loss: 0, last: 0, off: 0, steps: 0 };
   let visits = 0;
   const passes = (k) => { visits += k * W; }, f = (theta) => run(g, fill(g, theta, x, y)), gradAt = (theta) => { const v = fill(g, theta, x, y); if (way === 'forward') return g.leaf.map((_, i) => ahead(g, v, i)); run(g, v); const d = back(g, v); return g.leaf.map((n) => d[n]); };
@@ -224,7 +223,7 @@ function* small({ params, way, rng, look }) {
 
   function* work() {
     if (yield look ? {
-      phase: 'start', eq: 'net', put: { x_1: x[0], x_2: x[1], y }, say: `${P} weights, two inputs and one right answer, ${say(y)}. What does the loss do when one weight grows a little?`,
+      phase: 'start', eq: 'net', put: { x_1: x[0], x_2: x[1] }, say: `${P} weights, two inputs and one right answer, ${say(y)}. What does the loss do when one weight grows a little?`,
       views: { graph: drawGraph(g, v, known, null), series: lossCurve(f, start, 0, names[0], null), matrix: sheet(null), bars: gradBars(names, null), flow: flowPicture(0.5, 0, ...GIVEN.flow, 8) },
     } : { phase: 'start' }) { s.loss = s.last = run(g, v); return s; }
 
@@ -239,11 +238,11 @@ function* small({ params, way, rng, look }) {
           v[n.i] = n.make(from); known.add(n.i);
           d.set(n.i, n.from.reduce((t, p, q) => t + l[q] * d.get(p), 0));
           visits++;
-          if (close && (yield { phase: 'carry', eq: 'dual', put: { [`\\dot ${n.tex}`]: say(d.get(n.i)) }, say: `${n.name} = ${say(v[n.i])}. When ${names[0]} grows a little, ${n.name} ${d.get(n.i) ? `${d.get(n.i) > 0 ? 'grows' : 'falls'} ${say(Math.abs(d.get(n.i)))} times as much` : 'does not move'}.`, views: { graph: drawGraph(g, v, known, d, { lit: [n.id], word: `by ${names[0]}`, slopes: n.i }), matrix: sheet(`by ${names[0]}`, [n.i]) } })) { s.loss = s.last = run(g, v); return s; }
+          if (close && (yield { phase: 'carry', eq: 'dual', put: { '\\dot v': say(d.get(n.i)) }, say: `${n.name} = ${say(v[n.i])}. When ${names[0]} grows a little, ${n.name} ${d.get(n.i) ? `${d.get(n.i) > 0 ? 'grows' : 'falls'} ${say(Math.abs(d.get(n.i)))} times as much` : 'does not move'}.`, views: { graph: drawGraph(g, v, known, d, { lit: [n.id], word: `by ${names[0]}`, slopes: n.i }), matrix: sheet(`by ${names[0]}`, [n.i]) } })) { s.loss = s.last = run(g, v); return s; }
         }
         s.loss = s.last = v[g.at.L];
         s.grad[i] = d.get(g.at.L);
-        if (look && (yield { phase: 'carry', eq: 'dual', put: { [`\\partial L/\\partial ${tex[i]}`]: say(s.grad[i]) }, values: { loss: s.loss }, say: `Pass ${i + 1} of ${P} is over. It gives one number, the derivative by ${names[i]}: ${say(s.grad[i])}. ${i + 1 < P ? 'The next weight needs a pass of its own.' : 'Now the gradient is complete.'}`, views: { graph: drawGraph(g, v, known, d, { lit: [g.nodes[g.leaf[i]].id, 'L'], word: `by ${names[i]}` }), matrix: sheet(`by ${names[i]}`, [g.at.L]), bars: gradBars(names, s.grad), series: lossCurve(f, start, i, names[i], s.grad) } })) return s;
+        if (look && (yield { phase: 'carry', eq: 'dual', put: { '\\dot v': say(s.grad[i]) }, values: { loss: s.loss }, say: `Pass ${i + 1} of ${P} is over. It gives one number, the derivative by ${names[i]}: ${say(s.grad[i])}. ${i + 1 < P ? 'The next weight needs a pass of its own.' : 'Now the gradient is complete.'}`, views: { graph: drawGraph(g, v, known, d, { lit: [g.nodes[g.leaf[i]].id, 'L'], word: `by ${names[i]}` }), matrix: sheet(`by ${names[i]}`, [g.at.L]), bars: gradBars(names, s.grad), series: lossCurve(f, start, i, names[i], s.grad) } })) return s;
       }
       if (!look && (yield { phase: 'carry', values: { loss: s.loss } })) return s;
     } else {
@@ -252,7 +251,7 @@ function* small({ params, way, rng, look }) {
         v[n.i] = n.make(from); known.add(n.i); visits++;
         if (!look) continue;
         const words = n.kind === 'sum' ? `${n.name} = ${par(from[0])} · ${par(from[1])} + ${par(from[2])} · ${par(from[3])} + ${par(from[4])} = ${say(v[n.i])}. Each input times its weight, and the fixed number.` : n.kind === 'bend' ? `${n.name} = ${act}(${say(from[0])}) = ${say(v[n.i])}. The unit bends its sum.` : n.kind === 'answer' ? `The net says ${say(v[n.i])}. The right answer is ${say(y)}.` : `The loss is half the squared error: ½ · ${par(from[0] - from[1])}² = ${say(v[n.i])}.`;
-        if (yield { phase: 'forward', eq: { sum: 'net', bend: 'net', answer: 'answer', loss: 'answer' }[n.kind], put: { [n.tex]: say(v[n.i]) }, values: n.kind === 'loss' ? { loss: v[n.i] } : {}, say: words, views: { graph: drawGraph(g, v, known, null, { lit: [n.id, ...n.from.map((p) => g.nodes[p].id)], slopes: n.i }), matrix: sheet(null, [n.i]) } }) { s.loss = s.last = run(g, v); return s; }
+        if (yield { phase: 'forward', eq: { sum: 'net', bend: 'net', answer: 'answer', loss: 'answer' }[n.kind], put: { [{ sum: 'a_j', bend: 'h_j', answer: '\\hat y', loss: 'L' }[n.kind]]: say(v[n.i]) }, values: n.kind === 'loss' ? { loss: v[n.i] } : {}, say: words, views: { graph: drawGraph(g, v, known, null, { lit: [n.id, ...n.from.map((p) => g.nodes[p].id)], slopes: n.i }), matrix: sheet(null, [n.i]) } }) { s.loss = s.last = run(g, v); return s; }
       }
       s.loss = s.last = v[g.at.L];
       if (!look && (yield { phase: 'forward', values: { loss: s.loss } })) return s;
@@ -269,13 +268,13 @@ function* small({ params, way, rng, look }) {
           : n.kind === 'answer' ? `ŷ hands ${say(mine)} back. Times v₁ = ${say(v[g.at.v0])} it is ${say(d.get(g.at.h0))} for h₁, times h₁ = ${say(v[g.at.h0])} it is ${say(d.get(g.at.v0))} for v₁.`
             : n.kind === 'bend' ? `${n.name} has ${say(mine)}. ${act} has the slope ${say(l[0])} here, so ${p.name} gets ${par(mine)} · ${par(l[0])} = ${say(mine * l[0])}.`
               : `${n.name} has ${say(mine)}. Times x₁ = ${say(x[0])} it is ${say(s.grad[j])} for ${p.name}, times x₂ = ${say(x[1])} it is ${say(s.grad[H + j])} for ${names[H + j]}.`;
-        if (yield { phase: 'backward', eq: 'chain', put: { '\\bar v': say(mine), 'dv/du': say(l[main]), '\\bar u': say(mine * l[main]) }, values: { loss: s.loss }, say: words, views: { graph: drawGraph(g, v, known, d, { lit: [n.id, ...n.from.map((q) => g.nodes[q].id)], slopes: n.i }), matrix: sheet('derivative', n.from), bars: gradBars(names, g.leaf.map((q) => d.get(q) ?? 0)), ...(k === 0 ? { series: lossCurve(f, start, 0, names[0], s.grad) } : {}) } }) return s;
+        if (yield { phase: 'backward', eq: 'chain', put: { '\\bar v': say(mine), '\\partial v/\\partial u': say(l[main]), '\\bar u': say(mine * l[main]) }, values: { loss: s.loss }, say: words, views: { graph: drawGraph(g, v, known, d, { lit: [n.id, ...n.from.map((q) => g.nodes[q].id)], slopes: n.i }), matrix: sheet('derivative', n.from), bars: gradBars(names, g.leaf.map((q) => d.get(q) ?? 0)), ...(k === 0 ? { series: lossCurve(f, start, 0, names[0], s.grad) } : {}) } }) return s;
       }
       if (!look && (yield { phase: 'backward', values: { loss: s.loss } })) return s;
     }
 
     s.corner = act === 'relu' && g.work.some((n) => n.kind === 'sum' && Math.abs(v[n.i]) <= 2 * eps);
-    if (yield* check(s, f, names, tex, look, passes, (i) => ({ series: lossCurve(f, start, i, names[i], s.grad), matrix: table(names.slice(0, i + 1), ['by the pass', 'by nudging'], names.slice(0, i + 1).flatMap((_, q) => [s.grad[q], s.numeric[q]]), { title: 'Two ways to the same slopes', lit: [[i, 0], [i, 1]] }), graph: { lit: [g.nodes[g.leaf[i]].id, 'L'] } }))) return s;
+    if (yield* check(s, f, names, look, passes, (i) => ({ series: lossCurve(f, start, i, names[i], s.grad), matrix: table(names.slice(0, i + 1), ['by the pass', 'by nudging'], names.slice(0, i + 1).flatMap((_, q) => [s.grad[q], s.numeric[q]]), { title: 'Two ways to the same slopes', lit: [[i, 0], [i, 1]] }), graph: { lit: [g.nodes[g.leaf[i]].id, 'L'] } }))) return s;
     if (look && (yield { phase: 'price', eq: 'price', put: { P, C: W }, values: { loss: s.loss, off: s.off }, say: `${far(s)} For ${P} slopes: there and back 2 · ${W} = ${2 * W} visits, forwards ${P} · ${W} = ${P * W}, nudging ${2 * P} · ${W} = ${2 * P * W}.` })) return s;
     if (yield* downhill(s, f, gradAt, { rate, rounds }, look, passes, (theta, grad) => { const w = fill(g, theta, x, y); run(g, w); return { graph: drawGraph(g, w, new Set(g.nodes.map((n) => n.i)), new Map(g.leaf.map((n, i) => [n, grad[i]])), {}), series: lossCurve(f, theta, 0, names[0], gradAt(theta)), bars: gradBars(names, grad), matrix: table(names, ['weight', 'derivative'], names.flatMap((_, i) => [theta[i], grad[i]]), { title: 'Weights after the step', lit: null }) }; }, way === 'forward' ? P : 2)) return s;
     yield look ? { phase: 'done', eq: 'price', put: { P }, values: { loss: s.last }, say: `${way === 'forward' ? `${P} passes forwards give the same ${P} slopes as one pass back.` : `One pass back gives all ${P} slopes.`} ${walked(s)}` } : { phase: 'done', values: { loss: s.last, off: s.off } };
@@ -292,7 +291,7 @@ function* matrices({ params, rng, look }) {
   const units = Array.from({ length: H }, (_, j) => `unit ${j + 1}`), rows = Array.from({ length: m }, (_, i) => `row ${X[2 * i]}, ${X[2 * i + 1]}`), into = ['x₁', 'x₂'];
   const size = { X: [m, 2], W: [2, H], b: [1, H], A: [m, H], H: [m, H], v: [H, 1], c: [1, 1], out: [m, 1], y: [m, 1], L: [1, 1] };
   const place = { X: [0, 1], W: [0, 2.2], b: [0, -0.2], A: [1.3, 1], H: [2.4, 1], v: [2.4, 2.2], c: [2.4, -0.2], out: [3.6, 1], y: [4.8, -0.2], L: [4.8, 1] };
-  const kinds = { X: 'input', y: 'input', W: 'weight', b: 'weight', v: 'weight', c: 'weight', A: 'sum', H: 'bend', out: 'answer', L: 'loss' }, word = { out: 'ŷ' }, tied = [['X', 'A'], ['W', 'A'], ['b', 'A'], ['A', 'H'], ['H', 'out'], ['v', 'out'], ['c', 'out'], ['out', 'L'], ['y', 'L']];
+  const kinds = { X: 'input', y: 'input', W: 'weight', b: 'weight', v: 'weight', c: 'weight', A: 'sum', H: 'bend', out: 'answer', L: 'loss' }, word = { H: 'Φ', out: 'ŷ' }, tied = [['X', 'A'], ['W', 'A'], ['b', 'A'], ['A', 'H'], ['H', 'out'], ['v', 'out'], ['c', 'out'], ['out', 'L'], ['y', 'L']];
   const seenSlopes = new Map(), length = (v) => Math.hypot(...v);
   const graph = (lit = []) => ({ title: 'The net as matrices, with their rows and columns', lit, nodes: Object.keys(size).map((id) => ({ id, x: place[id][0], y: place[id][1], tone: TONE[kinds[id]], label: `${word[id] ?? id}, ${size[id].join(' × ')}${seenSlopes.has(id) ? `\n∂ length ${say(seenSlopes.get(id))}` : ''}` })), edges: tied.map(([a, b]) => [a, b, 1, lit.includes(a) && lit.includes(b) ? 'main' : 'quiet']) });
   const sheet = (title, r, c, values) => table(r, c, values, { title, lit: null }), of = 9 + P + rounds + 4;
@@ -306,17 +305,17 @@ function* matrices({ params, rng, look }) {
     if (look) {
       const there = [
         [['X', 'W', 'b', 'A'], `A = XW + b: ${m} × 2 times 2 × ${H} gives ${m} × ${H}. The entry for row 1, 0 and unit 1 is ${say(p.A[2 * H])}.`, sheet('A, the sums', rows, units, p.A), 'matrixnet', { 'A_{31}': say(p.A[2 * H]) }],
-        [['A', 'H'], `H = ${act}(A), each number by itself. ${say(p.A[2 * H])} becomes ${say(p.B[2 * H])}.`, sheet('H, after the bend', rows, units, p.B), 'matrixnet', { 'H_{31}': say(p.B[2 * H]) }],
-        [['H', 'v', 'c', 'out'], `ŷ = Hv + c: one answer for each row. For row 1, 0 the net says ${say(p.out[2])}, and 1 is right.`, sheet('Answers and right answers', rows, ['ŷ', 'y'], Array.from(p.out).flatMap((o, i) => [o, y[i]])), 'matrixnet', { '\\hat y_3': say(p.out[2]) }],
+        [['A', 'H'], `Φ = ${act}(A), each number by itself. ${say(p.A[2 * H])} becomes ${say(p.B[2 * H])}.`, sheet('Φ, after the bend', rows, units, p.B), 'matrixnet', { '\\Phi_{31}': say(p.B[2 * H]) }],
+        [['H', 'v', 'c', 'out'], `ŷ = Φv + c: one answer for each row. For row 1, 0 the net says ${say(p.out[2])}, and 1 is right.`, sheet('Answers and right answers', rows, ['ŷ', 'y'], Array.from(p.out).flatMap((o, i) => [o, y[i]])), 'matrixnet', { '\\hat y_3': say(p.out[2]) }],
         [['out', 'y', 'L'], `The loss is half the mean of the squared errors over the ${m} rows: ${say(p.loss)}.`, sheet('Errors ŷ − y', rows, ['error'], Array.from(p.out, (o, i) => o - y[i])), 'matrixnet', { L: say(p.loss) }],
       ];
       for (const [lit, words, matrix, eq, put] of there) { visits++; if (yield { phase: 'forward', eq, put, say: words, values: lit.includes('L') ? { loss: p.loss } : {}, views: { graph: graph(lit), matrix } }) return s; }
       const g = q.grad, part = (a, b) => Array.from(g.subarray(a, b));
       const home = [
         [['L', 'out'], ['out', q.dOut], `Back: the slope of the loss by each answer is its error divided by ${m}. Row 1, 0 gets ${say(q.dOut[2])}.`, sheet('δ, the slope by each answer', rows, ['δ'], q.dOut), { '\\delta_3': say(q.dOut[2]) }],
-        [['out', 'H', 'v', 'c'], ['v', part(3 * H, 4 * H)], `By v: Hᵀδ, ${H} × ${m} times ${m} × 1. Turning H makes the shapes fit, and the product adds up over the rows. Unit 1 gets ${say(g[3 * H])}.`, sheet('∂L/∂v = Hᵀδ', units, ['slope'], part(3 * H, 4 * H)), { '\\partial L/\\partial v_1': say(g[3 * H]) }],
+        [['out', 'H', 'v', 'c'], ['v', part(3 * H, 4 * H)], `By v: Φᵀδ, ${H} × ${m} times ${m} × 1. Turning Φ makes the shapes fit, and the product adds up over the rows. Unit 1 gets ${say(g[3 * H])}.`, sheet('∂L/∂v = Φᵀδ', units, ['slope'], part(3 * H, 4 * H)), { '\\partial L/\\partial v_1': say(g[3 * H]) }],
         [['out', 'H', 'A'], ['A', q.dA], `By A: δ times vᵀ, then each number times the slope of ${act}. The result has the shape of A, ${m} × ${H}.`, sheet('Δ, the slope by each sum', rows, units, q.dA), { '\\Delta_{31}': say(q.dA[2 * H]) }],
-        [['A', 'X', 'W', 'b'], ['W', part(0, 2 * H)], `By W: XᵀΔ, 2 × ${m} times ${m} × ${H}. That is the shape of W. The slope by ${names[0]} is ${say(g[0])}.`, sheet('∂L/∂W = XᵀΔ', into, units, part(0, 2 * H)), { '\\partial L/\\partial w_{11}': say(g[0]) }],
+        [['A', 'X', 'W', 'b'], ['W', part(0, 2 * H)], `By W: XᵀΔ, 2 × ${m} times ${m} × ${H}. That is the shape of W. The slope by ${names[0]} is ${say(g[0])}.`, sheet('∂L/∂W = XᵀΔ', into, units, part(0, 2 * H)), { '\\partial L/\\partial W': `2 × ${H}` }],
       ];
       const shown = new Float64Array(P), got = [[4 * H, 4 * H + 1], [3 * H, 4 * H], null, [0, 3 * H]];
       for (const [k, [lit, [id, values], words, matrix, put]] of home.entries()) {
@@ -329,8 +328,8 @@ function* matrices({ params, rng, look }) {
     } else { visits += W; if (yield { phase: 'forward', values: { loss: p.loss } }) return s; }
     s.grad = q.grad;
     if (!look && (yield { phase: 'backward', values: { loss: p.loss } })) return s;
-    if (yield* check(s, f, names, texOf(H), look, passes, (i) => ({ series: lossCurve(f, start, i, names[i], s.grad), matrix: table(names.slice(0, i + 1), ['by the pass', 'by nudging'], names.slice(0, i + 1).flatMap((_, k) => [s.grad[k], s.numeric[k]]), { title: 'Two ways to the same slopes', lit: [[i, 0], [i, 1]] }) }))) return s;
-    if (look && (yield { phase: 'price', eq: 'price', put: { P }, values: { loss: s.loss, off: s.off }, say: `${far(s)} Four products there and four back give all ${P} slopes for ${m} rows.` })) return s;
+    if (yield* check(s, f, names, look, passes, (i) => ({ series: lossCurve(f, start, i, names[i], s.grad), matrix: table(names.slice(0, i + 1), ['by the pass', 'by nudging'], names.slice(0, i + 1).flatMap((_, k) => [s.grad[k], s.numeric[k]]), { title: 'Two ways to the same slopes', lit: [[i, 0], [i, 1]] }) }))) return s;
+    if (look && (yield { phase: 'price', eq: 'price', put: { P }, values: { loss: s.loss, off: s.off }, say: `${far(s)} Four steps there and four back give all ${P} slopes for ${m} rows.` })) return s;
     if (yield* downhill(s, f, gradAt, { rate, rounds }, look, passes, (theta, grad) => { const r = matrixPass(X, y, m, theta, H, act); return { graph: { lit: null }, matrix: sheet('Answers and right answers', rows, ['ŷ', 'y'], Array.from(r.out).flatMap((o, i) => [o, y[i]])), series: lossCurve(f, theta, 0, names[0], gradAt(theta)), bars: gradBars(names, grad) }; })) return s;
     const end = matrixPass(X, y, m, s.theta, H, act).out;
     yield look ? { phase: 'done', eq: 'price', put: { P }, values: { loss: s.last }, say: `${walked(s)} The net says ${Array.from(end, (o) => say(o, 2)).join(', ')} for 0, 1, 1, 0.` } : { phase: 'done', values: { loss: s.last, off: s.off } };
@@ -340,7 +339,7 @@ function* matrices({ params, rng, look }) {
 
 /* ── Layers without end ── */
 function* endless({ params, rng, look }) {
-  const { layers: K, rate, rounds, nudge: eps, x1: z0, y } = params, names = ['w', 'b', 'z₀'], tex = ['w', 'b', 'z_0'];
+  const { layers: K, rate, rounds, nudge: eps, x1: z0, y } = params, names = ['w', 'b', 'z₀'];
   let start = Float64Array.from([...GIVEN.flow, z0]);
   if (params.start === 'chance') { const pick = () => Math.round(12 * rng.normal()) / 10 || 0.5; start = Float64Array.of(pick(), pick(), z0); }
   const [w, b] = start, f = (t) => layersPass(t[2], y, t[0], t[1], K).loss, gradAt = (t) => { const { grad } = layersPass(t[2], y, t[0], t[1], K); return [grad[0], grad[1], 0]; }; // the input is not trained
@@ -362,21 +361,21 @@ function* endless({ params, rng, look }) {
 
   function* work() {
     s.loss = s.last = p.loss;
-    if (yield look ? { phase: 'start', eq: 'euler', put: { z_0: z0, w, b, K }, say: `${K} layers share the weights w = ${say(w)} and b = ${say(b)}. Each one moves the value a little: by ${say(h)} times tanh(wz + b).`, views: { graph: graph(0, K + 1), series: way(K, false), matrix: sheet(false), bars: bars(false), flow: flowPicture(z0, y, w, b, K, K) } } : { phase: 'start' }) return s;
+    if (yield look ? { phase: 'start', eq: 'euler', put: { w, b, K }, say: `${K} layers share the weights w = ${say(w)} and b = ${say(b)}. Each one moves the value a little: by ${say(h)} times tanh(wz + b).`, views: { graph: graph(0, K + 1), series: way(K, false), matrix: sheet(false), bars: bars(false), flow: flowPicture(z0, y, w, b, K, K) } } : { phase: 'start' }) return s;
     for (let k = 0; k < K; k++) { visits++; if (look && show(k + 1) && (yield { phase: 'forward', eq: 'euler', put: { k, z_k: say(p.z[k]), 'z_{k+1}': say(p.z[k + 1]) }, values: k === K - 1 ? { loss: p.loss } : {}, say: `Layer ${k + 1}: ${say(p.z[k], 4)} becomes ${say(p.z[k + 1], 4)}.${k === K - 1 ? ` The right answer is ${say(y)}, so the loss is ${say(p.loss)}.` : ''}`, views: { graph: graph(k + 1, K + 1, [`z${k}`, `z${k + 1}`]), series: { at: times[k + 1] } } })) return s; }
     if (!look && (yield { phase: 'forward', values: { loss: p.loss } })) return s;
     for (let k = K - 1; k >= 0; k--) { visits++; if (look && (show(K - k) || k === 0) && (yield { phase: 'backward', eq: 'adjoint', put: { a: say(p.a[k]) }, values: { loss: p.loss }, say: `Back through layer ${k + 1}: the derivative ${say(p.a[k + 1], 4)} becomes ${say(p.a[k], 4)}. It is multiplied by 1 + ${say(h)} · w · (1 − tanh²).`, views: { graph: graph(K, k, [`z${k + 1}`, `z${k}`]), series: { ...way(K, true), at: times[k] }, flow: flowPicture(z0, y, w, b, K, k), ...(k === K - 1 ? { matrix: sheet(true) } : {}), ...(k === 0 ? { bars: bars(true) } : {}) } })) return s; }
     s.grad = Float64Array.from(p.grad);
     if (!look && (yield { phase: 'backward', values: { loss: p.loss } })) return s;
-    if (yield* check(s, f, names, tex, look, passes, (i) => ({ matrix: table(names.slice(0, i + 1), ['by the pass', 'by nudging'], names.slice(0, i + 1).flatMap((_, q) => [s.grad[q], s.numeric[q]]), { title: 'Two ways to the same slopes', lit: [[i, 0], [i, 1]] }) }))) return s;
+    if (yield* check(s, f, names, look, passes, (i) => ({ matrix: table(names.slice(0, i + 1), ['by the pass', 'by nudging'], names.slice(0, i + 1).flatMap((_, q) => [s.grad[q], s.numeric[q]]), { title: 'Two ways to the same slopes', lit: [[i, 0], [i, 1]] }) }))) return s;
     for (let q = 1; q <= 1024; q *= 2) {                 // twice as many layers, half the distance
       const r = layersPass(z0, y, w, b, q), gap = apart(r.grad, real.grad);
       s.limit.push([q, gap]); visits += 2 * q;
-      if (look && (yield { phase: 'limit', eq: 'adjoint', put: { K: q }, values: { gap }, say: `${q} ${q === 1 ? 'layer' : 'layers'}: the slopes are at most ${say(gap)} away from the exact solution of the differential equation.${q > 1 ? ` With half as many layers it was ${say(s.limit.at(-2)[1])}.` : ''}`, views: { series: { ...way(q, true), at: null }, bars: bars(true, q, r), flow: flowPicture(z0, y, w, b, Math.min(q, 256), 0), matrix: table(s.limit.map(([n]) => `${n} ${n === 1 ? 'layer' : 'layers'}`), ['distance'], s.limit.map(([, v]) => v), { title: 'Distance from layers without end', tone: 'one-sided', lit: [[s.limit.length - 1, 0]] }) } })) return s;
+      if (look && (yield { phase: 'limit', eq: 'euler', put: { K: q }, values: { gap }, say: `${q} ${q === 1 ? 'layer' : 'layers'}: the slopes are at most ${say(gap)} away from the exact solution of the differential equation.${q > 1 ? ` With half as many layers it was ${say(s.limit.at(-2)[1])}.` : ''}`, views: { series: { ...way(q, true), at: null }, bars: bars(true, q, r), flow: flowPicture(z0, y, w, b, Math.min(q, 256), 0), matrix: table(s.limit.map(([n]) => `${n} ${n === 1 ? 'layer' : 'layers'}`), ['distance'], s.limit.map(([, v]) => v), { title: 'Distance from layers without end', tone: 'one-sided', lit: [[s.limit.length - 1, 0]] }) } })) return s;
     }
     if (!look && (yield { phase: 'limit', values: { gap: s.limit.at(-1)[1] } })) return s;
     if (yield* downhill(s, f, gradAt, { rate, rounds }, look, passes, (t, grad) => ({ bars: gradBars(['w', 'b'], grad), matrix: table(['w', 'b'], ['weight', 'derivative'], [t[0], grad[0], t[1], grad[1]], { title: 'Weights after the step', lit: null }), flow: flowPicture(z0, y, t[0], t[1], K, 0) }))) return s;
-    yield look ? { phase: 'done', eq: 'adjoint', put: { K }, values: { loss: s.last }, say: `The pass back is the adjoint equation in ${K} steps. ${walked(s, ' downhill')}` } : { phase: 'done', values: { loss: s.last, off: s.off } };
+    yield look ? { phase: 'done', eq: 'adjoint', put: {}, values: { loss: s.last }, say: `The pass back is the adjoint equation in ${K} ${K === 1 ? 'step' : 'steps'}. ${walked(s, ' downhill')}` } : { phase: 'done', values: { loss: s.last, off: s.off } };
     return s;
   }
 }
@@ -389,14 +388,14 @@ export default {
   params: [
     { id: 'hidden', label: 'Hidden units', sign: 'H', kind: 'whole', min: 1, max: 4, step: 1, def: 2, ways: SMALL, say: 'Each unit brings four more weights.' },
     { id: 'layers', label: 'Layers', sign: 'K', kind: 'whole', min: 1, max: 64, step: 1, def: 8, ways: ['layers'], say: 'More layers that each do less. Without end they become a differential equation.' },
-    { id: 'x1', label: 'First input', sign: 'x_1', kind: 'number', min: -2, max: 2, step: 0.1, def: 0.5, ways: ['backward', 'forward', 'layers'], say: 'Zero makes the slope by its weights zero, too.' },
+    { id: 'x1', label: 'First input', sign: 'x_1', kind: 'number', min: -2, max: 2, step: 0.1, def: 0.5, ways: ['backward', 'forward', 'layers'], say: 'Zero makes the slope by its weights zero, too. For the thin layers it is the input z₀.' },
     { id: 'x2', label: 'Second input', sign: 'x_2', kind: 'number', min: -2, max: 2, step: 0.1, def: -1, ways: ['backward', 'forward'], say: 'It goes into every hidden unit.' },
     { id: 'y', label: 'Right answer', sign: 'y', kind: 'number', min: -2, max: 2, step: 0.1, def: -0.5, ways: ['backward', 'forward', 'layers'], say: 'The error, ŷ − y, is where the pass back begins.' },
     { id: 'act', label: 'Bend', sign: '\\varphi', kind: 'choice', choices: [['tanh', 'tanh'], ['sigmoid', 'sigmoid'], ['relu', 'ReLU']], def: 'tanh', ways: SMALL, say: 'Its slope is a factor on the way back. Where it is flat, little comes through.' },
     { id: 'start', label: 'First weights', kind: 'choice', choices: [['given', 'As in the text'], ['chance', 'By chance']], def: 'given', say: 'The weights of the code on this page, or others for each start.' },
     { id: 'nudge', label: 'Nudge of the check', sign: '\\varepsilon', kind: 'number', min: 1e-13, max: 0.5, step: 1e-13, def: 1e-5, log: true, say: 'Too long and the curve bends away, too short and rounding takes over.' },
     { id: 'rate', label: 'Learning rate', sign: '\\eta', kind: 'number', min: 0.01, max: 2, step: 0.01, def: 0.5, log: true, say: 'How far each step downhill goes.' },
-    { id: 'rounds', label: 'Steps downhill', sign: 'T', kind: 'whole', min: 0, max: 2000, step: 10, def: 300, say: 'What the gradient is for. Zero ends after the check.' },
+    { id: 'rounds', label: 'Steps downhill', kind: 'whole', min: 0, max: 2000, step: 10, def: 300, say: 'What the gradient is for. Zero ends after the check.' },
   ],
   ways: [
     { id: 'backward', label: 'Node by node', say: 'One pass back through the graph, every node hands on its derivative.' },

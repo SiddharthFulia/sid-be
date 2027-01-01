@@ -46,8 +46,8 @@ export const openTimes = (p) => (Array.isArray(p) ? Float64Array.from(p) : Float
 export const finite = (v, spare = 0) => (Number.isFinite(v) ? Math.min(1e150, Math.max(-1e150, v)) : spare);
 
 /**
- * The part of the series that is drawn: the last 400 rows and `ahead` steps after them. Gives { from, count, size, x, real, clip, view }.
- * view(lines, band) makes a `series` view; each line is a function (i, row) → number over the drawn places, or stops early with `until`.
+ * The part of the series that is drawn: the last 400 rows and `ahead` steps after them. Gives { from, count, size, x, real, clip, line, trace, axes, cut }.
+ * line and trace take a function (i, row) → number over the drawn places, or stop early with `until`.
  */
 export function windowOf({ t, unit, name }, y, ahead, target, most = 400) {
   const n = t.length, count = Math.min(n, most), from = n - count, size = count + ahead;
@@ -56,7 +56,9 @@ export function windowOf({ t, unit, name }, y, ahead, target, most = 400) {
   const { y0, y1 } = fitTo({ x: real, y: real }), room = 0.5 * (y1 - y0), low = y0 - room, high = y1 + room;
   const clip = (v) => (v > low ? (v < high ? v : high) : v === v ? low : low);       // a band without an end must not flatten the picture
   const line = (f, until = size) => { const out = new Float32Array(until); for (let i = 0; i < until; i++) out[i] = clip(f(i, from + i)); return out; };
-  return { from, count, size, x, real, clip, line, axes: { x: name, y: target }, cut: from > 0 ? `the last ${count} of ${n} rows` : '' };
+  /** The same, but it ends where it leaves the picture for good: a band may run along the edge, a line that does looks like a forecast. */
+  const trace = (f, until = size) => { let end = 1; const out = new Float32Array(until); for (let i = 0; i < until; i++) { const v = f(i, from + i); out[i] = clip(v); if (v >= low && v <= high) end = i + 1; } return out.slice(0, end); };
+  return { from, count, size, x, real, clip, line, trace, axes: { x: name, y: target }, cut: from > 0 ? `the last ${count} of ${n} rows` : '' };
 }
 
 /**
