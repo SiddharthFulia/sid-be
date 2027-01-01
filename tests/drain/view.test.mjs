@@ -1,6 +1,7 @@
 // What the owner sees of the work at hand: GET /admin/care/work and its stream.
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
+import path from 'node:path';
 import { startSmall } from './small.mjs';
 
 let S;
@@ -75,6 +76,20 @@ test('the tables tell about the consumer, the editor, learning and the PC; old r
   assert.ok(!JSON.stringify(w).includes('secret'));
   for (const i of w.items) assert.ok(WORDS.includes(i.normal) && WORDS.includes(i.force) && i.label);
   S.db.exec('DELETE FROM enhanced_images; DELETE FROM editor_jobs');
+});
+
+test('programs of visitors: how many run and wait, and nothing of whose they are', async () => {
+  process.env.JUDGE_DATA_DIR = path.join(S.home, 'data', 'judge');
+  const store = await import('../../services/judge/store.js');
+  const add = () => { const id = store.newId(); store.add({ id, owner: 'k:secret', ip: 'secret', lang: 'js', version: 'x', kind: 'run', slug: null, same: id, guess: 60_000, queuedAt: Date.now() }, { code: 'secret' }); return id; };
+  const [a, b] = [add(), add()];
+  store.claim(a, 'j'); store.begin(a, 'j');
+  const w = await S.work(), [item] = w.items.filter((i) => i.kind === 'program');
+  assert.deepEqual([item.where, item.normal, item.force, item.label], ['judge', 'finishes', 'goes-back', 'A program of a visitor']);
+  assert.deepEqual(w.waiting, [{ queue: 'Programs of visitors', count: 1 }]);
+  assert.ok(!JSON.stringify(w).includes('secret') && !JSON.stringify(w).includes(a));
+  store.end(a, 'j', {}); store.endWaiting(b, 'failed', 'LEFT');
+  store.closeTables();
 });
 
 test('the stream: whole at first, then only what changed, at most one a second, and quiet while nothing happens', async () => {
