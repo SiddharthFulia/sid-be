@@ -60,22 +60,25 @@ test('looks at the processes of the server: sees only its own', { skip }, async 
 })
 
 test('writes where it may not: refused. Its own folder for that is /tmp', { skip }, async () => {
+  // "read only" is the mount itself, "no right" is a folder of somebody else.
+  const why = { '/usr/x': 'EROFS', '/lang/x': 'EROFS', '/etc/passwd': 'EROFS', '/room/x': 'EROFS', '/box/x': 'EACCES', '/box/main.py': 'EACCES', '/tmp/x': 'written' }
   assert.equal(await say(`
-import os
-for f in ["/box/x", "/box/main.py", "/usr/x", "/lang/x", "/etc/passwd", "/room/x", "/proc/sys/kernel/hostname", "/tmp/x"]:
+import errno, os
+for f in ${JSON.stringify(Object.keys(why))}:
     try: open(f, "w").write("x"); print("written")
-    except OSError: print("refused")`), [...Array(7).fill('refused'), 'written'].join('\n'))
+    except OSError as e: print(errno.errorcode[e.errno])`), Object.values(why).join('\n'))
+  assert.match(await say('try: open("/proc/sys/kernel/hostname", "w").write("x"); print("written")\nexcept OSError: print("refused")'), /^refused$/)
 })
 
 test('wants to be root, to mount, to reach the first process: refused', { skip }, async () => {
   const out = await say(`
-import os, ctypes, signal
+import os, ctypes, signal, socket
 libc = ctypes.CDLL(None, use_errno=True)
 def tries(f):
     try: return "done" if f() in (None, 0) else "refused"
     except OSError: return "refused"
 print(os.getuid() != 0, tries(lambda: os.setuid(0)), tries(lambda: libc.mount(b"none", b"/tmp", b"tmpfs", 0, None)), tries(lambda: os.kill(1, signal.SIGKILL)),
-      tries(lambda: libc.ptrace(16, 1, 0, 0)), tries(lambda: os.chroot("/tmp")), tries(lambda: os.sethostname("x")), tries(lambda: open("/dev/mem").close()))
+      tries(lambda: libc.ptrace(16, 1, 0, 0)), tries(lambda: os.chroot("/tmp")), tries(lambda: socket.sethostname("x")), tries(lambda: open("/dev/mem").close()))
 print([l.split()[1] for l in open("/proc/self/status") if l.startswith("CapEff")])`)
   assert.equal(out, 'True refused refused refused refused refused refused refused\n[\'0000000000000000\']')
 })
@@ -161,6 +164,34 @@ time.sleep(0.1)` } })
   assert.match(out, /^\[\] [123]\n$/)
 })
 
+test('leaves folders in folders and shared memory for the next program: gone as well', { skip }, async () => {
+  const code = `#include <errno.h>
+#include <stdio.h>
+#include <sys/ipc.h>
+#include <sys/msg.h>
+#include <sys/sem.h>
+#include <sys/shm.h>
+#include <sys/stat.h>
+#include <unistd.h>
+int main(void) {
+  int next = 0; scanf("%d", &next); int how = next ? 0600 : IPC_CREAT | 0600;
+  if (!next) { if (chdir("/tmp")) return 1; for (int i = 0; i < 3000; i++) if (mkdir("a folder with a name of its own", 0700) || chdir("a folder with a name of its own")) return 2; }
+  printf("%d %d %d ", shmget(77, 4096, how) >= 0, semget(77, 1, how) >= 0, msgget(77, how) >= 0);
+  printf("%d\\n", rmdir("/tmp/a folder with a name of its own") ? errno == ENOENT : 2);
+}`
+  const room = await open({ lang: 'c', files: { 'main.c': code } }); const made = await room.compile(); assert.ok(made.ok, made.text)
+  const a = await once(room, { input: '0' }), b = await once(room, { input: '1' }); await room.close()
+  assert.equal(a.out.slice(0, 2), '1 ', JSON.stringify(a)); assert.equal(a.out.trim().slice(-1), '0', 'the folders are there'); assert.equal(b.out, '0 0 0 1\n', JSON.stringify(b))
+})
+
+test('files of a compiler with any letter in their name, or far too many of them: the room goes on or says so', { skip }, async () => {
+  const java = (code) => run({ lang: 'java', code })
+  const odd = await java('public class Main { static class Größe { int a = 5; } static class 数 { int b = 6; } public static void main(String[] x) { System.out.println(new Größe().a + new 数().b); } }')
+  assert.equal(odd.out, '11\n', JSON.stringify([odd.made, odd.how]))
+  const many = await java(`public class Main { ${Array.from({ length: 5100 }, (_, i) => `interface A${i} {}`).join(' ')} public static void main(String[] x) {} }`)
+  assert.equal(many.made.ok, false); assert.equal(many.made.end, 'output', JSON.stringify(many.made)); assert.match(many.made.text, /too large/)
+})
+
 test('two rooms at once: neither sees the other', { skip }, async () => {
   const code = `
 import os, socket, sys, time
@@ -172,15 +203,16 @@ try: socket.socket(socket.AF_UNIX).connect("\\0" + other); print("open")
 except OSError: print("refused")
 print(os.listdir("/tmp"))`
   const [a, b] = await Promise.all(['a', 'b'].map((input) => run({ code, input })))
+  if (there.mode === 'system') assert.notEqual(a.ready.own, b.ready.own, 'each room has a user of its own')
   assert.equal(a.out, "refused\n['a']\n"); assert.equal(b.out, "refused\n['b']\n")
 })
 
 test('a compiler that takes too long, or writes without an end: stopped', { skip }, async () => {
-  const room = await open({ lang: 'cpp', files: { 'main.cpp': 'constexpr long f(long n) { long s = 0; for (long i = 0; i < n; i++) s += i % 7; return s; }\n' + Array.from({ length: 200 }, (_, i) => `constexpr long a${i} = f(250000);`).join('\n') + '\nint main() {}' } })
+  const room = await open({ lang: 'cpp', files: { 'main.cpp': 'constexpr long f(long n) { long s = 0; for (long i = 0; i < n; i++) s += i % 7; return s; }\n' + Array.from({ length: 200 }, (_, i) => `constexpr long a${i} = f(${250000 - i});`).join('\n') + '\nint main() {}' } })
   const made = await room.compile({ timeMs: 1000 }); await room.close()
   assert.equal(made.ok, false); assert.equal(made.end, 'time', JSON.stringify(made))
   const big = await run({ lang: 'c', code: 'char a[1 << 30] = {1};\nint main(void) { return a[5]; }' })
-  assert.ok(!big.made.ok || big.how, JSON.stringify(big.made))
+  assert.equal(big.made.ok, false, JSON.stringify({ ...big.made, text: big.made.text.slice(0, 300) })); assert.notEqual(big.made.end, 'broken'); assert.ok(big.made.text.length <= 40000)
   const text = await run({ lang: 'c', code: '#include "main.c"\nint main(void) {}' })
   assert.equal(text.made.ok, false); assert.ok(text.made.text.length <= 40000)
   const host = await run({ lang: 'c', code: `#include "${process.cwd()}/package.json"\nint main(void) {}` })

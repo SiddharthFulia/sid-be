@@ -1,5 +1,5 @@
 // One program for each language that does what its first line says, written for the oldest version we have:
-//   hello · compute <rounds> · sum (then many numbers) · loop · memory · output · crash
+//   hello · compute <rounds> · sum (then many numbers) · loop · memory · hold <MB> · output · crash
 export const PROGRAMS = {
   c: `#include <stdio.h>
 #include <stdlib.h>
@@ -12,6 +12,7 @@ int main(void) {
   else if (!strcmp(what, "loop")) { volatile unsigned i = 0; for (;;) i++; }
   else if (!strcmp(what, "memory")) for (;;) { char *p = malloc(1 << 20); if (!p) return 7; memset(p, 1, 1 << 20); }
   else if (!strcmp(what, "output")) for (;;) puts("more and more and more of it");
+  else if (!strcmp(what, "hold")) { int n, i; scanf("%d", &n); char **all = malloc(n * sizeof *all); for (i = 0; i < n; i++) { all[i] = malloc(1 << 20); if (!all[i]) return 7; memset(all[i], 1, 1 << 20); } for (i = 0; i < n; i++) if (!all[i][5]) return 8; printf("%d\\n", n); }
   else if (!strcmp(what, "crash")) { volatile int *p = 0; *p = 1; }
   return 0;
 }
@@ -19,13 +20,15 @@ int main(void) {
   cpp: `#include <bits/stdc++.h>
 using namespace std;
 int main() {
+  ios::sync_with_stdio(false); cin.tie(nullptr);
   string what; cin >> what;
   if (what == "hello") cout << "hello" << endl;
   else if (what == "compute") { long n; cin >> n; unsigned x = 2463534242u, sum = 0; while (n--) { x ^= x << 13; x ^= x >> 17; x ^= x << 5; sum += x & 255; } cout << sum << endl; }
-  else if (what == "sum") { ios::sync_with_stdio(false); cin.tie(nullptr); long long s = 0, v; while (cin >> v) s += v; cout << s << endl; }
+  else if (what == "sum") { long long s = 0, v; while (cin >> v) s += v; cout << s << endl; }
   else if (what == "loop") { volatile unsigned i = 0; for (;;) i++; }
   else if (what == "memory") { vector<vector<char>> all; for (;;) all.emplace_back(1 << 20, 1); }
   else if (what == "output") for (;;) cout << "more and more and more of it\\n";
+  else if (what == "hold") { int n; cin >> n; vector<vector<char>> all; for (int i = 0; i < n; i++) all.emplace_back(1 << 20, 1); int s = 0; for (auto &v : all) s += v[5]; cout << s << endl; }
   else if (what == "crash") { vector<int> v(3); cout << v.at(5) << endl; }
 }
 `,
@@ -42,7 +45,8 @@ public class Main {
       case "loop": for (int i = 0; ; i++) if (i == -1) Thread.yield();
       case "memory": { List<byte[]> all = new ArrayList<>(); for (;;) all.add(new byte[1 << 20]); }
       case "output": { PrintStream o = new PrintStream(new FileOutputStream(FileDescriptor.out), false); for (;;) o.println("more and more and more of it"); }
-      case "crash": System.out.println(new int[3][0][1]);
+      case "hold": { List<byte[]> all = new ArrayList<>(); int n = Integer.parseInt(w[1]); for (int i = 0; i < n; i++) { byte[] b = new byte[1 << 20]; Arrays.fill(b, (byte) 1); all.add(b); } System.out.println(all.size()); break; }
+      case "crash": { int[] v = new int[3]; System.out.println(v[w.length + 5]); }
     }
   }
 }
@@ -64,6 +68,8 @@ def main():
         while True: a.append(bytearray(b"1") * (1 << 20))
     elif w[0] == "output":
         while True: print("more and more and more of it")
+    elif w[0] == "hold":
+        a = [bytearray(b"1") * (1 << 20) for _ in range(int(w[1]))]; print(len(a))
     elif w[0] == "crash": print([1, 2, 3][5])
 main()
 `,
@@ -75,6 +81,7 @@ else if (w[0] === "sum") { let s = 0; for (const v of text.slice(first.length).s
 else if (w[0] === "loop") for (;;) {}
 else if (w[0] === "memory") { const all = []; for (;;) all.push(new Array(131072).fill(1.5)) }
 else if (w[0] === "output") for (;;) fs.writeSync(1, "more and more and more of it\\n".repeat(100))
+else if (w[0] === "hold") { const all = []; for (let i = 0; i < Number(w[1]); i++) all.push(new Array(131072).fill(1.5)); console.log(String(all.length)) }
 else if (w[0] === "crash") console.log(null.x)
 `,
   ts: `import * as fs from "fs"
@@ -85,6 +92,7 @@ else if (w[0] === "sum") { let s: number = 0; for (const v of text.slice(first.l
 else if (w[0] === "loop") for (;;) {}
 else if (w[0] === "memory") { const all: number[][] = []; for (;;) all.push(new Array(131072).fill(1.5)) }
 else if (w[0] === "output") for (;;) fs.writeSync(1, "more and more and more of it\\n".repeat(100))
+else if (w[0] === "hold") { const all: number[][] = []; for (let i = 0; i < Number(w[1]); i++) all.push(new Array(131072).fill(1.5)); console.log(String(all.length)) }
 else if (w[0] === "crash") console.log((null as any).x)
 `,
   rust: `use std::io::{self, Read, Write};
@@ -99,6 +107,7 @@ fn main() {
         "loop" => { let mut i = 0u32; loop { i = std::hint::black_box(i.wrapping_add(1)); } }
         "memory" => { let mut all: Vec<Vec<u8>> = Vec::new(); loop { all.push(vec![1u8; 1 << 20]); } }
         "output" => { let o = io::stdout(); let mut o = io::BufWriter::new(o.lock()); loop { o.write_all(b"more and more and more of it\\n").unwrap(); } }
+        "hold" => { let n: usize = w.next().unwrap().parse().unwrap(); let all: Vec<Vec<u8>> = (0..n).map(|_| vec![1u8; 1 << 20]).collect(); println!("{}", all.iter().map(|v| v[5] as usize).sum::<usize>()) }
         "crash" => { let v = vec![1, 2, 3]; let i = text.len(); println!("{}", v[i]) }
         _ => {}
     }
@@ -169,6 +178,18 @@ func main() {
 		for {
 			fmt.Fprintln(out, "more and more and more of it")
 		}
+	case "hold":
+		var n int
+		fmt.Fscan(in, &n)
+		all := [][]byte{}
+		for i := 0; i < n; i++ {
+			b := make([]byte, 1<<20)
+			for k := range b {
+				b[k] = 1
+			}
+			all = append(all, b)
+		}
+		fmt.Fprintln(out, len(all))
 	case "crash":
 		v := []int{1, 2, 3}
 		i := 5
@@ -190,6 +211,7 @@ class Program {
       case "loop": for (uint i = 0; ; i++) if (i == uint.MaxValue) i = 0;
       case "memory": { var keep = new List<byte[]>(); for (;;) { var b = new byte[1 << 20]; Array.Fill(b, (byte)1); keep.Add(b); } }
       case "output": for (;;) Console.WriteLine("more and more and more of it");
+      case "hold": { var keep = new List<byte[]>(); var n = int.Parse(w[1]); for (var i = 0; i < n; i++) { var b = new byte[1 << 20]; Array.Fill(b, (byte)1); keep.Add(b); } Console.WriteLine(keep.Count); break; }
       case "crash": { var v = new int[3]; var i = w.Length + 5; Console.WriteLine(v[i]); break; }
     }
   }
@@ -207,6 +229,7 @@ fun main() {
         "loop" -> { var i = 0; while (true) { i++; if (i == -1) Thread.yield() } }
         "memory" -> { val all = ArrayList<ByteArray>(); while (true) all.add(ByteArray(1 shl 20)) }
         "output" -> { while (true) println("more and more and more of it") }
+        "hold" -> { val all = ArrayList<ByteArray>(); repeat(w[1].toInt()) { all.add(ByteArray(1 shl 20) { 1 }) }; println(all.size) }
         "crash" -> { val v = intArrayOf(1, 2, 3); println(v[w.size + 5]) }
     }
 }

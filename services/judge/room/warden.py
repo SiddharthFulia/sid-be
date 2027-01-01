@@ -13,6 +13,8 @@ Frames in both directions: one letter, four bytes of length, then the content. W
 never believed: time and memory are read from the server's kernel here.
 """
 import base64
+import ctypes
+import errno
 import fcntl
 import json
 import os
@@ -29,10 +31,18 @@ VERSION = 1
 HOME = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SLOTS = 24            # programs one after the other in one sandbox; after that a new one is made
 TICK = 0.01           # how often time and memory are looked at
+QUICK, FIRST = 0.003, 0.06      # and in the first moments of a program, so that a short one is seen at its highest as well
+CALM = 4 << 20        # what may be left of the last program when the next one starts
+REST = 0.15           # how long that may take before a new sandbox is made instead
 PACKED = 96 << 20     # what a compiler may leave behind
 MEASURED = ('--directfs=true', '--overlay2=all:memory', '--file-access=shared')     # other ways to read files, only for tests/judge/room/measure.mjs
 SPARE = 16            # MB above the limit before the kernel ends the room: what gVisor itself needs more with a large program
-NAME = re.compile(r'^(?!.*\.\.)[A-Za-z0-9_.$-][A-Za-z0-9_.$/-]{0,199}$')
+MOST = 5000           # files a compiler may leave behind
+BEHIND = 128 << 20    # from the limit at which the kernel slows the room down to the one at which it ends it
+NAME = re.compile(r'^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$')
+# The limits of the service as the setup writes them. Anything larger, or none, and no room opens.
+SERVICE = {'memory.max': 1800 << 20, 'memory.swap.max': 0, 'pids.max': 800}
+SLICE = {'memory.max': 3500 << 20, 'memory.swap.max': 0, 'pids.max': 2500}      # all rooms together
 GROUP = '/sys/fs/cgroup' + open('/proc/self/cgroup').read().strip().split(':')[-1]
 ROOM = GROUP + '/room'
 
@@ -40,6 +50,10 @@ ROOM = GROUP + '/room'
 class Broken(Exception):
     """The room itself failed, not the visitor's program."""
     log = None
+
+
+class Leaves(Exception):
+    """A compiler left something that can't be taken on. That is the visitor's program, not the room."""
 
 
 def read(path):
@@ -50,6 +64,58 @@ def read(path):
 def write(path, text):
     with open(path, 'w') as f:
         f.write(str(text))
+
+
+def facts(pid):
+    """What the kernel says about a process."""
+    return dict(x.split(':\t', 1) for x in read('/proc/%s/status' % pid).splitlines() if ':\t' in x)
+
+
+def below(path, most):
+    """A limit that is there and no larger than it has to be."""
+    try:
+        got = read(path).strip()
+    except OSError:
+        return False
+    return got.isdigit() and int(got) <= most
+
+
+def locked(seen, own):
+    """gVisor's own lists of allowed system calls. They come on top of the one of the service, which the warden has as well (own).
+    Both of its parts need one: the kernel it is, and the helper that reads the files of the server for it."""
+    for part in ('runsc-sandbox', 'runsc-gofer'):
+        rows = [s for name, s in seen if name == part]
+        if not rows or not all(s.get('NoNewPrivs') == '1' and s.get('Seccomp') == '2' and int(s.get('Seccomp_filters', 0)) > own for s in rows):
+            return False
+    return True
+
+
+def fixed(mounts):
+    """Every folder of the server that the room can see is read only for the room, as the server's kernel keeps it."""
+    got = {}
+    for row in mounts.splitlines():
+        part = row.split(' ')
+        got[part[4]] = part[5].split(',')
+    return all('ro' in got.get(x, ()) for x in ('/base', '/lang', '/room', '/gvisor'))
+
+
+def refuses():
+    """Is the service's own list of system calls in force? Other lines of the unit are filters as well, so a number of them says nothing.
+    Asks for one harmless thing on the list, the number of its own keyring, and wants to hear "not permitted"."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    return libc.syscall(ctypes.c_long(219 if os.uname().machine == 'aarch64' else 250), 0, ctypes.c_long(-3), 0) == -1 and ctypes.get_errno() == errno.EPERM
+
+
+def service():
+    """What systemd put around the warden and everything it starts. Gives what is missing."""
+    me, around = facts('self'), os.path.dirname(GROUP)
+    nets = [x.split(':')[0].strip() for x in read('/proc/self/net/dev').splitlines()[2:]]
+    return [k for k, v in {
+        'limits': all(below(GROUP + '/' + k, v) for k, v in SERVICE.items()),
+        'together': os.path.basename(around) == 'sidjudge.slice' and all(below(around + '/' + k, v) for k, v in SLICE.items()),
+        'calls': me.get('Seccomp') == '2' and refuses(), 'rights': me.get('NoNewPrivs') == '1',
+        'network': nets == ['lo'], 'user': os.getuid() != 0 and (HOME != '/opt/sid-judge' or os.stat(HOME).st_uid != os.getuid()),
+    }.items() if not v]
 
 
 def number(path, key):
@@ -108,7 +174,7 @@ def spec():
         'ociVersion': '1.0.0', 'hostname': 'room',
         'process': {
             'user': {'uid': 0, 'gid': 0}, 'cwd': '/', 'args': ['/room/inner'], 'env': ['PATH=/usr/bin'], 'noNewPrivileges': True,
-            'capabilities': {k: ['CAP_SETUID', 'CAP_SETGID', 'CAP_KILL', 'CAP_CHOWN', 'CAP_FOWNER', 'CAP_DAC_OVERRIDE', 'CAP_SYSLOG', 'CAP_SYS_RESOURCE']
+            'capabilities': {k: ['CAP_SETUID', 'CAP_SETGID', 'CAP_KILL', 'CAP_CHOWN', 'CAP_FOWNER', 'CAP_DAC_OVERRIDE', 'CAP_SYSLOG', 'CAP_SYS_RESOURCE', 'CAP_SYS_ADMIN']
                              for k in ('bounding', 'effective', 'permitted')},
             'rlimits': [{'type': 'RLIMIT_NOFILE', 'hard': 1024, 'soft': 1024}, {'type': 'RLIMIT_CORE', 'hard': 0, 'soft': 0}],
         },
@@ -157,8 +223,8 @@ class Sandbox:
         os.lseek(bundle, 0, 0)
         keep.append(bundle)
         self.slot, self.buf, self.dead = 0, b'', False
-        self.killed = number(ROOM + '/memory.events', 'oom_kill')
-        write(ROOM + '/memory.max', 'max')
+        self.killed, self.full = (number(ROOM + '/memory.events', x) for x in ('oom_kill', 'oom'))
+        self.limit('max', 'max')
         args = [
             bwrap(), '--unshare-user', '--unshare-pid', '--unshare-net', '--unshare-ipc', '--unshare-uts', '--unshare-cgroup',
             '--uid', '0', '--gid', '0', '--cap-add', 'ALL', '--die-with-parent', '--new-session', '--clearenv',
@@ -188,7 +254,7 @@ class Sandbox:
             if talk:
                 e.log = self.told()
             raise
-        self.base, self.fixed = self.memory(), self.held()
+        self.base, self.fixed, self.last = self.memory(), self.held(), 0
 
     def told(self):
         """Everything gVisor wrote down about a room that did not open, with the exact call. Only when somebody asks (judge-setup.sh look)."""
@@ -200,34 +266,30 @@ class Sandbox:
         return '\n'.join(parts)[:400000]
 
     def look(self, up):
-        """Both walls, seen from outside where that is possible. Anything that isn't as it must be ends the room."""
+        """Every wall, seen from outside where that is possible. Anything that isn't as it must be ends the room."""
         inside = dict(x.split('=') for x in up.split()[1:])
         first = json.loads(os.read(self.status, 4096).split(b'\n')[0] or b'{}').get('child-pid')
         try:
-            apart = all(os.stat('/proc/self/ns/' + k).st_ino != os.stat('/proc/%d/ns/%s' % (first, k)).st_ino for k in ('user', 'net', 'pid', 'mnt', 'ipc', 'uts', 'cgroup'))
-        except (OSError, TypeError) as e:
-            apart, first = False, str(e)
-        locked, held, seen, own = [], 0, [], int(dict(x.split(':\t', 1) for x in read('/proc/self/status').splitlines() if ':\t' in x).get('Seccomp_filters', 0))
+            apart = first and all(os.stat('/proc/self/ns/' + k).st_ino != os.stat('/proc/%d/ns/%s' % (first, k)).st_ino for k in ('user', 'net', 'pid', 'mnt', 'ipc', 'uts', 'cgroup'))
+            only = fixed(read('/proc/%d/mountinfo' % first))
+        except (OSError, TypeError, IndexError) as e:
+            apart, only, first = False, False, str(e)
+        seen, own, around = [], int(facts('self').get('Seccomp_filters', 0)), service()
         for pid in read(ROOM + '/cgroup.procs').split():
             try:
-                s = dict(x.split(':\t', 1) for x in read('/proc/%s/status' % pid).splitlines() if ':\t' in x)
-                name = read('/proc/%s/cmdline' % pid).split('\0')[0]
+                s = facts(pid)
+                seen.append((read('/proc/%s/cmdline' % pid).split('\0')[0] or s['Name'], s))
             except OSError:
                 continue
-            held += 1
-            seen.append('%s %s/%s' % (name or s['Name'], s.get('NoNewPrivs'), s.get('Seccomp_filters')))
-            # gVisor's own list of allowed system calls comes on top of the one of the service, which the warden has as well.
-            if name == 'runsc-sandbox':
-                locked.append(s.get('NoNewPrivs') == '1' and s.get('Seccomp') == '2' and int(s.get('Seccomp_filters', 0)) > own)
         walls = {
-            'kernel': inside.get('kernel') == '1', 'network': inside.get('network') == '0', 'readonly': inside.get('readonly') == '1',
-            'apart': apart, 'locked': bool(locked) and all(locked), 'held': held > 2,
-            'limits': os.path.exists(ROOM + '/memory.max') and os.path.exists(ROOM + '/pids.max'),
+            'kernel': inside.get('kernel') == '1', 'network': inside.get('network') == '0', 'readonly': inside.get('readonly') == '1' and only,
+            'apart': bool(apart), 'locked': locked(seen, own), 'held': len(seen) > 2, 'service': not around,
+            'limits': all(os.path.exists(ROOM + '/' + x) for x in ('memory.high', 'memory.max', 'pids.max')),
         }
-        self.seen = ', '.join(seen)
+        self.seen = ', '.join('%s %s/%s' % (name, s.get('NoNewPrivs'), s.get('Seccomp_filters')) for name, s in seen)
         missing = [k for k, v in walls.items() if not v]
         if missing:
-            raise Broken('a wall is missing: %s (%s, %s, %s processes: %s)' % (', '.join(missing), up, first, held, self.seen))
+            raise Broken('a wall is missing: %s (%s, %s, own %s, around it: %s, %d processes: %s)' % (', '.join(missing), up, first, own, ' '.join(around) or 'all', len(seen), self.seen))
         return walls
 
     # what the first process inside says
@@ -279,7 +341,7 @@ class Sandbox:
 
     def put(self, files):
         for name, (mode, content) in files.items():
-            self.order(b'put %s %o %d\n' % (name.encode(), mode, len(content)) + content)
+            self.order(b'put %s %o %d\n' % (name.hex().encode(), mode, len(content)) + content)
             if self.line(10) != 'ok':
                 raise Broken('a file could not be put into the room')
 
@@ -294,12 +356,17 @@ class Sandbox:
             row = self.line(10).split(' ')
             if row == ['packed']:
                 return files
-            if len(row) != 4 or row[0] != 'file' or not NAME.match(row[1]) or len(files) > 2000:
+            if row == ['beyond']:
+                raise Leaves('A name in the program is too long for the files of the compiler.')
+            if len(row) != 4 or row[0] != 'file':
                 raise Broken('the room packs something else')
-            size += int(row[3])
-            if size > PACKED:
-                raise Broken('the compiler leaves too much')
-            files[row[1]] = (int(row[2], 8) & 0o755, self.take(int(row[3])))
+            name, more = bytes.fromhex(row[1]), int(row[3])
+            if not name or len(name) > 400 or b'\0' in name or {b'', b'.', b'..'} & set(name.split(b'/')) or more < 0:
+                raise Broken('the room packs something else')
+            size += more
+            if size > PACKED or len(files) >= MOST:
+                raise Leaves('The compiled program is too large: %s.' % ('more than %d MB' % (PACKED >> 20) if size > PACKED else 'more than %d files' % MOST))
+            files[name] = (int(row[2], 8) & 0o755, self.take(more))
 
     # measured by the server's kernel
 
@@ -316,13 +383,36 @@ class Sandbox:
                     break
         return sum(got.values())
 
+    def rest(self, need):
+        """gVisor gives back what a program held a moment after its end. The next one waits for that, else it would be told as its own.
+        need: what the empty program of this version holds, None when nobody has measured it yet. Gives the time, or None when it doesn't come down."""
+        if need is not None and self.last <= need + CALM:
+            return 0
+        at, was, calm = time.monotonic(), self.memory(), 0
+        while calm < 3 or need is not None and was - self.base > need + CALM:
+            if time.monotonic() - at > REST:
+                return None
+            time.sleep(0.002)
+            now = self.memory()
+            calm, was = calm + 1 if was - now < CALM >> 4 else 0, now
+        return round((time.monotonic() - at) * 1000, 1)
+
     def held(self):
         """All of it that can't be given back: what the kernel holds against memory.max."""
         s = dict(x.split() for x in read(ROOM + '/memory.stat').splitlines())
         return int(read(ROOM + '/memory.current')) - int(s['active_file']) - int(s['inactive_file'])
 
+    def limit(self, high, most):
+        """At the first one the kernel slows the room down, so that the next tick ends the program. The second ends the room."""
+        write(ROOM + '/memory.max', most)
+        write(ROOM + '/memory.high', high)
+
     def ran_over(self):
-        return number(ROOM + '/memory.events', 'oom_kill') > self.killed
+        return number(ROOM + '/memory.events', 'oom') > self.full
+
+    def robbed(self):
+        """Ended because the server, or all rooms together, had no memory left. That is not the fault of this program."""
+        return number(ROOM + '/memory.events', 'oom_kill') > self.killed and not self.ran_over()
 
     def end(self):
         self.dead = True
@@ -360,10 +450,12 @@ class Program:
         slot, box.slot = box.slot, box.slot + 1
         write(ROOM + '/pids.max', int(job['processes']) + 200)
         memory = int(job['memory'])
-        write(ROOM + '/memory.max', box.fixed + ((memory + memory // 32 + SPARE) << 20))
+        most = box.fixed + ((memory + memory // 32 + SPARE) << 20)
+        box.limit(most, most + BEHIND)
         block = b''.join(x.encode() + b'\0' for x in job['argv'] + job['env'])
         self.waiting, self.closing, self.err, self.err_all = [], False, b'', 0
         self.peak = self.top = 0
+        self.born = time.monotonic()
         self.first_cpu = box.cpu()
         self.lap(job)
         box.order(b'run %d %d %d %d %d %d %d\n' % (slot, uid, int(job['processes']), int(job.get('fileBytes', 64 << 20)), int(job['stack']) << 20, len(job['argv']), len(block)) + block)
@@ -389,8 +481,9 @@ class Program:
         if self.ended:
             return
         try:
+            write(ROOM + '/memory.high', 'max')
             self.box.order(b'kill\n')
-        except Broken:
+        except (Broken, OSError):
             pass
 
     def watch(self):
@@ -470,7 +563,7 @@ class Program:
 class Warden:
     def __init__(self):
         self.line, self.box, self.files, self.sealed, self.program, self.core, self.extra = Line(), None, {}, False, None, None, []
-        self.talk = False
+        self.talk, self.unfit = False, None
 
     def sandbox(self):
         if self.box and (self.box.dead or self.box.slot >= SLOTS):
@@ -491,6 +584,10 @@ class Warden:
     def go(self, job, uid, keep_first, pass_on):
         """Runs one program to its end and says how it ended."""
         box = self.sandbox()
+        rested = box.rest(None if job.get('base') is None else int(job['base']) << 20) if box.last else 0
+        if rested is None:
+            self.drop()
+            box, rested = self.sandbox(), -1
         p = self.program = Program(box, job, uid, keep_first)
         broken = None
         try:
@@ -499,7 +596,7 @@ class Warden:
                     self.during(kind, content)
                 reads = [self.line.inn, box.answers] + [fd for fd in (p.stdout, p.stderr) if fd is not None]
                 writes = [p.stdin] if p.stdin is not None and p.waiting else []
-                r, w, _ = select.select(reads, writes, [], TICK)
+                r, w, _ = select.select(reads, writes, [], QUICK if time.monotonic() - p.born < FIRST else TICK)
                 if p.stdout in r:
                     p.drain('stdout', self.line, pass_on)
                 if p.stderr in r:
@@ -528,11 +625,11 @@ class Warden:
             end = p.reason
         elif box.ran_over():
             end = 'memory'
-        elif broken:
-            end = 'broken'
+        elif broken or box.robbed():
+            end, broken = 'broken', 'the server had no memory left for this room' if box.robbed() else broken
         else:
             end = 'signal' if sig else 'exit'
-        last['memory'] = max(p.top, min(rss * 1024, int(job['memory']) << 20) if end != 'memory' else int(job['memory']) << 20)
+        last['memory'] = box.last = p.top
         try:
             name = signal.Signals(sig).name if sig else None
         except ValueError:
@@ -543,7 +640,7 @@ class Warden:
         self.program = None
         if broken or box.ran_over():
             self.drop()
-        return {**last, 'rss': rss * 1024, 'end': end, 'code': code if end == 'exit' else None, 'signal': name if end == 'signal' else None,
+        return {**last, 'rss': rss * 1024, 'rested': rested, 'end': end, 'code': code if end == 'exit' else None, 'signal': name if end == 'signal' else None,
                 'stderr': base64.b64encode(p.err).decode(), 'stderrCut': p.err_all > len(p.err), **({'why': broken} if end == 'broken' else {})}
 
     def during(self, kind, content):
@@ -570,30 +667,41 @@ class Warden:
     def open(self, job):
         if job.get('v') != VERSION:
             raise Broken('the room is of another version than the server: run the setup again')
+        if self.unfit:
+            raise Broken('no group of its own with limits: ' + self.unfit)
         cores = sorted(os.sched_getaffinity(0))
         self.core = cores[job['core'] % len(cores)] if isinstance(job.get('core'), int) else None
         self.extra = [x for x in MEASURED if x in job.get('flags', [])] if os.path.exists(HOME + '/measure') else []
         self.talk = job.get('talk') is True
         self.files = {}
         for name, text in job['files'].items():
-            if not NAME.match(name) or '/' in name:
+            if not NAME.match(name):
                 raise Broken('a file with that name is not taken')
-            self.files[name] = (0o644, text.encode())
+            self.files[name.encode()] = (0o644, text.encode())
         box = self.sandbox()
         self.line.send('r', {'v': VERSION, 'walls': box.walls, 'own': os.getuid(), 'base': box.base, 'core': self.core, **({'seen': box.seen, 'call': box.call} if self.talk else {})})
 
     def compile(self, job):
         words = []
         done = self.go({'outputBytes': 1 << 16, **job}, 1000, 1 << 14, words.append)
-        done['text'] = base64.b64encode(b''.join(words)[:1 << 14]).decode()
+        words = b''.join(words)[:1 << 14]
         if done['end'] == 'exit' and done['code'] == 0:
-            self.files = self.box.pack()
-            self.box.seal()
-            self.sealed = True
+            try:
+                self.files = self.box.pack()
+                self.box.seal()
+                self.sealed = True
+            except Leaves as e:
+                self.drop()
+                done.update(end='output', code=None)
+                words += str(e).encode()
+        done['text'] = base64.b64encode(words).decode()
         self.line.send('C', done)
 
     def run(self):
-        groups()
+        try:
+            groups()
+        except OSError as e:
+            self.unfit = str(e)
         opened = False
         while True:
             self.line.fill()

@@ -1,6 +1,6 @@
 // Takes the room and the compilers away while a program of a visitor runs, and looks at every place by itself that nothing is left.
 // Only for a computer that is thrown away afterwards: it ends with the setup undone.
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, readdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -20,8 +20,10 @@ for (const line of await empty()) bad.push(`still runs: ${line}`)
 for (const path of ['/opt/sid-judge', join(homedir(), '.sid-judge'), there.socket]) if (existsSync(path)) bad.push(`still there: ${path}`)
 for (const dir of [units, join(units, 'sockets.target.wants')]) if (existsSync(dir)) for (const f of readdirSync(dir)) if (/sid-?judge/.test(f)) bad.push(`still there: ${join(dir, f)}`)
 const env = { ...process.env, XDG_RUNTIME_DIR: `/run/user/${process.getuid()}` }
-const known = execFileSync('systemctl', [...(system ? [] : ['--user']), 'list-units', '--all', '--plain', '--no-legend', 'sid-judge*', 'sidjudge*'], { encoding: 'utf8', env }).trim()
-if (known) bad.push(`systemd still knows: ${known}`)
+// Where the setup had switched on services without a login it switched that off again, and then systemd of this user is gone with everything it knew.
+const asked = spawnSync('systemctl', [...(system ? [] : ['--user']), 'list-units', '--all', '--plain', '--no-legend', 'sid-judge*', 'sidjudge*'], { encoding: 'utf8', env })
+if (asked.stdout.trim()) bad.push(`systemd still knows: ${asked.stdout.trim()}`)
+if (asked.status && (system || existsSync(`/run/user/${process.getuid()}/systemd/private`))) bad.push(`systemd does not answer: ${asked.stderr.trim()}`)
 await wait(2100); if (state().ok) bad.push('the judge still thinks that programs can run')
 for (const b of bad) console.log('WRONG ' + b)
 console.log(bad.length ? `${bad.length} wrong` : 'Nothing is left, and the open room has ended.')
