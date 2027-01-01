@@ -27,6 +27,7 @@ import {
   getMl, getMlLive, getMlRuns, getMlDatasets, getMlModels, getMlPeople, searchMl, postMlStop, deleteMlRun, deleteMlDataset, deleteMlModel, deleteMlPerson, postMlDelete, postMlPlace, getMlLog,
 } from '../../controllers/admin/ml.js';
 import careRoutes from './care.js';
+import { getLines, getLive, getMessage, getMessages, postAgain, postOut } from '../../controllers/admin/queues.js';
 import { getWork, getWorkLive } from '../../controllers/admin/careWork.js';
 import pcRoutes from './pc.js';
 import { getPlayers, searchPlayers, getPlayersSummary, getPlayer, deletePlayer } from '../../controllers/admin/players.js';
@@ -61,6 +62,13 @@ router.delete('/admin/ml/models/:id',    requireVault, deleteMlModel);
 router.delete('/admin/ml/people/:no',    requireVault, deleteMlPerson);
 router.get( '/admin/activity',     requireVault, getActivityTimeseries);
 router.post('/admin/queues/purge', requireVault, postPurgeQueue);
+// Every line with its messages, as our own tables know them.
+router.get( '/admin/queues/lines',              requireVault, getLines);
+router.get( '/admin/queues/live',               requireVault, getLive);
+router.get( '/admin/queues/messages',           requireVault, getMessages);
+router.get( '/admin/queues/messages/:id',       requireVault, getMessage);
+router.post('/admin/queues/messages/:id/again', requireVault, postAgain);
+router.post('/admin/queues/messages/:id/out',   requireVault, postOut);
 
 // What the server works on right now, and what a restart would do to it.
 router.get( '/admin/care/work',      requireVault, getWork);
