@@ -21,6 +21,7 @@ import { startQueues } from '../queues/send.js';
 import { askRooms, roomsFigures, stopRooms } from '../rooms/handover.js';
 import { closeRelay } from '../sentinel/relay.js';
 import { stopSwarm } from '../swarm/queue.js';
+import { flushRates } from '../swarm/rateLimit.js';
 import { scheduleNext } from '../ytdl/runner.js';
 import { takePart } from './restart.js';
 import { beginClosing, beginEnd, ending } from './work/atwork.js';
@@ -87,7 +88,7 @@ export function beginAndEnd(server) {
     await within(1000, judgeLine);
     await within(2000, stopAlgo());      // every answer was on the disk before it went out, so this only closes the file
     part.left();
-    await within(3000, metrics.flushMetrics?.());
+    await within(3000, Promise.all([metrics.flushMetrics?.(), flushRates()]));      // the calls and the limits are counted in memory
     await within(2000, disconnectBroker());
     logger.info(`The server has ended after ${Date.now() - at} ms`);
     process.exit(0);

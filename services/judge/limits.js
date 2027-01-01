@@ -40,9 +40,10 @@ export function takePress(who) {
   const is = kindOf(who), atOnce = LIMITS.atOnce[is];
   if (countOf(who.owner) >= atOnce) throw new JudgeError(429, 'AT_ONCE', `${many(atOnce, 'run')} of yours ${atOnce === 1 ? 'is' : 'are'} still at work or waiting. Let one finish, or stop it.`, { retryAfterMs: 2000 });
   if (countAt(who.ip) >= LIMITS.ipAtOnce) throw new JudgeError(429, 'AT_ONCE', 'Many runs from your network are waiting already. Give it a moment.', { retryAfterMs: 5000 });
+  // The agents of the chat press too, in a program of their own: so the table counts (shared).
   const r = take([
     { name: `judge:${who.owner}`, ms: MINUTE, limit: LIMITS.perMinute[is], why: `You can press ${many(LIMITS.perMinute[is], 'time')} in a minute. Give it a moment.` },
-    { name: `judge:${who.ip}`,    ms: MINUTE, limit: LIMITS.ipPerMinute,   why: 'Very many runs came from your network in this minute. Give it a moment.' },
+    { name: `judge:${who.ip}`,    ms: MINUTE, limit: LIMITS.ipPerMinute,   shared: true, why: 'Very many runs came from your network in this minute. Give it a moment.' },
   ]);
   if (r.ok) return;
   // No press of this address can get in until then, whoever sends it.

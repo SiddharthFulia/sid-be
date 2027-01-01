@@ -17,8 +17,10 @@ import { initRooms, startRooms } from './services/rooms/handover.js';
 import { startCopies } from './services/dbCopies/index.js';
 import { countLine } from './services/metrics/lines.js';
 import { startLog } from './services/database/threads.js';
+import { inMemory } from './services/swarm/rateLimit.js';
 import { beginAndEnd } from './services/care/stop.js';
 
+inMemory();     // the limits: this process is the one that counts
 const server = http.createServer(app);
 initSentinelRelay(server);
 initRooms(server);

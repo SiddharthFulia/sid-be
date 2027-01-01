@@ -4,7 +4,7 @@
 import { db } from './schema.js';
 import { LIMITS } from './config.js';
 import { EditorError } from './errors.js';
-import { take } from '../swarm/rateLimit.js';
+import { take, usedNow } from '../swarm/rateLimit.js';
 import { countComing, diskLeft } from '../diskRoom.js';
 
 const MINUTE = 60_000;
@@ -34,9 +34,8 @@ export const takeUpload = (who, bytes) => must([
 ], 'RATE_DAY', "You've uploaded a lot today. The limit resets at midnight UTC.");
 export const takeOverlay = (who, bytes) => must([{ name: `editor:bytes:ip:${who.ipHash}`, ms: DAY, limit: LIMITS.ipUploadBytes, cost: bytes }], 'RATE_DAY', "You've uploaded a lot today. The limit resets at midnight UTC.");
 
-const usedStmt = db.prepare('SELECT count FROM swarm_rate WHERE bucket = ?');
 /** How much of a daily counter is used up. */
-export const usedToday = (name, now = Date.now()) => usedStmt.get(`${name}:${DAY}:${Math.floor(now / DAY)}`)?.count || 0;
+export const usedToday = (name, now = Date.now()) => usedNow(name, DAY, now);
 export const rendersLeft = ({ workspaceId, ipHash }) => Math.max(0, LIMITS.rendersPerDay - Math.max(usedToday(`editor:render:ws:${workspaceId}`), usedToday(`editor:render:ip:${ipHash}`)));
 
 // ── Room ───────────────────────────────────────────────────────

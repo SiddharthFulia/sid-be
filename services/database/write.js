@@ -68,6 +68,15 @@ export function metrics(rows) {
       status_501     = status_501     + excluded.status_501`));
 }
 
+// ── The limits (services/swarm/rateLimit.js) ────────────────────
+let count = null;
+/** `rows`: by how much each counter has grown, or shrunk, since the last time. */
+export function rates(rows) {
+  count ??= db.transaction((list, one) => { for (const row of list) one.run(row); });
+  count.immediate(rows, db.prepare(`INSERT INTO swarm_rate (bucket, count, expiresAt) VALUES (@bucket, @cost, @expiresAt)
+    ON CONFLICT(bucket) DO UPDATE SET count = count + excluded.count`));
+}
+
 /** One statement with large values, for which the API would wait. */
 export const run = (sql, values) => { const { changes } = db.prepare(sql).run(values); return changes; };
 
