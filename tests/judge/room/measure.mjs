@@ -34,18 +34,18 @@ if (!server) {
   for (const lang of ['c', 'python', 'js', 'java', 'csharp', 'go'].filter((l) => there.languages[l])) {
     const all = []; for (let i = 0; i < 10; i++) { const room = await make(lang, PROGRAMS[lang]); all.push((await once(room, { input: 'hello\n' })).how); await room.close() }
     const spread = (f) => { const a = all.map(f).sort((x, y) => x - y); return `${mb(a[0])} … ${mb(a[5])} … ${mb(a.at(-1))}` }, far = Math.max(...all.map((h) => h.whole)) - Math.min(...all.map((h) => h.whole))
-    console.log(`  ${lang.padEnd(8)} ${spread((h) => h.whole).padEnd(22)} gVisor ${spread((h) => h.heap).padEnd(22)} shown ${spread((h) => h.memory).padEnd(19)} counted from ${spread((h) => h.start[1]).padEnd(19)} at the opening it was ${spread((h) => h.start[0])}`); if (far > 4 << 20) { console.log('  WRONG that jumps'); process.exitCode = 1 }
+    console.log(`  ${lang.padEnd(8)} ${spread((h) => h.whole).padEnd(22)} gVisor ${spread((h) => h.heap).padEnd(22)} shown ${spread((h) => h.memory).padEnd(19)} without gVisor's pieces ${spread((h) => h.bare).padEnd(19)} counted from ${spread((h) => h.start[0]).padEnd(19)} processes then ${all.map((h) => h.start[1]).join(' ')}`); if (far > 4 << 20) { console.log('  WRONG that jumps'); process.exitCode = 1 }
   }
 }
 
 if (!server) {
   // What an empty program holds is taken off. Is that its highest moment, at the start, or what it goes on holding? After the line the input comes.
-  say('how the memory goes up and down: ms:MB, an empty program and one that takes 50 MB, both wait 100 ms for their input')
+  say('how the memory goes up and down: ms:MB/processes the server sees, an empty program and one that takes 50 MB, both wait 100 ms for their input')
   for (const lang of ['c', 'python', 'js', 'csharp'].filter((l) => there.languages[l])) {
     const room = await make(lang, PROGRAMS[lang])
     for (const input of ['hello\n', 'hold 50\n', 'hello\n', 'hold 50\n']) {
       const proc = room.start({ memory: 256, cpuMs: 5000, wallMs: 15000 }); await new Promise((yes) => setTimeout(yes, 100)); const before = await proc.lap({ cpuMs: 5000, wallMs: 15000 }); await new Promise((yes) => setTimeout(yes, 50)); const idle = await proc.usage(); proc.write(input); proc.end(); const how = await proc.done
-      console.log(`  ${lang.padEnd(7)} ${input.trim().padEnd(8)} shown before ${mb(before.memory)}, waiting ${mb(idle.memory)}, in all ${mb(how.memory)}, whole ${mb(how.whole)}, rested ${how.rested}: ${(how.way || []).map(([t, m]) => `${Math.round(t)}:${mb(m)}`).join(' ')}`)
+      console.log(`  ${lang.padEnd(7)} ${input.trim().padEnd(8)} shown before ${mb(before.memory)}, waiting ${mb(idle.memory)}, in all ${mb(how.memory)}, whole ${mb(how.whole)}, rested ${how.rested}: ${(how.way || []).map(([t, m, n]) => `${Math.round(t)}:${mb(m)}/${n}`).join(' ')}`)
     }
     await room.close()
   }
