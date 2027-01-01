@@ -81,6 +81,9 @@ test('the window speaks for the programs in it, and a small starter alone is a P
   assert.deepEqual([now().window, now().learning], [false, false]);
   quiet();
   assert.equal(signs.now().on, false);
+  await say('logs', {});
+  assert.deepEqual([now().window, now().pictures], [true, false], 'its lines come from the window, too');
+  quiet();
   const small = fakePc(at.slice(0, -4), process.env.GPU_WORKER_TOKEN, { starter: true });
   await small.say();
   assert.deepEqual([signs.now().on, now().starter, now().window, now().learning], [true, true, false, false]);
