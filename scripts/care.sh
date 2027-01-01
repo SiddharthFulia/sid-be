@@ -41,9 +41,11 @@ readonly FLUSH_NEEDS=$(( 50 * 1024 * 1024 ))                            # free o
 readonly JOURNAL_KEEPS=$(( 200 * 1024 * 1024 ))
 readonly NO_RIGHTS='This needs administrator rights, and the server does not give them to the site.'
 readonly NOTHING='There is nothing to clean.'
+readonly UNSEEN='Who uses it could not be looked at, so it stays.'
 
 declare -A NAME=() WORDS=()
-declare -a T=() USES=() INODES=()
+declare -A HELD=() OWN=()
+declare -a T=() USES=() INODES=() INSIDE=() ABOVE=() SAYS=() STARTS=() BOXES=()
 OUT='' RC=0 WAS_FULL='' WHY='' CAN='' BYTES='' ROOT='' FILE='' JOB='' ENDED='' CODE='' FREED=0
 
 quit() { printf '%s\n' "$2" >&2; exit "$1"; }
@@ -347,12 +349,14 @@ links() {
   local -a at=()
   while [[ $1 != -- ]]; do at+=("$1"); shift; done
   shift
+  # A server can hide the processes of others. Then the list of them that came in here is too short.
+  if [[ -z $R && ! -r /proc/1/cmdline ]]; then WHY=$UNSEEN; return 1; fi
   limit 60
   local -a how=(timeout -k 5 "$LIMIT")
   if has_root; then how=(sudo -n "${how[@]}"); fi
   mapfile -d '' -t USES < <("${how[@]}" find "${at[@]}" "$R/proc" -maxdepth 1 \( -path "$R/proc" -printf 'all\0' -prune \) -o \( -type l \( "$@" \) -printf '%p %l\0' \) 2>/dev/null </dev/null || true)
   if (( ${#USES[@]} )) && [[ ${USES[-1]} == all ]]; then unset 'USES[-1]'; return 0; fi
-  WHY='Who uses it could not be looked at, so it stays.'
+  WHY=$UNSEEN
   return 1
 }
 # Everything that is open, loaded, run or stood in at a path or below it.
@@ -383,6 +387,245 @@ not_open() {
   for i in "${found[@]}"; do if [[ $i =~ ^[0-9]+$ ]]; then INODES+=(! -inum "$i"); fi; done
 }
 
+# ── Who uses it under another name ──────────────────────────────
+
+# What a path is called on its own file system, which is how mountinfo counts: DEV and INNER. OWN is the
+# list of what is hung in here.
+on_disk() {
+  local dev top at most=-1 _
+  DEV='' INNER=${1#"$R"} OWN=()
+  if [[ ! -r $R/proc/self/mountinfo ]]; then [[ -n $R ]]; return; fi
+  while read -r _ _ dev top at _; do
+    OWN["$dev $top $at"]=yes
+    printf -v at '%b' "$at"; printf -v top '%b' "$top"
+    if [[ $at == / ]]; then at=$R; fi
+    if [[ $1/ == "$at"/* ]] && (( ${#at} >= most )); then most=${#at} DEV=$dev INNER=${top%/}${1#"$at"}; fi
+  done <"$R/proc/self/mountinfo"
+  (( most >= 0 ))
+}
+# A container calls a folder of this server by a name of its own, and that name is all the links of its
+# processes show. What it has of the folder at this path stands in its own list of what is hung in:
+#   INSIDE   `<process> <what comes behind the path>`: a part of it, or all of it, was given to the container
+#   ABOVE    what the path is called in a container that was given something further up
+# Every process may be asked that, and those with the same list are asked once.
+elsewhere() {
+  local sum f own='' seen=' ' pid dev top at back _
+  local -a all=("$R"/proc/[0-9]*/mountinfo) lists=()
+  INSIDE=() ABOVE=()
+  on_disk "$1" || { WHY=$UNSEEN; return 1; }
+  if [[ -r $R/proc/self/mountinfo ]]; then read -r own _ < <(sha256sum <"$R/proc/self/mountinfo") || true; fi
+  if (( ${#all[@]} )); then mapfile -t lists < <(sha256sum -- "${all[@]}" 2>/dev/null || true); fi
+  if (( ${#lists[@]} == 0 )) && [[ -z $R || ${#all[@]} != 0 ]]; then WHY=$UNSEEN; return 1; fi
+  for f in "${lists[@]}"; do
+    sum=${f%% *} f=${f#* ?}
+    if [[ $sum == "$own" || $seen == *" $sum "* ]]; then continue; fi
+    seen+="$sum "
+    pid_of "$f"; pid=$PID
+    while read -r _ _ dev top at _; do
+      if [[ ( -n $DEV && $dev != "$DEV" ) || -n ${OWN["$dev $top $at"]-} ]]; then continue; fi
+      printf -v at '%b' "$at"; printf -v top '%b' "$top"
+      if [[ $top/ == "$INNER"/* ]]; then INSIDE+=("$pid ${top#"$INNER"}"); fi
+      if [[ $INNER/ == "${top%/}"/* ]]; then
+        back=${INNER#"${top%/}"}
+        # A service that is shut off from the rest sees the same folders under their own names.
+        if [[ ${at%/}$back != "${1#"$R"}" ]]; then ABOVE+=("${at%/}$back"); fi
+      fi
+    done <"$f" 2>/dev/null || true
+  done
+}
+# What processes have open below these names that containers have for a folder, into USES.
+above() {
+  local i
+  local -a at=() names=()
+  USES=()
+  (( ${#ABOVE[@]} )) || return 0
+  for i in "${ABOVE[@]}"; do pattern "$i"; names+=(-o -lname "$Q/*"); done
+  for i in "$R"/proc/[0-9]*; do at+=("$i/fd" "$i/map_files" "$i/cwd" "$i/exe"); done
+  links "${at[@]}" -- "${names[@]:1}"
+}
+# Who uses what in this folder? HELD says it by the name of the thing that lies directly in it.
+held() {
+  local i to f who
+  HELD=()
+  scan
+  uses "$1" || return 1
+  for i in "${USES[@]}"; do
+    [[ ${i#* } != "$1" ]] || continue
+    pid_of "$i"
+    to=${i#* "$1/"}; to=${to%%/*}
+    who=${NAME[$PID]-A program}
+    HELD["$to"]="${who%% *} uses it right now."
+  done
+  elsewhere "$1" || return 1
+  for i in "${INSIDE[@]}"; do
+    to=${i#* }; to=${to#/}; to=${to%%/*}
+    if [[ -n $to ]]; then HELD["$to"]='A container has it hung in.'; fi
+  done
+  above || return 1
+  for i in "${USES[@]}"; do
+    for f in "${ABOVE[@]}"; do
+      if [[ ${i#* } == "$f"/* ]]; then to=${i#* "$f/"}; HELD["${to%%/*}"]='A container uses it right now.'; fi
+    done
+  done
+}
+
+# The lines of these files that say it, `<file>\1<line>`, into FOUND. Fails when one could not be read.
+declare -a FOUND=()
+lines_with() {   # extended pattern, files
+  local what=$1 rc=0
+  shift
+  FOUND=()
+  (( $# )) || return 0
+  limit 30
+  local -a how=(timeout -k 5 "$LIMIT")
+  if has_root; then how=(sudo -n "${how[@]}"); fi
+  mapfile -t FOUND < <("${how[@]}" grep -IHZiE -e "$what" -- "$@" 2>/dev/null </dev/null | tr '\0' '\1')
+  wait "$!" || rc=$?
+  if (( rc > 1 )); then WHY=$UNSEEN; return 1; fi
+}
+# What is written down about each container, also one that is stopped. Docker itself isn't asked: that
+# would wake it, and with it containers. Without administrator rights nobody can read it.
+containers() {
+  local d
+  BOXES=()
+  for d in "$R"/var/lib/docker "$R"/var/snap/docker/common/var-lib-docker; do
+    if [[ -d $d ]] && has_root && root 10 test -d "$d/containers"; then BOXES+=("$d/containers"); fi
+  done
+}
+# Everything that says what this server starts by itself and what it hands on to whom: units, cron, the
+# web servers and containers, into SAYS. And into STARTS the scripts they start, `<script>\1<who starts it>`.
+settings() {
+  local p f='' l t n rc=0 word='[^][:space:]"'"'"';,&|()<>=]+'
+  local -a at=() dirs=() names=() try=()
+  local -A had=()
+  SAYS=() STARTS=()
+  for p in "$R"/etc/systemd/{system,user} "$R"/run/systemd/{system,user,transient} "$R"/usr/{local/lib,lib}/systemd/{system,user} "$HOME"/{.config,.local/share}/systemd/user \
+    "$R"/etc/{crontab,anacrontab,rc.local,init.d} "$R"/etc/cron.{d,hourly,daily,weekly,monthly} "$R/var/spool/cron" "$R"/etc/{nginx,apache2,caddy,haproxy,supervisor}; do
+    if [[ -e $p ]]; then at+=("$p"); fi
+  done
+  containers; at+=("${BOXES[@]}")
+  if (( ${#at[@]} )); then
+    limit 30
+    local -a how=(timeout -k 5 "$LIMIT")
+    if has_root; then how=(sudo -n "${how[@]}"); fi
+    mapfile -d '' -t SAYS < <("${how[@]}" find -H "${at[@]}" -maxdepth 6 -xtype f -size -1000k ! -name '*-json.log*' -print0 2>/dev/null </dev/null)
+    wait "$!" || rc=$?
+  fi
+  if (( rc )); then WHY=$UNSEEN; return 1; fi
+  lines_with '/(home|opt|srv|root|usr/local|data|mnt)/|~/|\./|%h/|\$HOME|\$\{HOME\}|\.(sh|py|[cm]?js|pl|rb)([^[:alnum:]]|$)' "${SAYS[@]}" || return 1
+  for (( n = 0; n <= ${#FOUND[@]}; n++ )); do      # one further than the last: then its file is read to the end as well
+    l=${FOUND[n]-}
+    if [[ ${l%%$'\1'*} != "$f" ]]; then
+      for t in "${names[@]}"; do
+        try=("$t")
+        if [[ $t != /* ]]; then try=(); for p in "${dirs[@]}"; do try+=("$p/$t"); done; fi
+        for p in "${try[@]}"; do
+          if [[ -z ${had["$p"]-} && $p != "$APP"/* ]]; then
+            had["$p"]=yes
+            if [[ -f $p ]] || { [[ $p == "$R"/root/* ]] && has_root && root 10 test -f "$p"; }; then STARTS+=("$p"$'\1'"$f"); fi
+          fi
+        done
+      done
+      f=${l%%$'\1'*} dirs=() names=()
+    fi
+    l=${l#*$'\1'}; l=${l//'\ '/$'\2'}
+    while [[ $l =~ $word ]]; do
+      t=${BASH_REMATCH[0]}; l=${l#*"$t"}; t=${t//$'\2'/ }
+      case $t in '~/'*) t=$HOME/${t:2} ;; '%h/'*) t=$HOME/${t:3} ;; '$HOME/'*) t=$HOME/${t:6} ;; '${HOME}/'*) t=$HOME/${t:8} ;; esac
+      case $t in
+        /*) t=$R${t#"$R"}; if [[ -d $t ]]; then dirs+=("${t%/}"); else names+=("$t"); fi ;;
+        ./*|*.sh|*.py|*.js|*.mjs|*.cjs|*.pl|*.rb) names+=("${t#./}") ;;
+      esac
+    done
+  done
+}
+# A service that is switched off, doesn't run and is wanted by nobody needs nothing. When systemd doesn't
+# say exactly that, it counts as on.
+is_on() {
+  local l said=''
+  if [[ $1 == *@* ]] || ! has systemctl; then return 0; fi
+  while read -r l; do
+    case $l in
+      ActiveState=inactive) said=yes ;;
+      ''|UnitFileState=|UnitFileState=disabled|UnitFileState=masked*|WantedBy=|RequiredBy=|TriggeredBy=) ;;
+      *) return 0 ;;
+    esac
+  done < <(timeout -k 2 10 systemctl show -p ActiveState,UnitFileState,WantedBy,RequiredBy,TriggeredBy -- "$1".{service,timer,socket,path} 2>/dev/null </dev/null || true)
+  [[ -z $said ]]
+}
+# Who has written this line, into WHO. Fails for a service that is switched off.
+author() {
+  local n
+  case $1 in
+    "$HOME"/*) WHO='A service of the user' ;;
+    */containers/*) WHO='A container' ;;
+    */systemd/*)
+      n=${1#*/systemd/*/}
+      if [[ $n == *.service.@(wants|requires)/* ]]; then n=${n%/*}; fi
+      n=${n%.d/*}; n=${n##*/}; n=${n%.wants}; n=${n%.requires}; n=${n%.*}
+      [[ $n =~ ^[A-Za-z0-9@._:\\-]{1,60}$ ]] || n='A service'
+      WHO=$n
+      [[ $1 == */systemd/user/* ]] || is_on "$n" ;;
+    */cron*|*/anacrontab) WHO='A line of cron' ;;
+    */rc.local|*/init.d/*) WHO='The start of the server' ;;
+    *) n=${1#"$R/etc/"}; WHO=${n%%/*} ;;
+  esac
+}
+# Does one of these settings, or a script they start, say this? WHO is its author then, and SCRIPT is set
+# when it stands in a script. What only comes before or behind something, or is described, isn't needed.
+# Returns 1 when nobody does, and 2 when it could not be looked at.
+said_in_settings() {   # extended pattern, pattern of files that don't count
+  local l f i
+  local -a scripts=()
+  SCRIPT='' WHO=''
+  settings && lines_with "$1" "${SAYS[@]}" || return 2
+  for l in "${FOUND[@]}"; do
+    f=${l%%$'\1'*} l=${l#*$'\1'}
+    # shellcheck disable=SC2053
+    if [[ ( $f == $2 && $f != *.service.@(wants|requires)/* ) || $l =~ ^[[:space:]]*([#\;]|After=|Before=|Description=|Documentation=) ]]; then continue; fi
+    if author "$f"; then return 0; fi
+  done
+  SCRIPT=yes
+  for i in "${STARTS[@]}"; do scripts+=("${i%%$'\1'*}"); done
+  lines_with "$1" "${scripts[@]}" || return 2
+  for l in "${FOUND[@]}"; do
+    if [[ ${l#*$'\1'} =~ ^[[:space:]]*(#|//) ]]; then continue; fi
+    for i in "${STARTS[@]}"; do if [[ ${i%%$'\1'*} == "${l%%$'\1'*}" ]] && author "${i#*$'\1'}"; then return 0; fi; done
+  done
+  return 1
+}
+
+# Does a program name this, one that runs or one in the lists of PM2, or a line in the settings of the
+# site? Then WHY says so, but never what stands there. Nobody can say: that counts as yes.
+named_by_programs() {   # extended patterns: for words, for the names of settings, for the lists of PM2
+  local pid said=''
+  for pid in "${!WORDS[@]}"; do
+    # Not this script, and not what only looks at sizes and files.
+    case ${NAME[$pid]} in du|find|stat|rm|grep|sudo|timeout|*care.sh|*run.sh) continue ;; esac
+    if ! is_ollama "$pid" && [[ ${WORDS[$pid]} =~ $1 ]]; then said=${NAME[$pid]}; WHY="${said%% *} was started with its name, so it stays."; return 0; fi
+  done
+  if [[ -e $APP/.env ]]; then
+    pid=0; grep -qiE -e "^[[:space:]]*(export[[:space:]]+)?[A-Z0-9_]*($2)[A-Z0-9_]*[[:space:]]*=" -- "$APP/.env" 2>/dev/null || pid=$?
+    if (( pid == 0 )); then WHY='A line in the settings of the site names it, so it stays.'; return 0; fi
+    if (( pid > 1 )); then WHY=$UNSEEN; return 0; fi
+  fi
+  if [[ ! -e $PM2DIR/dump.pm2 ]] && ! pm2_lives; then return 1; fi
+  WHY=$UNSEEN
+  [[ -n $NODE ]] || return 0
+  # Of each version PM2 also keeps the title, and that may speak of anything.
+  said=$({ if [[ -e $PM2DIR/dump.pm2 ]]; then cat -- "$PM2DIR/dump.pm2"; else printf '[]'; fi; printf '\0'
+    if pm2_lives; then timeout -k 5 20 "${RUN[@]}" "$PM2" jlist 2>/dev/null </dev/null 9>&-; else printf '[]'; fi; } | timeout -k 5 30 "$NODE" -e '
+    let said = ""; process.stdin.on("data", (d) => { said += d; }).on("end", () => {
+      const list = (text) => { for (const { index } of text.matchAll(/^\[/gm)) { try { return JSON.parse(text.slice(index)); } catch { /* words of PM2 come first */ } } throw new Error(); };
+      const text = JSON.stringify(said.split("\0").map(list), (name, value) => (name === "versioning" ? undefined : value));
+      console.log(new RegExp(process.argv[1], "i").test(text) ? "yes" : "no");
+    });' "$3" 2>/dev/null) || return 0
+  case ${said%$'\r'} in
+    no) WHY=''; return 1 ;;
+    yes) WHY='A program of PM2 names it, so it stays.' ;;
+  esac
+}
+
 # ── May it go? ──────────────────────────────────────────────────
 
 # What an id stands for. Nothing else is ever deleted as a whole.
@@ -392,7 +635,7 @@ targets() {
     npm-cache) T=("$HOME/.npm/_cacache" "$HOME/.nvm/.cache") ;;
     ollama) T=("$R/usr/share/ollama" "$R/usr/local/lib/ollama" "$R/usr/local/bin/ollama" "$HOME/.ollama" "$UNITS/ollama.service" "$UNITS/ollama.service.d") ;;
     packages) T=("$CARE/before" "$CARE/part" "$CARE/broken") ;;
-    trash) T=("$TRASH") ;;
+    trash) T=("$TRASH" "${LYING[@]/#/$TRASH/}") ;;
     *) T=() ;;
   esac
 }
@@ -561,21 +804,29 @@ look_join_uploads() {
 is_ollama() { local groups=''; { groups=$(<"$R/proc/$1/cgroup"); } 2>/dev/null || true; [[ $groups == */ollama.service* ]]; }
 # Does anything but Ollama itself use it? Then WHY says what.
 ollama_used() {
-  local f here there_ state inode _ port=11434 hex i words
+  local f here there_ state inode _ ports=11434 hex=2CAA i words
   local -a clients=()
   if [[ -r $UNITS/ollama.service ]]; then
     words=$(cat -- "$UNITS/ollama.service" "$UNITS"/ollama.service.d/*.conf 2>/dev/null) || words=''
-    if [[ $words =~ OLLAMA_HOST=[^[:space:]\"]*:([0-9]{2,5}) ]]; then port=${BASH_REMATCH[1]}; fi
+    while [[ $words =~ EnvironmentFile=-?\"?([^[:space:]\"]+) ]]; do
+      f=$R${BASH_REMATCH[1]#"$R"} words=${words/EnvironmentFile=/}
+      if [[ ! -e $f ]] && ! root 10 test -e "$f"; then continue; fi
+      root 10 cat -- "$f" || { WHY='A file with its settings could not be read, so it stays.'; return 0; }
+      words+=$'\n'$OUT
+    done
+    while [[ $words =~ OLLAMA_HOST=[\"\']?[^[:space:]\"\']*:([0-9]{2,5}) ]]; do
+      words=${words#*"${BASH_REMATCH[0]}"} ports+="|${BASH_REMATCH[1]}"
+      printf -v hex '%s|%04X' "$hex" "$(( 10#${BASH_REMATCH[1]} ))"
+    done
   fi
-  printf -v hex ':%04X' "$port"
   scan
   if [[ ! -r $R/proc/net/tcp ]]; then WHY='Who is connected to it could not be looked at, so it stays.'; return 0; fi
   for f in "$R/proc/net/tcp" "$R/proc/net/tcp6"; do
     [[ -r $f ]] || continue
     while read -r _ here there_ state _ _ _ _ _ inode _; do
       [[ $state == 01 ]] || continue
-      if [[ $there_ == *"$hex" ]]; then clients+=(-o -lname "socket:\\[$inode\\]")
-      elif [[ $here == *"$hex" && $there_ != *7F:* && $there_ != 00000000000000000000000001000000:* ]]; then WHY='Another computer or a container is connected to it right now.'; return 0; fi
+      if [[ ${there_##*:} == @($hex) ]]; then clients+=(-o -lname "socket:\\[$inode\\]")
+      elif [[ ${here##*:} == @($hex) && $there_ != *7F:* && $there_ != 00000000000000000000000001000000:* ]]; then WHY='Another computer or a container is connected to it right now.'; return 0; fi
     done <"$f"
   done
   if (( ${#clients[@]} )); then
@@ -593,8 +844,22 @@ ollama_used() {
       pid_of "$i"
       if ! is_ollama "$PID"; then i=${NAME[$PID]-a program}; WHY="${i%% *} uses its files right now."; return 0; fi
     done
+    elsewhere "$f" || return 0
+    for i in "${INSIDE[@]}"; do if ! is_ollama "${i%% *}"; then WHY='A container has its files hung in, so it stays.'; return 0; fi; done
+    above || return 0
+    for i in "${USES[@]}"; do pid_of "$i"; if ! is_ollama "$PID"; then WHY='A container uses its files right now.'; return 0; fi; done
   done
-  return 1
+  # Somebody who isn't there right now may come back for it.
+  if named_by_programs "(^|[ /=@])[Oo]llama([ /:]|\$)|OLLAMA_[A-Z_]+|:($ports)([^0-9]|\$)" OLLAMA "ollama|:($ports)([^0-9]|\$)"; then return 0; fi
+  f=0
+  said_in_settings "ollama|:($ports)([^0-9]|\$)" '*/ollama.service?(.d/*)' || f=$?
+  case $f in
+    0) case $WHO in
+         nginx|apache2|caddy|haproxy) WHY="$WHO hands requests on to it, so it stays." ;;
+         *) if [[ -n $SCRIPT ]]; then WHY="$WHO starts a script that names it, so it stays."; else WHY="$WHO needs it, so it stays."; fi ;;
+       esac ;;
+    1) return 1 ;;
+  esac
 }
 look_ollama() {
   there ollama || { WHY='There is no Ollama on this server.' BYTES=0; return; }
@@ -1177,8 +1442,7 @@ newest() {
 # of it is deleted: it goes into ~/.care-trash and can come back until the trash is emptied. The page
 # gets names and keys; a key belongs to one thing (its disk, its number there and its name), and each
 # order looks it up in a fresh list. Names are only ever shown, never written into the log of a job.
-declare -A HELD=()
-declare -a THINGS=() SIZES=() NAMED=()
+declare -a THINGS=() SIZES=() NAMED=() LYING=()
 
 named() {   # does a setting name this thing of the home folder? As a whole, not `old` in `old-site`
   local l p
@@ -1190,30 +1454,21 @@ named() {   # does a setting name this thing of the home folder? As a whole, not
 # What the server needs out of the home folder: HELD says it by name, and NAMED has what comes behind
 # the home folder wherever a setting names it. Both stay in the memory of this process.
 holders() {
-  local i f to
-  local -a at=()
-  HELD=()
-  scan
-  pattern "$HOME"
-  for f in "$R"/proc/[0-9]*; do at+=("$f/fd" "$f/map_files" "$f/cwd" "$f/exe"); done
-  links "${at[@]}" -- -lname "$Q/*" || return 1
-  for i in "${USES[@]}"; do
-    pid_of "$i"
-    to=${i#* "$HOME/"}; to=${to%%/*}
-    f=${NAME[$PID]-A program}
-    HELD["$to"]="${f%% *} uses it right now."
-  done
+  local f to
+  held "$HOME" || return 1
   while IFS= read -r -d '' f; do
     [[ $f == "$HOME"/* ]] || continue
     to=${f#"$HOME/"}; to=${to%%/*}
     HELD["$to"]=${HELD["$to"]-'A link from elsewhere leads to it.'}
   done < <(timeout -k 5 20 find "$HOME" "$R/usr/local/bin" "$R/etc/nginx" "$UNITS" -maxdepth 3 -type l ! -path "$APP/node_modules/*" -print0 2>/dev/null | xargs -0 -r readlink -z -f -- 2>/dev/null || true)
+  containers
   f=$(sed 's/[].[*^$#\\]/\\&/g' <<<"$HOME")
   mapfile -t NAMED < <( {
     cat -- "$APP/.env" "$PM2DIR/dump.pm2" "$R/proc/swaps" "$R/etc/fstab" "$R/etc/crontab" "$HOME/.profile" "$HOME/.bashrc" "$HOME/.bash_profile"
     cat -- "$R"/etc/cron.*/* "$R"/etc/profile.d/*
     find "$UNITS" "$R/etc/nginx" "$HOME/.config/systemd" -maxdepth 4 -type f -size -1000k -exec cat -- {} +
     if has crontab; then timeout -k 2 10 crontab -l; if has_root; then sudo -n timeout -k 2 10 crontab -l; fi; fi
+    if (( ${#BOXES[@]} )); then sudo -n timeout -k 2 10 find "${BOXES[@]}" -name '*.json' -size -1000k -exec cat -- {} +; fi
     printf '%s\n' "${WORDS[@]}"
   } 2>/dev/null </dev/null | tr '\0' '\n' | sed -E "s#($f|~|%h|\\$HOME|\\$\\{HOME\\})/#\\n\\x01#g" | sed -n 's/^\x01\(.\{1,300\}\).*/\1/p' | sort -u || true)
 }
@@ -1278,13 +1533,17 @@ home() {
   done
   if trash_fine; then
     things trash
+    unseen=''
+    if (( ${#THINGS[@]} )); then held "$TRASH" || unseen=$WHY; fi
     sizes "$TRASH" 12
     for i in "${!THINGS[@]}"; do
       thing "${THINGS[i]}"
       key_of "$NODE_:$TITLE"
+      WHY=${unseen:-${HELD["$TITLE"]-}}
       untitled; at=$J
       js "$TITLE"
-      trash+="${trash:+,}{\"key\":\"$KEY\",\"name\":$J,\"sizeBytes\":${SIZES[i]:-null},\"at\":$at}"
+      trash+="${trash:+,}{\"key\":\"$KEY\",\"name\":$J,\"sizeBytes\":${SIZES[i]:-null},\"at\":$at"
+      or_null "$WHY"; trash+=",\"why\":$J}"
     done
   fi
   printf '{"items":[%s],"trash":[%s]}\n' "$items" "$trash"
@@ -1329,14 +1588,33 @@ do_untrash() {
   else stop NOT_DONE 'It could not be put back.'; fi
 }
 do_empty_trash() {
-  local before
+  local before i why='' stay=0
   if ! trash_fine; then stop REFUSED "$WHY"; return; fi
   things trash
   if (( ${#THINGS[@]} == 0 )); then finish 'done' '' 'The trash is empty already.' 0; return; fi
   size_of "$(who_can)" "$TRASH"; SUM=${BYTES:-0}
   room_now; before=$ROOM
+  # A program goes on using what was put away. What nobody uses goes all the same.
+  if ! held "$TRASH"; then stop REFUSED "$WHY"; return; fi
   line trash 'It is being emptied.'
-  if delete trash "$TRASH" me; then
+  LYING=()
+  for i in "${THINGS[@]}"; do
+    thing "$i"
+    why=${HELD["$TITLE"]-}
+    if [[ -z $why ]]; then LYING+=("$TITLE"); continue; fi
+    # No name of the home folder gets into the log of a job, also not that of a program of one's own: the
+    # list of the trash says which thing it is, and who uses it.
+    if [[ $why != 'A '* && ! -e $R/usr/bin/${why%% *} && ! -e $R/usr/local/bin/${why%% *} ]]; then why="A program ${why#* }"; fi
+    stay=$(( stay + 1 )); line trash "One thing stays: $why" '' false; why=''
+  done
+  if (( stay )); then
+    for i in "${LYING[@]}"; do delete trash "$TRASH/$i" me || why=$WHY; done
+    size_of "$(who_can)" "$TRASH"; SUM=$(( SUM > ${BYTES:-0} ? SUM - ${BYTES:-0} : 0 ))
+    freed "$SUM" "$before"
+    if (( stay == 1 )); then i='One thing stays, because it is in use.'; else i="$stay things stay, because they are in use."; fi
+    if (( ${#LYING[@]} == 0 )); then finish failed NOT_DONE "$i Nothing was deleted." 0
+    else finish failed NOT_ALL "${why:+$why }$i $J" "$FREED"; fi
+  elif delete trash "$TRASH" me; then
     freed "$SUM" "$before"
     finish 'done' '' "$J" "$FREED"
   else
