@@ -18,6 +18,7 @@ import { callApi } from './wire.js';
 const LOOK_MS = 1000;                                  // nobody has to say that there is work: it is found within this time
 const AGAIN_MS = 30_000;                               // a room that isn't right is looked at again after this
 const TIDY_MS = 20_000;
+const isRoomy = () => os.freemem() / MB > ROOM.freeMb;
 
 /** The lowest priority for this process and everything it starts from now on: the API and the site come first. */
 export function stepBack(nice = PRESS.nice) {
@@ -50,8 +51,8 @@ const offer = (LANGUAGES, { languages: here = {} }) => LANGUAGES.map(({ id, name
  */
 export function startJudge({ rooms, languages, slots: many = PRESS.slots, exitMs = 8000 }) {
   const name = `${process.pid}-${store.newId().slice(0, 8)}`, slots = Array.from({ length: Math.max(2, many) }, () => ({ maker: new Maker(), at: null }));
-  let fit = false, why = 'The judge has just started.', list = [], second = false, roomy = false, lag = 0, working = 0, gaveWay = 0, broke = 0, stopping = false, looking = false;
-  const used = meter(), timers = [], atTheGate = new Set();
+  let fit = false, why = 'The judge has just started.', list = [], second = false, roomy = isRoomy(), lag = 0, working = 0, nth = 0, gaveWay = 0, broke = 0, stopping = false, looking = false;
+  const used = meter(), timers = [], atTheGate = new Map();                  // at → enter
   const built = PRESS.keepBuilt ? new Built({ alive: (id) => Boolean(store.runOf(id)) }) : null;
 
   // ── What it says ──
@@ -71,7 +72,7 @@ export function startJudge({ rooms, languages, slots: many = PRESS.slots, exitMs
   /** Resolves when it may use the processor, or when nobody wants it any more. */
   const gate = (at) => new Promise((go, no) => {
     const enter = () => {
-      atTheGate.delete(enter);
+      atTheGate.delete(at);
       if (at.stop.signal.aborted) { go(); return; }
       // The file can be out of reach for a moment. Then this press breaks, and the place is free for the next one.
       try { store.begin(at.run.id, name); } catch (err) { no(err); return; }
@@ -81,13 +82,15 @@ export function startJudge({ rooms, languages, slots: many = PRESS.slots, exitMs
       go();
     };
     at.stop.signal.addEventListener('abort', enter, { once: true });
-    atTheGate.add(enter);
+    atTheGate.set(at, enter);
     openGate();
   });
-  const openGate = () => { for (const enter of atTheGate) if (working < many) enter(); };
+  /** Who was chosen first gets the place first, also when the room of the next one is ready sooner: that one may need a minute. */
+  const mayEnter = (at) => working + slots.filter(({ at: one }) => one && !one.working && !one.why && one.nth < at.nth).length < many;
+  const openGate = () => { for (const [at, enter] of atTheGate) if (mayEnter(at)) enter(); };
 
   async function work(slot, run) {
-    const at = { run, events: [], tests: [], total: 0, working: false, stop: new AbortController(), why: null, begunAt: Date.now() }, { id, turn } = run;
+    const at = { run, events: [], tests: [], total: 0, working: false, stop: new AbortController(), why: null, nth: ++nth }, { id, turn } = run;
     slot.at = at;
     const tell = (event) => {
       if (event.type === 'test') { const { type, n, ...test } = event; at.tests.push(test); } else at.total = event.total;
@@ -128,7 +131,8 @@ export function startJudge({ rooms, languages, slots: many = PRESS.slots, exitMs
       }
     } finally {
       slot.at = null;
-      if (at.working) { working -= 1; openGate(); }
+      if (at.working) working -= 1;
+      openGate();
       hello();                                         // what went back into the line isn't at work any more
       look();
     }
@@ -216,7 +220,7 @@ export function startJudge({ rooms, languages, slots: many = PRESS.slots, exitMs
   every(LOOK_MS, () => { checkStops(); look(); });
   every(ROOM.lookMs, () => {
     const { busy, own } = used(), at = working;
-    roomy = os.freemem() / MB > ROOM.freeMb;
+    roomy = isRoomy();
     // A program takes one core at most, so what is above that is somebody else.
     second = roomy && Math.max(0, busy - own - at) < ROOM.othersBusy && lag < ROOM.lagMs;
     if (roomy) look();
@@ -232,7 +236,7 @@ export function startJudge({ rooms, languages, slots: many = PRESS.slots, exitMs
       if (stopping) return;
       stopping = true;
       // What was only prepared behind another one goes back at once.
-      const behind = slots.filter((s) => s.at && !s.at.working).map((s) => s.at).sort((a, b) => a.begunAt - b.begunAt).slice(Math.max(0, many - working));
+      const behind = slots.filter((s) => s.at && !s.at.working).map((s) => s.at).sort((a, b) => a.nth - b.nth).slice(Math.max(0, many - working));
       for (const at of behind) { at.why = 'ending'; at.stop.abort(); }
       const until = Date.now() + exitMs;
       while (slots.some((s) => s.at) && Date.now() < until) await new Promise((ok) => setTimeout(ok, 20));
