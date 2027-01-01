@@ -43,6 +43,7 @@ const KNOWN_QUEUES = [
   'deepfake_queue',
   'yt_queue',
   'room_queue',
+  'ml_queue', 'ml_failed_queue',
   'keep_alive',
   'keep_alive_failed_queue',
   'agent_runs',

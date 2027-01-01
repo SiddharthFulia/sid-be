@@ -27,6 +27,7 @@ const QUEUE_MESH    = 'mesh_queue';
 const QUEUE_DEEPFAKE = 'deepfake_queue';
 const QUEUE_YT      = 'yt_queue';
 const QUEUE_ROOM    = 'room_queue';
+const QUEUE_ML      = 'ml_queue';
 const EXCHANGE_DLX = 'video.dlx';
 const EXCHANGE_IMAGE_DLX = 'image.dlx';
 const EXCHANGE_LIPSYNC_DLX = 'lipsync.dlx';
@@ -35,6 +36,7 @@ const EXCHANGE_MESH_DLX = 'mesh.dlx';
 const EXCHANGE_DEEPFAKE_DLX = 'deepfake.dlx';
 const EXCHANGE_YT_DLX       = 'yt.dlx';
 const EXCHANGE_ROOM_DLX     = 'room.dlx';
+const EXCHANGE_ML_DLX       = 'ml.dlx';
 
 let connection = null;
 let channel = null;
@@ -166,7 +168,13 @@ async function ensureChannel() {
       await channel.bindQueue('room_failed_queue', EXCHANGE_ROOM_DLX, '');
       await channel.assertQueue(QUEUE_ROOM, { durable: true, deadLetterExchange: EXCHANGE_ROOM_DLX });
 
-      logger.info('RabbitMQ ready — video/image/lipsync/audio/mesh/deepfake/yt/room queues connected');
+      // Training on the graphics card (services/ml). Only ever holds the one run whose turn it is.
+      await channel.assertExchange(EXCHANGE_ML_DLX, 'fanout', { durable: true });
+      await channel.assertQueue('ml_failed_queue', { durable: true });
+      await channel.bindQueue('ml_failed_queue', EXCHANGE_ML_DLX, '');
+      await channel.assertQueue(QUEUE_ML, { durable: true, deadLetterExchange: EXCHANGE_ML_DLX });
+
+      logger.info('RabbitMQ ready — video/image/lipsync/audio/mesh/deepfake/yt/room/ml queues connected');
       return channel;
     } catch (err) {
       logger.error('RabbitMQ connect failed (workers will fall back to HTTP polling)', err.message);
@@ -361,6 +369,23 @@ export async function publishYtJob({ jobId }) {
     }
   }
   logger.error('RabbitMQ yt publish failed');
+  return false;
+}
+
+// Tells the PC that it is the turn of a training run. It fetches the run over HTTP, and asks
+// there by itself when no message comes, so a message that gets lost costs seconds.
+export async function publishMlJob({ runId }) {
+  if (!isConfigured()) return false;
+  const body = Buffer.from(JSON.stringify({ runId, enqueuedAt: Date.now() }));
+  for (let attempt = 1; attempt <= PUBLISH_MAX_ATTEMPTS; attempt++) {
+    const ch = await ensureChannel();
+    if (!ch) return false;
+    try {
+      if (ch.sendToQueue(QUEUE_ML, body, { persistent: true, contentType: 'application/json' })) return true;
+    } catch { channel = null; }
+    if (attempt < PUBLISH_MAX_ATTEMPTS) await new Promise(r => setTimeout(r, PUBLISH_RETRY_BASE_MS * Math.pow(2, attempt - 1)));
+  }
+  logger.error('RabbitMQ ml publish failed');
   return false;
 }
 

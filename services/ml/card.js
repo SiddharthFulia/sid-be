@@ -1,0 +1,182 @@
+// The slot of the graphics card. The PC asks for work, nobody here can reach it: the run whose turn it is gets a
+// message in ml_queue (or is told when the PC asks over HTTP), the PC fetches it, and from then on everything it
+// says has the run's number and its own. A PC that is silent for 45 seconds has lost its run.
+//
+// The endpoints are in README.md under "The worker of the graphics card".
+
+import zlib from 'zlib';
+import logger from '../../helpers/logger.js';
+import { publishMlJob } from '../aiVideo/messageQueue.js';
+import { CARD, LIMITS, PIECES } from './config.js';
+import { MlError } from './errors.js';
+import { helper } from './helper.js';
+import { ID } from './input.js';
+import { Job } from './job.js';
+import { Lane, addLane, lookSoon } from './line.js';
+import { modelOf, setOf } from './models.js';
+import { gzip, pack } from './pack.js';
+import { tables } from './schema.js';
+import { plain, thin } from './thin.js';
+import { Window } from './window.js';
+
+const CALL_MS = 60_000, STOP_MS = 3000;
+const gpu = new Lane('gpu', CARD);
+gpu.resends = true;
+const pc = { at: 0, workerId: null, temperature: null, memoryFree: null, memoryTotal: null, busy: null, warm: false, models: null, sets: [] };
+const isOn = () => pc.at > 0 && Date.now() - pc.at < CARD.onMs;
+/** What a visitor and the owner see of the PC. */
+export const card = () => (isOn() ? { on: true, busy: gpu.working ? 'ml' : pc.busy, temperature: pc.temperature, warm: pc.warm, memoryFree: pc.memoryFree, memoryTotal: pc.memoryTotal, models: pc.models, seenAt: pc.at }
+  : { on: false, busy: null, temperature: null, warm: false, memoryFree: null, memoryTotal: null, models: pc.models, seenAt: pc.at || null });
+
+gpu.work = {
+  free: () => (!isOn() ? 'off' : pc.busy === 'other' ? 'busy' : pc.warm ? 'warm' : null),
+  /** Called once, and again after a minute if nobody came. */
+  start(run) {
+    if (gpu.called && Date.now() - gpu.called.at < CALL_MS && (gpu.called.id === run.id || gpu.rows().some((r) => r.id === gpu.called.id && gpu.ready(r)))) return;
+    gpu.called = { id: run.id, at: Date.now() };
+    publishMlJob({ runId: run.id }).catch((err) => logger.warn('Machine learning: no message to the PC, it asks by itself', err.message));
+  },
+};
+addLane(gpu);
+
+const over = () => new MlError(410, 'OVER', 'This run is over, or not for you.');
+const text = (v, most) => (typeof v === 'string' ? v.slice(0, most) : null);
+const number = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+const names = (v) => (Array.isArray(v) ? v.filter((s) => typeof s === 'string').slice(0, 500).map((s) => s.slice(0, 60)) : null);
+const who = (v) => { const id = text(v, 80); if (!id) throw new MlError(400, 'VALIDATION', 'workerId is missing'); return id; };
+
+export function beat(body) {
+  const workerId = who(body.workerId), before = gpu.work.free();
+  if (body.off === true) { if (pc.workerId === workerId) pc.at = 0; lookSoon(); return { ok: true }; }
+  Object.assign(pc, { at: Date.now(), workerId, temperature: number(body.temperature), memoryFree: number(body.memoryFree), memoryTotal: number(body.memoryTotal), busy: ['ml', 'other'].includes(body.busy) ? body.busy : null, warm: body.warm === true, models: names(body.models), sets: names(body.sets) ?? [] });
+  if (before !== gpu.work.free()) lookSoon();
+  return { ok: true };
+}
+/** The one whose turn it is, for a PC without the broker. */
+export function nextRun() {
+  if (gpu.working || gpu.work.free()) return { runId: null };
+  gpu.tick();
+  return { runId: gpu.called?.id ?? null };
+}
+
+// ── The PC takes a run ──────────────────────────────────────────
+
+/** The run this PC works on, or "over". Every word about it is a sign of life. */
+function mine(id, workerId) {
+  const job = gpu.working;
+  if (!job || job.run.id !== id || job.workerId !== who(workerId)) throw over();
+  job.heard = Date.now();
+  return job;
+}
+function adopt(job, workerId) {
+  Object.assign(job, { workerId, heard: Date.now() });
+  const most = 3 * job.left() + 90_000, until = Date.now() + most;
+  job.hand = {
+    stop() { setTimeout(() => job.stopped(), STOP_MS).unref(); },                       // the PC hears it with its next word, which is at most a second away
+    pause() { job.backUntil = Date.now() + PIECES.lateMs; },
+    beat(now) {
+      if (now - job.heard > CARD.silentMs) lost(job);
+      else if (job.backUntil && now > job.backUntil) job.letGo();                         // it doesn't give back what it has: then from what was kept last
+      else if (now > until) job.failed('TIMEOUT');
+    },
+  };
+  return job;
+}
+function lost(job) {
+  logger.warn('Machine learning: the PC went away in the middle of a run');
+  if (job.file && job.run.attempt < PIECES.attempts) job.letGo('restart'); else job.failed('GPU_LOST');
+}
+
+export async function takeJob(id, workerId) {
+  const me = who(workerId), run = ID.test(id) ? tables().q.runById.get({ id }) : null, before = gpu.working;
+  if (!run || run.lane !== 'gpu') throw over();
+  // The answer to the first time was lost on its way.
+  if (before?.run.id === id && before.workerId === me && !before.stopping) return jobPack(mine(id, me));
+  if (before || !['queued', 'feeding'].includes(run.status) || !gpu.ready(run)) { if (gpu.called?.id === id) gpu.called = null; lookSoon(); throw over(); }
+  const job = adopt(gpu.begin(run, { workerId: me }), me);
+  try { const body = await jobPack(job); if (job.ended) throw over(); job.heard = Date.now(); job.started(); return body; } catch (err) { job.failed(err.code === 'UNFIT' ? 'UNFIT' : err.code === 'TOO_BIG' ? 'MEMORY' : 'FAILED', err.message); throw over(); }
+}
+async function jobPack(job) {
+  const { run } = job, { p } = tables(), input = p.input.get({ id: run.id }), model = await modelOf(run.model);
+  const head = {
+    runId: run.id, model: run.model, way: run.way, params: JSON.parse(run.params), seed: run.seed, look: !!run.look, task: model?.task ?? null,
+    n: run.rows, d: run.columns, classes: run.classes || null, columns: null, target: null, budget: { ms: job.left(), memory: CARD.memoryBytes, temperature: CARD.temperature },
+  };
+  const none = new Float32Array(0), bare = (data, more = {}) => pack({ ...head, ...more, data }, none);
+  if (run.kind === 'none') return bare({ kind: 'none' });
+  if (run.kind === 'file') {
+    const { stats, ...rest } = JSON.parse(input.head), keep = p.keep.get({ id: run.id });
+    return bare({ kind: 'file', rows: run.rows, parts: run.parts, passes: run.passes, stats, resume: keep ? { at: [keep.pass, keep.part], keep: JSON.parse(zlib.gunzipSync(keep.body)) } : null }, rest);
+  }
+  if (run.kind === 'set') {
+    const set = { id: run.setId, ...JSON.parse(run.options) }, known = await setOf(run.setId);
+    if (known?.only === 'gpu' || run.rows * (run.columns + 1) * 4 > CARD.packBytes) return bare({ kind: 'set', set: { ...set, noise: set.noise ?? 0 }, make: true });
+    return Buffer.from((await helper({ type: 'make', head: { ...head, data: { kind: 'set', set } }, data: { kind: 'set', set } })).body);
+  }
+  if (run.kind === 'own') return Buffer.from((await helper({ type: 'make', head: { ...head, data: { kind: 'own' } }, data: { kind: 'own', pack: input.body } })).body);
+  const rows = p.rows.get({ id: run.datasetId });
+  return Buffer.from((await helper({ type: 'make', head: { ...head, data: { kind: 'dataset' } }, data: { kind: 'dataset', pack: rows.body, columns: JSON.parse(rows.head), recipe: JSON.parse((input?.head || rows.recipe) ?? 'null') } })).body);
+}
+
+// ── While it works ──────────────────────────────────────────────
+
+/** A piece of a file: { pack }, or { wait: true } when none came in time. */
+export async function pieceFor(id, pass, part, workerId) {
+  const job = mine(id, workerId);
+  if (!job.window || !(pass >= 0 && pass < job.run.passes && part >= 0 && part < job.run.parts)) throw over();
+  const body = await job.next(pass, part, CARD.pollMs);
+  job.heard = Date.now();
+  if (body === undefined) return { wait: true };
+  if (body) return { pack: body };
+  throw job.ended || job.stopping ? over() : new MlError(409, 'GIVE_BACK', 'Somebody else waits. Send what was learned.');
+}
+const words = (v) => (typeof v === 'string' ? v.slice(0, 2000) : v && typeof v === 'object' ? plain(v) : undefined);
+const object = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
+export function progress(body) {
+  const job = mine(body.runId, body.workerId);
+  job.progress({
+    phase: text(body.phase, 40), step: number(body.step) ?? 0, of: number(body.of) ?? 0, memory: number(body.memory) ?? 0, temperature: number(body.temperature),
+    points: Array.isArray(body.points) ? body.points.slice(0, 1000).filter(object).map(plain) : [], ...(object(body.views) && { views: plain(body.views) }),
+    say: words(body.say), eq: words(body.eq), put: words(body.put),
+  });
+  return { ok: true, stop: job.stopping || job.ended, giveBack: !!job.leaving };
+}
+export async function keep(body) {
+  const job = mine(body.runId, body.workerId), { at } = body, k = Array.isArray(at) ? job.window?.number(at[0], at[1]) : NaN;
+  if (!Number.isInteger(k) || k < 0 || k > job.run.parts * job.run.passes || at[1] >= job.run.parts || !object(body.keep)) throw new MlError(400, 'VALIDATION', 'at and keep are needed');
+  const json = JSON.stringify(body.keep);
+  if (Buffer.byteLength(json) > LIMITS.keepBytes) {
+    if (body.release) job.failed('MEMORY');
+    return { ok: !body.release, stop: job.stopping || job.ended };
+  }
+  const packed = await gzip(json, { level: 1 });
+  job.kept(at, packed);
+  if (body.release) job.letGo();
+  return { ok: true, stop: job.stopping || job.ended };
+}
+
+// ── How it ends ─────────────────────────────────────────────────
+
+const ended = (body) => { const run = ID.test(body.runId) && tables().q.runById.get({ id: body.runId }); return !!run?.finishedAt; };
+/** What came twice is as good as what came once. */
+const endOf = (act) => async (body) => { who(body.workerId); if (gpu.working?.run.id !== body.runId && ended(body)) return { ok: true }; await act(mine(body.runId, body.workerId), body); return { ok: true }; };
+export const complete = endOf(async (job, body) => {
+  if (!object(body.result)) throw new MlError(400, 'VALIDATION', 'result is missing');
+  const state = object(body.state) ? JSON.stringify(body.state) : null, tooLarge = !!state && Buffer.byteLength(state) > LIMITS.stateBytes;
+  const packed = state && !tooLarge ? await gzip(state) : null;
+  if (number(body.memory)) job.memory = Math.max(job.memory ?? 0, body.memory);
+  if (number(body.temperature)) job.temperature = Math.max(job.temperature ?? -99, body.temperature);
+  job.done({ result: thin(body.result), state: packed, tooLarge });
+});
+export const failed = endOf((job, body) => job.failed(text(body.code, 20) ?? 'FAILED', text(body.message, 300)));
+export const stopped = endOf((job) => job.stopped());
+
+/** After a restart of this server: the PC didn't notice and goes on with its run. */
+export function adoptRunning() {
+  for (const run of tables().q.working.all({ lane: 'gpu' })) {
+    if (gpu.working) break;                       // there is only ever one
+    const window = run.kind === 'file' ? new Window({ parts: run.parts, passes: run.passes, d: run.columns, max: PIECES.windowBytes, at: [run.pass, run.part] }) : null;
+    gpu.working = adopt(new Job(gpu, run, CARD, window, { adopted: true }), run.workerId);
+  }
+}
+export { gpu };

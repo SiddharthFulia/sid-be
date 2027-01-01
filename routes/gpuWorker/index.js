@@ -16,6 +16,7 @@ import {
   postYtJob, postYtProgress, postYtComplete, postYtFailed,
   postRoomProgress, postRoomComplete, postRoomFailed,
 } from '../../controllers/gpuWorker/index.js';
+import * as ml from '../../controllers/gpuWorker/ml.js';
 
 const router = Router();
 
@@ -73,5 +74,16 @@ router.post('/gpu-worker/yt-failed',           postYtFailed);
 router.post('/gpu-worker/room-progress',       postRoomProgress);
 router.post('/gpu-worker/room-complete',       postRoomComplete);
 router.post('/gpu-worker/room-failed',         postRoomFailed);
+
+// Machine learning. The contract is services/ml/README.md.
+router.post('/gpu-worker/ml-beat',             ml.postBeat);
+router.get( '/gpu-worker/ml-next',             ml.getNext);
+router.get( '/gpu-worker/ml-job/:runId',       ml.getJob);
+router.get( '/gpu-worker/ml-piece/:runId/:pass/:part', ml.getPiece);
+router.post('/gpu-worker/ml-keep',             ml.postKeep);
+router.post('/gpu-worker/ml-progress',         ml.postProgress);
+router.post('/gpu-worker/ml-complete',         ml.postComplete);
+router.post('/gpu-worker/ml-failed',           ml.postFailed);
+router.post('/gpu-worker/ml-stopped',          ml.postStopped);
 
 export default router;
