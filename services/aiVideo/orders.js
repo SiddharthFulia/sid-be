@@ -66,11 +66,12 @@ export async function sendAgain() {
   looking = true;
   try {
     for (const ref of shown.keys()) if (!lineOf('order', ref)) hide(ref);
+    let away = false;
     for (const { kind, ref, args } of allLines()) {
       if (kind !== 'order' || onTheWay.has(ref)) continue;
       const at = ref.indexOf(':'), lane = ref.slice(0, at);
       if (!LANES[lane]?.(ref.slice(at + 1))) { dropLine('order', ref); hide(ref); continue; }
-      if (!(await go(ref, args))) { show(ref); break; }         // the others would not get through either
+      if (away || !(await go(ref, args))) { away = true; show(ref); continue; }         // the others would not get through either
       logger.info(`An order for the PC was sent late: ${lane}`);
       hide(ref);
     }
