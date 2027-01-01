@@ -24,6 +24,7 @@ db/
 │   ├── editor.md             ← editor_* (video editor: files, projects, exports, queue)
 │   ├── lab.md                ← lab_copies (which Lab code is copied, per day)
 │   ├── toolbox.md            ← toolbox_* (Tools section: saved work, ffmpeg jobs)
+│   ├── ml.md                 ← ml_* (machine learning: data sets, runs, models) and data/ml/private.db
 │   └── chess.md              ← chess_games, chess_matches, chess_puzzles, users, attempts
 ├── indexes/
 │   ├── apply-indexes.js      ← idempotent CREATE INDEX IF NOT EXISTS
