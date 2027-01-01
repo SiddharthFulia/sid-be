@@ -240,7 +240,7 @@ export const postSaveFromUrl = async (req, res) => {
   if (!/^https?:\/\//i.test(url)) return error(res, 'url required', 400);
 
   const id    = crypto.randomBytes(8).toString('hex');
-  const dest  = videoPath(id);
+  const dest  = videoPath(id), half = halfOf(dest);
   const title = String(req.body?.title || 'Untitled realism render').slice(0, 160);
   const model = String(req.body?.model || '').slice(0, 60);
   const resolution = String(req.body?.resolution || '').slice(0, 20);
@@ -249,8 +249,8 @@ export const postSaveFromUrl = async (req, res) => {
   const vault = req.vault ? 1 : 0;
 
   try {
-    await downloadPublic(url, `${dest}.tmp`, { kind: 'video', maxBytes: 300 * 1024 * 1024 });
-    fs.renameSync(`${dest}.tmp`, dest);
+    await downloadPublic(url, half, { kind: 'video', maxBytes: 300 * 1024 * 1024 });
+    fs.renameSync(half, dest);
     const stat = fs.statSync(dest);
     const meta = {
       id, ext: '.mp4',
@@ -263,7 +263,7 @@ export const postSaveFromUrl = async (req, res) => {
     logger.info(`[realism/save-from-url] ${id} · ${title} · ${(stat.size / (1024 * 1024)).toFixed(1)} MB`);
     return success(res, { ...meta, ...links(meta) });
   } catch (e) {
-    fs.rmSync(`${dest}.tmp`, { force: true });
+    fs.rmSync(half, { force: true });
     logger.error(`[realism/save-from-url] ${id} failed: ${e.message}`);
     if (e instanceof NoRoom) return refuse(res, e.status, e.code, e.message);
     return error(res, e.message, 502);
