@@ -29,12 +29,25 @@ for (const l of LANGUAGES) {
       const memory = await once(room, { input: 'memory\n', cpuMs: 10000, wallMs: 20000 }); if (memory.how.end !== 'memory') wrong('memory', memory)
       const output = await once(room, { input: 'output\n', outputBytes: 1e6, cpuMs: 10000, wallMs: 20000 }); if (output.how.end !== 'output' || output.out.length !== 1e6) wrong('output', output.how)
       const crash = await once(room, { input: 'crash\n' }); if (!(crash.how.end === 'signal' || crash.how.end === 'exit' && crash.how.code !== 0)) wrong('crash', crash)
+      // What a visitor sees as memory is the program alone: nothing for an empty one, what it holds for one that holds something, and the limit is its own.
+      const shown = Math.max(...hello.map((x) => x.how.memory)) / 1048576; if (shown > 2) wrong('an empty program shows memory', hello.map((x) => mb(x.how.whole)))
+      const hold = async (n) => once(room, { input: `hold ${n}\n`, cpuMs: 10000, wallMs: 20000 }), h50 = await hold(50), h200 = await hold(200), h300 = await hold(300)
+      if (h50.out.trim() !== '50' || h50.how.memory < 48 << 20 || h50.how.memory > 75 << 20) wrong('50 MB', h50)
+      if (h200.how.end !== 'exit' || h200.out.trim() !== '200') wrong('200 MB of 256', h200)
+      if (h300.how.end !== 'memory') wrong('300 MB of 256', h300)
+      // The program after one whose memory was full must not be told that its own is.
+      const turns = id === l.standard ? 50 : 4, rests = []; let fresh = 0
+      for (let i = 0; i < turns; i++) {
+        await once(room, { input: 'memory\n', cpuMs: 10000, wallMs: 20000 }); const next = await once(room, { input: 'hello\n' })
+        if (next.out !== 'hello\n' || next.how.end !== 'exit' || next.how.memory > 4 << 20) { wrong(`the one after a full memory, turn ${i}`, next); if (bad.length > 30) break }
+        if (next.how.rested < 0) fresh++; else rests.push(next.how.rested)
+      }
       const h = hello.map((x) => x.how).sort((a, b) => a.cpuMs - b.cpuMs)[2]
-      rows.push([name, opened, made.ms, made.cpuMs, mb(made.memory), h.cpuMs, h.wallMs, mb(h.memory), mb(h.rss), compute.how.cpuMs, read.how.cpuMs, mb(read.how.memory), loop.how.cpuMs, mb(memory.how.memory), memory.how.cpuMs, output.how.cpuMs, `${crash.how.end} ${crash.how.signal || crash.how.code}`].map((x) => typeof x === 'number' ? String(Math.round(x)) : x))
+      rows.push([name, opened, made.ms, made.cpuMs, mb(made.memory), h.cpuMs, h.wallMs, shown.toFixed(1), mb(h.whole), mb(h.rss), mb(h50.how.memory), mb(h200.how.memory), `${rests.sort((a, b) => a - b)[rests.length >> 1] ?? '-'}/${rests.at(-1) ?? '-'} ${fresh}x`, compute.how.cpuMs, read.how.cpuMs, mb(read.how.memory), loop.how.cpuMs, mb(memory.how.memory), memory.how.cpuMs, output.how.cpuMs, `${crash.how.end} ${crash.how.signal || crash.how.code}`].map((x) => typeof x === 'number' ? String(Math.round(x)) : x))
     } catch (e) { wrong('room', { why: e.message, detail: e.detail }) } finally { await room.close() }
   }
 }
-const head = ['version', 'open', 'compile', 'its cpu', 'its MB', 'hello', 'wall', 'MB', 'rss', 'compute', 'large', 'its MB', 'loop', 'full at', 'cpu', 'output', 'crash']
+const head = ['version', 'open', 'compile', 'its cpu', 'its MB', 'hello', 'wall', 'shows', 'holds', 'rss', '50', '200', 'rest ms, new', 'compute', 'large', 'its MB', 'loop', 'full at', 'cpu', 'output', 'crash']
 const wide = head.map((x, i) => Math.max(x.length, ...rows.map((r) => r[i].length)))
 for (const r of [head, ...rows]) console.log(r.map((x, i) => i ? x.padStart(wide[i]) : x.padEnd(wide[i])).join('  '))
 for (const b of bad) console.log('WRONG ' + b)
