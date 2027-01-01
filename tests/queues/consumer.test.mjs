@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import net from 'node:net';
 import { afterEach, test } from 'node:test';
-import { person, sleep, stand } from './stand.mjs';
+import { person, sleep, stand, vault } from './stand.mjs';
 
 let s, people = 0;
 afterEach(() => s?.close());
@@ -173,6 +173,16 @@ test('A3 keep-alive twice: one line in its history', async () => {
   s = await stand('alive'); const body = { requestId: 'same', reason: 'manual', triggeredAt: new Date().toISOString() };
   s.broker.inject('keep_alive', body); s.broker.inject('keep_alive', body); await sleep(3000); s.broker.inject('keep_alive', body); await sleep(1500);
   assert.equal(s.db.prepare("SELECT count(*) n FROM keep_alive_history WHERE requestId = 'same'").get().n, 1);
+});
+test('N7 checks that wait are taken out with their line, and one that is sent after that is not made', async () => {
+  s = await stand('checks', { consumer: false }); const url = '/api/admin/keep-alive/trigger';
+  for (let i = 0; i < 2; i++) { const r = await s.call('POST', url, {}, vault()); assert.equal(r.code, 202, r.text); await sleep(20); }
+  const rows = () => s.db.prepare("SELECT key, state FROM messages WHERE queue = 'keepalive' ORDER BY key").all(), ids = rows().map((m) => m.key); assert.equal(ids.length, 2);
+  const r = await s.call('POST', '/api/admin/queues/lines/keepalive/empty', {}, vault()); assert.deepEqual([r.code, r.data.out, r.data.left, r.data.removed], [200, 2, 0, 2], r.text);
+  assert.deepEqual(rows().map((m) => m.state), ['stopped', 'stopped']); assert.equal(s.broker.depth('keep_alive'), 0);
+  s.broker.inject('keep_alive', { requestId: ids[0], reason: 'manual', triggeredAt: new Date().toISOString() }); s.broker.inject('keep_alive', { requestId: 'another', reason: 'manual', triggeredAt: new Date().toISOString() });
+  await s.startConsumer(); const made = () => s.db.prepare('SELECT requestId FROM keep_alive_history').pluck().all();
+  await s.until('the other one', () => made().includes('another')); assert.deepEqual(made(), ['another']);
 });
 test('a tool that hangs and hears no stop: after two seconds its place is free for the next person', async () => {
   s = await stand('hang', { env: { SWARM_CONCURRENCY: '1', CHECK_BREAK: JSON.stringify([...HANG, ...JSON.parse(process.env.CHECK_BREAK ?? '[]')]) } });
