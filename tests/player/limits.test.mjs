@@ -12,8 +12,10 @@ test('ten wrong logins from one address, also when all come at once', async () =
   const ada = await player();
   for (const [at, once] of [[address(), true], [address(), false]]) {
     const b = browser({ from: at }), guess = (i) => b.login(ada.id, `a wrong guess ${i}`);
-    if (once) assert.deepEqual(count(await times(20, guess)), { 401: 6, 503: 14 }, 'while the first ones are looked at, the others are only told to come back');
-    assert.deepEqual(count(await inTurn(20, guess)), once ? { 401: 4, 429: 16 } : { 401: 10, 429: 10 });
+    // While the first ones are looked at, the others are only told to come back. How many that are depends on how close together they arrive.
+    const { 401: looked = 0, 503: later = 0, 429: closed = 0 } = once ? count(await times(20, guess)) : {};
+    if (once) assert.ok(looked >= 1 && looked <= 10 && looked + later + closed === 20, `${looked} ${later} ${closed}`);
+    assert.deepEqual(count(await inTurn(20, guess)), { ...(looked < 10 && { 401: 10 - looked }), 429: 10 + looked }, 'ten together, and not one more');
     const no = await b.login(ada.id); assert.equal(no.code, 'RATE_LIMIT', 'then the right one has to wait as well');
     assert.ok(no.retryAfterMs > 0 && no.retryAfterMs <= 15 * MINUTE); assert.match(no.message, /Try again in \d+ minutes\.|Try again in a minute\./);
     assert.equal((await browser({ from: at }).login((await player()).id)).http, 429, 'for whatever ID');
