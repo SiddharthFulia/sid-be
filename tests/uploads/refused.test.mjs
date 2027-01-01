@@ -68,7 +68,7 @@ test('an upload that does not say how large it is stops when the disk runs low',
 
 test('of two uploads that only fit one after the other, the second is refused', async () => {
   const body = form([['file', 'a.mp4', film(20)]]); await S.free(FLOOR + 30 * MB); const before = S.disk();
-  const first = S.begin('/combine/upload', body); await first.part(0, 5 * MB); await S.until('the first', () => Object.keys(S.disk()).length > Object.keys(before).length);
+  const first = S.begin('/combine/upload', body); await first.part(0, 5 * MB); await S.lands(first, before);
   assert.deepEqual(said(await S.send('/combine/upload', body)), [507, 'DISK_FULL', NO]);
   assert.deepEqual(said(await S.send('/edit/upload', form([['video', 'a.mp4', film(20)]]))), [507, 'DISK_FULL', NO]);
   // The editor counts it too
@@ -79,7 +79,7 @@ test('of two uploads that only fit one after the other, the second is refused', 
 
 test('a visitor who leaves in the middle leaves no file and no promise behind', async () => {
   const body = form([['file', 'a.mp4', film(20)]]); await S.free(FLOOR + 25 * MB); const before = S.disk();
-  const first = S.begin('/combine/upload', body); await first.part(0, 8 * MB); await S.until('a part', () => Object.keys(S.disk()).length > Object.keys(before).length);
+  const first = S.begin('/combine/upload', body); await first.part(0, 8 * MB); await S.lands(first, before);
   first.req.destroy(); await S.until('it is gone', () => Object.keys(S.disk()).length === Object.keys(before).length);
   await S.until('the room is back', async () => (await S.send('/combine/upload', body)).http === 200);
 });
