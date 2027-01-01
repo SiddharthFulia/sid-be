@@ -12,6 +12,7 @@ process.env.JUDGE_START_MS ??= '12000';
 const { DATA_DIR, PRESS } = await import('../../services/judge/config.js');
 const { Maker } = await import('../../services/judge/maker.js');
 const { Broken, Refused, Stopped, press } = await import('../../services/judge/press.js');
+const { Built } = await import('../../services/judge/built.js');
 const { Budget, finished, short } = await import('../../services/judge/short.js');
 const rooms = await import('./room.mjs');
 const code = await import('./code.mjs');
@@ -208,6 +209,32 @@ test('a whole program with inputs of its own', async () => {
   assert.deepEqual([result.tests[0].output, result.tests[1].output, result.tests[3].output], ['3 ABC\n', '0 \n', '5 GRÜSSE\n']);
   assert.equal(result.tests[2].fault.code, 3);
   assert.equal(events.length, 5);
+});
+
+test('what was compiled for a Run starts again for the Submit, and is thrown away when it does not fit any more', async () => {
+  const built = new Built({ alive: () => true }), text = code.straw(5), file = path.join(DATA_DIR, 'compiled.txt'), before = PRESS.builtMs;
+  const times = async (kind, owner, more = {}) => {
+    fs.writeFileSync(file, '');
+    const { result } = await press({ order: { lang: 'js', version: '24', slug: SLUG, kind, file: 'main.js', code: text, ...more }, rooms, maker: theirs, signal: new AbortController().signal, tell: () => {}, keeper: built.of({ id: 'x', owner, lang: 'js', version: '24' }, rooms.builtKey) });
+    assert.equal(result.verdict, 'accepted');
+    if (process.env.JUDGE_TEST_TELL) console.log(kind, owner, result.took, result.total);
+    const n = fs.readFileSync(file, 'utf8').split('\n').length - 1;
+    assert.equal(result.compileMs === null, n === 0, 'nothing was compiled, so no time of it is told');
+    return n;
+  };
+  try {
+    assert.deepEqual([await times('run', 'k:a'), await times('submit', 'k:a'), await times('submit', 'k:b')], [1, 0, 1], 'somebody else with the same text has it compiled anew');
+    assert.equal(await times('submit', 'k:a', { code: code.straw(5) }), 1);
+    for (const how of ['bad', 'broken']) {
+      trouble({ built: how });
+      assert.equal(await times('submit', 'k:a'), 1, how);
+      trouble({});
+      assert.equal(await times('submit', 'k:a'), 0, 'what was made then is good again');
+    }
+    trouble({ built: 'never' });
+    PRESS.builtMs = 50;
+    assert.equal(await times('run', 'k:c'), 2, 'a room that does not answer is left, and the press goes on in a new one');
+  } finally { trouble({}); PRESS.builtMs = before; }
 });
 
 test('stopping ends it at once', async () => {
