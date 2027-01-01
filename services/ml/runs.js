@@ -2,7 +2,8 @@
 // that there is none.
 
 import crypto from 'crypto';
-import { clearSoon, Diary, addRun, dropGiven, endsAt, inOne, modelIdOf, modelRowOf, runOf, datasetOf, showModel, showRun, kindOf, withLarge } from './store.js';
+import logger from '../../helpers/logger.js';
+import { changeLine, clearSoon, Diary, addRun, dropEvents, endsAt, inOne, modelIdOf, modelRowOf, runOf, datasetOf, showModel, showRun, kindOf, withLarge } from './store.js';
 import { allowance, assertMayRun, assertRoom, shownLimits, takeBytes, takePieceBytes, takeRun, takeTry, timeLeft } from './limits.js';
 import { DAY, LIMITS } from './config.js';
 import { MlError, invalid, notFound } from './errors.js';
@@ -159,11 +160,12 @@ export async function move(who, id, where) {
   else plan = await planFor(order, data, card());
   waits();
   line(who, run, where);
+  // The one step that can fail comes first: then the run is still where it was, with all it had.
+  changeLine(id, { lane: where, at: Date.now(), passes: plan.passes, ops: plan.ops, bytes: input ? input.head.length + input.bytes : 0, look: plan.look });
   lanes[run.lane].forget(id);
-  dropGiven(id, false);
-  p.dropProgress.run({ id });
-  tables().q.move.run({ id, lane: where, at: Date.now(), passes: plan.passes, ops: plan.ops, bytes: input ? input.head.length + input.bytes : 0, look: plan.look });
-  note(new Diary(id), 'run.queued', { ...lanes[where].placeOf(id), where, why: 'moved' });
+  const diary = new Diary(id);
+  dropEvents(id, diary.seq).catch((err) => logger.warn('Machine learning: the old curves of a run that was moved stay until it begins', err.code ?? err.message));
+  note(diary, 'run.queued', { ...lanes[where].placeOf(id), where, why: 'moved' });
   look();
   return again(who, id);
 }

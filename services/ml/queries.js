@@ -19,8 +19,6 @@ export const OF_VISITORS = {
   // The data set is asked for first, with its owner. Its runs are all of the same person.
   runsOfDataset: `SELECT * FROM ml_runs WHERE datasetId = @dataset AND owner = @owner AND (@model IS NULL OR model = @model) AND (@status IS NULL OR status = @status) AND ${PAGE}`,
   countOfDataset: 'SELECT COUNT(*) AS runs, COUNT(m.id) AS models FROM ml_runs r LEFT JOIN ml_models m ON m.runId = r.id WHERE r.datasetId = @dataset AND r.owner = @owner',
-  activeOfDataset: `SELECT id FROM ml_runs WHERE datasetId = @dataset AND owner = @owner AND ${ACTIVE}`,
-  activeOf: `SELECT id FROM ml_runs WHERE owner = @owner AND ${ACTIVE}`,
   countActive: `SELECT COUNT(*) FROM ml_runs WHERE owner = @owner AND ${ACTIVE}`,
   countPaused: `SELECT COUNT(*) FROM ml_runs WHERE owner = @owner AND ${PAUSED}`,
   model: 'SELECT m.*, r.way, r.params, r.scores, r.kind, r.setId, r.datasetId, r.rows, r.columns, r.classes, r.fromRows FROM ml_models m JOIN ml_runs r ON r.id = m.runId WHERE m.id = @id AND m.owner = @owner',

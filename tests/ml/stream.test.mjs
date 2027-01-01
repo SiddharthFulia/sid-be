@@ -14,7 +14,7 @@ process.on('uncaughtException', (err) => { process.exitCode = 1; console.error(e
 /** A finished run with a diary of `n` events of `size` bytes. */
 async function heavy(me, n = 38, size = 100_000) {
   const run = await me.ends((await me.slow({ steps: 1 })).id), { p } = tables();
-  p.dropProgress.run({ id: run.id });
+  p.dropProgress.run({ id: run.id, upTo: 1e9, many: 1000 });
   const end = p.events.all({ id: run.id, after: 0, limit: 100 }).at(-1), body = JSON.stringify({ step: 1, views: { matrix: { rows: 'x'.repeat(size) } } });
   tables().own.prepare('DELETE FROM events WHERE id = ? AND seq = ?').run(run.id, end.seq);
   for (let i = 0; i < n; i++) p.addEvent.run({ id: run.id, seq: end.seq + i, at: 1, type: 'run.progress', body });

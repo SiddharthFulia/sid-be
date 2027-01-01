@@ -36,7 +36,13 @@ const { signVaultToken } = await import('../../services/auth/vault.js');
 const server = await new Promise((r, no) => { const s = app.listen(Number(process.env.ML_PORT) || 0, '127.0.0.1', (err) => (err ? no(new Error(err.code === 'EADDRINUSE' ? `Port ${process.env.ML_PORT} is taken. Take another one.` : err.message)) : r(s))); });
 ml.startMl();
 export const base = `http://127.0.0.1:${server.address().port}/api`;
-export async function close() { closeStreams(); await ml.stopMl(); server.closeAllConnections(); server.close(); setTimeout(() => process.exit(), 300).unref(); }
+// Every question to the databases that was really asked, and those that were asked with something missing or something a database doesn't know.
+export const asked = new Set(), wrong = [];
+for (const questions of [tables().q, tables().p]) for (const [name, statement] of Object.entries(questions)) for (const how of ['run', 'get', 'all']) {
+  const real = statement[how];
+  statement[how] = function ask(...given) { asked.add(name); try { return real.apply(this, given); } catch (err) { if (!/^SQLITE/.test(err.code ?? '')) wrong.push(`${name}: ${err.message}`); throw err; } };
+}
+export async function close() { if (wrong.length) { process.exitCode = 1; process.stdout.write(`# not ok: questions asked wrongly: ${[...new Set(wrong)].join('; ')}\n`); } closeStreams(); await ml.stopMl(); server.closeAllConnections(); server.close(); setTimeout(() => process.exit(), 300).unref(); }
 
 const files = (folder = config.DATA_DIR) => fs.readdirSync(folder, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => path.join(e.parentPath, e.name));
 /** How much there is in data/ml of one id, or of everybody: lines of private.db and files. */

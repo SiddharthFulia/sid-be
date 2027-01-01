@@ -83,10 +83,16 @@ export async function dropEvents(id, upTo = null) {
   }
 }
 /** What a run was given and what its pause needs, when they have done their work. Should the server end before the files are gone, the sweep finds them. */
-export function dropGiven(id, all = true) {
-  const { p, log } = tables(), keep = p.keep.get({ id }), input = all && p.input.get({ id });
-  if (p.drop_keeps.run({ id }).changes + (all ? p.drop_inputs.run({ id }).changes : 0)) log.empty();
+export function dropGiven(id) {
+  const { p, log } = tables(), keep = p.keep.get({ id }), input = p.input.get({ id });
+  if (p.drop_keeps.run({ id }).changes + p.drop_inputs.run({ id }).changes) log.empty();
   wipeSoon([keep && ['keeps', keep.file], input?.bytes && ['inputs', id]]);
+}
+/** Puts a run into the other line, and takes out what its pause kept: both or neither. line: what q.move wants. */
+export function changeLine(id, line) {
+  const { q, p, own, log } = tables(), keep = p.keep.get({ id });
+  own.transaction(() => { p.drop_keeps.run({ id }); inOne(() => q.move.run({ id, ...line })); }).immediate();
+  if (keep) { log.empty(); wipeSoon([['keeps', keep.file]]); }
 }
 export const wipeSoon = (list) => { Promise.all(list.filter(Boolean).map(([kind, name]) => wipe(kind, name))).catch((err) => logger.warn('Machine learning: a file could not be removed, the next sweep does it', err.code ?? err.message)); };
 let clearing = null, again = false;
