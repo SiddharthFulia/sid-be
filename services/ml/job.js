@@ -184,8 +184,9 @@ export class Job {
     q.progress.run({ id, phase: null, step: this.step, steps: this.run.steps, ms: Math.round(this.before), memory: Math.round(this.memory ?? 0), temperature: this.temperature ?? null });
     const late = why === 'late' ? this.lates + 1 : this.lates;
     if (PAUSES.has(why) && (why !== 'late' || late >= PIECES.lates)) { this.lane.pause(this.run, why, this.diary); this.window?.close(); } else {
-      // After a restart of the server it has the place it had. Everybody else goes to the end.
-      q.again.run({ id, at: why === 'restart' ? this.run.queuedAt : at, late, attempt: why === 'restart' ? this.run.attempt : 0, pauses: why === 'restart' ? 0 : 1 });
+      // After a restart of the server, or when that was too busy to begin, it has the place it had. Everybody else goes to the end.
+      const back = why === 'restart' || why === 'busy';
+      q.again.run({ id, at: back ? this.run.queuedAt : at, late, attempt: back ? this.run.attempt : 0, pauses: back ? 0 : 1 });
       note(this.diary, 'run.queued', { ...this.lane.placeOf(id), where: this.lane.name, why: why === 'slow' ? 'late' : why });
       if (this.window) { this.window.changed = null; this.window.resize(PIECES.aheadBytes); this.window.back([this.run.pass, this.run.part]); this.lane.hand(id, this.window); }
     }

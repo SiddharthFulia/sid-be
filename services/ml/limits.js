@@ -68,11 +68,11 @@ export function assertRoom(owner, what, bytes) {
 
 const WHERE = { server: 'on the server', gpu: 'on the graphics card' };
 /** Everything that costs nothing to refuse, before anything is worked out. */
-export function assertMayRun({ owner, ip }, lane) {
+export function assertMayRun({ owner, ip }, lane, soonMs = 120_000) {
   const { q } = tables(), kind = kindOf(owner), numbers = lane === 'server' ? SERVER : CARD;
   const active = q.countActive.pluck().get({ owner }), from = q.activeFrom.pluck().get({ ipHash: ip });
   if (active >= LIMITS.atOnce[kind] || from >= LIMITS.atOnce.guest * 2) throw new MlError(429, 'TOO_MANY', `${Math.max(active, 1) === 1 ? 'One run is' : `${Math.max(active, from)} runs are`} waiting or training already. Wait until one is done, or stop it.`, { retryAfterMs: 30_000 });
-  if (q.countWaiting.pluck().get({ lane }) >= numbers.queue) throw new MlError(503, 'QUEUE_FULL', `The line ${WHERE[lane]} is full right now. Try again in a few minutes. ${HERE}`, { retryAfterMs: 120_000 });
+  if (q.countWaiting.pluck().get({ lane }) >= numbers.queue) throw new MlError(503, 'QUEUE_FULL', `The line ${WHERE[lane]} is full right now. Try again ${words(soonMs)}. ${HERE}`, { retryAfterMs: soonMs });
   if (q.countPaused.pluck().get({ owner }) >= LIMITS.paused[kind]) throw new MlError(429, 'TOO_MANY', 'Runs of yours are paused. Go on with them or stop them first.', { retryAfterMs: 30_000 });
   if (timeLeft(owner, lane, ip) <= 0) throw new MlError(429, 'TIME_USED', `The training time ${WHERE[lane]} for today is used up. ${tonight} ${HERE}`, { retryAfterMs: DAY - (Date.now() % DAY) });
 }

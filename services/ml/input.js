@@ -49,12 +49,14 @@ export function datasetIn({ head, n, X }) {
   if (!Array.isArray(head.columns) || !head.columns.length) throw invalid('columns', 'The names of the columns are missing.');
   if (head.y) throw invalid('y', 'A data set has all its columns in one table.');
   const columns = columnsIn(head.columns, head.columns.length), d = columns.length;
-  columns.forEach((c, j) => {
-    if (c.kind !== 'class') return;
-    const most = c.classes.length;
-    for (let p = j; p < X.length; p += d) { const v = X[p]; if (v === v && !(Number.isInteger(v) && v >= 0 && v < most)) throw invalid('columns', `The classes of the column "${c.name}" do not fit its values.`); }
-  });
-  return { n, d, type: head.type, columns, name: text(head.name, LIMITS.nameChars) || 'My data', source: /^[a-z]{1,20}$/.test(head.source) ? head.source : 'file', recipe: recipeIn(head.recipe) };
+  // Row by row, as they lie in memory: walking down each column takes several times as long.
+  const at = [], most = [];
+  columns.forEach((c, j) => { if (c.kind === 'class') { at.push(j); most.push(c.classes.length); } });
+  for (let row = 0; at.length && row < X.length; row += d) for (let k = 0; k < at.length; k++) {
+    const v = X[row + at[k]];
+    if (v === v && !(v >= 0 && v < most[k] && v === Math.trunc(v))) throw invalid('columns', `The classes of the column "${columns[at[k]].name}" do not fit its values.`);
+  }
+  return { n, d, type: head.type, columns, name: text(head.name, LIMITS.nameChars) || 'My data', source: typeof head.source === 'string' && /^[a-z]{1,20}$/.test(head.source) ? head.source : 'file', recipe: recipeIn(head.recipe) };
 }
 
 /** The part of an order that says what to train and where, whatever the data are. */

@@ -4,8 +4,8 @@
 import crypto from 'crypto';
 import zlib from 'zlib';
 import { clearSoon, Diary, addRun, endsAt, inOne, modelIdOf, modelRowOf, runOf, datasetOf, showModel, showRun, kindOf } from './store.js';
-import { allowance, assertMayRun, assertRoom, shownLimits, takeBytes, takePieceBytes, takePieceCall, takeRun, takeTry, timeLeft } from './limits.js';
-import { LIMITS } from './config.js';
+import { allowance, assertMayRun, assertRoom, shownLimits, takeBytes, takePieceBytes, takeRun, takeTry, timeLeft } from './limits.js';
+import { DAY, LIMITS } from './config.js';
 import { MlError, invalid, notFound } from './errors.js';
 import { card } from './card.js';
 import { takePiece } from './feed.js';
@@ -49,7 +49,7 @@ export async function create(who, order) {
   const same = () => order.request && q.sameRequest.get({ owner, request: order.request });
   const before = same();
   if (before) return shown(before);
-  const may = () => { assertMayRun(who, lane); door(lane, owner); };
+  const may = () => { assertMayRun(who, lane, lanes[lane].nextFreeMs()); door(lane, owner); };
   may();
   takeTry(ip);
   let { data } = order;
@@ -66,7 +66,7 @@ export async function create(who, order) {
   const input = inputOf(data, data.own), bytes = input ? input.head.length + input.body.length : 0;
   if (data.kind === 'file') {
     const wants = (data.bytes ?? data.rows * (data.d + 1) * 4) * plan.passes, { pieceBytesLeft } = allowance(who);
-    if (wants > pieceBytesLeft) throw new MlError(429, 'PIECES_USED', `This would send ${gb(wants)} of pieces, and ${gb(pieceBytesLeft)} are left for today. A sample of the file trains here as well, and the whole file trains in the browser.`, { data: { bytes: wants, left: pieceBytesLeft } });
+    if (wants > pieceBytesLeft) throw new MlError(429, 'PIECES_USED', `This would send ${gb(wants)} of pieces, and ${gb(pieceBytesLeft)} are left for today. A sample of the file trains here as well, and the whole file trains in the browser.`, { retryAfterMs: DAY - (Date.now() % DAY), data: { bytes: wants, left: pieceBytesLeft } });
   }
   assertRoom(owner, 'runs', bytes);
   if (data.kind === 'dataset') q.useDataset.run({ id: data.row.id, owner, endsAt: endsAt(owner) });
@@ -136,7 +136,7 @@ export function resume(who, id, { print }) {
 function line({ owner, ip }, run, lane) {
   const { q } = tables(), kind = kindOf(owner);
   if (run.status === 'paused' && q.countActive.pluck().get({ owner }) >= LIMITS.atOnce[kind]) throw new MlError(429, 'TOO_MANY', 'Other runs of yours are waiting or training. Wait until one is done, or stop it.', { retryAfterMs: 30_000 });
-  if (q.countWaiting.pluck().get({ lane }) >= lanes[lane].numbers.queue) throw new MlError(503, 'QUEUE_FULL', 'The line is full right now. Try again in a few minutes.', { retryAfterMs: 120_000 });
+  if (q.countWaiting.pluck().get({ lane }) >= lanes[lane].numbers.queue) throw new MlError(503, 'QUEUE_FULL', 'The line is full right now. Try again in a moment.', { retryAfterMs: lanes[lane].nextFreeMs() });
   if (timeLeft(owner, lane, ip) <= 0) throw new MlError(429, 'TIME_USED', 'The training time for today is used up. It starts again at midnight UTC.', { retryAfterMs: 3_600_000 });
 }
 /** The same order in the other line. What was learned there is of no use here, so it begins anew. */
@@ -181,7 +181,6 @@ export async function piece(req, who, id, pass, part) {
   const run = runOf(who.owner, id);
   if (run.kind !== 'file') throw notNow('This run has its data already.');
   if (run.finishedAt) throw new MlError(410, 'OVER', 'This run has ended.');
-  takePieceCall(who.ip);
   if (!answers.has(run.model)) { const model = await modelOf(run.model); answers.set(run.model, (classes) => aimOf(model, { classes })); }
   const window = lanes[run.lane].windowOf(id);
   try {

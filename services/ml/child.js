@@ -19,6 +19,15 @@ const may = () => {
   return [flag, '--allow-worker', ...[...read, ...(TEST_MODELS ? [TEST_MODELS] : [])].map((f) => `--allow-fs-read=${fs.existsSync(f) && fs.statSync(f).isDirectory() ? path.join(f, '*') : f}`)];
 };
 const FLAGS = [`--max-old-space-size=${SERVER.heapMb}`, '--max-semi-space-size=8', '--disallow-code-generation-from-strings', '--no-warnings', ...may()];
+/** The end of a child, after its last words: on a busy computer 'exit' can come before the messages that were sent first. then(code, signal) */
+export function whenOver(child, then) {
+  child.once('exit', (code, signal) => {
+    let told = false;
+    const tell = () => { if (told) return; told = true; clearTimeout(timer); setImmediate(then, code, signal); };
+    const timer = setTimeout(tell, 2000);
+    if (child.connected) child.once('disconnect', tell); else tell();
+  });
+}
 /** A fresh process that waits for its order. */
 export function startChild() {
   const env = { NODE_ENV: process.env.NODE_ENV ?? '', ...(process.env.SystemRoot && { SystemRoot: process.env.SystemRoot }), ...(TEST_MODELS && { ML_TEST_MODELS: TEST_MODELS }), ...(!GIVES_WAY && { ML_GIVES_WAY: 'no' }) };

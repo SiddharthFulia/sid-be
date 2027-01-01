@@ -68,6 +68,7 @@ export function withHead(buf, head) {
 
 /** Every number finite and not larger than 1e15. NaN is a missing value where `missing` is true. */
 export function checkNumbers(values, { missing = false } = {}) {
+  if (values instanceof Uint8Array) return;                       // whole and small, whatever the bytes are
   const most = LIMITS.largest;
   for (let i = 0; i < values.length; i++) {
     const v = values[i];

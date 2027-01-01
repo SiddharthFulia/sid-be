@@ -57,6 +57,14 @@ test('the process has the lowest priority, none of the secrets, and may read not
   } finally { child.kill('SIGKILL'); }
 });
 
+test('a server that is too busy to begin: once more, and then it says so and not that the run was too long', async () => {
+  const other = await second({ env: { ML_START_MS: '20' } }), me = browser({ base: other.base }), run = await me.slow({ steps: 1 }), ears = me.listen(run.id), end = await me.ends(run.id);
+  assert.deepEqual([end.status, end.code], ['failed', 'BUSY']);
+  await ears.done;
+  assert.deepEqual(ears.of('queued').map((e) => e.why), ['new', 'busy']);
+  await other.stop();
+});
+
 test('nobody trains on for a server that is gone', async () => {
   const other = await second(), me = browser({ base: other.base }), { id } = await me.order({ model: 'test-bad', way: 'hang' });
   await until('it is in the middle of it', async () => (await me.run(id)).startedAt);

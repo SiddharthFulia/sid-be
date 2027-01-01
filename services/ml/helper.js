@@ -5,7 +5,7 @@
 import { CARD, SERVER } from './config.js';
 import { MlError } from './errors.js';
 import { pathToFileURL } from 'url';
-import { startChild } from './child.js';
+import { startChild, whenOver } from './child.js';
 import { fileOf } from './models.js';
 
 const AT_ONCE = 2;
@@ -26,7 +26,7 @@ const ask = (order) => new Promise((resolve, reject) => {
   let said = '';
   child.stderr.on('data', (text) => { if (said.length < 20_000) said += text; });
   child.on('error', () => fail('FAILED'));
-  child.on('exit', () => fail(/ML:MEMORY|heap out of memory|allocation failed/i.test(said) ? 'MEMORY' : 'FAILED'));
+  whenOver(child, () => fail(/ML:MEMORY|heap out of memory|allocation failed/i.test(said) ? 'MEMORY' : 'FAILED'));
   child.on('message', (message) => {
     if (message.type === 'failed') { if (message.code === 'UNFIT') end(() => reject(new MlError(400, 'UNFIT', String(message.words).slice(0, 300)))); else fail(message.code); } else if (message.type === 'answer') end(() => resolve(message));
   });

@@ -11,7 +11,7 @@ import { LIMITS, PIECES } from '../../services/ml/config.js';
 import * as datasets from '../../services/ml/datasets.js';
 import { MlError, invalid } from '../../services/ml/errors.js';
 import { idIn, named, runIn, runInPack } from '../../services/ml/input.js';
-import { takeCall } from '../../services/ml/limits.js';
+import { takeCall, takePieceCall } from '../../services/ml/limits.js';
 import { samples } from '../../services/ml/models.js';
 import { checkNumbers, unpack } from '../../services/ml/pack.js';
 import * as runs from '../../services/ml/runs.js';
@@ -43,7 +43,10 @@ async function fault(err, req, res) {
 
 // ── Before the body is read ─────────────────────────────────────
 
-export const known = safely((req, res, next) => { const who = mustBe(req, res); takeCall(who.ip); tables(); res.locals.who = who; next(); });
+const knownBy = (take) => safely((req, res, next) => { const who = mustBe(req, res); take(who.ip); tables(); res.locals.who = who; next(); });
+export const known = knownBy(takeCall);
+/** A piece counts as a piece, not as a question: there can be many in a minute. */
+export const knownForPiece = knownBy(takePieceCall);
 const TYPE = /^application\/octet-stream/i;
 export const isPack = (req) => TYPE.test(req.headers['content-type'] ?? '');
 

@@ -66,6 +66,8 @@ export class Lane {
     const now = { id: '', owner, queuedAt: Date.now(), kind: 'set', ops: 0, ms: 0 };
     return this.waits(this.order([...this.rows(), now]))?.get('') ?? null;
   }
+  /** In how many ms a place in a full line gets free, about. */
+  nextFreeMs() { const first = this.waits()?.values().next().value; return first === undefined ? 120_000 : clamp(first, 5000, 600_000); }
   placeOf(id, list = this.order(), waits = this.waits(list)) {
     const at = list.findIndex((run) => run.id === id);
     return at < 0 ? { position: 0, inLine: list.length, estimateMs: null } : { position: at + 1, inLine: list.length, estimateMs: waits?.get(id) ?? null };

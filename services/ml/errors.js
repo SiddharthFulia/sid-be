@@ -21,6 +21,7 @@ export const ENDS = {
   HOT: 'The graphics card got too warm, so the run was ended to protect it. Try again later, or train on the server.',
   GPU_LOST: 'The computer with the graphics card went away in the middle of the run. Try again, or train on the server.',
   WAITED: 'This run waited too long for its turn. Try again later, or train it in the browser.',
+  BUSY: 'The server was too busy to begin this run. Try it again in a moment.',
   LEFT: 'This run was paused for three days and nobody came back to it, so it was ended.',
   INTERRUPTED: 'The server was restarted in the middle of this run more than once. Please start it again.',
   FAILED: 'The training did not work out. Other settings or other data may help.',

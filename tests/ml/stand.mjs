@@ -33,7 +33,7 @@ export const config = await import('../../services/ml/config.js');
 export const { pack, unpack } = await import('../../services/ml/pack.js');
 const { closeStreams } = await import('../../controllers/ml/index.js');
 const { signVaultToken } = await import('../../services/auth/vault.js');
-const server = await new Promise((r) => { const s = app.listen(Number(process.env.ML_PORT) || 0, '127.0.0.1', () => r(s)); });
+const server = await new Promise((r, no) => { const s = app.listen(Number(process.env.ML_PORT) || 0, '127.0.0.1', (err) => (err ? no(new Error(err.code === 'EADDRINUSE' ? `Port ${process.env.ML_PORT} is taken. Take another one.` : err.message)) : r(s))); });
 ml.startMl();
 export const base = `http://127.0.0.1:${server.address().port}/api`;
 export async function close() { closeStreams(); await ml.stopMl(); server.closeAllConnections(); server.close(); setTimeout(() => process.exit(), 300).unref(); }

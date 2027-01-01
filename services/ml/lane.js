@@ -5,7 +5,7 @@
 
 import { pathToFileURL } from 'url';
 import logger from '../../helpers/logger.js';
-import { startChild } from './child.js';
+import { startChild, whenOver } from './child.js';
 import { LIMITS, PIECES, SERVER } from './config.js';
 import { Lane, addLane } from './line.js';
 import { fileOf } from './models.js';
@@ -44,7 +44,7 @@ function work(job) {
   };
   child.stderr.on('data', (text) => { if (said.length < 20_000) said += text; });
   child.on('error', (err) => { logger.error('Machine learning: the child process', err.code ?? err.message); job.failed('FAILED'); });
-  child.on('exit', (code, signal) => {
+  whenOver(child, (code, signal) => {
     clearTimeout(out);
     if (job.ended) return;
     const memory = /ML:MEMORY|heap out of memory|allocation failed/i.test(said);
@@ -59,7 +59,8 @@ function work(job) {
     else if (message.type === 'kept') { job.kept(message.at, Buffer.from(message.body)); if (message.final) job.letGo(); } else if (message.type === 'done') job.done(message);
     else if (message.type === 'failed') { if (message.why && process.env.NODE_ENV === 'test') logger.warn(`Machine learning: ${message.why}`); job.failed(message.code, message.words); }
   });
-  within(SERVER.startMs, () => job.failed('TIMEOUT'));
+  // Nothing was trained yet, so that is no fault of the order: once more from its place in the line, and then it is said.
+  within(SERVER.startMs, () => { if (job.run.attempt < SERVER.attempts) job.letGo('busy'); else job.failed('BUSY'); });
   // What is left for the training itself. A run in pieces counts from its first turn on, so it gets the whole.
   const train = Math.max(left * 0.5, left - SERVER.scoreMs) + (job.file ? job.before : 0);
   try {
