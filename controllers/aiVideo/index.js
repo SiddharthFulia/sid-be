@@ -1,4 +1,5 @@
 import { success, error } from '../../helpers/res_helper.js';
+import { refuse } from '../../helpers/refuse.js';
 import { generateZskyVideo } from '../../services/aiVideo/zsky.js';
 import { generateGroqCaption } from '../../services/aiVideo/caption.js';
 import {
@@ -19,7 +20,7 @@ import logger from '../../helpers/logger.js';
 import { publishJob, publishImageJob } from '../../services/aiVideo/messageQueue.js';
 import { startPicture } from '../../services/aiVideo/cloudPicture.js';
 import { generateMusicViaHF } from '../../services/aiVideo/musicGen.js';
-import { transcribeViaHF } from '../../services/aiVideo/speechToText.js';
+import { SpeechError, writeDown } from '../../services/speechToText/index.js';
 import {
   createImage, getImage, updateImage, deleteImage as deleteImageRow,
   listImages, getImageCounts,
@@ -38,7 +39,8 @@ import { liesInVault } from '../../services/auth/vaultOnly.js';
 import { forgetMaker, noteMaker, seesAll } from '../../services/auth/madeBy.js';
 import { openRow } from '../../helpers/withoutPaths.js';
 import { isWorker } from '../../services/auth/workerKey.js';
-import { SentFile, isFile } from '../../services/limits/readLarge.js';
+import { ipHash } from '../../services/swarm/workspace.js';
+import { fileOf, isFile } from '../../services/limits/readLarge.js';
 
 const ALIASES = {
   gpu: 'worker', comfyui: 'worker',
@@ -549,31 +551,27 @@ export const postMusicGenerate = async (req, res) => {
   }
 };
 
-// ─── Speech-to-Text (Whisper via HF Inference) ────────────────────────
-// Free, server-side, no GPU on Oracle needed. Defaults to Whisper-large-v3
-// which auto-detects ~99 languages. The FE uploads audio as a data URL +
-// optional `language` hint. Synchronous: response carries the transcript
-// directly so we don't need a queue / job row for typical short clips.
+// A recording in, its words out: Groq first, then Cloudflare (services/speechToText). In the same answer, without a job.
+// dataUrl: 'data:audio/…;base64,…', also a film. language: 'hi', or nothing to have it found out.
 export const postSpeechToText = async (req, res) => {
+  const gone = new AbortController();
+  res.once('close', () => { if (!res.writableFinished) gone.abort(); });
   try {
-    const { dataUrl, language = '' } = req.body || {};
-    if (!isFile(dataUrl)) {
-      return error(res, 'dataUrl is required (data:audio/... base64)', 400);
-    }
-    // Parse the data URL → { mime, buf }
-    const m = dataUrl instanceof SentFile ? !dataUrl.wrong && [null, /^[^;,]+/.exec(dataUrl.header)?.[0]] : dataUrl.match(/^data:([^;,]+)[^,]*,(.+)$/);
-    if (!m?.[1]) return error(res, 'Malformed dataUrl', 400);
-    const mime = m[1];
-    const buf = dataUrl.bytes ?? Buffer.from(m[2], 'base64');
+    const { dataUrl, language } = req.body || {};
+    if (!isFile(dataUrl)) return error(res, 'dataUrl is required (data:audio/... base64)', 400);
+    let sent;
+    try { sent = fileOf(dataUrl); } catch { return error(res, 'Malformed dataUrl', 400); }
 
-    const t0 = Date.now();
-    const out = await transcribeViaHF({ buf, mime, language: language.trim() });
+    const t0 = Date.now(), asked = typeof language === 'string' ? language.trim().toLowerCase() : '';
+    const { seconds, ...words } = await writeDown(sent.bytes, { language: asked, who: req.vault ? null : ipHash(req), signal: gone.signal });
     const elapsedMs = Date.now() - t0;
-    logger.info(`STT | ${out.model} | ${buf.length}B | ${elapsedMs}ms | ${out.text.slice(0, 60)}…`);
-    return success(res, { ...out, elapsedMs });
+    logger.info(`STT | ${words.provider} | ${Math.round(seconds)}s of sound | ${elapsedMs}ms`);
+    return success(res, { ...words, language: asked || null, bytes: sent.bytes.length, mime: /^[^;]*/.exec(sent.header)[0], elapsedMs });
   } catch (err) {
-    logger.error('STT failed', err.message);
-    return error(res, err.message, 502);
+    if (gone.signal.aborted) return undefined;
+    if (err instanceof SpeechError) return refuse(res, err.status, err.code, err.message, err.retryAfterMs && { retryAfterMs: err.retryAfterMs });
+    logger.error('STT failed', err.stack);
+    return error(res, 'That recording could not be written down. Try again in a minute.', 500);
   }
 };
 

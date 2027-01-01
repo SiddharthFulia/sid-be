@@ -170,7 +170,7 @@ and scripted models (Node 22, about half a minute, no keys needed).
 | `SWARM_DB_MAX_MB` | 4096 | database size at which new text is refused |
 | `SWARM_IDLE_DAYS` | 90 | notes and documents of a workspace that never had a chat are deleted after this long without a change |
 | `ASSIST_PER_MINUTE` / `ASSIST_PER_DAY` | 12 / 80 | per address, for the site's other AI helpers (`middlewares/limitAssist.js`), which share the same model allowance |
-| `SWARM_CF_NEURONS` | 6000 | Cloudflare neurons per UTC day, leaving the rest of the free allowance to image generation |
+| `SWARM_CF_NEURONS` | 6000 | Cloudflare neurons per UTC day, leaving the rest of the free allowance to image generation and recordings |
 | `SWARM_QUEUE_PREFIX` | – | prefix for every queue name, for running a second copy on one broker |
 
 Model limits come from the provider's own response headers, not from constants.

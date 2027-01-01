@@ -28,7 +28,7 @@ router.get( '/image-tools',    getImageTools);
 router.post('/tts',            maybeVault, limitLane('speech'), postTTS);
 router.post('/summarize',      limitAssist, largeBody('POST /summarize'), postSummarize);
 
-// Music + speech-to-text — public, no auth needed. Their limits, like the one of /tts: services/limits/lanes.js
+// Music + speech-to-text (services/speechToText) — public, no auth needed. Their limits, like the one of /tts: services/limits/lanes.js
 router.post('/music/generate', maybeVault, limitLane('music'), postMusicGenerate);
 router.post('/stt',            maybeVault, limitLane('listen'), largeBody('POST /stt'), postSpeechToText);
 

@@ -1,5 +1,6 @@
 // Short questions to a language model, voices and music.
 import { laneLimit } from '../limits/lanes.js';
+import { MOST_SECONDS, VISITOR_SECONDS } from '../speechToText/limits.js';
 import { ASSIST, GROQ, LIST_OF_OWNER, PC_AND_STORE, UPLOADS } from './said.js';
 import { entry } from './entry.js';
 
@@ -15,8 +16,9 @@ export default [
 
   { at: 'POST /api/tts', kind: 'tools/audio', page: AUDIO, service: 'Google Text-to-Speech', limit: `${laneLimit('speech')}; 10 a minute and 50,000 characters a day for all visitors together; 200 characters a text`, body: ['text!', 'voice', 'lang'],
     what: 'Reads a text aloud and gives the sound back at once.' },
-  { at: 'POST /api/stt', kind: 'tools/audio', page: ['/ai/chat/:chatId?', AUDIO], service: 'Hugging Face, Whisper', limit: `${laneLimit('listen')}; recordings up to 25 MB`, body: ['dataUrl!', 'language'],
-    what: 'Writes down what is said in a recording.' },
+  { at: 'POST /api/stt', kind: 'tools/audio', page: ['/ai/chat/:chatId?', AUDIO], service: `${GROQ}, Cloudflare Workers AI when that fails; both with Whisper`,
+    limit: `${laneLimit('listen')}; recordings up to 25 MB and ${MOST_SECONDS / 60} minutes, ${Math.round(VISITOR_SECONDS / 60)} minutes of sound a day for one address`, body: ['dataUrl!', 'language'],
+    what: 'Writes down what is said in a recording or a film, with the time of each part.' },
   { at: 'POST /api/music/generate', kind: 'tools/audio', service: 'Hugging Face', limit: laneLimit('music'), body: ['prompt!=soft piano', 'duration:number=8'],
     what: 'Makes a short piece of music from a description. No page calls it, because the audio studio makes its music on the PC with the graphics card.' },
 
