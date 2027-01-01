@@ -1,5 +1,5 @@
-// Looking through large numbers takes up to 30 ms for one piece of a file, and meanwhile the API would answer nobody. So
-// it happens in a thread. The bytes are handed over and back without a copy, and come back as they were.
+// Looking through the numbers of one piece of a file takes 1 to 8 ms (on GitHub's ARM machine), and meanwhile the API
+// would answer nobody. With many people sending that adds up, so it happens in a thread. The bytes are handed over and back without a copy, and come back as they were.
 
 import zlib from 'zlib';
 import logger from '../../helpers/logger.js';
