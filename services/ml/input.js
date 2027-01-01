@@ -64,7 +64,7 @@ function orderIn(body) {
   const from = plain(body);
   if (!from) throw invalid('body', 'The order could not be read.');
   if (typeof from.model !== 'string' || !SLUG.test(from.model)) throw invalid('model', 'Which model should be trained?');
-  if (from.where !== 'server' && from.where !== 'gpu') throw invalid('where', 'Where should it be trained: on the server or on the graphics card?');
+  if (!['server', 'gpu', 'auto'].includes(from.where)) throw invalid('where', 'Where should it be trained: on the server or on the graphics card?');
   if (from.seed !== undefined && from.seed !== null && !whole(from.seed, 0, 4294967295)) throw invalid('seed', 'The seed is a whole number from 0 to 4,294,967,295.');
   if (from.params !== undefined && from.params !== null && !plain(from.params)) throw invalid('params', 'The settings could not be read.');
   if (from.passes !== undefined && from.passes !== null && !whole(from.passes, 1, PIECES.passes)) throw invalid('passes', `A file can be gone through 1 to ${PIECES.passes} times.`);
