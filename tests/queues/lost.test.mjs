@@ -1,7 +1,7 @@
 // Nothing is lost on the way to the PC, and nobody sends without end (services/queues/README.md).
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
-import { person, sleep, stand } from './stand.mjs';
+import { person, sleep, stand, vault } from './stand.mjs';
 
 let s, people = 0;
 afterEach(() => s?.close());
@@ -96,3 +96,42 @@ test('C8 a job nobody survives comes to an end, and says so in plain words', asy
   const j = s.db.prepare('SELECT status, error FROM mesh_jobs WHERE jobId = ?').get(id);
   assert.equal(j.status, 'failed'); assert.ok(j.error?.length > 10 && !/SQLITE|undefined|null/.test(j.error), j.error);
 }, { timeout: 300_000 });
+
+const PIXEL = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+const owns = (url, body) => s.call('POST', url, body, { ...vault(), 'x-client-key': person(1) });
+/** A room that was looked at and has its video, so it can be furnished. */
+const room = () => { s.db.prepare("INSERT INTO room_jobs (jobId, status, sourceVideoUrl, createdAt) VALUES ('room-1', 'analyzed', 'https://res.cloudinary.com/clips/room.mp4', ?)").run(new Date().toISOString()); return 'room-1'; };
+const furnish = (jobId) => owns('/api/room/render', { jobId, pickedItems: [{ id: 'chair' }] });
+test('a face and a room ordered while the broker is away: each is sent once when it is back', async () => {
+  await open('others');
+  const back = await s.broker.away(), jobId = room(), face = await owns('/api/deepfake/generate', { kind: 'face-swap', sourceFaceDataUrl: PIXEL, targetImageDataUrl: PIXEL });
+  assert.equal(face.code, 200, face.text); assert.equal((await furnish(jobId)).code, 200); await sleep(1200); await back();
+  for (const [queue, id] of [['deepfake_queue', face.data.jobId], ['room_queue', jobId]]) await s.until(queue, () => s.broker.waiting(queue).some((m) => m.jobId === id), 40_000);
+  await sleep(1500); for (const queue of ['deepfake_queue', 'room_queue']) assert.equal(s.broker.sent(queue).length, 1, queue);
+});
+test('a room that is furnished a second time is a new order, and a late word about the first one does not count', async () => {
+  await open('again'); const jobId = room(), claim = async () => (await s.pc('POST', '/claim', { queue: 'room', jobId, worker: 'w1' })).data, done = (attempt, name) => s.pc('POST', '/room-complete', { jobId, mp4Url: `https://x.test/${name}.mp4`, attempt });
+  const url = () => s.db.prepare('SELECT status, mp4Url FROM room_jobs WHERE jobId = ?').get(jobId);
+  assert.equal((await furnish(jobId)).code, 200); const first = await claim(); await done(first.attempt, 'first'); assert.equal(url().mp4Url, 'https://x.test/first.mp4');
+  assert.equal((await furnish(jobId)).code, 200); await s.until('the second message', () => s.broker.sent('room_queue').length === 2);
+  const [a, b] = s.broker.sent('room_queue'); assert.notEqual(a.enqueuedAt, b.enqueuedAt, 'other bytes, or the PC takes it for a copy');
+  const second = await claim(); assert.equal(second.claim, 'taken'); assert.ok(second.attempt > first.attempt);
+  await done(first.attempt, 'late'); assert.equal(url().status, 'rendering'); await done(second.attempt, 'second'); assert.deepEqual(url(), { status: 'completed', mp4Url: 'https://x.test/second.mp4' });
+});
+test('a server that closes sends nothing more, and the next one sends it', async () => {
+  // Its last work takes four seconds, and in them the broker comes back.
+  const slow = { file: 'care/stop.js', from: 'ml.stopMl()', to: '(logger.info("closing now"), new Promise((r) => { setTimeout(r, 4000); }))' };
+  await open('closing', { env: { ...QUICK, CHECK_BREAK: JSON.stringify([slow, ...JSON.parse(process.env.CHECK_BREAK ?? '[]')]) } });
+  const back = await s.broker.away(), id = await mesh();
+  s.api.send({ signal: 'SIGTERM' }); await s.until('it closes', () => s.api.log.includes('closing now')); await back();
+  await s.until('its end', () => s.api.exitCode !== null); assert.equal(sent(id), 0);
+  await s.startApi(); await s.until('the message', () => waits(id) === 1, 40_000); assert.equal(sent(id), 1);
+});
+test('without the tables, until there is a good copy of the database, orders are sent as before', async () => {
+  const none = { file: 'queues/table.js', from: 'if (!isThere.get() && !mayAddTables()) return null;', to: 'return null;' };
+  await open('bare', { env: { ...QUICK, CHECK_BREAK: JSON.stringify([none, ...JSON.parse(process.env.CHECK_BREAK ?? '[]')]) } });
+  const id = await mesh(); await s.until('the message', () => waits(id) === 1);
+  const a = await s.pc('POST', '/claim', { queue: 'mesh', jobId: id, worker: 'w' }); assert.equal(a.code, 404); assert.notEqual(a.json.code, 'NO_JOB', 'the program goes on without a claim');
+  assert.equal((await s.pc('POST', '/mesh-complete', { jobId: id, glbUrl: 'https://x.test/a.glb' })).code, 200);
+  assert.equal(s.db.prepare('SELECT status FROM mesh_jobs WHERE jobId = ?').get(id).status, 'completed'); assert.equal((await s.call('GET', '/api/health')).data.orderKeys, undefined);
+});
