@@ -92,6 +92,8 @@ export function startBroker(port = 0) {
     port: server.address().port,
     depth: (name) => queue(name)?.messages.length ?? 0,
     consumers: (name) => queue(name)?.consumers.length ?? 0,
+    /** Waiting, or with somebody who hasn't acknowledged them. */
+    open: (name) => (queue(name)?.messages.length ?? 0) + (queue(name)?.consumers.reduce((n, c) => n + c.unacked.size, 0) ?? 0),
     names: () => [...queues.keys()],
     inject: (name, content) => enqueue(name, { content: Buffer.from(content).toString('base64'), props: {} }),
     dropConnections: () => { for (const s of sockets) s.destroy(); },

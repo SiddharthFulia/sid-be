@@ -1,0 +1,116 @@
+# Running the programs of visitors
+
+Somebody presses Run or Submit on `/algorithms`. The order goes into a line, a process of its own (`sid-be-judge`)
+works it off in a closed room, and the page hears every test as it comes. The page gets a result nobody can send by
+themselves: the tests, the hidden ones too, are made on this server from the same files as on the website.
+
+## The four addresses
+
+All of them have the door of `/api/player` (`services/player/door.js`): the page's own origin, and for everything that
+changes something `X-Player: 1` and JSON. Guests send `X-Client-Key`, accounts have their cookie. A refusal is
+`{ status: false, code, message, field? }`, and `message` is a sentence for the visitor.
+
+### `GET /api/judge/languages`
+
+    { ready, languages: [{ id, name, ready, versions: [{ id, name, standard?, default }] }],
+      queue: { waiting, running, slots },
+      limits: { codeBytes, ownTests, ownBytes, perMinute, perDay, secondsPerDay, atOnce, left?: { runs, seconds } } }
+
+`versions` has only those that are set up. `ready: false` means that nothing runs at the moment.
+
+### `POST /api/judge/runs` → 202 `{ id, position, estimateMs }`
+
+With the tests of a problem:
+
+    { lang, version?, code, slug, kind: 'run' | 'submit',
+      only?: [names], own?: [inputs], open?: true }
+
+- `run` has the samples of the task and the visitor's `own` inputs. `only` takes some tests by name instead, hidden ones too. Such a run doesn't go into the history.
+- `submit` has all tests, and takes neither `only` nor `own`.
+- `open` shows hidden tests with their input, answer and output.
+
+With inputs of one's own, for a whole program that reads stdin:
+
+    { lang, version?, code, tests: [{ input }], time?, memory? }       time in ms, memory in MB
+
+`position` is 1 for the next one, 0 when the result was there already. `estimateMs` is the time until it begins, from what
+presses like this one took until now.
+
+| code | status | when |
+| --- | --- | --- |
+| `VALIDATION` | 400 | `field` says what |
+| `CLIENT_KEY` | 400 | neither a key nor a login |
+| `AT_ONCE`, `RATE_MINUTE`, `RATE_DAY` | 429 | with `retryAfterMs` |
+| `FULL`, `FULL_DAY` | 503 | the line is too long, or everybody together used the day |
+| `NOT_READY` | 503 | the judge or its room is not there |
+
+### `GET /api/judge/runs/:id/events` (`text/event-stream`)
+
+| event | id | data |
+| --- | --- | --- |
+| `queued` | none | `{ position, estimateMs, again? }` |
+| `compiling` | T001 | `{ total, again? }` |
+| `test` | T002 + n | `{ n, name, group, status, ms, memory, limit, … }` |
+| `done` | T999 | the result |
+| `failed` | T999 | `{ code, message }`, our trouble or an input that doesn't fit: `BROKEN`, `WAITED`, `LEFT`, `AWAY`, `INPUT` |
+| `saved` | none | `{ id }` in the history of the visitor, `null` when it couldn't be kept |
+
+T is the turn. `again: true`, at either of them: it was cut off and begins anew, so forget the tests told so far. `?after=<id>` gives only what is newer, without it everything comes again. The stream ends after `saved`, or
+after `done` or `failed` when nothing goes into the history. Results are kept for an hour.
+
+### `DELETE /api/judge/runs/:id`
+
+Stops it. The stream ends with `done`, `verdict: 'stopped'`.
+
+## The result
+
+    { kind: 'run' | 'submit' | 'program', slug, lang, version, verdict, passed, total, ms, memory, compileMs, took, stopped,
+      same?, error?, line?,
+      tests: [{ name, group: 'sample' | 'hidden' | 'own', status, ms, memory, limit,
+                got?, want?, gotCut?, wantCut?, output?, changed?, breaks?, fault? }] }
+
+- `verdict`: `accepted` `wrong` `time` `memory` `error` `compile` `output` `stopped`, and `unknown` when nobody can say what is right.
+- `status`: `right` `wrong` `slow` `memory` `error` `loud` `skipped` `unknown`.
+- `ms` is the time of the solution itself, without starting, reading and comparing. Of a whole program it is the processor's
+  time of all of it, the start of its language too. `memory` is in bytes.
+- `got` and `want` are values. What is longer than 2,000 letters comes as `gotCut`, `wantCut`: `{ text, long }`.
+- `fault`: `{ fault, text?, line?, code?, signal? }`. `fault` is `deep` `memory` `error` `unread` `missing` `loud` from the program,
+  or `slow`, `idle` (it waited), `ended` (it went away in the middle), `whole` (all tests together took too long).
+- A submit ends with the first test that is too slow, too large, too loud or has no answer. The rest is `skipped`.
+
+## How it is built
+
+    API                                            sid-be-judge
+    controllers/judge   the addresses              workers/judge.js       the process
+    line.js             the line, the listeners    work.js                who is next, slots, beginning and ending
+    input.js            what an order may be       press.js               one press, from the code to the result
+    limits.js  who.js                              maker.js               a thread per slot: workers/judgeMaker.js
+                                                   answers.js             what is right
+             order.js  store.js  events.js         room.js, languages.js  the closed room
+             wire.js   broker.js                   shared/                the problems, copied from the website
+
+- **What is true stands in `data/judge/judge.db`**, which both processes open: who waits, who works on what, and the results of
+  the last hour. A message in RabbitMQ (`code_runs`) carries only the id and wakes the judge. A short way between the two
+  processes (`wire.js`) carries what is live. Either may be away: then it takes a second longer and nothing is lost.
+- **Fair:** first one press of everybody, then the second one of everybody (`order.js`). Somebody who waits for two minutes
+  isn't overtaken by new people any more.
+- **Two slots.** The second one is used only while there is memory, nothing else needs the processor, and the API isn't late.
+  The judge and everything it starts have the lowest priority.
+- **The judge ends at any time.** What was at work comes again with its old place, at most three times. On a deploy it gets
+  eight seconds to finish.
+- **No room, no program.** When a wall of the room is missing nothing runs, and the page says so.
+- **Nothing of a visitor** is in a log. A program is deleted as soon as the history has it, everything else after an hour.
+
+## The problems
+
+`shared/` comes from the website: `node scripts/copy-algo.mjs <folder of the website>` copies it and proves that each problem has
+the same tests, `--check` only compares.
+
+## Settings
+
+Every number stands in `config.js` and can be changed with an environment variable named there (`JUDGE_…`).
+
+## Tests
+
+`npm run test:judge`. They need no Linux: `tests/judge/room.mjs` stands in for the room and runs JavaScript and Python of the
+computer. What the walls hold is tested in `tests/judge/room/`.
