@@ -96,6 +96,8 @@ test('the time of the server is counted for each piece, and only while it lasts'
   window.goes(0); const at = window.ours();
   same(window.ours(1), 0); assert.ok(first.put(Buffer.alloc(8)));
   same([window.take().ours, window.ours()], [at, 0]);
+  // A smaller window for it: what has no place any more is sent again later, and nobody kept it waiting meanwhile.
+  window.reserve(0, 3, () => new Error('no room')); window.keeps(3); window.resize(window.size); window.resize(2 ** 24); await sleep(50); same(window.ours(3), 0);
   window.close();
 });
 

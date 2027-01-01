@@ -30,6 +30,7 @@ export class Window {
     this.max = this.places * this.size;
     for (const k of [...this.here.keys()]) if (!this.inside(k)) this.here.delete(k);
     for (const [k, one] of [...this.coming]) if (!this.inside(k)) this.drop(k, one);
+    for (const k of [...this.byUs.keys()]) if (!this.inside(k)) this.byUs.delete(k);
   }
   drop(k, one) { this.coming.delete(k); one.end(one.why()); }
   inside(k) { return !this.closed && k >= this.next && k < Math.min(this.end, this.next + this.places); }
