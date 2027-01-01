@@ -78,6 +78,14 @@ test('of two trainings at once each keeps its id, also when the other one ends',
   assert.ok(!Object.values(first).includes(third[0]), 'a new one gets a new id');
 });
 
+test('when it began: a line that is quicker once is no news, another script three seconds later is', () => {
+  const state = createState({ wall: () => WALL }), began = (id, ago) => { state.put(id, 'script', { now: 100, began: 100 - ago, programs: [program('sound', { since: 100 - ago })] }); return [state.get().began, state.programs().find((p) => p.name === 'sound').since]; };
+  const first = new Date(WALL - 10_000).toISOString(), second = new Date(WALL - 7000).toISOString();
+  assert.deepEqual(began('a', 10), [first, first]);
+  assert.deepEqual(began('a', 9), [first, first]);
+  assert.deepEqual(began('b', 7), [second, second]);
+});
+
 test('the small starter only knows whether there is a window: what the script said stands until there is none', () => {
   const state = createState({ wall: () => WALL });
   state.put('a', 'script', { now: 1, began: 1, programs: [program('sound')] });

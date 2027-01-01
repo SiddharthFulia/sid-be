@@ -74,11 +74,12 @@ export function createState({ wall = Date.now, onChange = () => {} } = {}) {
     put(id, role, body, alive = true) {
       const next = cleanState(body, wall()), before = JSON.stringify([state, window]);
       if (role === 'script') {
-        for (const p of next.programs) {
+        const same = lastLine.script.id === id;             // another script has times of its own, however quickly it came
+        if (same) for (const p of next.programs) {
           const was = state.programs.find((o) => o.name === p.name && o.state === p.state);
           if (was) p.since = steady(was.since, p.since);
         }
-        state = { ...next, began: steady(state.began, next.began) };
+        state = { ...next, began: same ? steady(state.began, next.began) : next.began };
       } else {
         window = from(WINDOWS, body?.window);
         const gone = !alive && (window === 'none' || window === null);
