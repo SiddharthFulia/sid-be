@@ -18,7 +18,7 @@ const day = (at = Date.now()) => new Date(at).toISOString().slice(0, 10);
 const PAUSES = new Set(['late', 'away', 'visitor', 'time', 'card']);
 
 /** The last line of a run, from wherever it ends. Everything a visitor may still ask for is in place before the event goes out. state: { id, bytes } of the trained model, which is written already. */
-export function close(run, { status, code = null, note: why = null, result = null, curves = null, state = null, tooLarge = false, scores = null, step = run.step, ms = run.ms, memory = run.memory, temperature = run.temperature, diary = new Diary(run.id) }) {
+export function close(run, { status, code = null, note: why = null, early = null, result = null, curves = null, state = null, tooLarge = false, scores = null, step = run.step, ms = run.ms, memory = run.memory, temperature = run.temperature, diary = new Diary(run.id) }) {
   const { q, p } = tables(), at = Date.now();
   if (!q.runById.get({ id: run.id })) return;                            // deleted while its model was written
   let notKept = tooLarge ? 'TOO_LARGE' : null;
@@ -29,7 +29,7 @@ export function close(run, { status, code = null, note: why = null, result = nul
     if (!notKept) addModel(state.id, run.id, state.bytes);
   }
   inOne(() => {
-    q.finish.run({ id: run.id, status, code, scores: scores && JSON.stringify(scores), step, ms: Math.round(ms), memory: Math.round(memory ?? 0), temperature: temperature ?? null, bytes: sizeOf(run.id), at, endsAt: endsAt(run.owner, at) });
+    q.finish.run({ id: run.id, status, code, early, scores: scores && JSON.stringify(scores), step, ms: Math.round(ms), memory: Math.round(memory ?? 0), temperature: temperature ?? null, bytes: sizeOf(run.id), at, endsAt: endsAt(run.owner, at) });
     q.addDay.run({ day: day(at), model: run.model, lane: run.lane, ending: code ?? status, ms: Math.round(ms), waitedMs: Math.max(0, (run.startedAt ?? at) - run.createdAt), memory: Math.round(memory ?? 0), temperature: temperature ?? null });
   });
   const line = q.runById.get({ id: run.id }), shown = showRun(line, { modelId: modelIdOf(line) });
@@ -225,7 +225,9 @@ export class Job {
   done({ result, state = null, tooLarge = false }) {
     const scores = result.scores ? { test: result.scores.test ?? null, train: result.scores.train ?? null } : null;
     const user = this.stopping || result.stopped === 'user';
-    return this.end({ status: user ? 'stopped' : 'done', result: asJson(result, LIMITS.resultBytes), model: state, tooLarge, scores });
+    // Kept beside the result, because a list of runs must not read all their results for it: 50 large ones take 200 ms.
+    const early = !user && ['time', 'memory'].includes(result.stopped) ? result.stopped : null;
+    return this.end({ status: user ? 'stopped' : 'done', early, result: asJson(result, LIMITS.resultBytes), model: state, tooLarge, scores });
   }
   /** note: a sentence that may be shown, only for UNFIT. */
   failed(code, words = null) { if (this.stopping) this.end({ status: 'stopped' }); else this.end({ status: 'failed', code: ENDS[code] ? code : 'FAILED', note: code === 'UNFIT' && words ? String(words).slice(0, 300) : null }); }

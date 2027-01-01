@@ -91,6 +91,7 @@ Run      { id, name, model, way, params, seed, where, look,
            data: { kind: 'set' | 'dataset' | 'own' | 'file' | 'none', id, rows, features, classes, from },     id is null for 'own' and 'file'
            phase, step, of, scores: { test: {…}, train: {…} } | null, code, error, modelId, createdAt, startedAt, finishedAt,
            ms, memory, temperature,                              ms: time at work. memory: the most it took. temperature: the highest, card only
+           early: 'time' | 'memory' | null,                      it is done, but that ended it early: `result.stopped`, also in lists. null when the visitor stopped it (that is the status 'stopped'), and for runs that were done before there was this field
            stopping,                                             true from the stop until `run.stopped`; status is still 'running' then
            feed: Feed | null, passes, pauses, why, until }       only with a file. feed: as long as it is not over. why, until: of the last pause
 result   what core/worker.js gives to the page for these data (without what is in `thinned` below), the same from all three places. Null until it is done

@@ -111,7 +111,7 @@ const SCHEMA = `
     attempt    INTEGER NOT NULL DEFAULT 0,
     late       INTEGER NOT NULL DEFAULT 0,
     pauses     INTEGER NOT NULL DEFAULT 0,      -- how often it gave its place back
-    why        TEXT,                            -- it is paused. 'stop' of one at work: it was told to stop
+    why        TEXT,                            -- it is paused. 'stop' of one at work: it was told to stop. 'time' or 'memory' of one that is done: that ended it early
     until      INTEGER,
     ops        REAL    NOT NULL DEFAULT 0,      -- steps of arithmetic, about: for the estimate of the wait
     phase      TEXT,

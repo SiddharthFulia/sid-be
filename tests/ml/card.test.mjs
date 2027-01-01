@@ -105,6 +105,19 @@ test('stop of a run with a file: a piece that was asked for is no end, so what w
   assert.deepEqual([run.status, !!run.modelId, run.scores.test.r2], ['stopped', true, 0.9]);
   assert.equal((await pc.get(`/ml-piece/${id}/0/0`)).http, 410);
 });
+test('what ended a run early stands in the list as well, and the list reads no result for it', async () => {
+  const me = browser(); await on();
+  for (const [stopped, status, early] of [['time', 'done', 'time'], ['memory', 'done', 'memory'], ['user', 'stopped', null], [null, 'done', null], ['<b>', 'done', null]]) {
+    const { id } = await me.order(set); await fetchNext();
+    assert.equal((await finish(id, { result: { slug: 'linear-regression', stopped, scores: { test: { r2: 0.9 }, train: null }, steps: 3 } })).http, 200);
+    const run = await me.ends(id);
+    assert.deepEqual([run.status, run.early, run.why], [status, early, null], `${stopped}`);
+    // Results can have a megabyte each. One that can't even be read changes nothing in the list.
+    tables().p.setResult.run({ id, result: '{', curves: null, note: null });
+    const [first] = (await me.get('/runs?limit=1')).data.items;
+    assert.deepEqual([first.id, first.status, first.early], [id, status, early], `${stopped}, in the list`);
+  }
+});
 test('the PC gives a run back that was stopped in the same moment: it is stopped, and does not go on later', async () => {
   const me = browser(), file = madeFile({ rows: 20_000, size: 2500, modified: 7 }); await on();
   const { id } = await me.order(order(file, { ms: 5 }, { where: 'gpu' })), f = feeder(me, id, file); await fetchFile(id);

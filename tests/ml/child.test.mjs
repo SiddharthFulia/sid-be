@@ -36,9 +36,11 @@ test('a run that used up its time: done, the model as far as it got, and the rea
   for (const time of ['first', 'second']) {
     const me = browser(), { id } = await me.order(order), ears = me.listen(id); await me.ends(id); await ears.done;
     const last = ears.events.at(-1), later = await me.run(id);
-    assert.deepEqual([last.type, last.result.stopped, last.run.status, last.run.code], ['run.done', 'time', 'done', null], time);
-    // The same for whoever opens it tomorrow, when its events are gone.
-    assert.deepEqual([later.status, later.result.stopped, later.code], ['done', 'time', null]);
+    assert.deepEqual([last.type, last.result.stopped, last.run.status, last.run.code, last.run.early], ['run.done', 'time', 'done', null, 'time'], time);
+    // The same for whoever opens it tomorrow, when its events are gone, and in the list.
+    assert.deepEqual([later.status, later.result.stopped, later.code, later.early, later.why], ['done', 'time', null, 'time', null]);
+    const [listed] = (await me.get('/runs')).data.items;
+    assert.deepEqual([listed.id, listed.status, listed.early, listed.why, 'result' in listed], [id, 'done', 'time', null, false]);
     assert.ok(later.result.steps > 100 && later.result.steps < 800_000, `${later.result.steps}`);
     assert.ok(later.result.ms >= 4000 && later.ms < 8000, `${later.result.ms} of ${later.ms}`);
     assert.ok(later.modelId && later.curves.step.length > 0);
