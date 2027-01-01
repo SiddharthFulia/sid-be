@@ -5,7 +5,7 @@
 import { CARD, LIMITS, SERVER } from './config.js';
 import { MlError, invalid, unfit } from './errors.js';
 import { helper } from './helper.js';
-import { core, modelOf, pieces, runsIn, samples } from './models.js';
+import { core, leastOf, modelOf, pieces, runsIn, samples } from './models.js';
 
 const PLACES = { server: SERVER, gpu: CARD };
 const WHERE = { server: 'on the server', gpu: 'on the graphics card' };
@@ -45,7 +45,7 @@ async function ofSet(model, { set: id, rows: asked, seed, noise }, lane) {
   // A few rows of it tell the same as all. Real sets have as many as they have.
   let n = rows;
   if (!set.only) {
-    const wish = Math.min(rows, Math.max(300, model.needs?.rows?.[0] ?? 1)), few = friendly(() => makeSet(id, { rows: wish, seed: seed ?? undefined, options: noise === null ? {} : { noise } }));
+    const wish = Math.min(rows, Math.max(300, await leastOf(id), model.needs?.rows?.[0] ?? 1)), few = friendly(() => makeSet(id, { rows: wish, seed: seed ?? undefined, options: noise === null ? {} : { noise } }));
     if (few.n !== wish) n = few.n;
     const { problemWith } = await core(), problem = problemWith(model, few);
     if (problem) throw unfit(problem);

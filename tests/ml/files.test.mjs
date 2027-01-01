@@ -34,3 +34,24 @@ test('a file that does not fit the model is refused at the order, in its own wor
   await refused('linear-regression', { ...line, file: { ...line.file, target: null } }, 'UNFIT', /needs a column with the number to predict/);
   for (const target of [undefined, null, {}, { mean: 1, scale: 0, min: 0, max: 1 }, { mean: 1, scale: 1, min: 0 }, { mean: '1', scale: 1, min: 0, max: 1 }]) await refused('linear-regression', { ...line, stats: { ...line.stats, target } }, 'VALIDATION', /column to predict/);
 });
+
+test('every sample set can be ordered, as it is and as large as it says', async () => {
+  const { SETS, makeSet } = await import('../../services/ml/shared/data/server.js'), { problemWith } = await import('../../services/ml/shared/core/run.js'), { planFor } = await import('../../services/ml/plan.js'), { SLUGS, leastOf, modelOf } = await import('../../services/ml/models.js');
+  const models = (await Promise.all(SLUGS.filter((s) => !s.startsWith('test-')).map(modelOf))).filter((m) => m.needs && (m.where ?? ['server']).includes('server'));
+  for (const set of SETS.filter((s) => s.rows.server)) {
+    const few = makeSet(set.id, { rows: Math.max(300, await leastOf(set.id)) }), plan = (rows) => (model) => planFor({ model: model.slug, where: 'server', params: {} }, { kind: 'set', set: set.id, rows, seed: null, noise: null }, { on: false });
+    const some = models.filter((m) => !problemWith(m, few)).slice(0, 4);
+    assert.ok(some.length, set.id);
+    assert.ok((await Promise.allSettled(some.map(plan(null)))).some((a) => a.status === 'fulfilled' && a.value.rows === set.usual), set.id);
+    for (const { reason } of await Promise.allSettled(some.map(plan(set.rows.server)))) if (reason) assert.ok(reason.code === 'TOO_BIG' || /takes at most/.test(reason.message), `${set.id}: ${reason.message}`);
+  }
+});
+
+test('the largest table that is allowed here stays below the limit of the process', async (t) => {
+  const me = browser(), { data, text } = await me.post('/runs', { model: 'ridge-regression', where: 'server', params: {}, data: { set: 'line-large', rows: 1_000_000 } });
+  assert.ok(data?.run, text);
+  const run = await me.ends(data.run.id, 90_000);
+  assert.equal(run.status, 'done', run.code);
+  assert.ok(run.memory < 300 * 1024 * 1024, `${Math.round(run.memory / 1e6)} MB`);
+  t.diagnostic(`${Math.round(run.memory / 1048576)} MB`);
+});

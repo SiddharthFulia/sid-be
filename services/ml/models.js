@@ -28,6 +28,8 @@ let sample = null;
 /** data/server.js of the website: SETS, makeSet, prepare. Loaded when somebody asks for the first time. */
 export const samples = () => (sample ??= import('./shared/data/server.js'));
 export async function setOf(id) { return (await samples()).SETS.find((s) => s.id === id) ?? null; }
+/** The fewest rows a made set can have. */
+export async function leastOf(id) { return (await import('./shared/data/index.js')).sets.find((s) => s.id === id)?.rowsFrom ?? 1; }
 /** core/run.js: cleanParams, problemWith, runModel. */
 let engine = null;
 export const core = () => (engine ??= import('./shared/core/run.js'));
