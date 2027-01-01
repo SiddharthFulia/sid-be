@@ -120,9 +120,9 @@ step 'Logs'
 l=/var/log; mkdir -p "$l/made-up" "$l/made-up/folder.1"
 fill 9000000 "$l/made-up/a.log.2.gz"; fill 9000000 "$l/made-up/a.log.1"; fill 1000 "$l/made-up/a.log"; fill 1000 "$l/made-up/folder.1/keep.log"; fill 1000 "$l/made-up/with space.3.gz"; fill 1000 "$l/made-up/"$'line\nbreak.1'; fill 1000 "$l/made-up/-rf.1"
 fill 1000 "$l/made-up/open.log.1"; ln -s /etc/hostname "$l/made-up/link.1"; ln -s "$H/precious" "$l/made-up/linked-folder"; fill 1000 "$l/made-up/notes.10"; fill 1000 "$l/made-up/v1.gz.keep"
-# 300 MB of journal
+# about 350 MB of journal
 mkdir -p "$l/journal"; systemctl restart systemd-journald
-head -c 220000000 /dev/urandom | base64 -w 40000 | systemd-cat -t made-up || true
+head -c 300000000 /dev/urandom | base64 -w 40000 | systemd-cat -t made-up || true
 journalctl --sync; du -sh /var/log/journal 2>/dev/null || true
 head -c 3000000 /dev/urandom | base64 >> "$H/.pm2/logs/sid-be-out.log"
 
@@ -136,11 +136,11 @@ fi
 step 'Things in the home folder'
 fill 6000000 "$H/old backup.tar"; mkdir -p "$H/project-2024/deep"; fill 5000000 "$H/project-2024/deep/data.bin"; fill 1000 "$H/project-2024/closed/file"; ln -s "$H/precious" "$H/project-2024/way-out"
 fill 2000000 "$H/quote'\"back\\slash"; fill 2000000 "$H/line"$'\n'"break"; fill 2000000 "$H/tab"$'\t'"<b>&amp;"; fill 2000000 "$H/"'$(touch care-oops)`touch care-oops`;touch care-oops'; fill 2000000 "$H/-rf"; fill 2000000 "$H/ünï 🦊"; fill 2000000 "$H/"$'not-utf8-\xff\xfe'
-fill 2000000 "$H/engines/stockfish"; fill 2000000 "$H/web/index.html"; fill 2000000 "$H/by-unit/tool"; fill 2000000 "$H/by-cron/job.sh"; fill 2000000 "$H/in-use/file"; fill 2000000 "$H/stand-in/file"; ln -s "$H/stand-in" "$H/leads-to-it"; mkdir -p "$H/.hidden-thing"; fill 2000000 "$H/.hidden-thing/file"
+fill 2000000 "$H/snap/made-up/file"; fill 2000000 "$H/engines/stockfish"; fill 2000000 "$H/web/index.html"; fill 2000000 "$H/by-unit/tool"; fill 2000000 "$H/by-cron/job.sh"; fill 2000000 "$H/in-use/file"; fill 2000000 "$H/stand-in/file"; ln -s "$H/stand-in" "$H/leads-to-it"; mkdir -p "$H/.hidden-thing"; fill 2000000 "$H/.hidden-thing/file"
 chown -R "$U:$U" "$H"/* "$H/.hidden-thing"; chown -h "$U:$U" "$H"/*
 chmod 500 "$H/project-2024/closed"
 mkdir -p "$H/of-root"; fill 2000000 "$H/of-root/file"; chmod 755 "$H/of-root"                 # stays with root
-fallocate -l 64M "$H/swap-of-home"; chmod 600 "$H/swap-of-home"; mkswap -q "$H/swap-of-home"; swapon "$H/swap-of-home" || echo 'NO SWAP HERE'
+fallocate -l 64M "$H/swap-of-home"; chmod 600 "$H/swap-of-home"; mkswap "$H/swap-of-home" >/dev/null; swapon "$H/swap-of-home" || echo 'NO SWAP HERE'
 mkdir -p "$H/mounted"; mount -t tmpfs -o size=8m tmpfs "$H/mounted"; fill 2000000 "$H/mounted/file"
 mkdir -p "$H/holds-a-mount/inner"; mount --bind "$H/precious" "$H/holds-a-mount/inner"; fill 2000000 "$H/holds-a-mount/file"; chown "$U:$U" "$H/holds-a-mount" "$H/holds-a-mount/file"
 mkdir -p /etc/nginx/sites-enabled; printf 'server {\n  root %s/web;\n}\n' "$H" > /etc/nginx/sites-enabled/made-up

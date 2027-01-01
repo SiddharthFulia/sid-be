@@ -29,7 +29,7 @@ export const unproved = (what) => { open.push(what); console.log(at(), 'OPEN ', 
 /** Runs the parts one after the other. One that breaks is red and doesn't keep the others from running. */
 export async function run(parts) {
   await settle();
-  for (const [title, work] of parts) {
+  for (const [title, work] of [...parts, ['Nothing is left over', orphans]]) {
     part(title);
     try { await work(); } catch (err) { check(false, `${title}: the check itself broke`, err.stack); }
   }
@@ -203,6 +203,15 @@ export function environments() {
     const all = fs.readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0').filter(Boolean);
     return [name, { names: all.map((l) => l.split('=')[0]).filter((n) => !/^(SHLVL|_|OLDPWD)$/.test(n)).sort(), secret: all.some((l) => l.includes(MARK) || l.includes(PASSWORD)) }];
   }));
+}
+/** Every process of the site has PM2 above it: none of before goes on beside it, and no job is left. */
+async function orphans() {
+  await sleep(1500);
+  const all = new Map(root('ps -eo pid=,ppid=,user=,args=').out.split('\n').filter(Boolean).map((l) => { const [, pid, parent, who, args] = /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/.exec(l); return [pid, { pid, parent, who, args }]; }));
+  const below = (p) => { for (let at = p; at; at = all.get(at.parent)) if (/PM2 v\S+: God Daemon/.test(at.args)) return true; return false; };
+  const alone = [...all.values()].filter((p) => p.who === 'ubuntu' && /sid-be|care|npm|git /.test(p.args) && !/PM2 v/.test(p.args) && !below(p));
+  check(!alone.length, 'every process of the site stands below PM2, none is left over', alone);
+  check([...all.values()].filter((p) => /PM2 v\S+: God Daemon/.test(p.args)).length === 1, 'PM2 runs once');
 }
 export const saved = () => { try { return JSON.parse(fs.readFileSync(`${H}/.pm2/dump.pm2`, 'utf8')).map((p) => p.name).sort(); } catch (err) { return [`no dump: ${err.message}`]; } };
 export async function healthy(ms = 60_000) {

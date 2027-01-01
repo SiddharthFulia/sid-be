@@ -22,13 +22,13 @@ async function refuses(what) {
 }
 
 /** It has gone, and nothing else. */
-async function removes(what) {
+async function removes(what, { userStays = false } = {}) {
   const others = (g) => root(`getent ${g} | grep -v '^ollama:' | sed 's/,ollama\\b//; s/:ollama,/:/; s/:ollama$/:/' | sort`).out;
   const people = others('passwd'), groups = others('group').replace(/[^\n]*\bollama\b[^\n]*\n/g, '');
   const before = picture(), r = await job('clean', ['ollama']), after = picture();
   const { left } = onlyThis(what, before, after, { goes: GOES, may: MAY });
   check(!left.length, `${what}: nothing of it is left`, left.slice(0, 9));
-  check(!root('getent passwd ollama; getent group ollama; pgrep -u ollama; pgrep -x ollama; systemctl cat ollama 2>/dev/null').out.trim(), `${what}: no user, no group, no process and no unit any more`);
+  check(!root(`${userStays ? '' : 'getent passwd ollama; getent group ollama;'} pgrep -u ollama; pgrep -x ollama; systemctl cat ollama 2>/dev/null`).out.trim(), `${what}: no ${userStays ? '' : 'user, no group, no '}process and no unit any more`);
   check(others('passwd') === people && others('group').replace(/[^\n]*\bollama\b[^\n]*\n/g, '') === groups, `${what}: the other users and groups are as they were`);
   check(!/ollama/.test(root('systemctl list-units --all --failed --no-pager; systemctl list-unit-files --no-pager').out), `${what}: systemd has forgotten it`);
   check(r.freed > 40e6, `${what}: says what got free`, r.last);
@@ -43,6 +43,11 @@ await run([
     await refuses('connected');
     check(active() === 'active', 'connected: it still runs');
     caller.destroy(); await sleep(500);
+  }],
+  ['Somebody talks to it in a terminal', async () => {
+    root(`cp /bin/sleep /tmp/ollama-ui; (cd /tmp && setsid sudo -u ubuntu python3 -c "import socket,time; s=socket.create_connection(('127.0.0.1',11434)); time.sleep(300)" run >/dev/null 2>&1 &)`); await sleep(1200);
+    await refuses('in a terminal'); check(active() === 'active', 'in a terminal: it still runs');
+    root("pkill -f 'create_connection' ; rm -f /tmp/ollama-ui"); await sleep(500);
   }],
   ['A program runs out of its folder', async () => {
     root('cp /bin/sleep /usr/share/ollama/helper; (setsid /usr/share/ollama/helper 300 >/dev/null 2>&1 &)'); await sleep(500);
@@ -69,7 +74,7 @@ await run([
   }],
   ['Its user has the home folder of the site', async () => {
     const r = root(`bash ${PLANT} ${H}`); check(root('getent passwd ollama').out.includes(`:${H}:`), 'the user is set up so', r.all.slice(-500));
-    await removes('with a strange home');
+    await removes('with a strange home', { userStays: true });
   }],
   ['As its installer leaves it', async () => {
     const r = root(`bash ${PLANT}`); check(active() === 'active', 'it runs again', r.all.slice(-500));

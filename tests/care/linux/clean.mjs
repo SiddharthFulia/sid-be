@@ -63,7 +63,7 @@ await run([
   ['Not while it is at work', async () => {
     const as = `exec sudo -H -u ubuntu env -i HOME=${H} USER=ubuntu PATH=${H}/.nvm/versions/node/v22.22.2/bin:/usr/bin:/bin`;
     await whileRunning('pip-cache', 'pip', `${as} python3 -m pip download --disable-pip-version-check --index-url http://127.0.0.1:18080/simple -d /tmp/none made-up`, [`${H}/.cache/pip/http/a/b/one`]);
-    await whileRunning('npm-cache', 'npm', `${as} npm view made-up --registry http://127.0.0.1:18080`, [`${H}/.npm/_cacache/content-v2/made-up`, `${H}/.nvm/.cache/made-up`]);
+    await whileRunning('npm-cache', 'npm', `cd ${H}/stand-in; ${as} npm install made-up --no-save --registry http://127.0.0.1:18080`, [`${H}/.npm/_cacache/content-v2/made-up`, `${H}/.nvm/.cache/made-up`]);
     await whileRunning('apt-cache', 'apt', 'exec apt-get -o Acquire::http::Proxy=http://127.0.0.1:18080 -o Acquire::https::Proxy=http://127.0.0.1:18080 -o Acquire::http::Timeout=100 update', ['/var/cache/apt/archives/made-up_1.0_arm64.deb']);
     shot = null;                                         // apt has touched its lists
   }],
@@ -132,13 +132,6 @@ await run([
   ['Again, with nothing left, and several at once', async () => {
     const r = await job('clean', ['pip-cache', 'npm-cache', 'join-uploads', 'apt-cache']);
     check(r.freed !== null && r.freed >= 0 && r.freed < 5 * MB, 'nothing got free, and it says so', r.last);
-  }],
-  ['Five presses in the same moment', async () => {
-    fs.mkdirSync(`${H}/.cache/pip`, { recursive: true }); root(`head -c 30000000 /dev/urandom > ${H}/.cache/pip/more; chown -R ubuntu:ubuntu ${H}/.cache/pip`);
-    await ready();
-    const all = await Promise.all(Array.from({ length: 5 }, () => press('clean', ['journal', 'pip-cache', 'apt-cache'])));
-    check(all.filter((r) => r.status === 202).length === 1 && all.filter((r) => r.status === 409 && r.json?.code === 'BUSY' && r.data?.job?.id).length === 4, 'one is taken, four are told which job runs', all.map((r) => [r.status, r.json?.code, r.data?.job?.id]));
-    for (let i = 0; i < 100 && (await look()).data.busy; i += 1) await sleep(300);
   }],
   ['Words that are not on the list', async () => {
     await ready();

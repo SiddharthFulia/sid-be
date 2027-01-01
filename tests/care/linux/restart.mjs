@@ -51,6 +51,13 @@ await run([
     const before = pids(), r = await job('restart', ['all'], { cut: 2 });
     onlyNew('restart all', before, OURS); surroundings('restart all'); say(`took ${r.took} ms`);
   }],
+  ['Five presses in the same moment', async () => {
+    await ready(); const before = pids(), from = Date.now();
+    const all = await Promise.all(Array.from({ length: 5 }, () => press('restart', ['face-service']))), taken = all.filter((r) => r.status === 202);
+    check(taken.length === 1 && all.filter((r) => r.status === 409 && r.json?.code === 'BUSY' && r.data?.job?.id === taken[0].data.job.id).length === 4, `one is taken, four are told which job runs (${Date.now() - from} ms)`, all.map((r) => [r.status, r.json?.code, r.data?.job?.id]));
+    const r = await follow(taken[0].data.job.id); check(r.end === 'done', 'it ends well', r.last); onlyNew('five presses', before, ['face-service']);
+    check(processes().find((p) => p.name === 'face-service').restarts <= 3, 'restarted once by them', processes());
+  }],
   ['Names that are not ours', async () => {
     await ready(); const before = pids();
     for (const ids of [['other-tool'], ['nginx'], ['0'], [0], ['sid-be', 'all'], ['sid-be-consumer', 'sid-be-editor'], ['--all'], ['sid-be; id'], [], ['ALL'], ['/']]) { const r = await press('restart', ids); check(r.status === 400, `restart ${JSON.stringify(ids)} is refused`, [r.status, r.text]); if (r.status === 202) await follow(r.data.job.id); }
