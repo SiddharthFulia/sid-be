@@ -664,6 +664,15 @@ class Warden:
         if box and not box.end():
             raise Stays('the room does not end')
 
+    def leave(self):
+        """The warden goes last, whatever the reason. systemd ends everything as well, but it doesn't wait for the last process: then the empty group of the
+        room stays in the kernel until the server starts anew, one for every room that was closed in such a moment."""
+        try:
+            self.drop()
+            os.rmdir(ROOM)
+        except (Stays, OSError):
+            pass
+
     def go(self, job, uid, keep_first, pass_on):
         """Runs one program to its end and says how it ended."""
         box = self.sandbox()
@@ -851,7 +860,10 @@ class Warden:
 
 if __name__ == '__main__':
     signal.signal(signal.SIGPIPE, signal.SIG_IGN)
+    warden = Warden()
     try:
-        Warden().run()
+        warden.run()
     except (BrokenPipeError, ConnectionResetError, KeyboardInterrupt):
         sys.exit(0)
+    finally:
+        warden.leave()
