@@ -6,10 +6,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'drain-test-'));
-const was = process.cwd(); process.chdir(home); delete process.env.RABBITMQ_URL;
+const was = process.cwd(); process.chdir(home); delete process.env.RABBITMQ_URL; process.env.ORDERS_AGAIN_MS = '10';
 const from = (f) => import(pathToFileURL(path.join(was, f)).href);
 let O, db;
-before(async () => { ({ db } = await from('services/aiVideo/db.js')); O = await from('services/aiVideo/orders.js'); });
+before(async () => { ({ db } = await from('services/aiVideo/db.js')); O = await from('services/queues/send.js'); });
 after(() => { db.close(); process.chdir(was); fs.rmSync(home, { recursive: true, force: true }); });
 const fields = () => db.prepare("SELECT name, \"notnull\" n, dflt_value d, type t, pk FROM pragma_table_info('enhanced_images')").all().filter((c) => (c.n && c.d === null) || c.pk || c.name === 'status');
 function picture(id) {
@@ -20,22 +20,22 @@ const soon = (ms = 30) => new Promise((r) => { setTimeout(r, ms); });
 
 test('a process that does not look after the orders sends none when the broker is back', async () => {
   picture('c'); const sent = [];
-  O.sendWith(async () => false); await O.order('image', 'c', 'q', { n: 'c' });
+  O.sendWith(async () => false); await O.order('image', 'c', { n: 'c' });
   O.sendWith(async (q, m, done) => { sent.push(m.n); setImmediate(done, null); return true; });
   await O.sendAgain(); assert.deepEqual(sent, []);
-  O.startOrders(); await soon(); assert.deepEqual(sent, ['c']);
+  await soon(20); O.startQueues(); await soon(); assert.deepEqual(sent, ['c']);
 });
 
 test('an order confirmed while another one is being sent goes out once', async () => {
   picture('a'); picture('b');
   const sent = []; let broken = true, goOn;
   O.sendWith(async () => false);
-  await O.order('image', 'a', 'q', { n: 'a' }); await O.order('image', 'b', 'q', { n: 'b' });
+  await O.order('image', 'a', { n: 'a' }); await O.order('image', 'b', { n: 'b' }); await soon(20);
   // a has to wait for a new connection, and meanwhile b is ordered again by its own request and gets through.
   O.sendWith(async (q, m, done) => { if (m.n === 'a' && broken) { broken = false; await new Promise((r) => { goOn = r; }); } sent.push(m.n); setImmediate(done, null); return true; });
   const round = O.sendAgain();
   await new Promise((r) => { setImmediate(r); });
-  await O.order('image', 'b', 'q', { n: 'b' });
+  await O.order('image', 'b', { n: 'b' });
   await soon();
   goOn(); await round;
   assert.deepEqual(sent.sort(), ['a', 'b']);

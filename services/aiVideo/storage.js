@@ -66,7 +66,8 @@ export async function getInflightJob(videoId) {
   return rowToJob(selectStmt.get(videoId));
 }
 
-export async function updateInflightJob(videoId, patch) {
+/** At once, for what has to be one step with something else. */
+export function updateJobNow(videoId, patch) {
   const existing = rowToJob(selectStmt.get(videoId));
   if (!existing) return null;
   // Build a dynamic UPDATE so we only touch the columns the caller mutated.
@@ -82,13 +83,10 @@ export async function updateInflightJob(videoId, patch) {
   return rowToJob(selectStmt.get(videoId));
 }
 
-export async function removeInflightJob(videoId) {
-  return deleteStmt.run(videoId).changes > 0;
-}
+export const removeInflightNow = (videoId) => deleteStmt.run(videoId).changes > 0;
+export const removeInflightJob = async (videoId) => removeInflightNow(videoId);
 
-export async function getNextQueuedForRole(role) {
-  return rowToJob(nextRoleStmt.get(role));
-}
+export const nextQueuedNow = (role) => rowToJob(nextRoleStmt.get(role));
 
 export async function listInflightJobs() {
   return listAllStmt.all().map(rowToJob);
@@ -115,3 +113,4 @@ export async function removeInflightJobs(ids) {
   });
   return tx(ids);
 }
+export const getNextQueuedForRole = async (role) => nextQueuedNow(role);
