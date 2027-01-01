@@ -48,6 +48,7 @@ export const PRESS = {
   slots:          int('JUDGE_SLOTS', os.availableParallelism() < 4 ? 1 : 2),
   nice:           int('JUDGE_NICE', 10),                                 // how far the judge and its rooms step back: 0 not at all, 19 the most
   attempts:       3,                                                     // a restart in the middle of it, or trouble with the room, is one
+  refused:        10,                                                    // so often a room may not open before that counts as one: nothing was begun
   wholeMs:        int('JUDGE_WHOLE_MS', 60 * SECOND),                    // of the clock for all tests together. What the compiler may take stands in languages.js
   timeMs:         { least: 100, usual: 1000, most: 10 * SECOND },        // what an order may ask for one test
   memoryMb:       { least: 16, usual: 256, most: 512 },
@@ -80,6 +81,7 @@ export const ROOM = {
   lagMs:          int('JUDGE_API_LAG_MS', 40),                           // the API says how late it is. Above this it needs the processor itself
   lookMs:         2 * SECOND,
   againMs:        int('JUDGE_AGAIN_MS', 30 * SECOND),                     // one that isn't right is looked at again after this
+  tryMs:          [300, 1000, 3000],                                     // one that only didn't open just now is tried again so soon, before anybody hears of it
 };
 
 // What is kept
