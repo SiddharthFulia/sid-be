@@ -207,7 +207,7 @@
   "models/logistic-regression/model.js": "ad052d47999af5f1",
   "models/loss-functions/model.js": "6187eb38c1b6576d",
   "models/lstm/model.js": "1ef9aa2a8cb886d8",
-  "models/markov-chain/model.js": "bab3a76528458b97",
+  "models/markov-chain/model.js": "90c92387db258c74",
   "models/matrix-factorisation/model.js": "588172eb97cf73e6",
   "models/mean-shift/model.js": "28a05a2107a8fcd5",
   "models/momentum/model.js": "246c6c043b5e6cd5",
