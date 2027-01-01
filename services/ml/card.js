@@ -27,7 +27,7 @@ gpu.resends = true;
 const pc = { at: 0, workerId: null, temperature: null, memoryFree: null, memoryTotal: null, busy: null, warm: false, models: null, sets: [] };
 const isOn = () => pc.at > 0 && Date.now() - pc.at < CARD.onMs;
 /** What a visitor and the owner see of the PC. */
-export const card = () => (isOn() ? { on: true, busy: gpu.working ? 'ml' : pc.busy, temperature: pc.temperature, warm: pc.warm, memoryFree: pc.memoryFree, memoryTotal: pc.memoryTotal, models: pc.models, seenAt: pc.at }
+export const card = () => (isOn() ? { on: true, busy: gpu.jobs.length ? 'ml' : pc.busy, temperature: pc.temperature, warm: pc.warm, memoryFree: pc.memoryFree, memoryTotal: pc.memoryTotal, models: pc.models, seenAt: pc.at }
   : { on: false, busy: null, temperature: null, warm: false, memoryFree: null, memoryTotal: null, models: pc.models, seenAt: pc.at || null });
 
 gpu.work = {
@@ -56,7 +56,7 @@ export function beat(body) {
 }
 /** The one whose turn it is, for a PC without the broker. */
 export function nextRun() {
-  if (gpu.working || gpu.work.free()) return { runId: null };
+  if (!gpu.hasSlot() || gpu.blocked()) return { runId: null };
   gpu.tick();
   return { runId: gpu.called?.id ?? null };
 }
@@ -65,8 +65,8 @@ export function nextRun() {
 
 /** The run this PC works on, or "over". Every word about it is a sign of life. */
 function mine(id, workerId) {
-  const job = gpu.working;
-  if (!job || job.run.id !== id || job.workerId !== who(workerId)) throw over();
+  const job = gpu.jobOf(id), me = who(workerId);
+  if (job?.workerId !== me) throw over();
   job.heard = Date.now();
   return job;
 }
@@ -86,16 +86,20 @@ function adopt(job, workerId) {
 }
 function lost(job) {
   logger.warn('Machine learning: the PC went away in the middle of a run');
+  again(job);
+}
+/** The PC was closed or went away, and nothing was wrong with this run: it begins again at its old turn. With a file it goes on from what was kept. */
+function again(job) {
   if (job.stopping) { job.stopped(); return; }
-  if (job.file && job.run.attempt < PIECES.attempts) job.letGo('restart'); else job.failed('GPU_LOST');
+  if (job.run.attempt < (job.file ? PIECES.attempts : CARD.attempts)) job.letGo('restart'); else job.failed('GPU_LOST');
 }
 
 export async function takeJob(id, workerId) {
-  const me = who(workerId), run = ID.test(id) ? tables().q.runById.get({ id }) : null, before = gpu.working;
+  const me = who(workerId), run = ID.test(id) ? tables().q.runById.get({ id }) : null, before = gpu.jobOf(id);
   if (!run || run.lane !== 'gpu') throw over();
   // The answer to the first time was lost on its way.
-  if (before?.run.id === id && before.workerId === me && !before.stopping) return jobPack(mine(id, me));
-  if (before || !['queued', 'feeding'].includes(run.status) || !gpu.ready(run)) { if (gpu.called?.id === id) gpu.called = null; lookSoon(); throw over(); }
+  if (before?.workerId === me && !before.stopping) return jobPack(mine(id, me));
+  if (before || !gpu.hasSlot() || gpu.closed || !['queued', 'feeding'].includes(run.status) || !gpu.ready(run)) { if (gpu.called?.id === id) gpu.called = null; lookSoon(); throw over(); }
   const job = adopt(gpu.begin(run, { workerId: me }), me);
   // Its numbers are made or read now, by a helper that may have to wait. Until they are here the PC has nothing to say.
   job.heard = Infinity;
@@ -177,7 +181,7 @@ export async function keep(body) {
 
 const ended = (body) => { const run = ID.test(body.runId) && tables().q.runById.get({ id: body.runId }); return !!run?.finishedAt; };
 /** What came twice is as good as what came once. */
-const endOf = (act) => async (body) => { who(body.workerId); if (gpu.working?.run.id !== body.runId && ended(body)) return { ok: true }; await act(mine(body.runId, body.workerId), body); return { ok: true }; };
+const endOf = (act) => async (body) => { who(body.workerId); if (!gpu.jobOf(body.runId) && ended(body)) return { ok: true }; await act(mine(body.runId, body.workerId), body); return { ok: true }; };
 export const complete = endOf(async (job, body) => {
   if (!object(body.result)) throw new MlError(400, 'VALIDATION', 'result is missing');
   const { packed, size } = object(body.state) ? await packedOf(body.state) : { packed: null, size: 0 }, tooLarge = size > LIMITS.stateBytes;
@@ -185,16 +189,15 @@ export const complete = endOf(async (job, body) => {
   if (number(body.temperature)) job.temperature = Math.max(job.temperature ?? -99, body.temperature);
   await job.done({ result: thin(body.result), state: tooLarge ? null : packed, tooLarge });
 });
-export const failed = endOf((job, body) => job.failed(text(body.code, 20) ?? 'FAILED', text(body.message, 300)));
+export const failed = endOf((job, body) => (body.code === 'CLOSED' ? again(job) : job.failed(text(body.code, 20) ?? 'FAILED', text(body.message, 300))));
 export const stopped = endOf((job) => job.stopped());
 
-/** After a restart of this server: the PC didn't notice and goes on with its run. */
+/** After a restart of this server: the PC didn't notice and goes on with its runs. */
 export function adoptRunning() {
   for (const run of tables().q.working.all({ lane: 'gpu' })) {
-    if (gpu.working) break;                       // there is only ever one
     if (run.why === 'stop') { close(run, { status: 'stopped' }); continue; }
     const window = run.kind === 'file' ? new Window({ parts: run.parts, passes: run.passes, d: run.columns, max: PIECES.windowBytes, at: [run.pass, run.part] }) : null;
-    gpu.working = adopt(new Job(gpu, run, CARD, window, { adopted: true }), run.workerId);
+    gpu.jobs.push(adopt(new Job(gpu, run, CARD, window, { adopted: true }), run.workerId));
   }
 }
 export { gpu };

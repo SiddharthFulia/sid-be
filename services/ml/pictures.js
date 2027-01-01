@@ -5,7 +5,7 @@
 import logger from '../../helpers/logger.js';
 import { LIMITS } from './config.js';
 import { available, tables } from './schema.js';
-import { dropEvents, roomOf, sizeOf, totalCap } from './store.js';
+import { dropEvents, keptBytes, sizeOf, totalCap } from './store.js';
 
 const breathe = () => new Promise(setImmediate);
 
@@ -31,8 +31,8 @@ export async function dropEnded(until, { enough = () => false } = {}) {
 let easing = null;
 export const ease = () => (easing ??= (async () => {
   const most = totalCap() || 1;
-  if (roomOf('').bytes < most * 0.8) return 0;
-  return dropEnded(Date.now(), { enough: () => roomOf('').bytes < most * 0.7 });
+  if (keptBytes() < most * 0.8) return 0;
+  return dropEnded(Date.now(), { enough: () => keptBytes() < most * 0.7 });
 })().catch(said).finally(() => { easing = null; }));
 /** After a run of `owner` ended. */
 export function afterRun(owner) {

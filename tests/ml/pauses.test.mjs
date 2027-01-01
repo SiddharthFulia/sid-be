@@ -39,7 +39,7 @@ test('paused, stopped and deleted by the visitor', async () => {
   await me.post(`/runs/${id}/resume`, { print: file.print });
   f = feeder(me, id, file);
   // Right when it goes on, before its process has said a word: what it learned before the pause is not lost.
-  await until('it goes on', () => lanes.server.working?.run.id === id);
+  await until('it goes on', () => lanes.server.jobs[0]?.run.id === id);
   await me.post(`/runs/${id}/stop`);
   const run = await me.ends(id);
   assert.deepEqual([run.status, !!run.modelId], ['stopped', true]);
@@ -49,7 +49,7 @@ test('paused, stopped and deleted by the visitor', async () => {
   const two = await me.order(order(file, { ms: 20 })), g = feeder(me, two.id, file);
   await me.runs(two.id);
   assert.equal((await me.del(`/runs/${two.id}`)).http, 200);
-  await until('nothing is held', () => heldNow() === 0 && !lanes.server.working);
+  await until('nothing is held', () => heldNow() === 0 && !lanes.server.jobs.length);
   await g.ears.done;
   assert.equal((await me.get(`/runs/${two.id}`)).http, 404);
 });

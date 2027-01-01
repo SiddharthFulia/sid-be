@@ -94,8 +94,8 @@ test('stop of a run with a file: a piece that was asked for is no end, so what w
   assert.equal((await pc.get(`/ml-piece/${id}/0/0`)).http, 200);
   // One that is open when the stop comes, as far as the pieces that are there already let it wait, and one asked for after it.
   let part = 1, open = null;
-  for (; part < file.parts && !lanes.gpu.working.asking; part++) { open = pc.get(`/ml-piece/${id}/0/${part}`); await sleep(60); }
-  assert.ok(lanes.gpu.working.asking, 'one is open');
+  for (; part < file.parts && !lanes.gpu.jobs[0].asking; part++) { open = pc.get(`/ml-piece/${id}/0/${part}`); await sleep(60); }
+  assert.ok(lanes.gpu.jobs[0].asking, 'one is open');
   await me.post(`/runs/${id}/stop`);
   assert.equal((await open).http, 204);
   assert.equal((await pc.get(`/ml-piece/${id}/0/${part - 1}`)).http, 204);
@@ -161,8 +161,18 @@ test('waiting for a card that does something else, or is off, has an end; a warm
 
 test('the PC goes away in the middle, and says itself that it was too hot or out of memory', async () => {
   const me = browser(); await on();
-  const a = await me.order(set); await fetchNext();
+  // Nothing was wrong with a run that the PC drops: it begins again at its old turn, twice, whether the PC said so or not.
+  const a = await me.order(set), told = me.listen(a.id), place = tables().q.runById.get({ id: a.id }).queuedAt;
+  for (const says of [true, false]) {
+    await fetchNext();
+    if (says) assert.equal((await pc.post('/ml-failed', { runId: a.id, code: 'CLOSED', message: 'closed' })).http, 200);
+    const back = await until('it stands in the line again', () => { const run = tables().q.runById.get({ id: a.id }); return run.status === 'queued' ? run : null; });
+    assert.deepEqual([back.queuedAt, back.ms, back.step], [place, 0, 0]);
+  }
+  await fetchNext();
   assert.equal((await me.ends(a.id, 5000)).code, 'GPU_LOST');
+  assert.deepEqual([told.of('started').length, told.of('queued').map((e) => e.why)], [3, ['new', 'restart', 'restart']]);
+  told.close();
   for (const [code, seen] of [['HOT', 'HOT'], ['MEMORY', 'MEMORY'], ['C:\\secret\\path', 'FAILED'], [{ a: 1 }, 'FAILED'], ['UNFIT', 'UNFIT']]) {
     const { id } = await me.order(set); await fetchNext();
     await pc.post('/ml-failed', { runId: id, code, message: 'File "C:\\x\\run.py", line 4: grey heron 4711' });
@@ -218,5 +228,5 @@ test('files on a card that really trains: two people take turns, and the models 
     const { data } = await browser().ask('GET', '/admin/ml', undefined, vault());
     assert.ok(data.gpu.on && data.days.some((d) => d.lane === 'gpu' && d.ending === 'done'));
   } finally { real.kill('SIGKILL'); }
-  assert.equal(lanes.gpu.working, null);
+  assert.equal(lanes.gpu.jobs.length, 0);
 });

@@ -21,7 +21,7 @@ for (const [way, code] of Object.entries(ENDS)) test(`${way}: ends as ${code}, w
   assert.ok(end.error.length > 20 && !/4711|row 17|test-bad|[\\/]/.test(end.error), end.error);
   if (code === 'MEMORY') assert.ok(end.memory < 320 * 1024 * 1024, `${end.memory}`);
   assert.ok(slowest < 1500, `the API was silent for ${slowest} ms`);
-  assert.equal(lanes.server.working, null);
+  assert.equal(lanes.server.jobs.length, 0);
 });
 test('after all of that the next one trains, and nothing of them stands in the log', async () => {
   const me = browser();

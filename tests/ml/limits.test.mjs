@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 
 Object.assign(process.env, {
   ML_GUEST_RUNS_PER_MINUTE: '3', ML_ACCOUNT_RUNS_PER_MINUTE: '5', ML_GUEST_RUNS_PER_DAY: '4', ML_ACCOUNT_RUNS_PER_DAY: '9', ML_GUEST_SERVER_SECONDS_PER_DAY: '20', ML_GUEST_MB: '1', ML_GUEST_DATASETS: '3', ML_GUEST_RUNS: '100',
-  ML_IP_MB_PER_DAY: '2', ML_IP_TRIES_PER_MINUTE: '12', ML_IP_CALLS_PER_MINUTE: '60', ML_IP_PIECES_PER_MINUTE: '70', ML_GUEST_PIECES_MB_PER_DAY: '1', ML_ACCOUNT_PIECES_MB_PER_DAY: '3', ML_STREAMS_PER_IP: '3',
+  ML_GUEST_NEW_MB_PER_DAY: '2', ML_IP_MB_PER_DAY: '3', ML_GUEST_TRIES_PER_MINUTE: '12', ML_IP_TRIES_PER_MINUTE: '20', ML_GUEST_CALLS_PER_MINUTE: '60', ML_IP_CALLS_PER_MINUTE: '90', ML_GUEST_PIECES_PER_MINUTE: '70', ML_IP_PIECES_PER_MINUTE: '100',
+  ML_GUEST_PIECES_MB_PER_DAY: '1', ML_ACCOUNT_PIECES_MB_PER_DAY: '3', ML_IP_PIECES_MB_PER_DAY: '3', ML_GUEST_STREAMS: '3', ML_STREAMS_PER_IP: '5', ML_IP_RUNS_PER_DAY: '8', ML_IP_AT_ONCE: '4',
 });
 const { browser, bytes, close, db, sleep, sumOf } = await import('./stand.mjs');
 const { feeder, madeFile, order } = await import('./file.mjs');
@@ -29,7 +30,7 @@ test('runs: a minute, a day, at the same time, and the whole address', async () 
   db.prepare("DELETE FROM swarm_rate WHERE bucket LIKE 'ml:%:60000:%'").run();
   assert.equal((await go(me)).http, 202);
   no(await go(me), 429, 'RATE_DAY');
-  // New keys don't help: an address has twice what a guest has.
+  // New keys don't help for long: an address has an end too, here after 8 runs.
   let more = 0;
   for (let i = 0; i < 6; i++) { db.prepare("DELETE FROM swarm_rate WHERE bucket LIKE 'ml:%:60000:%'").run(); if ((await go(browser({ from: me.from }))).http === 202) more += 1; }
   assert.equal(more, 4);
@@ -39,7 +40,13 @@ test('at the same time: two for a guest', async () => {
   const me = browser(), ids = [];
   for (let i = 0; i < 2; i++) ids.push((await me.slow({ steps: 1e6, ms: 1 })).id);
   no(await me.post('/runs', quick), 429, 'TOO_MANY');
-  for (const id of ids) await me.post(`/runs/${id}/stop`);
+  // And four for an address, whoever they are.
+  const friends = [1, 2, 3].map(() => browser({ from: me.from }));
+  for (const one of friends.slice(0, 2)) ids.push((await one.slow({ steps: 1 })).id);
+  const full = await friends[2].post('/runs', quick);
+  no(full, 429, 'TOO_MANY');
+  assert.match(full.message, /^4 runs from this internet connection/);
+  for (const id of ids) for (const one of [me, ...friends]) await one.post(`/runs/${id}/stop`);
 });
 test('time at work is counted in seconds, and a run ends when it is used up', async () => {
   const me = browser(), left = async () => (await me.get('/status')).data.you.secondsLeft.server, run = await me.slow({ steps: 1e6, ms: 1 });
@@ -67,7 +74,14 @@ test('data sets: how many, how large together, and how much a day from one addre
   let sent = 800_000, last;
   for (let i = 0; i < 6; i++) { for (const d of (await me.get('/datasets')).data.items) await me.del(`/datasets/${d.id}`); last = await me.post('/datasets', of(50_000)); if (last.http !== 201) break; sent += 400_000; }
   no(last, 429, 'RATE_DAY');
+  assert.match(last.message, /^You have sent/);
   assert.ok(sent <= 2 * 1024 * 1024);
+  // Another browser of the same address still can, until the address has sent its share.
+  const friend = browser({ from: me.from });
+  assert.equal((await friend.post('/datasets', of(50_000))).http, 201);
+  for (let i = 0; i < 6; i++) { for (const d of (await friend.get('/datasets')).data.items) await friend.del(`/datasets/${d.id}`); last = await friend.post('/datasets', of(50_000)); if (last.http !== 201) break; }
+  no(last, 429, 'RATE_DAY');
+  assert.match(last.message, /your internet connection/);
 });
 test('pieces: a file that is too much for a day is refused at the order, and what is sent counts', async () => {
   await calm();
@@ -110,8 +124,15 @@ test('questions and pieces of one address have a minute each of their own', asyn
   while ((last = await me.get('/runs')).http === 200) calls += 1;
   no(last, 429, 'RATE_MINUTE');
   assert.deepEqual([pieces, calls], [70, 60]);
+  // The others behind the same address go on, until all of them together have asked 90 times.
+  const friend = browser({ from: me.from });
+  let more = 0;
+  while ((last = await friend.get('/runs')).http === 200) more += 1;
+  no(last, 429, 'RATE_MINUTE');
+  assert.equal(more, 30);
+  assert.match(last.message, /Very many people/);
 });
-test('open streams of one address', async () => {
+test('open streams: three for a visitor, five for an address', async () => {
   await calm();
   const me = browser(), { id } = await me.slow({ steps: 1e6, ms: 1 }), ears = [1, 2, 3].map(() => me.listen(id));
   for (const e of ears) while (!e.events.length) await sleep(10);
@@ -119,6 +140,13 @@ test('open streams of one address', async () => {
   ears[0].close(); await sleep(100);
   const again = me.listen(id);
   while (!again.events.length) await sleep(10);
+  const friend = browser({ from: me.from }), other = (await friend.slow({ steps: 1 })).id, more = [1, 2].map(() => friend.listen(other));
+  for (const e of more) while (!e.events.length) await sleep(10);
+  const full = await friend.get(`/runs/${other}/events`);
+  no(full, 429, 'RATE_MINUTE');
+  assert.match(full.message, /Very many people/);
+  for (const e of more) e.close();
+  await friend.del(`/runs/${other}`);
   await me.post(`/runs/${id}/stop`);
   await Promise.all([again, ...ears.slice(1)].map((e) => e.done));
 });

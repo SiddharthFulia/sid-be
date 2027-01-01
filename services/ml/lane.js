@@ -8,7 +8,7 @@ import logger from '../../helpers/logger.js';
 import { startChild, whenOver } from './child.js';
 import { LIMITS, PIECES, SERVER, trainMs } from './config.js';
 import { read } from './large.js';
-import { Lane, addLane } from './line.js';
+import { Lane, addLane, lookSoon } from './line.js';
 import { fileOf } from './models.js';
 import { tables } from './schema.js';
 
@@ -25,8 +25,10 @@ async function dataFor(run) {
 }
 
 const server = new Lane('server', SERVER);
-let closing = false;
-server.work = { free: () => (closing ? 'off' : null), start: (run) => work(server.begin(run)) };
+let closing = false, resting = false;
+/** Before a restart: nobody new begins, what is at work goes on and may end, whoever waits keeps the turn. */
+export const restServer = (on = true) => { resting = on; lookSoon(); };
+server.work = { free: () => (closing || resting ? 'rests' : null), start: (run) => work(server.begin(run)) };
 addLane(server);
 
 function work(job) {
@@ -50,6 +52,8 @@ function work(job) {
   whenOver(child, (code, signal) => {
     clearTimeout(out);
     if (job.ended || last) return;
+    // Whoever restarts this server may have ended its children too. That is no fault of the run.
+    if (closing && !job.stopping) { job.letGo('restart'); return; }
     const memory = /ML:MEMORY|heap out of memory|allocation failed/i.test(said);
     // Only how it ended: what a model says could hold numbers of the data.
     if (!job.stopping) logger.warn(`Machine learning: the training of ${run.model} ended with ${signal ?? code}${memory ? ', too much memory' : ''}`);
@@ -78,14 +82,15 @@ function work(job) {
 /** The API ends: a run with a file keeps what it has learned, any other begins anew with the next start. */
 export async function closeServer(ms = 4000) {
   closing = true;
-  const job = server.working;
-  if (!job) return;
+  await Promise.all(server.jobs.map((job) => closeOne(job, ms)));
+}
+async function closeOne(job, ms) {
   if (job.stopping || (job.file && !job.leaving)) {
     job.leave('restart');                                              // nothing for one that was told to stop: it has these seconds for its scores
     for (const until = Date.now() + ms; !job.ended && Date.now() < until;) await new Promise((r) => { setTimeout(r, 20); });
   }
   // One that has just ended still writes its model down.
-  for (const until = Date.now() + ms; job.ended && server.working === job && Date.now() < until;) await new Promise((r) => { setTimeout(r, 20); });
+  for (const until = Date.now() + ms; job.ended && server.jobs.includes(job) && Date.now() < until;) await new Promise((r) => { setTimeout(r, 20); });
   if (!job.ended && job.stopping) job.stopped();
   if (!job.ended) { job.ended = true; job.window?.close(); job.hand.kill(); }
 }

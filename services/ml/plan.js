@@ -77,8 +77,8 @@ async function ofOwn(model, { X, y, rows, d, classes, columns, target, from }) {
   return { kind: 'own', rows, columns: d, classes: classes?.length ?? 0, fromRows: from };
 }
 /** Rows of a saved data set go through their recipe first. That is work, so a helper process does it. */
-async function ofDataset(model, { row, body, columns, recipe }) {
-  const answer = await helper({ type: 'plan', slug: model.slug, data: { kind: 'dataset', pack: body, columns, recipe: JSON.parse(recipe ?? 'null') } });
+async function ofDataset(model, { row, read, columns, recipe }) {
+  const answer = await helper(async () => ({ type: 'plan', slug: model.slug, data: { kind: 'dataset', pack: await read(), columns, recipe: JSON.parse(recipe ?? 'null') } }));
   if (answer.problem) throw unfit(answer.problem);
   return { kind: 'dataset', datasetId: row.id, rows: answer.n, columns: answer.d, classes: answer.classes };
 }
@@ -91,7 +91,7 @@ async function ofFile(model, file, { params, way, passes }) {
 }
 
 /**
- * order: of input.js. data: order.data, for a data set { kind, row, body, columns, recipe }, or { kind: 'known', what } for a run that
+ * order: of input.js. data: order.data, for a data set { kind, row, read(): its pack, columns, recipe }, or { kind: 'known', what } for a run that
  * only changes its place. Gives the fields of the line that
  * say what is trained, or throws the sentence for the visitor.
  */
