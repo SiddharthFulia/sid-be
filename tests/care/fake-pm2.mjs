@@ -7,9 +7,10 @@
 //   dies      it answers and is gone a second later     old       the process before keeps the port
 //   no-db     health is fine, the rest is not           consumer  only sid-be-consumer never gets online
 //   falls     it is online and gone again, over and over, with a wait between that grows
+//   unloaded  sid-be-consumer could not be loaded: PM2 calls it online, and it never says who it is
 //
-// With a file <root>/takes-part the three programs tell who they are, as services/care/restart.js does,
-// and after a SIGUSR2 that so many things are still at work as <root>/left says ('silent': nothing).
+// With a file <root>/takes-part, or where the version has services/care/restart.js, the three programs tell
+// who they are, as that one does, and after a SIGUSR2 that so many things are still at work as <root>/left says ('silent': nothing).
 //
 // A program with the status 'waiting restart' comes by itself after so many looks as its `wait` says.
 // Until then PM2 answers a restart with a fault, and leaves out the programs behind it.
@@ -25,7 +26,9 @@ const save = () => { fs.writeFileSync(`${file}.new`, JSON.stringify(list)); fs.r
 const read = (p) => { try { return fs.readFileSync(p, 'utf8').trim(); } catch { return ''; } };
 
 function takesPart(p, more = {}) {
-  if (!fs.existsSync(path.join(root, 'takes-part')) || p.name === 'face-service') return;
+  if (p.name === 'face-service' || (p.how === 'unloaded' && p.name === 'sid-be-consumer')) return;
+  if (!fs.existsSync(path.join(root, 'takes-part')) && !fs.existsSync(path.join(app, 'services/care/restart.js'))) return;
+  fs.mkdirSync(path.join(app, 'data/care'), { recursive: true });
   fs.writeFileSync(path.join(app, 'data/care', `process-${p.name}.json`), JSON.stringify({ pid: p.pid, since: 'x', ending: false, ...more }));
 }
 function start(p) {
