@@ -35,8 +35,9 @@ export async function once(room, { input = '', memory = 256, cpuMs = 5000, wallM
 export function left() {
   const all = []
   const look = (dir) => {
-    let names; try { names = readdirSync(dir, { withFileTypes: true }) } catch { return }
-    for (const pid of readFileSync(join(dir, 'cgroup.procs'), 'utf8').split('\n').filter(Boolean)) all.push(`${pid} in ${dir}`)
+    // Only a folder that is gone is empty. One that may not be looked at is not: that is told as something left.
+    let names = [], pids = ''; try { names = readdirSync(dir, { withFileTypes: true }); pids = readFileSync(join(dir, 'cgroup.procs'), 'utf8') } catch (e) { if (e.code !== 'ENOENT' && e.code !== 'ENODEV') all.push(e.message); return }
+    for (const pid of pids.split('\n').filter(Boolean)) all.push(`${pid} in ${dir}`)
     for (const d of names) if (d.isDirectory()) look(join(dir, d.name))
   }
   const uid = process.getuid()
