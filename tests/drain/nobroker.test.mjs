@@ -59,10 +59,11 @@ test('nothing was at work: the log is closed at once, and a second restart witho
 test('what was given back stays so until the broker is there again, then it is picked up and done', async (t) => {
   const name = `given-${job()}`, id = await say('slow please');
   await S.until('writing', () => run(id).status === 'running');
-  const [chat] = await S.affected({ job: name, mode: 'force', names: [CONSUMER] }), check = idOf('check', 'made-up');
+  const [chat] = await S.affected({ job: name, mode: 'force', names: [CONSUMER] }), check = idOf('check', 'made-up'), lost = idOf('check', 'given-up');
   // A check of the queue was cut off as well. Its message lies in the queue, like the one of the answer.
   const list = S.care(LIST);
-  S.writeCare(LIST, { ...list, items: [...list.items, { id: check, kind: 'check', ref: 'made-up', state: null }] });
+  S.writeCare(LIST, { ...list, items: [...list.items, { id: check, kind: 'check', ref: 'made-up', state: null }, { id: lost, kind: 'check', ref: 'given-up', state: null }] });
+  S.db.prepare("INSERT INTO messages (queue, key, state, attempt, most, open, queued_at, finished_at) VALUES ('keepalive', 'given-up', 'failed', 3, 3, 0, ?, ?)").run(Date.now(), Date.now());
   const back = await away(t);
   await S.kill(CONSUMER);
   S.broker.inject('keep_alive', JSON.stringify({ requestId: 'made-up', reason: 'manual' }));
@@ -70,6 +71,7 @@ test('what was given back stays so until the broker is there again, then it is p
   await S.until('the log hears of them', () => states(name, chat.id).length && states(name, check).length, 5000);
   await sleep(2500);
   assert.deepEqual([states(name, chat.id), states(name, check)], [['kept'], ['kept']], 'nobody says "done" of what lies in the broker');
+  assert.equal(states(name, lost).at(-1), 'failed', 'and nobody waits for one that was given up');
   assert.ok(!settled(name) && S.care(LIST), 'and the log stays open for them');
 
   await back();
