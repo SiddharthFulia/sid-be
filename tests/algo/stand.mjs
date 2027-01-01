@@ -33,6 +33,7 @@ export const { questions } = await import('../../services/algo/list.js');
 export const { keep } = await import('../../services/algo/fromJudge.js');
 const { openToRead } = await import('../../services/algo/file.js');
 const { signVaultToken } = await import('../../services/auth/vault.js');
+await store.ready();
 const server = await new Promise((r, no) => { const s = app.listen(Number(process.env.ALGO_PORT) || 0, '127.0.0.1', (err) => (err ? no(err) : r(s))); });
 export const base = `http://127.0.0.1:${server.address().port}/api`;
 export const SLUGS = [...questions().keys()];
