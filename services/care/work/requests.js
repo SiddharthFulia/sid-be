@@ -77,9 +77,11 @@ export function requests() {
 // ── The last moment ─────────────────────────────────────────────
 
 const CUT = 'The server had to restart before this was finished. Please send it once more.';
+/** Streams end first. A browser connects again by itself, after so many ms. */
+export function endStreams() { for (const one of open) if (isStream(one) && !one.res.writableEnded) one.res.end('retry: 2000\n\n'); }
 /**
- * Nothing stays open any longer. Who waits for an answer gets one that says so, streams are ended (browsers connect
- * again by themselves), files that are on their way out break off, and a player asks for the rest.
+ * Nothing stays open any longer. Who waits for an answer gets one that says so, files that are on their way out break
+ * off, and a player asks for the rest.
  */
 export function endAll() {
   for (const one of open) {
@@ -90,8 +92,9 @@ export function endAll() {
       // Whoever was still working on it may come with an answer now. It has one.
       res.status = () => res; res.json = () => res; res.send = () => res; res.end = () => res; res.write = () => true; res.setHeader = () => res; res.set = () => res; res.writeHead = () => res;
       req.unpipe?.(); req.resume?.();
-    } else if (isStream(one)) res.end();
+    }
   }
+  endStreams();
 }
 /** How many still wait for an answer. */
 export const openWork = () => [...open].filter((one) => !isStream(one)).length;
