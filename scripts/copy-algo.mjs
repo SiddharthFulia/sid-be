@@ -89,6 +89,7 @@ export function cut(source, acorn) {
   // What the kept pieces need from the top of the file, and what that needs.
   const wanted = namesIn(used), tops = body.filter((n) => n.type !== 'ExportDefaultDeclaration').map((node) => ({ node, names: makes(node) }));
   const kept = new Set(tops.filter((t) => t.names === null));
+  for (const t of kept) namesIn(t.node, wanted);                     // a loop that fills a table: the table stays too
   for (let more = true; more;) {
     more = false;
     for (const t of tops) if (!kept.has(t) && t.names.some((n) => wanted.has(n))) { kept.add(t); namesIn(t.node, wanted); more = true; }

@@ -91,6 +91,15 @@ test('the script: questions come over by themselves, code only when somebody say
     assert.deepEqual(all(), before);
     fs.writeFileSync(file, was);
   });
+  await t.test('a table that a loop at the top of the file fills comes along, with everything the loop needs', () => {
+    const file = path.join(from, A), was = read(file);
+    fs.writeFileSync(file, `const TWICE = [1], next = (i) => TWICE[i] * 2;\nfor (let i = 0; i < 9; i++) TWICE[i + 1] = next(i);\n${was}`);
+    const r = run();
+    assert.equal(r.status, 0, r.said.slice(-600));
+    assert.match(read(path.join(copy, A)), /const TWICE = .*\nfor \(let i/);
+    fs.writeFileSync(file, was);
+    assert.equal(run().status, 0);
+  });
   await t.test('a question that wants more than a question needs is refused', () => {
     const file = path.join(from, A), was = read(file), before = all();
     for (const bad of ['const x = process.env;', 'const x = () => import("node:fs");', 'const x = globalThis.a;', 'const x = new Function("1");']) {
