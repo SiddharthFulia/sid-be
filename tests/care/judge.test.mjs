@@ -4,6 +4,7 @@ import '../ownFolder.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { box, sleep } from './box.mjs';
 import { orderIn } from '../../services/care/input.js';
 import { ORDERS, clock, tools } from '../../services/care/judge.js';
@@ -44,7 +45,7 @@ test('it only hears words from the list, and only the setup of this version', ()
   for (const ids of [[], ['clock'], ['check', 'small'], ['install', '-x'], ['install', 'A'], ['install', 'a/b'], ['small']]) assert.throws(() => orderIn({ kind: 'judge', ids }), { status: 400 }, ids.join(' '));
 });
 
-const REAL = process.env.JUDGE_SETUP || 'scripts/judge-setup.sh';
+const REAL = process.env.JUDGE_SETUP || fileURLToPath(new URL('../../scripts/judge-setup.sh', import.meta.url));
 test('the page, this script and the real setup know the same tools', { skip: !fs.existsSync(REAL) && 'it is not in this version' }, async () => {
   const b = room(), own = process.cwd();
   const real = fs.readFileSync(REAL, 'utf8').replaceAll('\r\n', '\n');
