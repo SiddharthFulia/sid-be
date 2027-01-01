@@ -2,17 +2,17 @@
 import { parentPort, workerData } from 'node:worker_threads';
 import Database from 'better-sqlite3';
 
-const db = new Database(workerData.file, { fileMustExist: true, timeout: 1000 });
-// PASSIVE stands in nobody's way: the API writes on into the log. What came meanwhile is done in the next round.
-const write = () => { for (let i = 0; i < 5; i++) { const [{ log, checkpointed }] = db.pragma('wal_checkpoint(PASSIVE)'); if (checkpointed >= log) return true; } return false; };
-const rest = new Int32Array(new SharedArrayBuffer(4));
-let done = write();
-if (workerData.shrink) {
-  // The empty pages go to the end of the file and away, a few at a time and with a rest: who writes meanwhile waits for no more than one step.
-  db.pragma('secure_delete = ON');
-  const empty = () => db.pragma('freelist_count', { simple: true });
-  for (let left = db.pragma('auto_vacuum', { simple: true }) === 2 ? empty() : 0; left > 0;) { db.pragma('incremental_vacuum(32)'); const now = empty(); if (now >= left) break; left = now; Atomics.wait(rest, 0, 0, 5); }
-  done = write();
+const db = new Database(workerData.file, { fileMustExist: true, timeout: 0 });
+const look = (how) => db.pragma(`wal_checkpoint(${how})`)[0];
+// PASSIVE stands in nobody's way: the API writes on into the log. What came meanwhile is done in the next turn.
+let done = false;
+for (let i = 0; i < 10 && !done; i++) {
+  const { log, checkpointed } = look('PASSIVE');
+  if (checkpointed < log) continue;
+  // TRUNCATE keeps others from writing until it is done. So it comes only when every page is in the file already: then
+  // it has nothing to write, doesn't wait for the disk, and only cuts the log off. NOOP says that, and does nothing.
+  if (workerData.cut) { const now = look('NOOP'); if (now.checkpointed < now.log || (now.log > 0 && look('TRUNCATE').busy)) continue; }
+  done = true;
 }
 db.close();
 parentPort.postMessage(done);

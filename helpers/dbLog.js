@@ -1,9 +1,7 @@
 // The write-ahead log of a database file. What was deleted still stands in it until the log is written into the file and
 // cut off. Writing waits for the disk, for half a second when that is busy, and while the API waits nobody is answered.
-// So a thread does it (workers/dbLog.js), for everything that was deleted lately, one round at a time.
-//
-// The last step is done here: when every page of the log is in the file, cutting it off takes no time and needs no
-// disk. Whoever reads an old page at that moment is not waited for: the next round is later, and then again.
+// So a thread does it (workers/dbLog.js), for everything that was deleted lately, one round at a time. Whoever reads an
+// old page at that moment is not waited for: the next round is later, and then again until he is done.
 
 import { Worker } from 'worker_threads';
 import logger from './logger.js';
@@ -25,31 +23,19 @@ export class DbLog {
       const { owed } = this;
       if (owed) await pause(tries ? AGAIN[Math.min(tries, AGAIN.length) - 1] : Math.max(FIRST, this.begun + GAP - Date.now()));
       Object.assign(this, { owed: false, since: 0, begun: Date.now() });
-      const done = await this.write(owed);
-      if (!owed || (done && this.cut())) tries = 0; else { this.owed = true; tries += 1; }
+      if (!this.db.open) return;                                           // it is over; the next start looks again
+      if (await this.write(owed) || !owed) tries = 0; else { this.owed = true; tries += 1; }
     }
   }
-  /** The thread. true when it got everything into the file. */
-  write(shrink) {
+  /** The thread. true when everything is in the file and, with `cut`, nothing is left in the log. */
+  write(cut) {
     return new Promise((resolve) => {
       let done = false;
-      const thread = new Worker(new URL('../workers/dbLog.js', import.meta.url), { workerData: { file: this.db.name, shrink }, resourceLimits: { maxOldGenerationSizeMb: 16, maxYoungGenerationSizeMb: 2 } });
+      const thread = new Worker(new URL('../workers/dbLog.js', import.meta.url), { workerData: { file: this.db.name, cut }, resourceLimits: { maxOldGenerationSizeMb: 16, maxYoungGenerationSizeMb: 2 } });
       thread.unref();
       thread.once('message', (m) => { done = m; });
-      thread.once('error', (err) => { logger.error('The log of a database could not be written into it, the next round does it', err.code ?? err.message); });
+      thread.once('error', (err) => { if (this.db.open) logger.error('The log of a database could not be written into it, the next round does it', err.code ?? err.message); });
       thread.once('exit', () => resolve(done));
     });
-  }
-  /** Cuts the log off when there is nothing left in it to be written. */
-  cut() {
-    const { db } = this;
-    if (!db.open) return true;                                             // it is over; the next start looks again
-    const usual = db.pragma('busy_timeout', { simple: true });
-    try {
-      db.pragma('busy_timeout = 0');
-      const [{ log, checkpointed }] = db.pragma('wal_checkpoint(NOOP)');
-      if (log > checkpointed) return false;                              // written just now
-      return log <= 0 || !db.pragma('wal_checkpoint(TRUNCATE)')[0].busy;
-    } catch { return false; } finally { db.pragma(`busy_timeout = ${usual}`); }
   }
 }

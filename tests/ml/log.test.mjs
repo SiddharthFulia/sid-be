@@ -47,7 +47,8 @@ test('while it is written into the file somebody writes on: nothing is lost, and
   assert.deepEqual([there, one.prepare('SELECT COUNT(*) FROM t').pluck().get(), one.pragma('integrity_check', { simple: true })], [[], n, 'ok']);
   one.close();
   // A database that is closed already is nobody's work any more.
-  assert.equal(cut.cut(), true);
+  await cut.empty();
+  assert.equal(cut.owed, false);
 });
 test('the server dies right after the answer: the next start clears it', async () => {
   const server = await second(), me = browser({ base: server.base }), data = path.join(server.folder, 'data', 'ml');
@@ -75,4 +76,18 @@ test('the 4 MB of a run that was watched go in small steps', async () => {
   assert.ok(took.length > 3000 / 64 && Math.max(...took.map(([many]) => many)) <= 64, `${took.length} steps`);
   assert.deepEqual(log.filter((l) => /ERROR/.test(l)), []);
   assert.ok(db.open);
+});
+test('the room of what was deleted goes back to the disk with the hourly sweep, a few pages at a time', async () => {
+  const { sweep } = await import('../../services/ml/sweep.js'), { own, p, log: mine } = tables(), at = Date.now(), file = path.join(config.DATA_DIR, 'private.db');
+  const me = browser(), run = await me.ends((await me.slow({ steps: 1 })).id);
+  own.transaction(() => { for (let i = 0; i < 300; i++) p.addEvent.run({ id: run.id, seq: 1000 + i, at, type: 'run.progress', body: 'x'.repeat(60_000) }); }).immediate();
+  await mine.empty();
+  const before = fs.statSync(file).size;
+  await me.del(`/runs/${run.id}`);
+  await sweep();
+  assert.equal(own.pragma('freelist_count', { simple: true }), 0);
+  await mine.empty();
+  const now = fs.statSync(file).size;
+  assert.ok(now < before - 15e6, `${before} bytes before, ${now} now`);
+  assert.equal(own.pragma('integrity_check', { simple: true }), 'ok');
 });
