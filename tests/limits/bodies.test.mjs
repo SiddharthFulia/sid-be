@@ -49,7 +49,8 @@ test('the table and the routes say the same: each reads its body itself, last, a
   for (const { method, path, steps: s } of own) {
     const i = s.findIndex((x) => x.body), at = s[i].body;
     assert.equal(at.replace('/swarm/', '/'), `${method} ${path}`.replace('/swarm/', '/'));
-    assert.equal(i, s.length - 3, `${at}: the parser, its refusal, the controller`);
+    const after = s.slice(i + 1); assert.equal(after.some((x) => x.name === 'sameOrder'), !LARGE[at].trusted, `${at}: now it is known whether this was ordered before`);
+    assert.equal(after.filter((x) => x.name !== 'sameOrder').length, 2, `${at}: the parser, its refusal, the controller`);
     assert.ok(s.slice(0, i).some((x) => GUARDS.includes(x.name)), `${at}: nothing stands in front of it`);
   }
 });
