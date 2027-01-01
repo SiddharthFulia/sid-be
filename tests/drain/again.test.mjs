@@ -155,7 +155,7 @@ test('the half of an upload does not stay on the disk for ever, and nothing that
   go = false;
   assert.equal(await sent, 'cut');
 
-  const goes = [mine, put(data('edit-library', `${half('a')}.mp4`), 20), put(data('yt-downloads', half('b')), 20), put(tmp('edit_0123456789ab', 'clip-0.mp4'), 400), put(tmp('cinema-frame-a1B2c3', 'last.png'), 400)];
+  const goes = [mine, put(data('edit-library', `${half('a')}.mp4`), 20), put(data('yt-downloads', half('b')), 20), put(tmp('edit_0123456789ab', 'clip-0.mp4'), 400), put(tmp('cinema-frame-a1B2c3', 'last.png'), 400), put(tmp('words-a1B2c3', 'sent'), 400)];
   const stays = [
     put(data('combined-videos', `${half('c')}.mp4`), 1),                     // written to a minute ago, maybe by an ffmpeg that is still there
     put(data('combine-uploads', '11111111-2222-3333-4444-555555555555.tmp'), 9000),      // the whole film of a visitor whose file was called clip.tmp
@@ -165,7 +165,7 @@ test('the half of an upload does not stay on the disk for ever, and nothing that
     put(tmp('sid-combine-77', 'src-0.mp4'), 1),
   ];
   age(mine, 20);
-  for (const d of ['edit_0123456789ab', 'cinema-frame-a1B2c3', 'edit_0123456789ac', 'edit_of_somebody', 'sid-combine-77']) age(tmp(d), 9000);      // the time of a folder says nothing about its files
+  for (const d of ['edit_0123456789ab', 'cinema-frame-a1B2c3', 'words-a1B2c3', 'edit_0123456789ac', 'edit_of_somebody', 'sid-combine-77']) age(tmp(d), 9000);      // the time of a folder says nothing about its files
   // Links to somewhere else, one with the name of a half, one with that of a folder, one inside a folder that goes.
   const far = put(path.join(S.home, 'elsewhere', 'film.mp4'), 9000), folder = path.dirname(far);
   fs.symlinkSync(folder, data('room-uploads', half('e')), 'junction'); fs.symlinkSync(folder, tmp('room_0123456789ac'), 'junction'); fs.symlinkSync(folder, tmp('edit_0123456789ab', 'link'), 'junction');
@@ -178,7 +178,7 @@ test('the half of an upload does not stay on the disk for ever, and nothing that
   assert.deepEqual(stays.filter((f) => !fs.existsSync(f)), []);
   assert.deepEqual([fs.readFileSync(far, 'utf8'), fs.existsSync(data('room-uploads', half('e'))), fs.existsSync(tmp('room_0123456789ac')), fs.existsSync(tmp('edit_0123456789ab'))], ['some bytes', true, true, false]);
   const said = S.logs['sid-be'].slice(from);
-  for (const line of [/Removed from data\/combine-uploads .*: 1, [\d.]+ [kM]B/, /Removed from data\/edit-library .*: 1, 1 kB/, /Removed from the folder for work in between .*: 2, /]) assert.match(said, line);
+  for (const line of [/Removed from data\/combine-uploads .*: 1, [\d.]+ [kM]B/, /Removed from data\/edit-library .*: 1, 1 kB/, /Removed from the folder for work in between .*: 3, /]) assert.match(said, line);
   for (const f of [data('room-uploads', half('e')), tmp('room_0123456789ac')]) fs.rmSync(f, { recursive: true });
   for (const f of stays) fs.rmSync(f);
 });

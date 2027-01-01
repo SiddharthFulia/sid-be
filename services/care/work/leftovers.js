@@ -15,8 +15,8 @@ import logger from '../../../helpers/logger.js';
 
 const DATA = ['combine-uploads', 'room-uploads', 'edit-library', 'realism-library', 'combined-videos', 'yt-downloads', 'open-pictures'];
 // In the folder for work in between, which is shared with everybody on this computer:
-// controllers/edit, aiVideo/roomPipeline.js, ffmpeg/combine.js, aiVideo/cinemaChain.js and cinematicContinuityDirector.js
-const WORK = /^(edit_[0-9a-f]{12}|room_[0-9a-f]{12}|sid-combine-\d{1,15}|cinema-(frame|mp4|cont)-[A-Za-z0-9]{6})$/;
+// controllers/edit, aiVideo/roomPipeline.js, ffmpeg/combine.js, aiVideo/cinemaChain.js and cinematicContinuityDirector.js, speechToText/recording.js
+const WORK = /^(edit_[0-9a-f]{12}|room_[0-9a-f]{12}|sid-combine-\d{1,15}|(cinema-(frame|mp4|cont)|words)-[A-Za-z0-9]{6})$/;
 const MINUTE = 60_000, QUIET_MS = 15 * MINUTE, WORK_MS = 6 * 60 * MINUTE, LOOK_MS = 20 * MINUTE;
 const born = Date.now() - process.uptime() * 1000;
 const me = process.getuid?.();
