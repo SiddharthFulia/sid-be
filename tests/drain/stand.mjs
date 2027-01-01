@@ -125,11 +125,14 @@ export async function startStand({ port, name = `run-${process.pid}`, say = () =
       for (const end = Date.now() + 3000; !fs.existsSync(done) && Date.now() < end;) await sleep(20);
       entry.saved = Date.now() - from - entry.waited;
     }
+    const written = S.hands.written?.();
     if (how === 'crash' || how === 'force' || force?.now) entry.killed = Date.now();
     if (how === 'crash') S.hands.crash(only);
     else if (how === 'deploy' && S.hands.deploy) await S.hands.deploy();
     else await S.hands.restart({ force: how === 'force' || !!force?.now, only });
     await S.hands.ready(`${S.base}/api/health`);
+    // What PM2 added because this test lets the server fall again and again. 100 ms it waits after every fall.
+    entry.pause = entry.killed ? Math.max(0, (S.hands.paused?.('sid-be', written) ?? 0) - 100) : 0;
     entry.ms = Date.now() - from;
     return entry;
   };

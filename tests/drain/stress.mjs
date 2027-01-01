@@ -18,6 +18,7 @@ import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { HOME, startStand } from './stand.mjs';
 import { Cut, Refused } from './work.mjs';
+import { markOf } from './outside.mjs';
 import { scenes } from './scenes.mjs';
 
 const args = Object.fromEntries(process.argv.slice(2).join(' ').split('--').filter(Boolean).map((a) => { const [k, ...v] = a.trim().split(/[ =]+/); return [k, v.join(' ') || 'yes']; }));
@@ -48,7 +49,7 @@ export function bookOf(S, { rand = Math.random, tag = seed } = {}) {
   /** state: ordering | open | done | failed | gone | refused | cut, and later: twice | half | hangs */
   const give = (kind, more = {}) => {
     const v = S.visitor(), k = S.kinds[kind], o = { kind, n: n += 1, v, state: 'ordering', say: '', from: Date.now(), ...more };
-    v.mark = `mark-${tag}-${o.n}`;
+    v.mark = markOf(tag, o.n);
     o.turn = (async () => {
       try { o.what = await k.order(v); o.id = o.what.id; o.state = 'open'; o.ordered = Date.now(); if (k.waits) { o.state = 'done'; o.to = Date.now(); } } catch (err) {
         o.to = Date.now(); o.say = err.message; o.http = err.http;
@@ -101,6 +102,8 @@ export function bookOf(S, { rand = Math.random, tag = seed } = {}) {
 
 /** What became of an order, in the words of the table. */
 export function verdict(o, { force = false } = {}) {
+  // Done, and yet nobody outside ever saw it: then this test counts wrong, and "once" would be a guess.
+  if (o.state === 'done' && o.times === 0) return 'done but never seen';
   if (o.state === 'done') return o.times > 1 || o.asked > 3 ? 'twice' : 'once';
   if (o.state === 'refused') return 'told';
   if (o.state === 'failed') return plain(o.say) ? 'told' : 'machine words';
@@ -111,19 +114,21 @@ export function verdict(o, { force = false } = {}) {
   if (o.state === 'hangs') return 'hangs for ever';
   return 'broken test';
 }
-const RED = ['half a result', 'lost', 'hangs for ever', 'machine words', 'line broke in a normal restart', 'broken test'];
+const RED = ['half a result', 'lost', 'hangs for ever', 'machine words', 'line broke in a normal restart', 'done but never seen', 'broken test'];
 
 /** Times something was done that costs, for orders that ended well: no fault after a force restart, but worth knowing. */
 const sum = (orders, test) => orders.reduce((n, o) => n + (test(o) ? 1 : 0), 0);
 
 function tableOf(orders, how) {
-  const kinds = [...new Set(orders.map((o) => o.kind))], words = ['once', 'twice', 'told', 'machine words', 'line broke', 'line broke in a normal restart', 'half a result', 'lost', 'hangs for ever', 'broken test'];
+  const kinds = [...new Set(orders.map((o) => o.kind))], words = ['once', 'twice', 'told', 'machine words', 'line broke', 'line broke in a normal restart', 'half a result', 'lost', 'hangs for ever', 'done but never seen', 'broken test'];
   const used = words.filter((w) => orders.some((o) => verdict(o) === w));
   const lines = [`${how.padEnd(10)}${used.map((w) => w.padStart(w.length + 2)).join('')}`];
   for (const k of kinds) lines.push(`${k.padEnd(10)}${used.map((w) => String(sum(orders, (o) => o.kind === k && verdict(o) === w) || '·').padStart(w.length + 2)).join('')}`);
   for (const k of kinds) { const again = orders.filter((o) => o.kind === k && o.asked > 1); if (again.length) lines.push(`${k}: ${again.length} were asked for again elsewhere because the answer was cut off, ${Math.max(...again.map((o) => o.asked))} times at most`); }
   return lines.join('\n');
 }
+/** One fall after the other lets PM2 wait longer and longer. Somebody who restarts once doesn't see that, so it is told apart. */
+const restPause = (all) => { if (!all.some((a) => a.pause > 0)) return ''; const own = all.map((a) => a.gap - a.pause).sort((a, b) => a - b); return `; without the growing wait of PM2 ${(own[own.length >> 1] / 1000).toFixed(1)} s as a rule and ${(own.at(-1) / 1000).toFixed(1)} s at most`; };
 /** For the end of a run: what became of every order that was given in it. */
 const EVERY = [];
 function totals() {
@@ -172,7 +177,7 @@ async function longRun(S, names, takes, { normal, force }) {
     if (pcToo) await S.pc.start();
     await given;
     for (const o of open) if (o.state === 'cut' && how === 'normal') o.cutByNormal = true;
-    const seen = S.pulse(); away[how].push({ ...seen, ms: r.ms });
+    const seen = S.pulse(); away[how].push({ ...seen, ms: r.ms, pause: r.pause });
     await sleep(500 + rand() * 2500);
     if (k % 10 === 0 || k === plan.length) { const now = book.orders; say(`${k} of ${plan.length} restarts, ${now.length} orders: ${sum(now, (o) => o.state === 'done')} done, ${sum(now, (o) => ['open', 'ordering'].includes(o.state))} at work, ${faults(now.filter((o) => !['open', 'ordering'].includes(o.state))).length} faults`); }
   }
@@ -237,7 +242,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       if (normal + force > 0) {
         const { orders, away, pcCuts } = await longRun(S, names, takes, { normal, force }), bad = faults(orders);
         console.log(`\n${tableOf(orders, `seed ${seed}`)}`);
-        for (const how of ['normal', 'force']) if (away[how].length) { const gaps = away[how].map((a) => a.gap).sort((a, b) => a - b); say(`${how}: ${gaps.length} restarts, away for ${(gaps[gaps.length >> 1] / 1000).toFixed(1)} s as a rule and ${(gaps.at(-1) / 1000).toFixed(1)} s at most, ${Math.round(away[how].reduce((x, a) => x + a.refused, 0) / gaps.length)} ordinary calls refused each time`); }
+        for (const how of ['normal', 'force']) if (away[how].length) { const gaps = away[how].map((a) => a.gap).sort((a, b) => a - b); say(`${how}: ${gaps.length} restarts, away for ${(gaps[gaps.length >> 1] / 1000).toFixed(1)} s as a rule and ${(gaps.at(-1) / 1000).toFixed(1)} s at most, ${Math.round(away[how].reduce((x, a) => x + a.refused, 0) / gaps.length)} ordinary calls refused each time${restPause(away[how])}`); }
         if (pcCuts.n) say(`The PC was pulled out of the wall ${pcCuts.n} times in between.`);
         if (bad.length) console.log(`\nNOT OK, ${bad.length} of ${orders.length} orders:\n${bad.slice(0, 60).map(tellFault).join('\n')}`);
         red += bad.length;

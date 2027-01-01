@@ -58,10 +58,10 @@ await scene('a. An ordinary pm2 restart while the API has an ffmpeg at work, a r
 
 await scene('b. The API alone is killed: are its children left behind?', async () => {
   const pid = S.hands.pid('sid-be'), learn = await give('learn'), feed = await give('feed'), join = await give('join');
-  await until(20_000, () => tool(pid));
+  const ff = await until(25_000, () => joining(pid));
   await until(3000, () => below(pid).length >= 3);
   const kids = below(pid);
-  check(kids.some((p) => /rooms\.js/.test(p.what)) && kids.some((p) => /mlRun|--permission/.test(p.what)) && kids.some((p) => /ff(mpeg|probe)/.test(p.what)), `the rooms, a training and an ffmpeg ran below it, else this would prove nothing: ${kids.map(short).join(' | ')}`);
+  check(kids.some((p) => /rooms\.js/.test(p.what)) && kids.some((p) => /mlRun|--permission/.test(p.what)) && ff && alive([ff.pid]).length, `the rooms, a training and an ffmpeg ran below it, else this would prove nothing: ${kids.map(short).join(' | ')}`);
   process.kill(pid, 'SIGKILL');
   await sleep(500);
   const soon = alive(kids.map((p) => p.pid));
@@ -167,6 +167,34 @@ await scene('h. The first deploy: does PM2 take over new values for a process th
   for (const k of [1, 2]) { pm2('startOrRestart', S.hands.file, '--update-env'); await S.hands.ready(`${S.base}/api/health`); say(`  after startOrRestart ${k}: ${await pick()}`); }
   const now = await pick();
   check(wanted.every((a) => now.includes(`${a.name}: kill_timeout ${a.kill_timeout}, treekill ${a.treekill ?? 'as PM2 has it'}`) || (a.treekill === undefined && now.includes(`${a.name}: kill_timeout ${a.kill_timeout}, treekill true`))), 'the values of the file are in force');
+});
+
+await scene('i. A program that is stopped on purpose: does it stay stopped, and does PM2 say so?', async () => {
+  // PM2 writes "will restart in 100ms" for every end, also for one that was asked for, and care.sh goes by the status it reads.
+  const name = 'sid-be-consumer', read = [];
+  for (let i = 0; i < 8; i += 1) {
+    await pm2('stop', name);
+    await sleep(i % 2 ? 1500 : 100); await S.hands.look();
+    const a = S.hands.known(name); read.push(`${a?.status}${a?.pid && alive([a.pid]).length ? ' and runs' : ''}`);
+    await pm2('start', name); await sleep(700);
+  }
+  check(read.every((r) => r === 'stopped'), `after pm2 stop, 8 times: ${[...new Set(read)].map((r) => `${read.filter((x) => x === r).length} ${r}`).join(', ')}`);
+  await S.hands.look(); check(S.hands.known(name)?.status === 'online', `after pm2 start: ${S.hands.known(name)?.status}`);
+});
+
+await scene('j. After many falls PM2 waits longer and longer: does a restart by hand in such a wait bring the program back at once?', async () => {
+  const name = 'sid-be-consumer', fall = async () => { await S.hands.look(); const pid = S.hands.pid(name), from = Date.now(); if (pid) process.kill(pid, 'SIGKILL'); return { pid, from }; };
+  const back = ({ pid }) => until(25_000, async () => { await S.hands.look(); const now = S.hands.pid(name); return now && now !== pid && alive([now]).length; });
+  await pm2('restart', name);
+  let last = 0;
+  for (let i = 0; i < 9; i += 1) { const one = await fall(); await back(one); last = Date.now() - one.from; }
+  const alone = await fall(); await sleep(300);
+  const pressed = Date.now(); await pm2('restart', name); await back(alone);
+  const took = Date.now() - pressed;
+  say(`  the ninth fall: back after ${(last / 1000).toFixed(1)} s by itself. The tenth, with a restart by hand: after ${(took / 1000).toFixed(1)} s`);
+  check(took < 2500 && took < last, 'a restart by hand does not wait for PM2');
+  await S.hands.look(); const first = S.hands.pid(name); await sleep(4000); await S.hands.look();
+  check(S.hands.pid(name) === first, 'and the wait that was running does not start it a second time');
 });
 
 say(''); say(`In all ${count.all} orders: ${Object.entries(count).slice(1).map(([k, n]) => `${n} ${k}`).join(', ')}`); say(red ? `RED: ${red} not ok` : 'GREEN');

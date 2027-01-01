@@ -1,0 +1,62 @@
+// The stress test itself: does it count what it says it counts? It runs on GitHub's machine only, so its own faults
+// show here: an order that is never found again, a check that takes the server's absence for a lost answer.
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { MARK, markOf, startOutside } from './outside.mjs';
+import { pausesIn } from './pm2.mjs';
+import { visitor } from './work.mjs';
+
+process.env.STRESS_HERE = 'yes';            // only its functions are wanted, nothing is started
+const { bookOf, verdict } = await import('./stress.mjs');
+
+const seeds = [...fs.readFileSync(new URL('../../.github/workflows/linux-check.yml', import.meta.url), 'utf8').matchAll(/--seed (\S+?)['\s}]/g)].map((m) => m[1]);
+
+test('every seed of the workflow gives marks that are found again in a request', () => {
+  assert.ok(seeds.length > 10, `${seeds.length} seeds`);
+  for (const seed of [...seeds, '7f3a', 'A-b_C']) for (const tag of [seed, `${seed}c`, `${seed}pd150x`]) {
+    const mark = markOf(tag, 105);
+    assert.deepEqual(`make it warmer ${mark}, please`.match(MARK), [mark]);
+    assert.notEqual(mark, markOf(tag, 10));
+  }
+});
+
+test('an order of a book is counted outside by its mark, and one that is done but was never seen is no "once"', async () => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'count-')), clip = path.join(folder, 'one.mp4');
+  fs.writeFileSync(clip, 'x');
+  const outside = await startOutside({ clips: { one: clip }, slow: 0.01 });
+  try {
+    const S = { visitor: () => ({}), kinds: { drawing: { async order(v) {
+      await fetch(`http://127.0.0.1:${outside.port}/`, { method: 'POST', headers: { 'x-outside': 'https://generativelanguage.googleapis.com/x' }, body: JSON.stringify({ prompt: `warmer ${v.mark}` }) }).then((r) => r.text());
+      return { id: 1 };
+    }, look: async () => ({ state: 'done' }), times: (_o, v) => outside.count('drawing', v.mark), asked: (_o, v) => outside.asked('drawing', v.mark) } } };
+    const book = bookOf(S, { tag: 'linux-s1c' }), one = book.give('drawing'), other = book.give('drawing');
+    await book.settle(5000); await book.close();
+    assert.deepEqual([one.times, other.times], [1, 1]);
+    assert.equal(verdict(one), 'once');
+    assert.equal(verdict({ ...one, times: 2 }), 'twice');
+    assert.equal(verdict({ ...one, times: 0 }), 'done but never seen');
+    assert.equal(verdict({ state: 'done' }), 'once');                // a kind nobody can count
+  } finally { await outside.close(); fs.rmSync(folder, { recursive: true, force: true }); }
+});
+
+test('a look at a result while the server is away waits for it', { timeout: 20_000 }, async () => {
+  let n = 0;
+  const server = http.createServer((req, res) => { n += 1; if (n === 1) { req.socket.destroy(); return; } res.writeHead(n === 2 ? 503 : 200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ success: n > 2, data: { messages: [{ role: 'assistant' }] } })); });
+  await new Promise((r) => { server.listen(0, '127.0.0.1', r); });
+  try {
+    const r = await visitor({ base: `http://127.0.0.1:${server.address().port}`, vault: () => '' }).read('/api/swarm/chats/1');
+    assert.equal(r.data.messages.length, 1);
+    assert.equal(n, 3);
+  } finally { server.closeAllConnections(); await new Promise((r) => { server.close(r); }); }
+});
+
+test('the wait PM2 adds is read out of its log, for one program', () => {
+  const log = '2027-01-01T16:10:19: PM2 log: App [sid-be:0] will restart in 100ms\nx: PM2 log: App [sid-be-consumer:1] will restart in 5743ms\nx: PM2 log: App [sid-be:0] will restart in 225ms\n';
+  assert.equal(pausesIn(log, 'sid-be'), 325);
+  assert.equal(pausesIn(log, 'sid-be-editor'), 0);
+});

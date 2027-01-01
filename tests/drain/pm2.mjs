@@ -23,6 +23,9 @@ export const processes = () => execFileSync('ps', ['-eo', 'pid=,ppid=,etimes=,ar
 /** All of this ends processes by their numbers and empties PM2, so it is for a machine that is thrown away afterwards. */
 export const onlyThere = () => { if (process.platform !== 'linux' || process.env.GITHUB_ACTIONS !== 'true') throw new Error("This is for GitHub's machine only: it takes everything out of PM2 and ends processes."); };
 
+/** Milliseconds PM2 let this program wait, all its waits in this piece of its log together. */
+export const pausesIn = (words, name) => [...words.matchAll(/App \[([^\]]+):\d+\] will restart in (\d+) ?ms/g)].reduce((n, [, who, ms]) => n + (who === name ? Number(ms) : 0), 0);
+
 export async function startPm2({ run, env, outside, log }) {
   onlyThere();
   const { apps } = createRequire(import.meta.url)(path.join(ROOT, 'ecosystem.config.cjs')), home = apps[0].cwd, names = apps.map((a) => a.name);
@@ -75,6 +78,10 @@ export async function startPm2({ run, env, outside, log }) {
     await sleep(300); await look();
   };
   hands.crash = (only) => { for (const n of only ?? names) hands.signal(n, 'SIGKILL'); };
+  /** What PM2 has written so far, and since then: how long it let a program wait before it started it again. The wait grows when one fall follows another within 30 s. */
+  const pm2log = path.join(process.env.PM2_HOME ?? path.join(process.env.HOME ?? '', '.pm2'), 'pm2.log');
+  hands.written = () => { try { return fs.statSync(pm2log).size; } catch { return 0; } };
+  hands.paused = (name, from) => { try { return pausesIn(fs.readFileSync(pm2log).subarray(from).toString('utf8'), name); } catch { return 0; } };
   hands.log = () => { try { return fs.readFileSync(log, 'utf8').slice(-4000); } catch { return ''; } };
   hands.ready = async (url, ms = 60_000) => {
     for (const end = Date.now() + ms; ; await sleep(50)) {

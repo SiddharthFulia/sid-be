@@ -14,6 +14,12 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEklEQVR
 export const PICTURE = `data:image/png;base64,${PNG.toString('base64')}`;
 /** Every mark an order was given stands in its words, so a request can be told apart later: mark-ab12-7 */
 export const MARK = /mark-[a-z0-9]+-\d+/g;
+/** A mark that is found again. A seed like "linux-s1" has a hyphen of its own, and nothing with it would ever be counted. */
+export function markOf(tag, n) {
+  const mark = `mark-${String(tag).toLowerCase().replace(/[^a-z0-9]/g, '')}-${n}`;
+  if (mark.match(MARK)?.[0] !== mark) throw new Error(`The mark ${mark} can't be found again, so nothing would be counted.`);
+  return mark;
+}
 
 /** Short films made once: 14 s, and 13 s of a kind that an MP4 can't hold as it is (joining them takes a few seconds), and one shot of a film. */
 export function makeClips(folder) {

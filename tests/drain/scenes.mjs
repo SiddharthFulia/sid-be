@@ -469,22 +469,22 @@ export const scenes = {
   async away(S, t) {
     const wrong = [], KINDS = { 'a new connection for each call': null, 'connections that stay open': () => S.keepers(3), 'tabs that listen to three streams': () => tabs(S, 3) };
     for (const how of ['normal', 'force']) for (const [who, begin] of Object.entries(KINDS)) {
-      const gaps = [], refused = [], back = [];
+      const gaps = [], refused = [], back = [], own = [];
       for (let i = 0; i < 3; i += 1) {
         await sleep(1200); S.calm();
         const stop = await begin?.();
         await sleep(600); S.pulse();
-        await S.restart(how, { hold: 15_000 });
+        const r = await S.restart(how, { hold: 15_000 });
         await sleep(500);
         const p = S.pulse();
         if (stop) await sleep(3500);
         const k = await stop?.();
-        gaps.push(Math.max(p.gap, k?.gap ?? 0)); refused.push(p.refused); if (k?.back) back.push(...k.back);
+        gaps.push(Math.max(p.gap, k?.gap ?? 0)); own.push(gaps.at(-1) - r.pause); refused.push(p.refused); if (k?.back) back.push(...k.back);
       }
-      gaps.sort((x, y) => x - y); back.sort((x, y) => x - y);
+      gaps.sort((x, y) => x - y); own.sort((x, y) => x - y); back.sort((x, y) => x - y);
       const say = `${how}, ${who}`, lost = back.filter((ms) => ms === Infinity).length;
-      t.say(`  ${say}: away for ${(gaps[1] / 1000).toFixed(1)} s as a rule, ${(gaps[2] / 1000).toFixed(1)} s at most, ${Math.round(refused.reduce((x, y) => x + y) / 3)} calls refused (20 come in a second)${back.length ? `; ${back.length - lost} of ${back.length} streams came back, after ${(back[back.length >> 1] / 1000).toFixed(1)} s as a rule` : ''}`);
-      if (gaps[2] > 5000) wrong.push(`  ${say}: away for ${(gaps[2] / 1000).toFixed(1)} s, 5 were agreed`);
+      t.say(`  ${say}: away for ${(gaps[1] / 1000).toFixed(1)} s as a rule, ${(gaps[2] / 1000).toFixed(1)} s at most, ${Math.round(refused.reduce((x, y) => x + y) / 3)} calls refused (20 come in a second)${own[2] < gaps[2] ? `; without the wait of PM2, which grows with each fall, ${(own[1] / 1000).toFixed(1)} s as a rule and ${(own[2] / 1000).toFixed(1)} s at most` : ''}${back.length ? `; ${back.length - lost} of ${back.length} streams came back, after ${(back[back.length >> 1] / 1000).toFixed(1)} s as a rule` : ''}`);
+      if (own[2] > 5000) wrong.push(`  ${say}: away for ${(own[2] / 1000).toFixed(1)} s, 5 were agreed`);
       if (lost) wrong.push(`  ${say}: ${lost} streams did not come back by themselves`);
     }
     return wrong;

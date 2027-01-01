@@ -65,6 +65,16 @@ export function visitor({ base, vault }) {
       await sleep(500);
     }
   };
+  /** What the server says about something, in the end. While it is away the page asks again. */
+  v.read = async (url, opts) => {
+    for (const end = Date.now() + 25_000; ;) {
+      let said = null, why;
+      try { said = await v.ask('GET', url, undefined, { ms: 20_000, ...opts }); why = `http ${said.http}`; } catch (err) { why = err.message; }
+      if (said && said.http < 500) return said;
+      if (Date.now() > end) throw new Error(`no answer for 25 s, the last: ${why}`);
+      await sleep(500);
+    }
+  };
   return v;
 }
 
@@ -135,7 +145,10 @@ export function kinds(S) {
       where: 'API',
       async order(v) { const jobId = `room_${v.mark.replace(/-/g, '_')}`; await v.say('POST', '/api/room/analyze', form({ jobId, video: blob.two })); return { id: jobId }; },
       look: row((o) => `/api/room/status/${o.id}`, null, (d) => d.job ?? d),
-      times: (o) => S.outside.list.filter((s) => s.what === 'upload' && s.whole && s.id === o.id).length,
+      // A kill between the copy and its line in the database sends the copy again, under the same name: that replaces the
+      // first one. Two different copies would be two.
+      times: (o) => new Set(S.outside.list.filter((s) => s.what === 'upload' && s.whole && s.id === o.id).map((s) => s.sum)).size,
+      asked: (o) => S.outside.list.filter((s) => s.what === 'upload' && s.id === o.id).length,
     },
     drawing: {
       where: 'API',
@@ -171,7 +184,7 @@ export function kinds(S) {
       where: 'consumer',
       async order(v) { const d = await v.say('POST', '/api/swarm/messages', { text: `a slow answer please ${v.mark}` }); return { id: d.run.runId, chat: d.run.chatId }; },
       look: row((o) => `/api/swarm/runs/${o.id}/trace`, null, (d) => d.run),
-      whole: async (o, v) => { const r = await v.ask('GET', `/api/swarm/chats/${o.chat}`).catch(() => null); const said = r?.data?.messages?.filter((m) => m.role === 'assistant') ?? []; return said.length !== 1 ? `${said.length} answers` : said[0].content?.length < 1100 ? `half an answer: ${said[0].content?.length} letters` : null; },
+      whole: async (o, v) => { const r = await v.read(`/api/swarm/chats/${o.chat}`), said = r.data?.messages?.filter((m) => m.role === 'assistant') ?? []; return said.length !== 1 ? `${said.length} answers` : said[0].content?.length < 1100 ? `half an answer: ${said[0].content?.length} letters` : null; },
     },
     // ── The editor's worker ──────────────────────────────────────
     prepare: {
@@ -224,7 +237,7 @@ export function kinds(S) {
       },
       look: row((o) => `/api/ml/runs/${o.id}`, null, (d, o) => ({ ...d.run, error: o.refusal ?? d.run.error })),
       async whole(o, v) {
-        const r = await v.ask('GET', `/api/ml/runs/${o.id}/model`), seen = JSON.stringify(r.data?.state?.seen), all = JSON.stringify(Array.from({ length: 2 * o.parts }, (_, k) => [Math.floor(k / o.parts), k % o.parts]));
+        const r = await v.read(`/api/ml/runs/${o.id}/model`), seen = JSON.stringify(r.data?.state?.seen), all = JSON.stringify(Array.from({ length: 2 * o.parts }, (_, k) => [Math.floor(k / o.parts), k % o.parts]));
         return seen === all ? null : `the pieces it learned are ${seen}`;
       },
     },
