@@ -79,3 +79,20 @@ test('the key and its hash are in no answer and no log', async () => {
   for (const { text } of answers) assert.ok(!text.includes(hash) && !text.includes(anna.key) && !text.includes('ownerHash'), text.slice(0, 200));
   for (const key of keys.filter((k) => /^[0-9a-f]{48}$/.test(k))) assert.ok(!logged.join('\n').includes(key));
 });
+
+test('the library as a whole is counted, and anew when a puzzle has come', async () => {
+  const ask = browser(), of = async () => (await ask('GET', '/puzzles/stats/global')).data, was = await of(), [{ c }] = db.prepare('SELECT COUNT(*) AS c FROM chess_puzzles').all();
+  assert.deepEqual([was.totalPuzzles, was.totalUsers, was.totalAttempts, was.ratingBuckets.master], [c, db.prepare('SELECT COUNT(*) AS n FROM chess_puzzle_users').get().n, tries(), 0]);
+  assert.deepEqual(await of(), was);
+  aPuzzle('P0003', 2500); db.prepare("UPDATE chess_puzzles SET themes = 'fork short' WHERE puzzle_id = 'P0003'").run();
+  const now = await of(); assert.deepEqual([now.totalPuzzles, now.ratingBuckets.master], [c + 1, 1]);
+  assert.deepEqual(now.topThemes.sort((a, b) => (a.theme < b.theme ? -1 : 1)), [{ theme: 'fork', count: 1 }, { theme: 'short', count: 1 }]);
+});
+
+test('the next puzzle is one of the right strength that was not solved yet', async () => {
+  const ask = browser(), player = await make(ask, 'Carla'), next = (difficulty) => ask('GET', `/puzzles/next?userId=${player.id}&difficulty=${difficulty}`);
+  const first = await next('easy'); assert.equal(first.status, 200); assert.ok(first.data.puzzleId && first.data.userRating === 1000);
+  await ask('POST', '/puzzles/attempt', attempt(player.id, { puzzleId: first.data.puzzleId }));
+  for (let i = 0; i < 5; i += 1) { const again = await next('easy'); assert.notEqual(again.data?.puzzleId, first.data.puzzleId); }
+  assert.equal((await ask('GET', '/puzzles/next?userId=999999')).status, 404);
+});
