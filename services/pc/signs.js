@@ -72,11 +72,13 @@ export function createSigns({ wall = Date.now, file = path.join(process.cwd(), '
 
 export const signs = createSigns();
 
-const OF = { ml: 'learning', yt: 'downloads', audio: 'sound' };      // the rest is the program for pictures and videos
+const OF = { ml: 'learning', yt: 'downloads', download: 'downloads', audio: 'sound', live: 'sentinel' };      // the rest is the program for pictures and videos
 
 /** A request of the PC to /gpu-worker as a sign of life. The route has looked at its key before. */
 export function readSign(req) {
-  const [kind] = req.path.toLowerCase().split('/').filter(Boolean)[0]?.split('-') ?? [], says = req.body ?? {};
+  const says = req.body ?? {}, [first] = req.path.toLowerCase().split('/').filter(Boolean)[0]?.split('-') ?? [];
+  // Whoever claims an order of a queue, or gives it back, is the program for that queue.
+  const kind = ['claim', 'give'].includes(first) ? String(says.queue ?? first).split(/[_.]/)[0] : first;
   const role = req.get('x-worker-role') ?? says.role ?? req.query.role ?? (['register', 'next'].includes(kind) ? 'worker' : 'local');
   if (!kind || String(role).toLowerCase() === 'worker') return;
   const tell = says.off === true || says.bye === true ? signs.over : signs.heard;
