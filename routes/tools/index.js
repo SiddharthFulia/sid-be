@@ -11,6 +11,7 @@ import { postImageGen, postImageEdit, getImageTools, postTTS, postSummarize } fr
 import { postMusicGenerate, postSpeechToText } from '../../controllers/aiVideo/index.js';
 import { maybeVault } from '../../services/auth/vault.js';
 import { limitLane } from '../../services/limits/lanes.js';
+import { orderKey } from '../../services/queues/keys.js';
 import { linesAreOpen } from '../../services/auth/vaultOnly.js';
 import { filmNumber } from '../../services/ffmpeg/filmId.js';
 import { limitAssist } from '../../middlewares/limitAssist.js';
@@ -29,7 +30,7 @@ router.post('/tts',            maybeVault, limitLane('speech'), postTTS);
 router.post('/summarize',      limitAssist, largeBody('POST /summarize'), postSummarize);
 
 // Music + speech-to-text (services/speechToText) — public, no auth needed. Their limits, like the one of /tts: services/limits/lanes.js
-router.post('/music/generate', maybeVault, limitLane('music'), postMusicGenerate);
+router.post('/music/generate', maybeVault, orderKey, limitLane('music'), postMusicGenerate);
 router.post('/stt',            maybeVault, limitLane('listen'), largeBody('POST /stt'), postSpeechToText);
 
 // Unified log feed — FE polls during a job with ?since=<ms> for cheap

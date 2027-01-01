@@ -5,6 +5,7 @@
 import { Router } from 'express';
 import { maybeVault, requireVault } from '../../services/auth/vault.js';
 import { limitLane } from '../../services/limits/lanes.js';
+import { orderKey } from '../../services/queues/keys.js';
 import {
   postGenerateVideo, getJobStatus, getTodayVideo, getVideoList, getVideoProviders,
   deleteVideoById, postUploadSourceImage, getJobsFeed,
@@ -19,7 +20,7 @@ router.get( '/ai-video/today',                     getTodayVideo);
 router.get( '/ai-video/list',          maybeVault, getVideoList);
 router.get( '/ai-video/jobs',          maybeVault, getJobsFeed);
 router.get( '/ai-video/providers',                 getVideoProviders);
-router.post('/ai-video/generate',      maybeVault, limitLane('video'), postGenerateVideo);
+router.post('/ai-video/generate',      maybeVault, orderKey, limitLane('video'), postGenerateVideo);
 // §75 — site going public: every destructive op now requires vault
 // auth. Anonymous visitors get a 401 before the handler runs.
 router.delete('/ai-video/:videoId',    requireVault, deleteVideoById);

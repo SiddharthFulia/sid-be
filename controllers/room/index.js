@@ -24,7 +24,8 @@ import {
 } from '../../services/aiVideo/roomStore.js';
 import { listRecentLogs, appendLog as appendJobLog } from '../../services/aiVideo/logStore.js';
 import { publishRoomJob } from '../../services/aiVideo/messageQueue.js';
-import { noteMaker, seesAll } from '../../services/auth/madeBy.js';
+import { seesAll } from '../../services/auth/madeBy.js';
+import { place } from '../../services/queues/keys.js';
 import { openRow } from '../../helpers/withoutPaths.js';
 import { isWorker } from '../../services/auth/workerKey.js';
 
@@ -65,8 +66,7 @@ export const postAnalyzeRoom = async (req, res) => {
   // background — the response goes back in <100 ms and the FE drives
   // progress visibility from /status/:jobId.
   try {
-    createRoomJob({ jobId, sourceVideoUrl: null, sourcePublicId: null });
-    noteMaker(req, 'room', jobId);
+    place(req, 'room', () => { createRoomJob({ jobId, sourceVideoUrl: null, sourcePublicId: null }); return { jobId }; });
     appendJobLog(jobId, 'room', 'Upload received · starting pipeline…');
     updateProgress(jobId, 'Upload received · starting pipeline…');
   } catch (e) {
@@ -99,7 +99,7 @@ export const postRenderRoom = async (req, res) => {
     return error(res, 'Source video not on Cloudinary — re-upload required', 412);
   }
 
-  markRenderStart(jobId, pickedItems);
+  place(req, 'room', () => { markRenderStart(jobId, pickedItems); return { jobId }; });
 
   // Dispatch via the dedicated room_queue. Body only carries jobId —
   // worker re-fetches the full row via /api/room/status/:jobId so

@@ -32,6 +32,7 @@
 
 import { Router } from 'express';
 import { requireWorkspace } from '../../services/editor/workspace.js';
+import { orderKey } from '../../services/queues/keys.js';
 import * as c from '../../controllers/editor/index.js';
 
 const editor = Router();
@@ -45,7 +46,7 @@ editor.post('/media', c.postMedia);
 editor.get('/media/:id', c.getMedia);
 editor.put('/media/:id/chunks/:index', c.putChunk);
 editor.post('/media/:id/complete', c.postComplete);
-editor.post('/media/:id/clean', c.postClean);
+editor.post('/media/:id/clean', orderKey, c.postClean);
 editor.delete('/media/:id', c.deleteMedia);
 
 editor.get('/projects', c.listProjects);
@@ -56,7 +57,7 @@ editor.delete('/projects/:id', c.deleteProject);
 editor.post('/projects/:id/duplicate', c.postDuplicate);
 editor.put('/projects/:id/overlays/:key', c.ownProject, c.readPicture, c.putOverlay);
 
-editor.post('/projects/:id/renders', c.postRender);
+editor.post('/projects/:id/renders', orderKey, c.postRender);
 editor.get('/renders', c.listRenders);
 editor.get('/renders/:id', c.getRender);
 editor.post('/renders/:id/stop', c.postStop);

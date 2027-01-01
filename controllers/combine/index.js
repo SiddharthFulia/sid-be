@@ -34,6 +34,7 @@ import {
 import { filmId, filmNumber } from '../../services/ffmpeg/filmId.js';
 import { appendLog as appendJobLog } from '../../services/aiVideo/logStore.js';
 import { db } from '../../services/aiVideo/db.js';
+import { place } from '../../services/queues/keys.js';
 
 // Local uploads land here so they can be fed straight to ffmpeg without
 // a network round-trip. Cleaned by removeUpload (or never — these are
@@ -124,7 +125,7 @@ export const postCreate = async (req, res) => {
     // combined output inherits the flag and stays hidden from anonymous
     // viewers. Pasted URLs default to vault=0 (we can't know their origin).
     const inheritVault = resolved.some(r => r.vault) ? 1 : 0;
-    const job = createCombine({ sources: resolved, title, vault: inheritVault });
+    const job = place(req, 'combine', () => createCombine({ sources: resolved, title, vault: inheritVault }));
 
     // The answer goes out at once with the jobId, the page asks /status/:id. After a restart
     // of the server the work begins again by itself (services/care/work/long.js).
@@ -146,7 +147,7 @@ export const postAgain = (req, res) => {
   if (db.prepare('SELECT 1 FROM cinema_renders WHERE combineJobId = ?').get(row.id)) return refuse(res, 409, 'PART_OF_A_FILM', 'This belongs to a film with several shots. Start it again on the page of that film.');
   if (row.sources.some(({ url }) => !/^https?:/i.test(url) && !fs.existsSync(url))) return refuse(res, 410, 'GONE', 'One of its videos is not on the server any more. Please add it again.');
   try { assertRoom(row.sources.reduce((n, { url }) => n + sizeOf(url), 0), { message: NO_ROOM }); } catch (err) { return refuse(res, err.status, err.code, err.message); }
-  updateCombine(row.id, { status: 'queued', progress: 0, error: null, completedAt: null });
+  place(req, 'combine', () => { updateCombine(row.id, { status: 'queued', progress: 0, error: null, completedAt: null }); return row; });
   startCombine(row.id);
   return success(res, { jobId: filmId(row.id), status: 'queued' });
 };

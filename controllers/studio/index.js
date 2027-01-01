@@ -27,7 +27,8 @@ import { publishLipsyncJob, publishAudioJob } from '../../services/aiVideo/messa
 import { chatGroq } from '../../services/groq.js';
 import { listRecentLogs } from '../../services/aiVideo/logStore.js';
 import { liesInVault, listFor } from '../../services/auth/vaultOnly.js';
-import { isMine, makerOf, needVault, noteMaker, notYours } from '../../services/auth/madeBy.js';
+import { isMine, makerOf, needVault, notYours } from '../../services/auth/madeBy.js';
+import { place } from '../../services/queues/keys.js';
 import { isWorker } from '../../services/auth/workerKey.js';
 import { openRow } from '../../helpers/withoutPaths.js';
 import { checkOutside } from '../../services/swarm/safeFetch.js';
@@ -75,13 +76,11 @@ export const postLipsync = async (req, res) => {
 
     // Lip Sync isn't NSFW-gated — these aren't private; the FE just shows
     // them in the lane's own library. vault defaults to 0.
-    const job = createLipsyncJob({
+    const job = place(req, 'lipsync', () => createLipsyncJob({
       audioUrl: resolvedAudio,
       portraitUrl: resolvedPortrait,
       model,
-    });
-
-    noteMaker(req, 'lipsync', job.jobId);
+    }));
     publishLipsyncJob({ jobId: job.jobId, model }).catch(e =>
       logger.warn(`Lipsync publish skipped: ${e.message}`));
 
@@ -157,6 +156,9 @@ export const deleteLipsync = async (req, res) => {
 // Cloudinary, queues a job. The worker pulls whisper-large-v3 weights
 // the first time, then transcribes locally and posts back the text via
 // /api/gpu-worker/audio-complete with a `transcript` field.
+/** The row of a sound, with the recording it starts from. */
+const orderSound = (req, sourceUrl, row) => place(req, 'audio', () => { const job = createAudioJob(row); if (sourceUrl) updateAudioJob(job.jobId, { sourceUrl }); return job; });
+
 export const postAudio = async (req, res) => {
   try {
     const {
@@ -188,16 +190,14 @@ export const postAudio = async (req, res) => {
         return error(res, `Could not upload audio: ${e.message}`, 502);
       }
       const sttModel = model || 'whisper-large-v3';
-      const job = createAudioJob({
+      // With the source URL, so the worker can download the audio bytes.
+      const job = orderSound(req, uploadedUrl, {
         kind: 'stt',
         model: sttModel,
         prompt: language || '',                  // reuse `prompt` column as language hint
         duration: 0,
         voice: null,
       });
-      // Persist the source URL so the worker can download the audio bytes.
-      updateAudioJob(job.jobId, { sourceUrl: uploadedUrl });
-      noteMaker(req, 'audio', job.jobId);
       publishAudioJob({ jobId: job.jobId, kind: 'stt', model: sttModel }).catch(e =>
         logger.warn(`Audio publish skipped: ${e.message}`));
 
@@ -222,15 +222,13 @@ export const postAudio = async (req, res) => {
       // Reuse `voice` column as the withLyrics boolean flag — tiny hack
       // that avoids a schema change for one optional flag.
       const lyricsFlag = withLyrics === true || withLyrics === 1 || withLyrics === '1';
-      const job = createAudioJob({
+      const job = orderSound(req, uploadedUrl, {
         kind: 'separate',
         model: sepModel,
         prompt: '',
         duration: 0,
         voice: lyricsFlag ? 'with-lyrics' : null,
       });
-      updateAudioJob(job.jobId, { sourceUrl: uploadedUrl });
-      noteMaker(req, 'audio', job.jobId);
       publishAudioJob({ jobId: job.jobId, kind: 'separate', model: sepModel }).catch(e =>
         logger.warn(`Audio publish skipped: ${e.message}`));
 
@@ -279,15 +277,13 @@ export const postAudio = async (req, res) => {
         language: typeof vcLanguage === 'string' && vcLanguage ? vcLanguage : 'en',
         ...(melodyUrl ? { melodyUrl } : {}),
       });
-      const job = createAudioJob({
+      const job = orderSound(req, refUrl, {
         kind,
         model: vcModel,
         prompt: lyrics,
         duration: 0,
         voice: voiceMeta,
       });
-      updateAudioJob(job.jobId, { sourceUrl: refUrl });
-      noteMaker(req, 'audio', job.jobId);
       publishAudioJob({ jobId: job.jobId, kind, model: vcModel }).catch(e =>
         logger.warn(`Audio publish skipped: ${e.message}`));
 
@@ -303,12 +299,10 @@ export const postAudio = async (req, res) => {
     const defaultModel = kind === 'tts' ? 'bark' : kind === 'sfx' ? 'stable-audio' : 'musicgen';
     const resolvedModel = model || defaultModel;
 
-    const job = createAudioJob({
+    const job = orderSound(req, null, {
       kind, model: resolvedModel, prompt: prompt.trim(),
       duration: Math.round(duration), voice: voice || null,
     });
-
-    noteMaker(req, 'audio', job.jobId);
     publishAudioJob({ jobId: job.jobId, kind, model: resolvedModel }).catch(e =>
       logger.warn(`Audio publish skipped: ${e.message}`));
 
@@ -605,28 +599,28 @@ Example 2 — surfer on big wave (4 shots):
 
     const lockedSeed = Math.floor(Math.random() * 1_000_000_000);
 
-    const project = createCinemaProject({
-      status: 'planning',
-      masterPrompt: masterPrompt.trim(),
-      shotCount,
-      shotPrompts,
-      durationPerShot: Math.round(durationPerShot),
-      aspectRatio, resolution,
+    const updated = place(req, 'cinema', () => {
+      const project = createCinemaProject({
+        status: 'planning',
+        masterPrompt: masterPrompt.trim(),
+        shotCount,
+        shotPrompts,
+        durationPerShot: Math.round(durationPerShot),
+        aspectRatio, resolution,
+      });
+      return updateCinemaProject(project.projectId, {
+        continuityBible: bible,
+        directorState,
+        shotNegatives,
+        lockedSeed,
+        motionStrength: 0.5,           // safer default for continuity (was 0.6)
+        continuityMode: true,
+        realismMode:    true,
+        overlapMode:    false,
+      }) || project;
     });
-    const updated = updateCinemaProject(project.projectId, {
-      continuityBible: bible,
-      directorState,
-      shotNegatives,
-      lockedSeed,
-      motionStrength: 0.5,           // safer default for continuity (was 0.6)
-      continuityMode: true,
-      realismMode:    true,
-      overlapMode:    false,
-    }) || project;
 
-    noteMaker(req, 'cinema', project.projectId);
-
-    logger.info(`CINEMA CREATE | ${project.projectId} | shots=${shotCount}`);
+    logger.info(`CINEMA CREATE | ${updated.projectId} | shots=${shotCount}`);
     // NOTE: actual shot-by-shot rendering is left to a separate orchestrator
     // (or the FE can drive it via /api/ai-video/generate per shot). For now
     // we return the planned shotPrompts so the FE can show them.
@@ -1066,14 +1060,14 @@ export const postCinemaRender = (req, res) => {
       return error(res, 'Project has no planned shots — plan first', 400);
     }
     const { provider, optimizedMode, beastModel } = req.body || {};
-    const row = createCinemaRender({
+    const row = place(req, 'film', () => createCinemaRender({
       projectId: project.projectId,
       shotCount: project.shotPrompts.length,
       vault: project.vault ? 1 : 0,
       provider,
       optimizedMode,
       beastModel,
-    });
+    }));
     logger.info(`CINEMA RENDER NEW | ${row.renderId} | project=${project.projectId} | shots=${row.shotCount}`);
     return success(res, row);
   } catch (err) {
@@ -1228,7 +1222,7 @@ export const postCinemaRenderResume = async (req, res) => {
   // Clear the error state + flip to rendering so the FE poll sees
   // progress immediately. The orchestrator will overwrite phase as
   // it does its work.
-  updateCinemaRender(row.renderId, { status: 'rendering', phase: 'rendering', error: null });
+  place(req, 'film', () => { updateCinemaRender(row.renderId, { status: 'rendering', phase: 'rendering', error: null }); return row; });
   notifyCinemaChainOfCompletion(row.shotJobIds[lastCompletedIdx]);
   return success(res, { ok: true, resumedFromShotIndex: lastCompletedIdx });
 };

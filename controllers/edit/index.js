@@ -36,6 +36,7 @@ import { program } from "../../services/care/work/programs.js";
 import { mayReadFile, signFileLink } from "../../services/auth/vault.js";
 import { listFor } from "../../services/auth/vaultOnly.js";
 import { probeClip } from "../../services/ffmpeg/probe.js";
+import { forgetOrder, place } from "../../services/queues/keys.js";
 
 const ROOT      = process.cwd();
 const LIB_DIR   = path.join(ROOT, "data", "edit-library");
@@ -108,7 +109,7 @@ export const postEditUpload = (req, res) => {
     vault,
     createdAt:   new Date().toISOString(),
   };
-  writeSidecar(id, meta);
+  place(req, "edit", () => { writeSidecar(id, meta); return meta; });
 
   logger.info(`[edit/upload] ${id} · ${(req.file.size / (1024 * 1024)).toFixed(1)} MB · vault=${vault}`);
   return success(res, { ...meta, ...links(meta) });
@@ -215,6 +216,7 @@ export const deleteEdit = (req, res) => {
     fs.unlinkSync(found.path);
     try { fs.unlinkSync(sidecarPath(id)); } catch (_) {}
     try { fs.unlinkSync(path.join(LIB_DIR, `${id}.jpg`)); } catch (_) {}
+    forgetOrder("edit", id);
   } catch (e) {
     return error(res, `Could not delete: ${e.message}`, 500);
   }
@@ -234,6 +236,7 @@ export const postEditBulkDelete = (req, res) => {
       fs.unlinkSync(found.path);
       try { fs.unlinkSync(sidecarPath(id)); } catch (_) {}
       try { fs.unlinkSync(path.join(LIB_DIR, `${id}.jpg`)); } catch (_) {}
+      forgetOrder("edit", id);
       return { id, ok: true };
     } catch (e) {
       return { id, ok: false, error: e.message };
@@ -497,7 +500,7 @@ async function renderEdit(req, res) {
       vault,
       createdAt:   new Date().toISOString(),
     };
-    writeSidecar(id, meta);
+    place(req, "edit", () => { writeSidecar(id, meta); return meta; });
 
     return success(res, { ...meta, ...links(meta) });
   } catch (e) {
