@@ -9,7 +9,7 @@ import logger from '../../helpers/logger.js';
 import { publishMlJob } from '../aiVideo/messageQueue.js';
 import { CARD, LIMITS, PIECES } from './config.js';
 import { MlError } from './errors.js';
-import { framesIn } from './frames.js';
+import { drawn, framesIn } from './frames.js';
 import { helper } from './helper.js';
 import { ID } from './input.js';
 import { Job } from './job.js';
@@ -134,13 +134,12 @@ export async function pieceFor(id, pass, part, workerId) {
 const words = (v) => (typeof v === 'string' ? v.slice(0, 2000) : v && typeof v === 'object' ? plain(v) : undefined);
 const object = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
 export function progress(body) {
-  const job = mine(body.runId, body.workerId), { frames, left = job.framesLeft, frame = frames ? {} : body, views = frames ? null : body.views } = job.run.look ? framesIn(body.frames, LIMITS.eventBytes / 2, job.framesLeft) : {};
+  const job = mine(body.runId, body.workerId), step = number(body.step) ?? 0, of = number(body.of) ?? 0, memory = number(body.memory) ?? 0, temperature = number(body.temperature);
+  const { parts, left } = framesIn(job.run.look ? body.frames : null, LIMITS.eventBytes / 2, job.framesLeft);
   job.framesLeft = left;
-  job.progress({
-    phase: text(body.phase, 40), step: number(body.step) ?? 0, of: number(body.of) ?? 0, memory: number(body.memory) ?? 0, temperature: number(body.temperature),
-    points: Array.isArray(body.points) ? body.points.slice(0, 1000).filter(object).map(plain) : [], ...(frames && { frames }), ...(object(views) && { views: plain(views) }),
-    say: words(frame.say), eq: words(frame.eq), put: words(frame.put),
-  });
+  const points = Array.isArray(body.points) ? body.points.slice(0, 1000).filter(object).map(plain) : [];
+  if (!parts.length) parts.push({ phase: body.phase, step, of, say: body.say, eq: body.eq, put: body.put, ...(job.run.look && object(body.views) && { views: drawn(body.views) }) });
+  for (const part of parts) job.progress({ points, ...part, phase: text(part.phase, 40), step: number(part.step) ?? 0, of: number(part.of) ?? 0, memory, temperature, say: words(part.say), eq: words(part.eq), put: words(part.put) });
   return { ok: true, stop: job.stopping || job.ended, giveBack: !!job.leaving };
 }
 export async function keep(body) {

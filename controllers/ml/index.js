@@ -127,7 +127,7 @@ export const deleteDataset = answer((req, res, who) => ok(res, { deleted: true, 
 
 // ── Events ──────────────────────────────────────────────────────
 
-const BEAT_MS = 15_000, UNREAD = 2 * 1024 * 1024, STILL_MS = 30_000;   // whoever reads so slowly comes back later and goes on
+const BEAT_MS = 15_000, STILL_MS = LIMITS.stillMs;
 const open = new Map(), streams = new Set();                           // address -> how many
 export function closeStreams() { for (const end of [...streams]) end(); }
 
@@ -137,7 +137,7 @@ export const getEvents = answer(async (req, res, who) => {
   const { ip } = who, now = open.get(ip) ?? 0;
   if (now >= LIMITS.streamsPerIp) throw new MlError(429, 'RATE_MINUTE', 'Too many open tabs are listening. Close one and try again.', { retryAfterMs: 5000 });
   open.set(ip, now + 1);
-  let deaf = null, timer = null, still = 0, ready = false;
+  let deaf = null, timer = null;
   // The end, once. cut: the other side doesn't read, so what waits for it is thrown away and doesn't stay in memory.
   const over = (cut = false) => {
     if (!streams.delete(over)) return;
@@ -156,32 +156,44 @@ export const getEvents = answer(async (req, res, who) => {
   res.write(': hello\n\n');
 
   let last = Math.max(0, parseInt(req.query.after ?? req.headers['last-event-id'], 10) || 0);
+  const here = () => streams.has(over), passing = new Map();
   const write = (event) => {
-    if (!streams.has(over)) return;
+    if (!here()) return;
     if (event.seq !== null) { if (event.seq <= last) return; last = event.seq; }
     res.write(frame(event));
     if (isEnd(event.type)) over();
   };
-  const live = (event) => { write(event); if (res.writableLength > UNREAD) over(true); };
   const read = () => new Promise((done) => {
     const late = setTimeout(() => over(true), STILL_MS), go = () => { clearTimeout(late); res.off('drain', go); res.off('close', go); done(); };
     res.on('drain', go); res.on('close', go);
   });
-  deaf = listen(id, (event) => { if (!event) over(); else if (ready) live(event); });
-  // What was missed, as fast as it is read: all together can have 4 MB, so only one event at a time is in memory for somebody who reads slowly.
-  // What comes meanwhile is found by the next look, and between the last look and `ready` nothing can happen.
-  for (let event; ([event] = eventsAfter(id, last, 1), event);) {
-    write(event);
-    if (streams.has(over) && res.writableNeedDrain) await read();
-    if (!streams.has(over)) return;
-  }
+  // Everything after `last`, as fast as it is read: a run can have 4 MB of it, so only one event at a time is in memory for somebody who reads
+  // slowly. What comes meanwhile is found by the next look; between the last look and `busy = false` nothing can happen. Of what is only told and
+  // not written down the newest of each kind waits.
+  let busy = false;
+  const catchUp = async () => {
+    busy = true;
+    for (let event; here();) {
+      if (res.writableNeedDrain) { await read(); continue; }
+      if (([event] = eventsAfter(id, last, 1), event)) { write(event); continue; }
+      const [told] = passing.values();
+      if (!told) break;
+      passing.delete(told.type);
+      write(told);
+    }
+    busy = false;
+  };
+  const live = (event) => {
+    if (!busy && !res.writableNeedDrain) { write(event); return; }
+    if (event.seq === null) passing.set(event.type, event);
+    if (!busy) catchUp().catch(() => over(true));
+  };
+  deaf = listen(id, (event) => { if (event) live(event); else over(); });
+  await catchUp();
+  if (!here()) return;
   const at = runOf(who.owner, id);                                     // it can't be gone: then the stream would be closed
   if (at.finishedAt) { over(); return; }
-  ready = true;
-  timer = setInterval(() => {
-    still = res.writableNeedDrain ? still + 1 : 0;
-    if (still > STILL_MS / BEAT_MS) over(true); else res.write(': hb\n\n');
-  }, BEAT_MS);
+  timer = setInterval(() => { if (res.writableNeedDrain) { if (!busy) catchUp().catch(() => over(true)); } else res.write(': hb\n\n'); }, BEAT_MS);
   timer.unref();
   const { position, inLine, estimateMs, feed } = shownOf(at), say = (type, fields) => live({ seq: null, type, at: Date.now(), body: JSON.stringify(fields) });
   if (position) say('run.place', { position, inLine, estimateMs });

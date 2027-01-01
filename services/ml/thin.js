@@ -3,7 +3,15 @@
 
 const CELLS = 100_000, TRAIN = 20_000;
 
-const short = (v) => (Number.isInteger(v) ? v : Number.isFinite(v) ? Number(v.toPrecision(6)) : null);
+const TENS = Array.from({ length: 23 }, (_, i) => 10 ** i);
+/** 6 digits. By hand, because toPrecision() makes a text and is ten times as slow: a picture has thousands of numbers. */
+function short(v) {
+  if (Number.isInteger(v)) return v;
+  if (!Number.isFinite(v)) return null;
+  const places = 5 - Math.floor(Math.log10(Math.abs(v)));
+  if (places < 0 || places > 15) return Number(v.toPrecision(6));
+  return Math.round(v * TENS[places]) / TENS[places];
+}
 export function plain(v) {
   if (typeof v === 'number') return short(v);
   if (v === null || typeof v !== 'object') return v === undefined || typeof v === 'function' ? null : v;

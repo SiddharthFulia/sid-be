@@ -66,6 +66,7 @@ export const LIMITS = {
   keepBytes:      24 * MB,                                               // of a pause, as JSON: the model and the rows for its scores
   curvePoints:    1000,
   eventHours:     int('ML_EVENT_HOURS', 24),                             // after that a finished run has its result and curves, not every event
+  stillMs:        int('ML_STILL_MS', 30 * SECOND),                       // somebody who listens and reads nothing is cut off after this
   lookCells:      20_000,                                                // rows × features of a run that may be watched
 };
 

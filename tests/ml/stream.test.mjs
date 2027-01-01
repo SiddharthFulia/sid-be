@@ -3,6 +3,7 @@ import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 
+process.env.ML_STILL_MS = '2500';
 const { PAGE, base, browser, close, lanes, log, second, sleep, tables, until } = await import('./stand.mjs');
 after(close);
 const { port } = new URL(base), MB = 1024 * 1024;
@@ -55,14 +56,16 @@ test('200 readers who never read cost little memory, the server answers, and the
   await until('a place is free', async () => { const ears = me.listen(id); await ears.done; return ears.http === 200; }, 5000);
   await server.stop();
 });
-test('live: somebody who stops reading is cut off and the run goes on, for the others as well', async () => {
-  const me = browser(), { id } = await me.slow({ steps: 400, ms: 5 }), dead = await silent(me, id), ears = me.listen(id);
+test('live: somebody who stops reading is cut off after a while and the run goes on, for the others as well', async () => {
+  const me = browser(), { id } = await me.slow({ steps: 900, ms: 5 }), dead = await silent(me, id), ears = me.listen(id);
   await me.runs(id);
-  const { diary } = lanes.server.working, { note } = await import('../../services/ml/stream.js');
+  const { diary } = lanes.server.working, { note, openNow } = await import('../../services/ml/stream.js');
   for (let i = 0; i < 38; i++) { note(diary, 'run.progress', { step: 0, views: { m: { rows: 'x'.repeat(100_000) } } }); if (i % 8 === 7) await sleep(20); }
   await until('the run works on', async () => (await me.run(id)).step > 0);
+  await until('the silent one is cut off', () => openNow() === 1, 6000);
   await ears.done;
   assert.equal(ears.events.at(-1).type, 'run.done');
+  assert.deepEqual(ears.events.filter((e) => e.seq).map((e) => e.seq), Array.from({ length: ears.events.at(-1).seq }, (_, i) => i + 1));
   assert.equal((await me.run(id)).status, 'done');
   dead.end();
 });

@@ -221,15 +221,22 @@ event. Come back with `?after=<last seq>` (or `Last-Event-ID`); nothing is misse
 | `run.place` | `position`, `inLine`, `estimateMs` | **without `seq`**, only the newest counts: each time the place changes, and when the stream opens |
 | `run.started` | `attempt`, `goesOn`, `rows`, `features` | `goesOn: false` with `attempt` > 1: it begins anew, clear what was drawn. `true`: it goes on after a pause |
 | `run.feed` | the fields of `Feed` | **without `seq`**, only the newest counts. It comes when the stream opens, when `want` changes, and every 5 s while something is missing |
-| `run.progress` | `phase`, `step`, `of`, `frames?` or `say?`, `eq?`, `put?`, `views?`, `points: [{ step, loss, … }]`, `pieces?: [[pass, part], …]`, `ms`, `memory`, `temperature?` | at most four a second, fewer later. The frame is the newest one, `points` has the values of all since the last event (thinned out when there are thousands), `views` everything that changed since then, `pieces` what was learned and let go since then. `frames`: see below |
+| `run.progress` | `phase`, `step`, `of`, `frames?` or `say?`, `eq?`, `put?`, `views?`, `points: [{ step, loss, … }]`, `pieces?: [[pass, part], …]`, `ms`, `memory`, `temperature?` | at most four a second, fewer later; a quick run that is watched can send up to 16 at once. The frame is the newest one, `points` has the values of all since the last event (thinned out when there are thousands), `views` everything that changed since then, `pieces` what was learned and let go since then. `frames`: see below |
 | `run.paused` | `why: 'late' \| 'away' \| 'visitor' \| 'time' \| 'card'`, `until` | it needs `resume` |
 | `run.done` | `run`, `result`, `notKept?: 'FULL' \| 'TOO_LARGE' \| 'DISK_FULL'` | terminal. Then `GET /runs/:id/model`, unless `notKept` says why there is none |
 | `run.failed` | `run`, `code`, `message` | terminal |
 | `run.stopped` | `run`, `result`, `notKept?` | terminal. The curves so far stay. With `result` and `run.modelId` when the model could still give what it had |
 
-**`frames`** is there when a run with `look` had several frames since the last event and all of them together are small (128 KB, and 2 MB in the whole run):
-`[{ phase, step, of, say?, eq?, put?, values?, views? }, …]`, each as the model gave it, in order, the newest at the end. Then the event has no `say`, `eq`, `put` and `views` of its own: show the
-frames one after the other. Without `frames` the event is the newest frame, with `views` as the sum of all changes. `points` is the same in both.
+**`frames`** is there when a run with `look` had several frames since the last event: `[{ phase, step, of, say?, eq?, put?, values?, views? }, …]`, in order, the newest at the end. Then the
+event has no `say`, `eq`, `put` and `views` of its own: show the frames one after the other. Every frame of the run is there once, with its phase, words and values. **Not every one has `views`**:
+pictures are large (the coloured ground of a plane has 20 to 30 KB), so as many have them as there is room for, evenly spread, the first and the newest always. Where there are none the picture
+before stays; what a left out picture had changed is in the next one. There is room for 2 MB of frames in a run, about 60 planes with a ground or every picture of anything else: a third of what
+is left at each moment, all of it at the end. What is too much for one event (128 KB) goes on in the next one. After that, or with more than 400 frames between two events, an event is the newest
+frame again, with `views` as the sum of all changes, and has no `frames`. `points` has the values of the same frames in both. `field.v` and `field.p` of a plane are rounded to a thousandth of
+their span, all other numbers to 6 digits.
+
+A stream that is read slowly misses nothing: what it has no room for now comes from what is written down, one event after the other. Of `run.place` and `run.feed` only the newest waits.
+Whoever reads nothing for 30 seconds is cut off and goes on with `?after=`.
 
 After 24 hours a finished run has only its `result` and `curves`, its stream is empty and ends at once.
 
@@ -311,8 +318,8 @@ when the message itself can't be read.
 - With a file: n and d of one pass, no numbers, `data: { kind: 'file', rows, parts, passes, stats, resume: { at, keep } | null }`. `giveBack: true` in the answer to a progress means the same as 409 `GIVE_BACK`.
 - `stop: true` is also the answer when the run was deleted meanwhile, or taken from this worker because it was silent for 45 s (the run ends as `GPU_LOST` then; one with a file goes back into the line).
 - `result`, `state`, `points` and `views` have the shapes of the browser: what core/worker.js posts and what `model.save()` of the same model gives, so that `model.load(state)` predicts in the page.
-- `frames` in a progress, when `head.look` is true: all frames since the last one, as in the event stream. Just send them: when they are too large together, this server makes the short form of them.
-- No NaN and no Infinity in JSON: null. `memory` and `memoryFree` in bytes, `temperature` in °C. A body can have 50 MB; `state` 8 MB, `result` 1 MB after thinning, one progress 256 KB.
+- `frames` in a progress, when `head.look` is true: all frames since the last one, as in the event stream. This server chooses which pictures have room and makes events of them, so leave none of the words out; of the pictures 1 MB in one progress is plenty.
+- No NaN and no Infinity in JSON: null. `memory` and `memoryFree` in bytes, `temperature` in °C. A body can have 50 MB; `state` 8 MB, `result` 1 MB after thinning, one progress 256 KB, with `frames` 1 MB.
 - When a run is over, whatever its end, the PC keeps nothing of its data.
 
 ## Where it is kept

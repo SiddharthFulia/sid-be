@@ -9,7 +9,7 @@ import os from 'node:os';
 import zlib from 'node:zlib';
 import { Worker } from 'node:worker_threads';
 import { GIVES_WAY } from '../services/ml/config.js';
-import { Frames, merge } from '../services/ml/frames.js';
+import { Frames } from '../services/ml/frames.js';
 import { pack, unpack } from '../services/ml/pack.js';
 import { plain, thin } from '../services/ml/thin.js';
 
@@ -20,27 +20,22 @@ const MOST_POINTS = 100;
 
 // ── What is sent of the frames ──
 
-/** Gathers frames and sends them a few times a second: the newest words, the values of all, and every change of the pictures since the last time. */
+/** Gathers frames and sends them a few times a second: services/ml/frames.js says in what shape. The curves get the values of all. */
 class Batch {
-  /** frameBytes: how large all frames of one event may be when each of them is sent, 0 when nobody watches. */
-  constructor(frameBytes = 0) { Object.assign(this, { begun: performance.now(), sent: -Infinity, frame: null, points: [], views: null, all: frameBytes ? new Frames(frameBytes) : null }); }
+  /** frameBytes: how large the frames of one event may be when each of them is sent, 0 when nobody watches. */
+  constructor(frameBytes = 0) { Object.assign(this, { begun: performance.now(), sent: -Infinity, points: [], all: new Frames(frameBytes) }); }
   add(frame) {
-    if (frame.views && this.views && this.undoes(frame.views)) this.flush();
-    this.frame = frame;
-    this.all?.add(frame);
+    if (this.all.undoes(frame.views)) this.flush();
+    this.all.add(frame);
     if (frame.values) { this.points.push({ step: frame.step, ...frame.values }); if (this.points.length >= 4 * MOST_POINTS) this.points = this.fewer(2 * MOST_POINTS); }
-    if (frame.views) this.views = merge(this.views, frame.views);
     const ran = performance.now() - this.begun, gap = ran < 30_000 ? 250 : ran < 120_000 ? 500 : 1000;
     if (performance.now() - this.sent >= gap) this.flush();
   }
-  /** A view that was taken away and comes back can't be said in one step. */
-  undoes(views) { return Object.keys(views).some((key) => views[key] && (this.views[key] === null || (this.views[key]?.points === null && views[key].points))); }
   fewer(most) { const step = (this.points.length - 1) / (most - 1); return Array.from({ length: most }, (_, i) => this.points[Math.round(i * step)]); }
-  flush() {
-    if (!this.frame) return;
-    const { phase, step, of, say, eq, put } = this.frame, points = this.points.length > MOST_POINTS ? this.fewer(MOST_POINTS) : this.points, frames = this.all?.take();
-    send({ type: 'progress', phase, step, of, ...(frames ? { frames } : { say, eq, put: put && plain(put), ...(this.views && { views: plain(this.views) }) }), points: plain(points), memory: process.memoryUsage.rss() });
-    Object.assign(this, { frame: null, points: [], views: null, sent: performance.now() });
+  flush(last = false) {
+    const points = this.points.length > MOST_POINTS ? this.fewer(MOST_POINTS) : this.points, memory = process.memoryUsage.rss();
+    for (const part of this.all.take(last)) send({ type: 'progress', points: plain(points), ...part, memory });
+    Object.assign(this, { points: [], sent: performance.now() });
   }
 }
 
@@ -77,7 +72,7 @@ async function whole(model) {
   await send({ type: 'ready', rows: data?.n ?? 0, features: data?.d ?? 0 });
   run = runModel(model, { data, params: job.params, way: job.way, seed: job.seed, look, budget: job.budget });
   for await (const frame of run) frames.add(frame);
-  frames.flush();
+  frames.flush(true);
   const result = await run.result, test = result.rows?.test;
   return finish(model, result, data?.y && test?.length ? Float64Array.from(test, (i) => data.y[i]) : null);
 }
@@ -107,7 +102,7 @@ async function inPieces(model) {
   });
   if (stopped) run.stop('user');
   for await (const frame of run) frames.add(frame);
-  frames.flush();
+  frames.flush(true);
   const result = await run.result;
   if (!result.paused) return finish(model, result, null);
   await kept(result.paused.keep, true);
