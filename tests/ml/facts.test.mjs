@@ -59,7 +59,8 @@ test('rounds come once a second at most, the first at once and the last always; 
 
 test('a file: its pieces, what was put aside, and the slot given back and taken again', async () => {
   const file = madeFile({ rows: 60_000 }), a = browser(), b = browser();
-  const one = (await a.order(order(file, { ms: 60 }))).id, f = feeder(a, one, file);
+  // Several turns long, however quick this machine is: a run that is done within another turn keeps the slot.
+  const one = (await a.order(order(file, { ms: 150 }))).id, f = feeder(a, one, file);
   await until('it learns', async () => (await a.run(one)).step > 0);
   const two = (await b.order(order(file, { ms: 5 }))).id, g = feeder(b, two, file), run = await a.ends(one);
   await b.ends(two);

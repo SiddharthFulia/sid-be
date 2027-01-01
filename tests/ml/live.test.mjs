@@ -49,7 +49,7 @@ test('the first event is the whole state, after that only what changed, and laid
   for (const name of ['limits', 'you', 'gpu']) same(first[name], data[name], name);
   same({ ...first.server, pace: 0 }, { ...data.server, pace: 0 });
   await sleep(2300);
-  same(t.events.length, 1, 'nothing happens, so nothing is said');
+  same(t.events.slice(1).map((e) => JSON.stringify(e)), [], 'nothing happens, so nothing is said');
 
   const a = await me.slow({ ms: 20, steps: 60 }), b = await me.slow({ ms: 20, steps: 5 });
   await until('both are told', () => t.runs.size === 2);
