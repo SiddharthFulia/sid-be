@@ -95,10 +95,11 @@ function mailbox(maker, order, spent) {
 
 /**
  * order: what stands in the line, see README.md. rooms: room.js. tell(event) gets { type: 'compiling' } and { type: 'test', … } as it
- * goes. → { result, cpuMs }. Throws Stopped, Refused or Broken, each with cpuMs.
+ * goes. gate() is the moment from which it may use the processor: until then its room is opened and nothing runs in it.
+ * → { result, cpuMs }. Throws Stopped, Refused or Broken, each with cpuMs.
  */
-export async function press({ order, rooms, maker, tell, signal }) {
-  const begun = Date.now();
+export async function press({ order, rooms, maker, tell, signal, gate = async () => {} }) {
+  let begun = Date.now();
   const budget = new Budget();
   let cpuMs = 0, room = null, proc = null, late = false;
   const kill = () => proc?.kill();
@@ -106,10 +107,14 @@ export async function press({ order, rooms, maker, tell, signal }) {
   let whole = null;
   const check = () => { if (signal.aborted) throw new Stopped(); };
 
-  async function compile(files) {
+  async function compile(files, total) {
     check();
     try { room = await rooms.open({ lang: order.lang, version: order.version, files, signal }); } catch (err) { check(); throw new Broken(err.code ?? err.message, err.detail); }
+    const ready = Date.now();
+    await gate();
+    begun += Date.now() - ready;                       // what the one before needed isn't time of this one
     check();
+    tell({ type: 'compiling', total });
     const from = performance.now(), c = await room.compile();
     cpuMs += counted(c, from);
     check();
@@ -152,8 +157,7 @@ export async function press({ order, rooms, maker, tell, signal }) {
 
   async function programs() {
     const { code, file, tests: given, time, memory } = order, tests = [];
-    tell({ type: 'compiling', total: given.length });
-    const c = await compile({ [file]: code });
+    const c = await compile({ [file]: code }, given.length);
     if (!c.ok) return noCompile(order, c, { total: given.length });
     for (const [n, { input }] of given.entries()) {
       const about = { name: `Input ${n + 1}`, group: 'own' };
@@ -181,8 +185,7 @@ export async function press({ order, rooms, maker, tell, signal }) {
       const planned = mail.next('plan', PRESS.makeMs);
       mail.begin();
       const plan = await planned, total = plan.tests.length, limit = plan.limits.time, submit = order.kind === 'submit', apart = PRESS.apart.has(order.lang), tests = [];
-      tell({ type: 'compiling', total });
-      const c = await compile(plan.files);
+      const c = await compile(plan.files, total);
       const broke = (what) => noCompile(order, { ms: c.ms, ...what }, { total, first: plan.first });
       if (!c.ok) {
         if (c.end === 'time' || c.end === 'memory') return broke({ end: c.end });
