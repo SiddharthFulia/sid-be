@@ -2,7 +2,7 @@
 // priority, no secrets in its environment, and may read nothing but the files of this section.
 //
 //   in    { type: 'start', job }   { type: 'piece', pack }   { type: 'pause' }   { type: 'stop' }
-//   out   { type: 'ready', rows, features }   { type: 'progress', … }   { type: 'ask', pass, part }   { type: 'kept', at, body, final }
+//   out   { type: 'ready', rows, features, bytes, ms }   { type: 'progress', … }   { type: 'ask', pass, part }   { type: 'kept', at, body, final }
 //         to the short orders: 'plan' { type: 'answer', … }, 'make' { type: 'begin', bytes, start }, { type: 'part', bytes } …, { type: 'end' }
 //         { type: 'done', result, state, tooLarge }   { type: 'failed', code, words }
 import os from 'node:os';
@@ -22,6 +22,13 @@ const MOST_POINTS = 100;
 
 // ── What is sent of the frames ──
 
+/** How much of a processor this process took since it was last asked, in percent: 100 is one whole core. */
+let cpu = process.cpuUsage(), cpuAt = performance.now();
+function load() {
+  const now = performance.now(), used = process.cpuUsage(cpu), share = now - cpuAt > 200 ? (used.user + used.system) / 10 / (now - cpuAt) : null;
+  if (share !== null) { cpu = process.cpuUsage(); cpuAt = now; }
+  return share;
+}
 /** Gathers frames and sends them a few times a second: services/ml/frames.js says in what shape. The curves get the values of all. */
 class Batch {
   /** frameBytes: how large the frames of one event may be when each of them is sent, 0 when nobody watches. */
@@ -35,8 +42,8 @@ class Batch {
   }
   fewer(most) { const step = (this.points.length - 1) / (most - 1); return Array.from({ length: most }, (_, i) => this.points[Math.round(i * step)]); }
   flush(last = false) {
-    const points = this.points.length > MOST_POINTS ? this.fewer(MOST_POINTS) : this.points, memory = process.memoryUsage.rss();
-    for (const part of this.all.take(last)) send({ type: 'progress', points: plain(points), ...part, memory });
+    const points = this.points.length > MOST_POINTS ? this.fewer(MOST_POINTS) : this.points, memory = process.memoryUsage.rss(), share = load();
+    for (const part of this.all.take(last)) send({ type: 'progress', points: plain(points), ...part, memory, load: share });
     Object.assign(this, { points: [], sent: performance.now() });
   }
 }
@@ -69,9 +76,9 @@ const plainState = (v) => (ArrayBuffer.isView(v) ? Array.from(v) : Array.isArray
 
 async function whole(model) {
   const { runModel } = await import('../services/ml/shared/core/run.js');
-  const data = await numbers(job.data), look = job.look && (data?.n ?? 0) * (data?.d ?? 0) <= job.lookCells, frames = new Batch(look ? job.frameBytes : 0);
+  const since = performance.now(), data = await numbers(job.data), look = job.look && (data?.n ?? 0) * (data?.d ?? 0) <= job.lookCells, frames = new Batch(look ? job.frameBytes : 0);
   if (stopped) return end({ type: 'failed', code: 'FAILED' });
-  await send({ type: 'ready', rows: data?.n ?? 0, features: data?.d ?? 0 });
+  await send({ type: 'ready', rows: data?.n ?? 0, features: data?.d ?? 0, bytes: (data?.X?.byteLength ?? 0) + (data?.y?.byteLength ?? 0), ms: Math.round(performance.now() - since) });
   run = runModel(model, { data, params: job.params, way: job.way, seed: job.seed, look, budget: job.budget });
   for await (const frame of run) frames.add(frame);
   frames.flush(true);

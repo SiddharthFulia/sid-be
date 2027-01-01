@@ -20,7 +20,8 @@ test('a model without data: the order, its events one after the other, its resul
   assert.deepEqual(end.curves, { step: Array.from({ length: 12 }, (_, i) => i + 1), loss: end.curves.loss });
   const kept = ears.events.filter((e) => e.seq);
   assert.deepEqual(kept.map((e) => e.seq), kept.map((_, i) => i + 1));
-  assert.deepEqual([kept[0].type, kept[1].type, kept.at(-1).type], ['run.queued', 'run.started', 'run.done']);
+  const told = kept.filter((e) => e.type !== 'run.log');               // its log has tests of its own (facts.test.mjs)
+  assert.deepEqual([told[0].type, told[1].type, told.at(-1).type], ['run.queued', 'run.started', 'run.done']);
   assert.deepEqual(kept.filter((e) => e.type === 'run.progress').flatMap((e) => e.points.map((p) => p.step)), end.curves.step);
   assert.equal(kept.at(-1).run.modelId, end.modelId);
 
@@ -106,7 +107,7 @@ test('stopped: the page hears it at once, and what was learned comes with its sc
 });
 test('one that does not listen is ended after five seconds, and the next one was told so', async () => {
   const me = browser(), next = browser(), { id } = await me.order({ model: 'test-bad', way: 'hang' });
-  await until('it works', async () => (await me.run(id)).curves?.loss?.length || (await me.run(id)).status === 'running' && lanes.server.jobs[0]?.step === 0 && lanes.server.jobs[0].diary.seq > 2);
+  await until('it works', async () => (await me.run(id)).curves?.loss?.length || (await me.run(id)).status === 'running' && lanes.server.jobs[0]?.step === 0 && lanes.server.jobs[0].written > 0);
   const two = await next.slow({ steps: 2, ms: 1 }), before = (await next.run(two.id)).estimateMs, t = performance.now();
   await me.post(`/runs/${id}/stop`); await me.post(`/runs/${id}/stop`);
   const { estimateMs } = await next.run(two.id);
@@ -122,7 +123,7 @@ test('deleted while it is stopping, by itself or with its account: no five secon
   for (const [what, end] of [['the run', (me, id) => me.del(`/runs/${id}`)], ['the account', (me) => me.ask('DELETE', '/player/me', { password: PASS })]]) {
     const me = browser(), next = browser(); if (what === 'the account') await me.join('stopping1');
     const { id } = await me.order({ model: 'test-bad', way: 'hang' });
-    await until('it works', () => lanes.server.jobs[0]?.run.id === id && lanes.server.jobs[0].diary.seq > 2);
+    await until('it works', () => lanes.server.jobs[0]?.run.id === id && lanes.server.jobs[0].written > 0);
     const two = await next.slow({ steps: 2, ms: 1 });
     await me.post(`/runs/${id}/stop`);
     const t = performance.now(), gone = await end(me, id);
@@ -137,7 +138,7 @@ test('too much memory while it is stopping: ended by the limit, not by the five 
   for (let i = 0, in_time = false; !in_time; i++) {
     assert.ok(i < 8, 'the stop never came before the limit');
     const me = browser(), { id } = await me.order({ model: 'test-bad', way: 'deafBuffers' });
-    await until('it works', () => !lanes.server.jobs.length || (lanes.server.jobs[0].run.id === id && lanes.server.jobs[0].diary.seq > 2));
+    await until('it works', () => !lanes.server.jobs.length || (lanes.server.jobs[0].run.id === id && lanes.server.jobs[0].written > 0));
     const t = performance.now(), told = await me.post(`/runs/${id}/stop`), run = await me.ends(id);
     in_time = told.data?.run?.stopping === true;
     if (!in_time) continue;

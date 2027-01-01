@@ -8,6 +8,7 @@ import { allowance, assertMayRun, assertRoom, takeBytes, takePieceBytes, takeRun
 import { DAY, LIMITS } from './config.js';
 import { MlError, invalid, notFound } from './errors.js';
 import { card } from './card.js';
+import { logLine } from './facts.js';
 import { takePiece } from './feed.js';
 import { idIn, nextOf, pageIn, slugIn } from './input.js';
 import { close } from './job.js';
@@ -84,7 +85,9 @@ export async function create(who, order) {
     if (data.kind === 'dataset') { datasetOf(owner, data.row.id); q.useDataset.run({ id: data.row.id, owner, endsAt: endsAt(owner) }); }
     takeRun(who);
     const run = addRun(id, { ...plan, owner, ipHash: ip, request: order.request, name: order.name, seed: order.seed, print: data.kind === 'file' ? printOf(data.print) : null }, input && { head: input.head, bytes: input.body.length });
-    note(new Diary(run.id), 'run.queued', { ...lanes[lane].placeOf(run.id), where: lane, why: 'new' });
+    const diary = new Diary(run.id);
+    note(diary, 'run.queued', { ...lanes[lane].placeOf(run.id), where: lane, why: 'new' });
+    logLine(diary, 'ordered', { where: lane, auto: false });
     lookSoon();
     return shown(run);
   });
@@ -180,6 +183,7 @@ export async function move(who, id, where) {
   const diary = new Diary(id);
   dropEvents(id, diary.seq).catch((err) => logger.warn('Machine learning: the old curves of a run that was moved stay until it begins', err.code ?? err.message));
   note(diary, 'run.queued', { ...lanes[where].placeOf(id), where, why: 'moved' });
+  logLine(diary, 'moved', { from: run.lane, to: where });
   look();
   return again(who, id);
 }

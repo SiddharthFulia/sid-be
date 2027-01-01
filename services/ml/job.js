@@ -6,7 +6,9 @@ import logger from '../../helpers/logger.js';
 import { LIMITS, PIECES } from './config.js';
 import { Curves } from './curves.js';
 import { ENDS } from './errors.js';
+import { Log, lastLines } from './facts.js';
 import { addTime, roomLeft, timeLeft } from './limits.js';
+import { headAndRest } from './pack.js';
 import { afterRun } from './pictures.js';
 import { tables } from './schema.js';
 import { Diary, addModel, dropEvents, dropGiven, endsAt, eventsAfter, inOne, modelIdOf, newId, showRun, sizeOf, wipeSoon, withLarge } from './store.js';
@@ -17,10 +19,10 @@ import { asJson } from './thin.js';
 const day = (at = Date.now()) => new Date(at).toISOString().slice(0, 10);
 const PAUSES = new Set(['late', 'away', 'visitor', 'time', 'card']);
 
-/** The last line of a run, from wherever it ends. Everything a visitor may still ask for is in place before the event goes out. state: { id, bytes } of the trained model, which is written already. */
-export function close(run, { status, code = null, note: why = null, early = null, result = null, curves = null, state = null, tooLarge = false, scores = null, step = run.step, ms = run.ms, memory = run.memory, temperature = run.temperature, diary = new Diary(run.id) }) {
+/** The last line of a run, from wherever it ends. Everything a visitor may still ask for is in place before the event goes out. state: { id, bytes } of the trained model, which is written already. log: of its turn (facts.js). tested: on so many rows. */
+export function close(run, { status, code = null, note: why = null, early = null, result = null, curves = null, state = null, tooLarge = false, scores = null, step = run.step, ms = run.ms, memory = run.memory, temperature = run.temperature, diary = new Diary(run.id), log = null, tested = 0 }) {
   const { q, p } = tables(), at = Date.now();
-  if (!q.runById.get({ id: run.id })) return;                            // deleted while its model was written
+  if (!q.runById.get({ id: run.id })) { log?.take(); return; }           // deleted while its model was written
   let notKept = tooLarge ? 'TOO_LARGE' : null;
   dropGiven(run.id);
   p.setResult.run({ id: run.id, result, curves: curves && JSON.stringify(curves), note: why });
@@ -32,6 +34,7 @@ export function close(run, { status, code = null, note: why = null, early = null
     q.finish.run({ id: run.id, status, code, early, scores: scores && JSON.stringify(scores), step, ms: Math.round(ms), memory: Math.round(memory ?? 0), temperature: temperature ?? null, bytes: sizeOf(run.id), at, endsAt: endsAt(run.owner, at) });
     q.addDay.run({ day: day(at), model: run.model, lane: run.lane, ending: code ?? status, ms: Math.round(ms), waitedMs: Math.max(0, (run.startedAt ?? at) - run.createdAt), memory: Math.round(memory ?? 0), temperature: temperature ?? null });
   });
+  lastLines(diary, log, { status, ms, code: code ?? early, tested, saved: state && !notKept ? state.bytes : 0 });
   const line = q.runById.get({ id: run.id }), shown = showRun(line, { modelId: modelIdOf(line) });
   if (status === 'failed') note(diary, 'run.failed', { run: shown, code, message: why ?? ENDS[code] ?? ENDS.FAILED });
   else note(diary, `run.${status}`, { run: shown, result: result ? JSON.parse(result) : null, ...(notKept && { notKept }) });
@@ -45,6 +48,7 @@ export class Job {
     Object.assign(this, { lane, run, numbers, window, hand: null, ended: false, leaving: null, stopping: false, asking: null, waitingSince: null, learned: [], given: null });
     Object.assign(this, { before: run.ms, since: Date.now(), diary: new Diary(run.id), curves: new Curves(), written: 0, feedAt: 0, fresh: 0, took: 0, lates: run.late });
     Object.assign(this, { memory: run.memory, temperature: run.temperature, step: run.step, goesOn: run.kind === 'file' && run.pass + run.part > 0 });
+    this.log = new Log(this.diary);
     if (this.goesOn || adopted || run.attempt > 1) this.remember(this.goesOn || adopted);
     if (window) { window.changed = () => this.moved(); window.resize(PIECES.windowBytes); }
   }
@@ -57,19 +61,23 @@ export class Job {
   /** After a pause or a restart the curves go on: their points stand in the events. One that begins anew leaves them behind. */
   remember(goesOn) {
     if (!goesOn) { const { diary } = this, { bytes } = diary; diary.bytes = 0; dropEvents(this.run.id, diary.seq).catch((err) => { diary.bytes += bytes; logger.warn('Machine learning: the events of a run that begins anew could not be cleared', err.code ?? err.message); }); return; }
-    for (let after = 0, list; (list = eventsAfter(this.run.id, after)).length; after = list.at(-1).seq) for (const e of list) if (e.type === 'run.progress') { try { this.curves.add(JSON.parse(e.body).points); } catch { /* one picture less */ } }
+    for (let after = 0, list; (list = eventsAfter(this.run.id, after)).length; after = list.at(-1).seq) for (const e of list) if (e.type === 'run.progress') { try { const was = JSON.parse(e.body); this.curves.add(was.points); this.log.knew(was); } catch { /* one picture less */ } }
   }
-  started({ rows = this.run.rows, features = this.run.columns } = {}) {
+  /** bytes, ms: of its numbers in memory, and how long it took to get them there. */
+  started({ rows = this.run.rows, features = this.run.columns, bytes = 0, ms = null } = {}) {
     if (this.ended) return;
+    if (bytes > 0) this.log.add('loaded', { rows, columns: features, bytes, ms });
     note(this.diary, 'run.started', { attempt: this.run.attempt, goesOn: this.goesOn, rows, features });
     if (this.window) this.feed();
   }
-  progress({ phase = null, step = 0, of = 0, points = [], memory = 0, temperature = null, frames, views, say: words, eq, put }) {
+  progress({ phase = null, step = 0, of = 0, points = [], memory = 0, temperature = null, load = null, frames, views, say: words, eq, put }) {
     if (this.ended) return;
     this.curves.add(points);
     this.step = step;
     this.memory = Math.max(this.memory ?? 0, memory || 0);
     if (Number.isFinite(temperature)) this.temperature = Math.max(this.temperature ?? -99, temperature);
+    this.log.steps({ step, of, phase, frames, points });
+    this.log.use({ memory, temperature, load });
     const pieces = this.learned.splice(0);
     note(this.diary, 'run.progress', { phase, step, of, ...(frames && { frames }), ...(words && { say: words }), ...(eq && { eq }), ...(put && { put }), points, ...(views && { views }), ...(pieces.length && { pieces }), ms: Math.round(this.ms()), memory: Math.round(memory || 0), ...(Number.isFinite(temperature) && { temperature }) });
     if (Date.now() - this.written < 2000) return;                        // the line in the big database: not with each event
@@ -99,10 +107,12 @@ export class Job {
       this.feed();
     });
   }
-  hold(k, pack) { this.took += 1; this.given = { k, pack: this.lane.resends ? pack : null }; if (!this.lane.resends) this.given = null; this.last = k; return pack; }
+  hold(k, pack) { this.took += 1; this.held = { rows: headAndRest(pack, PIECES.headBytes).head.n, bytes: pack.length }; this.given = { k, pack: this.lane.resends ? pack : null }; if (!this.lane.resends) this.given = null; this.last = k; return pack; }
   learnedTo(k) {
     if (this.last === undefined || k <= this.last) return;
-    this.learned.push(this.window.pair(this.last));
+    const [pass, part] = this.window.pair(this.last);
+    this.learned.push([pass, part]);
+    this.log.piece({ pass: pass + 1, passes: this.run.passes, part: part + 1, parts: this.run.parts, ...this.held });
     if (this.learned.length > 64) this.learned.shift();
     this.fresh += 1;
     if (this.fresh >= PIECES.forgiven) this.lates = 0;
@@ -179,6 +189,7 @@ export class Job {
       Object.assign(this.run, { pass, part });
       q.kept.run({ id, pass, part, bytes: sizeOf(id) });
       if (before) wipeSoon([['keeps', before.file]]);
+      this.log.add('kept', { bytes: body.length });
       return true;
     } catch (err) { logger.warn('Machine learning: a run could not be kept', err.code ?? err.message); return false; }
   }
@@ -200,12 +211,13 @@ export class Job {
     if (!this.over(this.file)) return;
     const { q } = tables(), { id } = this.run, at = Date.now(), [step, ms] = this.file ? [this.step, Math.round(this.before)] : [0, 0];
     q.progress.run({ id, phase: null, step, steps: this.run.steps, ms, memory: Math.round(this.memory ?? 0), temperature: this.temperature ?? null });
-    const late = why === 'late' ? this.lates + 1 : this.lates;
+    const late = why === 'late' ? this.lates + 1 : this.lates, said = why === 'slow' ? 'late' : why;
+    this.log.gave(said);
     if (PAUSES.has(why) && (why !== 'late' || late >= PIECES.lates)) { this.lane.pause(this.run, why, this.diary); if (this.window) this.lane.close(id, this.window); } else {
       // After a restart of the server, or when that was too busy to begin, it has the place it had. Everybody else goes to the end.
       const back = why === 'restart' || why === 'busy';
       q.again.run({ id, at: back ? this.run.queuedAt : at, late, attempt: back ? this.run.attempt : 0, pauses: back ? 0 : 1 });
-      note(this.diary, 'run.queued', { ...this.lane.placeOf(id), where: this.lane.name, why: why === 'slow' ? 'late' : why });
+      note(this.diary, 'run.queued', { ...this.lane.placeOf(id), where: this.lane.name, why: said });
       if (this.window) { this.window.changed = null; this.window.resize(PIECES.aheadBytes); this.window.back([this.run.pass, this.run.part]); this.lane.hand(id, this.window); }
     }
     this.lane.free(this);
@@ -214,7 +226,7 @@ export class Job {
     if (!this.over()) return;
     this.window?.close();
     let written = false;
-    const last = (more) => { written = true; close(this.run, { curves: this.curves.shown(), step: this.step, ms: this.before, memory: this.memory, temperature: this.temperature, diary: this.diary, ...how, ...more }); };
+    const last = (more) => { written = true; close(this.run, { curves: this.curves.shown(), step: this.step, ms: this.before, memory: this.memory, temperature: this.temperature, diary: this.diary, log: this.log, ...how, ...more }); };
     try {
       // When its model can't be written a run still has its result.
       if (model) await withLarge('states', model, (id) => last({ state: { id, bytes: model.length } })).catch((err) => { if (written) throw err; logger.warn('Machine learning: a trained model could not be kept', err.code ?? err.message); });
@@ -226,13 +238,14 @@ export class Job {
   done({ result, state = null, tooLarge = false }) {
     const scores = result.scores ? { test: result.scores.test ?? null, train: result.scores.train ?? null } : null;
     const user = this.stopping || result.stopped === 'user';
+    if (this.file && !this.ended && !user && !result.stopped && this.last !== undefined) this.learnedTo(this.last + 1);    // nobody asks for one after the last
     // Kept beside the result, because a list of runs must not read all their results for it: 50 large ones take 200 ms.
     const early = !user && ['time', 'memory'].includes(result.stopped) ? result.stopped : null;
-    return this.end({ status: user ? 'stopped' : 'done', early, result: asJson(result, LIMITS.resultBytes), model: state, tooLarge, scores });
+    return this.end({ status: user ? 'stopped' : 'done', early, result: asJson(result, LIMITS.resultBytes), model: state, tooLarge, scores, tested: result.held?.rows ?? 0 });
   }
   /** note: a sentence that may be shown, only for UNFIT. */
   failed(code, words = null) { if (this.stopping) this.end({ status: 'stopped' }); else this.end({ status: 'failed', code: ENDS[code] ? code : 'FAILED', note: code === 'UNFIT' && words ? String(words).slice(0, 300) : null }); }
   stopped() { this.end({ status: 'stopped' }); }
   /** The run was deleted: nothing of it is written down any more. */
-  gone() { if (this.over()) { this.window?.close(); this.lane.free(this); } }
+  gone() { if (this.over()) { this.log.take(); this.window?.close(); this.lane.free(this); } }
 }

@@ -4,6 +4,7 @@ import logger from '../../helpers/logger.js';
 import { emptyLog } from '../overwriting.js';
 import { adoptRunning } from './card.js';
 import { DAY, PIECES, SERVER } from './config.js';
+import { logLine } from './facts.js';
 import { close } from './job.js';
 import { closeServer, restServer } from './lane.js';
 import { closeLanes, lanes, look } from './line.js';
@@ -19,7 +20,9 @@ function recover() {
     if (run.why === 'stop') { close(run, { status: 'stopped' }); continue; }
     if (run.attempt >= (run.kind === 'file' ? PIECES.attempts : SERVER.attempts)) { close(run, { status: 'failed', code: 'INTERRUPTED' }); continue; }
     q.again.run({ id: run.id, at: run.queuedAt, late: run.late, attempt: run.attempt, pauses: 0 });
-    note(new Diary(run.id), 'run.queued', { ...lanes.server.placeOf(run.id), where: 'server', why: 'restart' });
+    const diary = new Diary(run.id);
+    logLine(diary, 'gave', { why: 'restart' });
+    note(diary, 'run.queued', { ...lanes.server.placeOf(run.id), where: 'server', why: 'restart' });
   }
   for (const lane of Object.values(lanes)) for (const run of lane.rows()) q.setStatus.run({ id: run.id, from: 'feeding', status: 'queued' });
   adoptRunning();
