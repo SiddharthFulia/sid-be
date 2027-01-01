@@ -112,7 +112,7 @@ test('a new name in the middle of a match does not get into its last sentence', 
 });
 
 test('while the rooms are being started the page still opens', async () => {
-  process.kill(S.pid(), 'SIGKILL');
+  S.endRooms();
   await S.until('the API knows', () => /next one starts/.test(S.log));
   const { http, data } = await ask('');
   assert.deepEqual([http, data], [200, { on: false, tick: null, limits: null, connections: 0, addresses: true, memory: 0, rooms: [] }]);
