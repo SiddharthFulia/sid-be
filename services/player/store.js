@@ -284,8 +284,9 @@ export const setCode = change(({ id, passHash, codeHash: was }, codeHash) => q.s
 export const setProfile = change((id, { name, bare, figure }, now) => { q.setProfile.run({ id, name, bare, figure, at: times(now).at }); return q.account.get(id); });
 
 // Its likes and its machine learning work go in the same transaction, so either all of an account is gone or nothing.
+// Its stars and runs of the algorithms section lie in another file: they go right after, or with the next start (services/algo/account.js).
 // The programs it ran lately lie in another file, and they go right after (services/judge/account.js).
-const drop = ({ id, bytes, results }) => { q.dropAccount.run(id); q.addTotals.run({ accounts: -1, bytes: -bytes, results: -results }); forgetPlayer(id); forgetAccount(id); forgetPrograms(id); };
+const drop = ({ id, bytes, results }) => { q.dropAccount.run(id); q.addTotals.run({ accounts: -1, bytes: -bytes, results: -results }); forgetPlayer(id); forgetAccount(id); forgetPrograms(id); forgetMarks(id); };
 const dropChecked = change(({ id, passHash }) => {
   if (!q.samePassword.get({ id, passHash })) return false;
   drop(q.account.get(id));
