@@ -3,11 +3,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:net'
-import { rmSync } from 'node:fs'
+import { readFileSync, rmSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { _openRaw, check, open, state } from '../../../services/judge/room.js'
-import { LANGUAGES, findVersion, listLanguages } from '../../../services/judge/languages.js'
+import { LANGUAGES, commandsOf, findVersion, listLanguages } from '../../../services/judge/languages.js'
 import { once, skip } from './help.mjs'
 
 const INNER = '/opt/sid-judge/gvisor/runsc --root /state --network=none /home/someone/.sid-judge /sys/fs/cgroup/x /run/sid-judge.sock'
@@ -83,4 +83,17 @@ test('what the compilers and programs of every language say: no path of this ser
     assert.ok((await room.compile()).ok, lang); const { how } = await once(room); await room.close()
     assert.ok(how.end === 'signal' || how.code !== 0, lang); no(JSON.stringify(how), `${lang}, program`)
   }
+})
+
+test('the largest task in every language, in two rooms at once: both stay below what a room and all rooms may have', () => {
+  const at = (path) => readFileSync(new URL(`../../../${path}`, import.meta.url), 'utf8'), warden = at('services/judge/room/warden.py'), setup = at('scripts/judge-setup.sh')
+  const number = (text, what) => { const m = what.exec(text); assert.ok(m, String(what)); return Number(m[1]) }
+  const spare = number(warden, /^SPARE = (\d+)/m), behind = number(warden, /^BEHIND = (\d+) << 20/m), all = number(setup, /^MemoryMax=(3\d+)M$/m), one = number(setup, /^MemoryMax=(1\d+)M$/m)
+  // The empty program of every version needs less than 60 MB, and gVisor, bubblewrap and the warden together less than 120. Both are larger than anything measured.
+  const needs = (memory) => memory + (memory >> 5) + spare + behind + 120; let most = 0
+  for (const l of LANGUAGES) for (const v of l.versions) {
+    const c = commandsOf({ ...v, lang: l, base: { held: 60 << 20, rss: 0 } }, 512), room = Math.max(needs(c.run.memory), c.compile ? needs(c.compile.memory) : 0)
+    assert.ok(room < one, `${l.id}/${v.id}: a room needs ${room} MB of ${one}`); assert.ok(2 * room < all, `${l.id}/${v.id}: two rooms need ${2 * room} MB of ${all}`); most = Math.max(most, room)
+  }
+  console.log(`  the largest room has ${most} MB of ${one}, two of them ${2 * most} of ${all}`)
 })
