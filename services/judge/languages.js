@@ -13,17 +13,23 @@
 // own: MB the runtime needs for itself beside the memory of the program (a virtual machine and its compiler) ·
 // full: what the language says when its memory ran out, so that it is called that and not a crash.
 
+/** MB of stack for the first thread: three quarters of the memory, so that a call without an end is told as a full stack and not as full memory. */
+export const stackOf = (memory) => Math.max(8, Math.min(256, Math.floor(memory * 0.75)))
+
 const ENV = ['PATH=/usr/bin:/bin', 'HOME=/tmp', 'TMPDIR=/tmp', 'LANG=C.UTF-8', 'LC_ALL=C.UTF-8', 'ONLINE_JUDGE=1']
 const GNU = '/usr/bin/aarch64-linux-gnu-'
 
+// A processor of this kind answers 0 to a division by zero. Every other judge ends the program there, so the compiler puts that in: a trap (SIGTRAP).
+// -pipe and -static don't matter for the prepared header of the setup, everything else has to be the same there (HEADER in judge-setup.sh).
+const ZERO = (gcc) => ['-fsanitize=integer-divide-by-zero', gcc < 13 ? '-fsanitize-undefined-trap-on-error' : '-fsanitize-trap=integer-divide-by-zero']
 const c = (gcc, std, flag) => ({
   id: `gcc${gcc}-${std}`, name: `GCC ${gcc}`, standard: `C${std}`, needs: [`gcc${gcc}`],
-  compile: [`${GNU}gcc-${gcc}`, `-std=${flag || 'gnu' + std}`, '-O2', '-static', '-s', '-pipe', '-w', '-DONLINE_JUDGE', 'main.c', '-o', 'main', '-lm'],
+  compile: [`${GNU}gcc-${gcc}`, `-std=${flag || 'gnu' + std}`, '-O2', '-static', '-s', '-pipe', '-w', '-DONLINE_JUDGE', ...ZERO(gcc), 'main.c', '-o', 'main', '-lm'],
   run: () => ['/box/main'],
 })
 const cpp = (gcc, std, flag) => ({
   id: `gcc${gcc}-${std}`, name: `GCC ${gcc}`, standard: `C++${std}`, needs: [`gcc${gcc}`],
-  compile: [`${GNU}g++-${gcc}`, `-std=${flag || 'gnu++' + std}`, '-O2', '-static', '-s', '-pipe', '-w', '-DONLINE_JUDGE', 'main.cpp', '-o', 'main', '-lm'],
+  compile: [`${GNU}g++-${gcc}`, `-std=${flag || 'gnu++' + std}`, '-O2', '-static', '-s', '-pipe', '-w', '-DONLINE_JUDGE', ...ZERO(gcc), 'main.cpp', '-o', 'main', '-lm'],
   run: () => ['/box/main'],
 })
 
@@ -47,7 +53,7 @@ const CHECK = 'import glob,sys\nfor f in sorted(glob.glob("/box/*.py")):\n  try:
 const node = (v) => ({
   id: String(v), name: `Node.js ${v}`, needs: [`node${v}`],
   compile: [`/lang/node${v}/bin/node`, '--check', 'main.js'],
-  run: (memory) => [`/lang/node${v}/bin/node`, `--max-old-space-size=${memory}`, '--stack-size=63000', '/box/main.js'],
+  run: (memory) => [`/lang/node${v}/bin/node`, `--max-old-space-size=${memory}`, `--stack-size=${Math.min(63000, Math.floor(stackOf(memory) * 1024 * 0.85))}`, '/box/main.js'],
 })
 
 const ts = (v, tsc) => ({
@@ -120,8 +126,8 @@ export function commandsOf(v, memory = 256) {
   const l = v.lang
   const env = [...ENV, ...(l.id === 'csharp' ? DOTNET : [])]
   return {
-    compile: v.compile ? { argv: v.compile, env, memory: l.memory, cpuMs: l.timeMs, wallMs: l.timeMs * 3, processes: Math.max(64, l.processes) } : null,
-    run: { argv: v.run(memory), env: [...ENV, ...(v.env ? v.env(memory) : [])], memory: memory + (v.own ?? l.own), processes: l.processes },
+    compile: v.compile ? { argv: v.compile, env, memory: l.memory, cpuMs: l.timeMs, wallMs: l.timeMs * 3, processes: Math.max(64, l.processes), stack: 256 } : null,
+    run: { argv: v.run(memory), env: [...ENV, ...(v.env ? v.env(memory) : [])], memory: memory + (v.own ?? l.own), processes: l.processes, stack: stackOf(memory) },
   }
 }
 
