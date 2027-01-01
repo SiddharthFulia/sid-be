@@ -27,9 +27,11 @@ const c = (gcc, std, flag) => ({
   compile: [`${GNU}gcc-${gcc}`, `-std=${flag || 'gnu' + std}`, '-O2', '-static', '-s', '-pipe', '-w', '-DONLINE_JUDGE', ...ZERO(gcc), 'main.c', '-o', 'main', '-lm'],
   run: () => ['/box/main'],
 })
+// Not static, though other judges have it so: to put the whole library of C++ into every program took the linker half a second, a third of the compiling.
+// The program finds the library in the room instead.
 const cpp = (gcc, std, flag) => ({
   id: `gcc${gcc}-${std}`, name: `GCC ${gcc}`, standard: `C++${std}`, needs: [`gcc${gcc}`],
-  compile: [`${GNU}g++-${gcc}`, `-std=${flag || 'gnu++' + std}`, '-O2', '-static', '-s', '-pipe', '-w', '-DONLINE_JUDGE', ...ZERO(gcc), 'main.cpp', '-o', 'main', '-lm'],
+  compile: [`${GNU}g++-${gcc}`, `-std=${flag || 'gnu++' + std}`, '-O2', '-s', '-pipe', '-w', '-DONLINE_JUDGE', ...ZERO(gcc), 'main.cpp', '-o', 'main', '-lm'],
   run: () => ['/box/main'],
 })
 

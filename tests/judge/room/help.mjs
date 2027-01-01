@@ -22,6 +22,17 @@ export async function run({ lang = 'python', version, code, files = {}, input = 
   } finally { await room.close() }
 }
 
+// How exactly the memory of a program is known, measured on GitHub's computers on 1 January 2027. Mostly to 3 MB for C, C++, Rust, Go and Python, but now and
+// then up to 9 MB too little: a program probably uses again what stood in its room already, and that was taken off as not its own. So 10 MB less is right.
+// The large runtimes take and give back as they like: Kotlin was told 11 MB too little twice, so 15 MB less is right there, and they really hold more than the
+// program asked for until they sweep: 100 MB in JavaScript were 119 to 127 in sixteen programs, 50 MB were 60 to 64 and once 79. So up to 35 MB more is right.
+// `v` is a version with the reserve of its language.
+export const near = (bytes, mb, v) => {
+  const large = v.reserve > 16, less = large ? 15 : 10, more = !large ? 5 : mb ? 35 : 10
+  return bytes >= (mb - less) * (1 << 20) && bytes <= (mb + more) * (1 << 20)
+}
+export const versionOf = (lang, id) => ({ reserve: lang.reserve, ...lang.versions.find((v) => v.id === id) })
+
 /** One more run in an open room. */
 export async function once(room, { input = '', memory = 256, cpuMs = 5000, wallMs = 15000, outputBytes = 1 << 20 } = {}) {
   const parts = []

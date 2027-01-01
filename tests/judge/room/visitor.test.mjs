@@ -8,7 +8,7 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { _openRaw, check, open, state } from '../../../services/judge/room.js'
 import { LANGUAGES, commandsOf, findVersion, listLanguages } from '../../../services/judge/languages.js'
-import { once, skip } from './help.mjs'
+import { once, skip, wait } from './help.mjs'
 
 const INNER = '/opt/sid-judge/gvisor/runsc --root /state --network=none /home/someone/.sid-judge /sys/fs/cgroup/x /run/sid-judge.sock'
 const SERVER = /\/(opt|home|root|run|sys|etc|var|state|bundle|gvisor|room)\b|runsc|bwrap|sid-judge|--[a-z]+=|[A-Z]:\\/
@@ -63,6 +63,34 @@ test('a room that breaks while it compiles or runs: "broken", without the reason
     const how = await room.start(limits).done; clean(how, 'run'); assert.equal(how.end, 'broken'); assert.ok(how.detail)
     const again = room.start(limits); clean(await again.done, 'after it'); clean(await again.usage(), 'usage'); await room.close()
   }
+})
+
+// systemd lets a fixed number of wardens in and turns away whoever comes after them. A warden that is still clearing up counts as well.
+test('rooms opened and closed faster than their wardens leave: never more than four at once, and nobody is turned away', async (t) => {
+  let now = 0, most = 0, hear = 0
+  const path = process.platform === 'win32' ? 4266 : join(tmpdir(), `judge-slow-${process.pid}.sock`)      // a pipe of Windows can't be closed on one side only
+  // It answers after a while, and hangs up 60 ms after the other side did. The last one never does.
+  const server = createServer({ allowHalfOpen: true }, (s) => {
+    now++; most = Math.max(most, now); let asked = false; s.on('error', () => {}); s.on('close', () => now--)
+    s.on('data', () => { if (asked) return; asked = true; setTimeout(() => { const b = Buffer.from(JSON.stringify(ready[1])), h = Buffer.alloc(5); h.write('r'); h.writeUInt32BE(b.length, 1); s.write(Buffer.concat([h, b])) }, 20) })
+    s.on('end', () => { hear++; if (!server.stuck) setTimeout(() => s.end(), 60) })
+  })
+  await new Promise((yes) => server.listen(path, yes)); t.after(() => { server.close(); if (process.platform !== 'win32') rmSync(path, { force: true }) })
+  const there = async (n) => { for (let i = 0; i < 100 && now !== n; i++) await wait(10); assert.equal(now, n) }      // this side hears of the end a moment later
+  const one = (signal) => _openRaw({ socket: path, v: findVersion('cpp'), files: {}, signal })
+  const all = await Promise.all(Array.from({ length: 12 }, async () => { const room = await one(); await room.close(); return room }))
+  assert.equal(most, 4)
+  await Promise.all(all.map((r) => r.gone)); assert.equal(hear, 12); await there(0)
+  // Taken back while it opens, one after the other: each of them still has a warden for a moment.
+  most = 0; for (let i = 0; i < 18; i++) { const stop = new AbortController(), room = one(stop.signal).catch((e) => e); setTimeout(() => stop.abort(new Error('taken back')), 2); assert.equal((await room).message, 'taken back') }
+  const next = await one(); assert.ok(most <= 4, `${most} at once`); await next.close(); await next.gone
+  // Taken back while it waits for a place: the place goes to somebody else.
+  const four = await Promise.all([one(), one(), one(), one()]), stop = new AbortController(), fifth = one(stop.signal).catch((e) => e), sixth = one()
+  stop.abort(new Error('taken back')); assert.equal((await fifth).message, 'taken back'); await four[0].close(); const last = await sixth; await there(4)
+  for (const r of [...four, last]) await r.close(); await Promise.all([...four, last].map((r) => r.gone)); await there(0)
+  // A warden that never hangs up is left behind after five seconds, and its place is free again.
+  server.stuck = true; const odd = await one(), from = Date.now(); await odd.close(); await odd.gone; assert.ok(Date.now() - from >= 4900 && Date.now() - from < 7000)
+  server.stuck = false; for (const r of await Promise.all([one(), one(), one(), one()])) { await r.close(); await r.gone }
 })
 
 test('the state for the page and the list of languages: no path', async () => {

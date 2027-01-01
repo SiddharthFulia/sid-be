@@ -44,11 +44,23 @@ the setup). After 90 days without a look at that list, no room opens.
   from the server's kernel by the warden. Nothing that comes out of a room is believed.
 - gVisor keeps the memory of a program in one file in memory, and that is what counts (`shmem`). gVisor's own heap (`anon`) is left out: it grows by about
   8 MB and falls again, whatever the program does, so the same program would be told 8 MB more or less from room to room. The limit of the kernel holds both.
+- Counted is everything the room holds, less what the same version held with an empty program when the setup measured it. Counting only from the opening
+  looks the same and was wrong in some rooms: 8 MB that stand in every room are sometimes there at that moment already and mostly a little later, and then
+  the program was told 8 MB too little. That was not all of it, see the next line.
+- **The number can be about 10 MB too small.** Mostly it is right to 3 MB. Now and then a program that holds 50 MB is told 41 or 42, in Kotlin 40, probably
+  because it uses again what stood in its room already, and that was taken off as not its own. The reason isn't proven. For C, C++, Rust, Go and Python the
+  end of a process also brings gVisor's own count, so the number for a whole press is better there than the one of a single test. Java, Kotlin, JavaScript
+  and TypeScript really hold more than a program asked for until they sweep, 100 MB in JavaScript were 119 to 127. `near` in `tests/judge/room/help.mjs`
+  says how far off is still right.
+- So a limit of 256 MB is none to the megabyte: a program may get about 10 MB more, and its language's `reserve` on top (0 in C, C++ and Rust, 16 in Go and
+  Python, 48 to 64 in PyPy, JavaScript, TypeScript and C#; Java and Kotlin have 256, but their heap ends at the limit). The server is in no danger by that,
+  the limits of the room and of all rooms together are the kernel's own and don't come from this number.
 - Why the smaller one: every system call of a program goes to gVisor and back. On one processor core that is two changes of process, about 30 µs, and
   printing one line is one system call in Java, Go, Rust, C#, JavaScript and with `endl`. With two cores both sides wait busily for each other and it takes
   5 µs, but the processor time counts both. So a room has two cores, the clock is right when nobody else is there, and the processor time when somebody is.
   A program that works in two threads gets twice the work into the same limit by that. `totalCpuMs` tells all of it.
-- One room 1800 MB, all rooms 3500 MB, at most four at once, each on two processor cores of its own as long as there are enough. On a server with two cores
+- One room 1800 MB, all rooms 3500 MB, at most four at once (a fifth waits for a place in `room.js`, and a room that is closed
+  counts until its warden is gone), each on two processor cores of its own as long as there are enough. On a server with two cores
   they share both.
 - The memory of a task belongs to the visitor's program alone. What the empty program of a version holds is measured by the setup (`base`), comes on top of
   the limit and is taken off from what is told. Runtimes get a `reserve` behind it (`languages.js`), because they grow while they run.
