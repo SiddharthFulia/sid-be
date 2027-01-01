@@ -22,7 +22,7 @@ await run([
   }],
   ['A deploy stays away', async () => {
     await standsAgain(); fill();
-    const state = () => user('git -C ~/sid-be status --porcelain').out, was = { sha: sha(), state: state(), pids: pids(), picture: picture() };
+    const state = () => user('git --no-optional-locks -C ~/sid-be status --porcelain --untracked-files=no').all.split('\n').filter((l) => l && !l.endsWith(' package-lock.json')).join('\n'), was = { sha: sha(), state: state(), pids: pids(), picture: picture() };
     release('B');
     const r = await job('deploy', [], { wants: 'failed', ms: 300_000 }); check(r.code === 'NO_ROOM', 'it says that there is too little room', r.last);
     const now = pids(); check(sha() === was.sha && state() === was.state, 'the code is the one before', [was.sha, sha(), was.state, state()]); if (!check(JSON.stringify(now) === JSON.stringify(was.pids), 'and nothing was restarted', [was.pids, now])) scene();

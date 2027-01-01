@@ -3,14 +3,18 @@
 // falls said last. What PM2 and the programs say goes to memory here, because on the disk there is no room for it.
 // Five minutes on purpose: the site held for a while the first time. It prints a line every second.
 //
-//   node alone.mjs <hand|systemd>     PM2 started by hand over SSH, or by systemd, which may start it again
+// What PM2 itself says went to memory in the first runs, and it stood all five minutes. So the second form leaves
+// its log on the full disk, as on the server, and lets the disk be emptied and filled again and again. What can't
+// be written then is read from the kernel.
+//
+//   node alone.mjs <hand|systemd>     PM2 started by hand over SSH and its log in memory, or by systemd and its log on the disk
 
 import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 import { APP, H, OURS, ask, check, freeBytes, healthy, logIn, look, openCare, ready, root, run, saved, savedIsWhole, say, sleep, user, who } from './stand.mjs';
 
 const mode = process.argv[2]; if (!['hand', 'systemd'].includes(mode)) throw new Error('hand or systemd');
-const SHM = '/dev/shm/care-logs', LOG = `${SHM}/pm2.log`, now = () => new Date().toISOString().slice(11, 19);
+const SHM = '/dev/shm/care-logs', LOG = mode === 'hand' ? `${SHM}/pm2.log` : `${H}/.pm2/pm2.log`, now = () => new Date().toISOString().slice(11, 19);
 const words = () => { const w = who(); return `PM2 ${w.pm2.length} [${w.pm2.join()}], ${Object.entries(w.site).map(([n, p]) => `${n} ${p.join('+')}`).join(', ') || 'nobody else'}`; };
 /** What PM2 would start after the machine was off, and whether PM2 is about to replace itself. */
 const list = () => { const size = (f) => { try { return fs.statSync(`${H}/.pm2/${f}`).size; } catch { return 'gone'; } }; return `list ${size('dump.pm2')} and ${size('dump.pm2.bak')} bytes${root("pgrep -af 'pm2 update$'").out.trim() ? ', pm2 update is at work' : ''}`; };
@@ -20,7 +24,7 @@ let fell = null, traces = null, ended = false;
 
 async function watch(seconds, { visits = false } = {}) {
   for (let i = 0; i < seconds; i += 1) {
-    const from = Date.now(); if (i % 10 === 0) fill();
+    const from = Date.now(); if (mode === 'systemd' && i % 20 === 10) { root(`rm -f ${H}/filler; : > ${LOG}`); fill(); } else if (i % 10 === 0) fill();
     if (visits && i % 10 === 5) { await logIn().catch(() => {}); await look(); await ask('GET', '/chess/matches/lobby/live', { token: null, careKey: null }); }
     const r = await ask('GET', '/health', { token: null, careKey: null, ms: 900 }), line = `${words()}, ${list()}`;
     console.log(`  ${now()} ${String(freeBytes()).padStart(9)} bytes free, health ${r.status || r.text}, ${line}`);
@@ -31,7 +35,7 @@ async function watch(seconds, { visits = false } = {}) {
 function lastWords() {
   const show = (title, line) => console.log(`--- ${title}\n${root(line).out.trimEnd()}`);
   show('PM2 said of a fault', `grep -n -A 14 -E 'global error|Resurrecting' ${LOG} | head -n 60 | cut -c1-260`); show('PM2 said last', `tail -n 45 ${LOG} | cut -c1-260`); show('the programs said', `tail -n 45 ${SHM}/programs.log | cut -c1-260`);
-  show('no room, signals and ends, as the kernel saw them', `grep -hE 'ENOSPC|exit_group|exited with|killed by|SIG(TERM|INT|KILL|PIPE|BUS|ABRT|SEGV|HUP)' ${SHM}/trace.* 2>/dev/null | tail -n 40 | cut -c1-220`);
+  show('no room, signals and ends, as the kernel saw them', `grep -hE 'ENOSPC|exit_group|exited with|killed by|SIG(TERM|INT|KILL|PIPE|BUS|ABRT|SEGV|HUP)' ${SHM}/trace.* 2>/dev/null | grep -v 'exited with 0' | tail -n 40 | cut -c1-420`);
   show('systemd', 'systemctl show pm2-ubuntu -p ActiveState,SubState,Result,ExecMainStatus,NRestarts; journalctl -u pm2-ubuntu --no-pager -o short-precise | tail -n 12 | cut -c1-200'); show('the kernel', "dmesg | grep -iE 'oom|killed process' | tail -n 5");
 }
 
@@ -39,12 +43,12 @@ await run([
   [`PM2, ${mode === 'hand' ? 'started by hand' : 'as a service of systemd'}`, async () => {
     root(`mkdir -p ${SHM} && chown ubuntu:ubuntu ${SHM}; command -v strace >/dev/null || apt-get install -y -q strace >/dev/null 2>&1`);
     if (mode === 'hand') { root('systemctl stop pm2-ubuntu; systemctl disable pm2-ubuntu'); user('pm2 kill >/dev/null'); user(`PM2_LOG_FILE_PATH=${LOG} pm2 resurrect >/dev/null`); }
-    else root(`mkdir -p /etc/systemd/system/pm2-ubuntu.service.d && printf '[Service]\\nEnvironment=PM2_LOG_FILE_PATH=${LOG}\\n' > /etc/systemd/system/pm2-ubuntu.service.d/log.conf && systemctl daemon-reload && systemctl restart pm2-ubuntu`);
+    else root('systemctl restart pm2-ubuntu');
     check(await healthy(), 'the API is there'); await sleep(4000); say(words());
-    check(whole(), 'everybody runs', words()); check(fs.existsSync(LOG) && fs.readFileSync(LOG, 'utf8').includes('New PM2 Daemon started'), 'PM2 writes its log to memory', root(`ls -la ${SHM}`).out);
-    spawn('sudo', ['-H', '-u', 'ubuntu', 'bash', '-c', `cd ~; . ~/.nvm/nvm.sh; exec pm2 logs --raw --lines 0 >> ${SHM}/programs.log 2>&1`], { stdio: 'ignore', detached: true }).unref();
+    check(whole(), 'everybody runs', words()); check(fs.existsSync(LOG) && fs.readFileSync(LOG, 'utf8').includes('New PM2 Daemon started'), `PM2 writes its log to ${LOG}`, root(`ls -la ${SHM}`).out);
+    user(`nohup pm2 logs --raw --lines 0 > ${SHM}/programs.log 2>&1 < /dev/null &`);
     const { pm2, site } = who(); traces = root('command -v strace').code === 0;
-    if (traces) spawn('strace', ['-f', '-tt', '-s', '120', '-e', 'trace=write,pwrite64,openat,ftruncate,fallocate,kill,exit_group', '-o', `${SHM}/trace.all`, ...[...pm2, ...(site['server.js'] ?? [])].flatMap((p) => ['-p', p])], { stdio: 'ignore', detached: true }).unref();
+    if (traces) spawn('strace', ['-f', '-tt', '-s', '300', '-e', 'trace=write,openat,ftruncate,kill,exit_group', '-o', `${SHM}/trace.all`, ...[...pm2, ...(site['server.js'] ?? [])].flatMap((p) => ['-p', p])], { stdio: 'ignore', detached: true }).unref();
     say('the kernel is asked too:', traces); await sleep(2000); check(whole(), 'and nobody minds being watched', words());
   }],
   ['Full, and nobody does anything', async () => { root(`rm -f ${H}/filler`); fill(); say(freeBytes(), 'bytes free'); await watch(170); }],
