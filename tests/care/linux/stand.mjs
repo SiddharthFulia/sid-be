@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
 
 export const H = '/home/ubuntu', APP = `${H}/sid-be`, API = 'http://127.0.0.1:4001/api';
-export const OURS = ['face-service', 'sid-be', 'sid-be-consumer', 'sid-be-editor'];
+export const OURS = ['face-service', 'sid-be', 'sid-be-consumer', 'sid-be-editor', 'sid-be-judge'];
 const { PASSWORD, MARK } = Object.fromEntries(fs.readFileSync('/root/care-test', 'utf8').trim().split('\n').map((l) => l.split('=')));
 export const sleep = (ms) => new Promise((done) => { setTimeout(done, ms); });
 
