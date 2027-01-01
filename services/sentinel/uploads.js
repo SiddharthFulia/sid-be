@@ -4,6 +4,9 @@
 //   uploads/sentinel/faces/<uuid>.<ext>      — enrolled face photos
 // Everything under a session dir is temp — the worker records + uploads
 // the durable artifacts to Cloudinary; the hourly sweeper reclaims disk.
+//
+// A video can have 4096 chunks and 2 GB, so what goes through all of them is
+// done in a thread (services/files/thread.js); the names of files are for everybody.
 
 import fs from 'fs';
 import path from 'path';
@@ -37,7 +40,7 @@ function safeVideoExt(filename) {
   return VIDEO_EXTS.has(ext) ? ext : '.mp4';
 }
 
-export function countChunks(sid) {
+function countChunks(sid) {
   try {
     return fs.readdirSync(chunksDir(sid)).filter(n => n.endsWith('.part')).length;
   } catch {
@@ -45,8 +48,8 @@ export function countChunks(sid) {
   }
 }
 
-/** What a session really takes on the disk, chunks that are still arriving included. */
-export const uploadedBytes = (sid) => dirBytes(sessionDir(sid));
+/** `bytes`: what a session really takes on the disk, chunks that are still arriving included. */
+export const uploaded = (sid) => ({ bytes: dirBytes(sessionDir(sid)), chunks: countChunks(sid), source: findSourceFile(sid) });
 
 export function findSourceFile(sid) {
   const dir = sessionDir(sid);

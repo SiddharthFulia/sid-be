@@ -10,12 +10,12 @@
 // sweepers and the keep-alive ticks.
 
 import logger from '../helpers/logger.js';
-import { sweepExpiredUploads } from '../services/sentinel/uploads.js';
+import { files } from '../services/files/thread.js';
 import { sweepStuckSessions } from '../services/sentinel/store.js';
 
-function run() {
+async function run() {
   try {
-    const dirs = sweepExpiredUploads(24 * 3600 * 1000);
+    const dirs = await files.run('sweepExpiredUploads', [24 * 3600 * 1000]);
     const sessions = sweepStuckSessions(24);
     if (dirs || sessions) {
       logger.info(`sentinel sweep: dirs=${dirs}, stuckSessions=${sessions}`);

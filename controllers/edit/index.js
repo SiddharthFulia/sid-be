@@ -35,6 +35,7 @@ import { cutOff } from "../../services/care/work/requests.js";
 import { program } from "../../services/care/work/programs.js";
 import { mayReadFile, signFileLink } from "../../services/auth/vault.js";
 import { listFor } from "../../services/auth/vaultOnly.js";
+import { files } from "../../services/files/thread.js";
 import { probeClip } from "../../services/ffmpeg/probe.js";
 import { endWhenStuck, inTurn } from "../../services/ffmpeg/turn.js";
 import { forgetOrder, place } from "../../services/queues/keys.js";
@@ -63,12 +64,13 @@ export const editUploadMiddleware = withRoom(upload.single("video"), { maxBytes:
 // ─── sidecar JSON metadata ────────────────────────────────────
 function sidecarPath(id) { return path.join(LIB_DIR, `${id}.json`); }
 
-function readSidecar(id) {
+async function readSidecar(id) {
   try {
-    return JSON.parse(fs.readFileSync(sidecarPath(id), "utf8"));
+    return JSON.parse(await fs.promises.readFile(sidecarPath(id), "utf8"));
   } catch { return null; }
 }
 
+/** Without a wait: it is a few hundred bytes, and written in one step with the key of the order (place). */
 function writeSidecar(id, data) {
   try { fs.writeFileSync(sidecarPath(id), JSON.stringify(data)); } catch (e) {
     logger.warn(`[edit] sidecar write failed for ${id}: ${e.message}`);
@@ -81,12 +83,17 @@ function links(m) {
   return { url: `/api/edit/file/${m.id}${m.ext || ".mp4"}${t}`, poster: `/api/edit/poster/${m.id}.jpg${t}` };
 }
 
-function findVideoFile(id) {
+async function findVideoFile(id) {
   for (const ext of VALID_EXTS) {
     const p = path.join(LIB_DIR, `${id}${ext}`);
-    if (fs.existsSync(p)) return { path: p, ext };
+    try { return { path: p, ext, size: (await fs.promises.stat(p)).size }; } catch { /* another one, then */ }
   }
   return null;
+}
+/** The video, and whatever lies beside it. */
+async function removeVideo(found, id) {
+  await fs.promises.unlink(found.path);
+  await Promise.all([sidecarPath(id), path.join(LIB_DIR, `${id}.jpg`)].map((p) => fs.promises.rm(p, { force: true }).catch(() => {})));
 }
 
 // Loose ID validator — prevents path traversal.
@@ -94,7 +101,7 @@ const ID_RE = /^[a-f0-9]{16}$/i;
 const isSafeId = (id) => ID_RE.test(id);
 
 // ─── POST /api/edit/upload ────────────────────────────────────
-export const postEditUpload = (req, res) => {
+export const postEditUpload = async (req, res) => {
   if (!req.file) return error(res, "Upload a 'video' field", 400);
   const fullName = req.file.filename;
   const id       = path.parse(fullName).name;
@@ -119,33 +126,26 @@ export const postEditUpload = (req, res) => {
 
 // ─── GET /api/edit/list ──────────────────────────────────────
 // For the vault. Whoever saved something has its link.
-export const getEditList = (req, res) => {
-  const entries = fs.readdirSync(LIB_DIR)
-    .filter((n) => n.endsWith(".json"))
-    .map((n) => {
-      const id = path.parse(n).name;
-      return readSidecar(id);
-    })
-    .filter(Boolean)
-    .sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""));
+export const getEditList = async (req, res) => {
+  const entries = await files.run("library", [LIB_DIR]);
 
   const items = entries.map((m) => ({ ...m, ...links(m) }));
   return success(res, listFor(req, { items, count: items.length, vaultUnlocked: !!req.vault }));
 };
 
 // ─── GET /api/edit/file/:id.<ext> ─────────────────────────────
-export const getEditFile = (req, res) => {
+export const getEditFile = async (req, res) => {
   const raw = String(req.params.name || "");
   if (!/^[a-f0-9]{16}\.[a-z0-9]+$/i.test(raw)) return error(res, "Bad id", 400);
   const id  = path.parse(raw).name;
-  const found = findVideoFile(id);
+  const found = await findVideoFile(id);
   if (!found) return error(res, "Not found", 404);
-  const meta = readSidecar(id);
+  const meta = await readSidecar(id);
 
   // Vault rows aren't streamed to anonymous callers.
   if (meta?.vault && !mayReadFile(req, `edit:${id}`)) return error(res, "Vault required", 401);
 
-  const stat = fs.statSync(found.path);
+  const stat = found;
   res.setHeader("Content-Type",  found.ext === ".webm" ? "video/webm" : "video/mp4");
   res.setHeader("Content-Length", stat.size);
   res.setHeader("Cache-Control", meta?.vault ? "private, max-age=300" : "public, max-age=86400");
@@ -174,11 +174,11 @@ export const getEditPoster = async (req, res) => {
   if (!/^[a-f0-9]{16}\.jpg$/i.test(raw)) return error(res, "Bad id", 400);
   const id   = path.parse(raw).name;
   const dest = path.join(LIB_DIR, `${id}.jpg`);
-  const meta = readSidecar(id);
+  const meta = await readSidecar(id);
   if (meta?.vault && !mayReadFile(req, `edit:${id}`)) return error(res, "Vault required", 401);
 
-  if (!fs.existsSync(dest)) {
-    const found = findVideoFile(id);
+  if (!await fs.promises.access(dest).then(() => true, () => false)) {
+    const found = await findVideoFile(id);
     if (!found) return error(res, "Not found", 404);
 
     try {
@@ -209,17 +209,12 @@ export const getEditPoster = async (req, res) => {
 };
 
 // ─── DELETE /api/edit/:id ─────────────────────────────────────
-export const deleteEdit = (req, res) => {
+export const deleteEdit = async (req, res) => {
   const id = req.params.id;
   if (!isSafeId(id)) return error(res, "Bad id", 400);
-  const found = findVideoFile(id);
+  const found = await findVideoFile(id);
   if (!found) return error(res, "Not found", 404);
-  try {
-    fs.unlinkSync(found.path);
-    try { fs.unlinkSync(sidecarPath(id)); } catch (_) {}
-    try { fs.unlinkSync(path.join(LIB_DIR, `${id}.jpg`)); } catch (_) {}
-    forgetOrder("edit", id);
-  } catch (e) {
+  try { await removeVideo(found, id); forgetOrder("edit", id); } catch (e) {
     return error(res, `Could not delete: ${e.message}`, 500);
   }
   logger.info(`[edit/delete] removed ${id}`);
@@ -227,23 +222,15 @@ export const deleteEdit = (req, res) => {
 };
 
 // ─── POST /api/edit/bulk-delete ───────────────────────────────
-export const postEditBulkDelete = (req, res) => {
+export const postEditBulkDelete = async (req, res) => {
   const ids = Array.isArray(req.body?.ids) ? req.body.ids : null;
   if (!ids || ids.length === 0) return error(res, "ids[] required", 400);
-  const results = ids.map((id) => {
-    if (!isSafeId(id)) return { id, ok: false, error: "bad id" };
-    const found = findVideoFile(id);
-    if (!found) return { id, ok: false, error: "not found" };
-    try {
-      fs.unlinkSync(found.path);
-      try { fs.unlinkSync(sidecarPath(id)); } catch (_) {}
-      try { fs.unlinkSync(path.join(LIB_DIR, `${id}.jpg`)); } catch (_) {}
-      forgetOrder("edit", id);
-      return { id, ok: true };
-    } catch (e) {
-      return { id, ok: false, error: e.message };
-    }
-  });
+  const results = [];
+  for (const id of ids) {
+    const found = isSafeId(id) ? await findVideoFile(id) : null;
+    if (!found) { results.push({ id, ok: false, error: isSafeId(id) ? "not found" : "bad id" }); continue; }
+    try { await removeVideo(found, id); forgetOrder("edit", id); results.push({ id, ok: true }); } catch (e) { results.push({ id, ok: false, error: e.message }); }
+  }
   const ok = results.filter((r) => r.ok).length;
   logger.info(`[edit/bulk-delete] ${ok}/${results.length} removed`);
   return success(res, { results, ok, total: results.length });
@@ -258,9 +245,9 @@ const processStorage = roomStorage({
   destination: (req, _file, cb) => {
     if (!req.workDir) {
       req.workDir = path.join(os.tmpdir(), `edit_${crypto.randomBytes(6).toString("hex")}`);
-      fs.mkdirSync(req.workDir, { recursive: true });
+      req.workDirMade = fs.promises.mkdir(req.workDir, { recursive: true });
     }
-    cb(null, req.workDir);
+    req.workDirMade.then(() => cb(null, req.workDir), cb);
   },
   filename: (_req, file, cb) => {
     const ext = endingOf(file.originalname, file.fieldname === "music" ? ".mp3" : ".mp4");
@@ -271,15 +258,15 @@ const processUpload = multer({
   storage: processStorage,
   limits:  { fileSize: MAX_BYTES },
 });
-const dropWorkDir = (req) => { if (req.workDir) fs.rmSync(req.workDir, { recursive: true, force: true, maxRetries: 3 }); };
+const dropWorkDir = async (req) => { if (req.workDir) await fs.promises.rm(req.workDir, { recursive: true, force: true, maxRetries: 3 }); };
 const processFiles = processUpload.fields([
   { name: "video",  maxCount: 1  },   // legacy single-clip alias
   { name: "clips",  maxCount: 20 },   // multi-clip path
   { name: "music",  maxCount: 1  },
 ]);
 // The clips and the video made of them are on the disk at the same time.
-export const editProcessMiddleware = withRoom((req, res, next) => processFiles(req, res, (err) => {
-  if (err) try { dropWorkDir(req); } catch (_) {}
+export const editProcessMiddleware = withRoom((req, res, next) => processFiles(req, res, async (err) => {
+  if (err) try { await dropWorkDir(req); } catch (_) {}
   next(err);
 }), { copies: 2, message: "The server has no room for new videos right now. Your video was not made." });
 
@@ -375,7 +362,7 @@ function ffmpegRun(args, label, room) {
 }
 
 export const postEditProcess = async (req, res) => {
-  try { return await renderEdit(req, res); } finally { try { dropWorkDir(req); } catch (_) {} }
+  try { return await renderEdit(req, res); } finally { try { await dropWorkDir(req); } catch (_) {} }
 };
 
 async function renderEdit(req, res) {
@@ -491,8 +478,8 @@ async function renderEdit(req, res) {
     // It computes as much as a film that is made anew, so it shares their places.
     await inTurn(ipHash(req), () => ffmpegRun(args, "edit-process", req.room));
 
-    fs.renameSync(out, whole);
-    const stat = fs.statSync(whole);
+    await fs.promises.rename(out, whole);
+    const stat = await fs.promises.stat(whole);
     const totalSec = windows.reduce((acc, w) => acc + w.t, 0);
     const meta = {
       id,
@@ -509,7 +496,7 @@ async function renderEdit(req, res) {
     return success(res, { ...meta, ...links(meta) });
   } catch (e) {
     logger.error(`[edit/process] failed: ${e.message}`);
-    try { fs.unlinkSync(out); } catch (_) {}
+    await fs.promises.unlink(out).catch(() => {});
     if (e instanceof NoRoom) return refuse(res, e.status, e.code, e.message);
     if (closing()) return cutOff(res);
     return error(res, "The video could not be rendered. Try again, or with other clips.", 500);

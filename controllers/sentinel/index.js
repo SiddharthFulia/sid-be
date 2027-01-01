@@ -29,8 +29,9 @@ import {
 } from '../../services/sentinel/store.js';
 import {
   FACES_DIR, VIDEO_TYPES,
-  chunksDir, countChunks, assembleChunks, dropChunks, findSourceFile, removeSessionFiles, uploadedBytes,
+  chunksDir, findSourceFile,
 } from '../../services/sentinel/uploads.js';
+import { files, joining } from '../../services/files/thread.js';
 import { startWatching } from '../../services/sentinel/queue.js';
 import { place } from '../../services/queues/keys.js';
 import { alive, settle } from '../../services/queues/messages.js';
@@ -151,18 +152,20 @@ const SESSION_BYTES = int('SENTINEL_MAX_SESSION_MB', 2048) * MB;   // all chunks
 const TOO_LARGE = `That video is too large. One video can be up to ${size(SESSION_BYTES)}.`;
 const ENDED = 'This upload has ended and takes no more parts. Start again with your video.';
 
-const takesChunks = (session) => ['created', 'uploading'].includes(session?.status) && !findSourceFile(session.id);
+const joined = new Map();      // session: true while its chunks become a video, false once they are one
+/** `there`: what lies on the disk, { bytes, chunks, source } */
+const takesChunks = (session, there) => ['created', 'uploading'].includes(session?.status) && !there.source && !joined.has(session.id);
+const dropChunks = async (sid) => { if (!joined.get(sid)) await files.run('dropChunks', [sid]); };
 /** A refused chunk ends the upload: without it the others are of no use. */
-function giveUp(sid, why) {
-  try { dropChunks(sid); } catch (err) { logger.warn(`[sentinel] chunks of ${sid} not removed: ${err.message}`); }
+async function giveUp(sid, why) {
+  await dropChunks(sid).catch((err) => logger.warn(`[sentinel] chunks of ${sid} not removed: ${err.message}`));
   updateSession(sid, { status: 'error', error: why, ended_at: new Date().toISOString() });
 }
 
 const chunkStorage = roomStorage({
   destination: (req, _file, cb) => {
     const dir = chunksDir(req.sentinel.sid);
-    fs.mkdirSync(dir, { recursive: true });
-    cb(null, dir);
+    fs.mkdir(dir, { recursive: true }, (err) => cb(err, dir));
   },
   filename: (req, _file, cb) => cb(null, `${req.sentinel.index}.part`),
 });
@@ -180,8 +183,9 @@ export const postUploadChunk = [
     if (!session || session.status === 'deleted') return no('Session not found', 404);
     if (!mayRun(req, session)) { await drain(req); return notYours(req, res, NOT_YOURS); }
     if (session.mode !== 'upload') return no('Not an upload session', 400);
-    if (!takesChunks(session)) return no(ENDED, 409);
-    if (uploadedBytes(sid) >= SESSION_BYTES) { giveUp(sid, TOO_LARGE); return no(TOO_LARGE, 413); }
+    const there = await files.run('uploaded', [sid]);
+    if (!takesChunks(session, there)) return no(ENDED, 409);
+    if (there.bytes >= SESSION_BYTES) { await giveUp(sid, TOO_LARGE); return no(TOO_LARGE, 413); }
     const index = parseInt(req.get('x-chunk-index'), 10);
     const total = parseInt(req.get('x-total-chunks'), 10);
     if (!Number.isInteger(index) || index < 0
@@ -196,21 +200,25 @@ export const postUploadChunk = [
     next();
   },
   withRoom(chunkUpload.single('chunk'), { maxBytes: CHUNK_BYTES, refused: (req, err) => giveUp(req.sentinel.sid, err.message) }),
-  (req, res) => {
+  async (req, res) => {
     if (!req.file) return error(res, 'Upload a file field named "chunk"', 400);
     const { sid, index, total, filename } = req.sentinel;
     // Another chunk may have finished or ended the upload while this one was on its way.
-    const session = getSession(sid);
-    if (!takesChunks(session)) { dropChunks(sid); return error(res, ENDED, 409); }
-    if (uploadedBytes(sid) > SESSION_BYTES) { giveUp(sid, TOO_LARGE); return refuse(res, 413, 'TOO_LARGE', TOO_LARGE); }
+    const there = await files.run('uploaded', [sid]), session = getSession(sid);
+    if (!takesChunks(session, there)) { await dropChunks(sid); return error(res, ENDED, 409); }
+    if (there.bytes > SESSION_BYTES) { await giveUp(sid, TOO_LARGE); return refuse(res, 413, 'TOO_LARGE', TOO_LARGE); }
     if (session.status === 'created') updateSession(sid, { status: 'uploading' });
 
-    if (countChunks(sid) >= total) {
+    if (there.chunks >= total) {
       let sourcePath;
-      try { sourcePath = assembleChunks(sid, total, filename); } catch (err) {
-        giveUp(sid, err.message);
+      joined.set(sid, true);
+      try { sourcePath = await joining.run('assembleChunks', [sid, total, filename]); } catch (err) {
+        joined.delete(sid);
+        await giveUp(sid, err.message);
         throw err.code === 'ENOSPC' ? new NoRoom() : err;
       }
+      // Stays known: a part that looked at the disk before this moment must not count as one of a new upload.
+      if (sourcePath) joined.set(sid, false); else joined.delete(sid);
       if (!sourcePath) return error(res, 'Upload incomplete — missing chunks', 409);
       const videoUrl = `${publicBase(req)}/api/sentinel/sessions/${sid}/video`;
       logger.info(`[sentinel] source assembled sid=${sid} (${total} chunks)`);
@@ -334,7 +342,7 @@ export const deleteSessionById = async (req, res) => {
     await destroyRecordingAssets(rec);
     deleteRecording(rec.id);
   }
-  removeSessionFiles(sid);
+  await joining.run('removeSessionFiles', [sid]); joined.delete(sid);
   deleteSession(sid);
   logger.info(`[sentinel] session deleted ${sid}`);
   res.json({ ok: true });
