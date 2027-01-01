@@ -79,7 +79,7 @@ async function detectAcrossFrames(framePaths, onFrame = () => {}) {
   for (let i = 0; i < framePaths.length; i++) {
     onFrame(i + 1, framePaths.length);
     try {
-      const buf = fs.readFileSync(framePaths[i]);
+      const buf = await fs.promises.readFile(framePaths[i]);
       const dataUrl = `data:image/jpeg;base64,${buf.toString('base64')}`;
       const res = await detectObjects(dataUrl, DETECTION_THRESHOLD);
       const items = Array.isArray(res?.detections) ? res.detections : (Array.isArray(res?.objects) ? res.objects : []);
