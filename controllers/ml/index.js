@@ -34,8 +34,8 @@ export const safely = (what) => async (req, res, next) => {
 async function fault(err, req, res) {
   if (res.headersSent) { res.destroy(); return undefined; }
   if (req.destroyed && !req.readableEnded) return undefined;
-  // A body without a length comes from no browser. Nobody reads it to its end.
-  if (!req.readableEnded && req.headers['transfer-encoding']) { res.setHeader('Connection', 'close'); res.once('finish', () => req.destroy()); } else await readAway(req);
+  // A body without a length comes from no browser, and one that hardly comes would be waited for. The connection is closed, a moment after the answer.
+  if (!req.readableEnded && (req.headers['transfer-encoding'] || err.code === 'TOO_SLOW')) { res.setHeader('Connection', 'close'); res.once('finish', () => { setTimeout(() => req.destroy(), 500).unref(); }); } else await readAway(req);
   if (err instanceof MlError || err instanceof NoRoom) return refuse(res, err.status, err.code, err.message, err.more);
   logger.error(`machine learning: ${req.method} ${req.route?.path ?? ''}`, err.code ?? err.message);
   return refuse(res, 500, 'FAILED', 'That did not work. Try again in a minute.');

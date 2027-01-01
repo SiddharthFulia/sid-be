@@ -36,7 +36,7 @@ export async function takePiece(req, { window, run, pass, part, answer, counted 
     return { taken: true };
   } catch (err) {
     place?.release();                        // before the rest is read away: somebody else may need the place
-    await readAway(req);
+    if (err.code !== 'TOO_SLOW') await readAway(req);
     throw err;
   }
 }

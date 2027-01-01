@@ -57,7 +57,7 @@ export function browser(more = {}) {
     const raw = Buffer.isBuffer(body);
     const all = { origin, 'x-real-ip': me.from, ...(method === 'GET' ? {} : { 'content-type': raw ? 'application/octet-stream' : 'application/json', 'x-player': '1' }), ...(me.cookie ? { cookie: `sid_player=${me.cookie}` } : {}), 'x-client-key': me.key, ...headers };
     for (const name of Object.keys(all)) if (all[name] === null) delete all[name];
-    const res = await fetch(me.base + url, { method, headers: all, body: raw ? body : body === undefined ? undefined : JSON.stringify(body), signal });
+    const res = await fetch(me.base + url, { method, headers: all, body: raw ? body : body === undefined ? undefined : JSON.stringify(body), signal }).catch((err) => { throw new Error(`${method} ${url}: ${err.cause?.code ?? err.cause?.message ?? err.message}`); });
     const [, token, age] = /^sid_player=([^;]*); Max-Age=(\d+)/.exec(res.headers.get('set-cookie') ?? '') ?? [];
     if (age !== undefined) me.cookie = age === '0' ? null : token;
     const buf = Buffer.from(await res.arrayBuffer()), text = buf.toString('utf8');

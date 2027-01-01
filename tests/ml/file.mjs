@@ -1,5 +1,8 @@
 // A large file that doesn't exist: its rows come from their number, so any piece can be made at any time.
-import { bytes, sleep, sumOf } from './stand.mjs';
+import assert from 'node:assert/strict';
+import { bytes, sleep, sumOf, unpack } from './stand.mjs';
+import model from './models/test-pieces/model.js';
+import { piecesFrom, runStream } from '../../services/ml/shared/core/stream.js';
 
 /** d columns, y = a line through them with a little noise. classes: then y is a class. */
 export function madeFile({ rows = 40_000, d = 4, size = 5000, classes = null, modified = 1 } = {}) {
@@ -32,4 +35,24 @@ export function feeder(me, id, file, { slow = 0, only = () => true, atOnce = 3, 
   out.ears = me.listen(id, after, { onEvent: (e) => { if (e.type !== 'run.feed') return; for (const k of [...sent]) if (e.want.some(([p, q]) => `${p}/${q}` === k)) sent.splice(sent.indexOf(k), 1); out.want = e.want; out.most = Math.max(out.most ?? 0, e.window.bytes); next(); } });
   out.stop = () => { out.stopped = true; out.ears.close(); };
   return out;
+}
+
+/** An order for test-pieces, which notices every piece that is missing, double or too early. */
+export const order = (file, params = {}, more = {}) => ({ model: 'test-pieces', params, data: file.data, seed: 11, ...more });
+/** The same training without a server, without pauses. */
+export async function here(file, { params = {}, seed = 11, passes } = {}) {
+  const source = piecesFrom({ info: { ...file.data.file, stats: file.data.stats }, next: async ({ pass, part }) => { const p = unpack(file.piece(pass, part)); return { X: p.X, y: p.y, n: p.n, from: p.head.from }; } });
+  const run = runStream(model, source, { params, seed, passes, budget: {}, look: false });
+  for await (const _ of run) { /* to its end */ }
+  const result = await run.result;
+  return { state: JSON.parse(JSON.stringify(result.save())), scores: result.scores };
+}
+export const all = (file, passes = 2) => Array.from({ length: passes * file.parts }, (_, k) => [Math.floor(k / file.parts), k % file.parts]);
+const near = (a, b) => assert.ok(Math.abs(a - b) <= 1e-5 * Math.max(1, Math.abs(b)), `${a} ${b}`);
+/** Is its model exactly the one of an undisturbed training? */
+export async function same(me, id, file, options) {
+  const run = await me.run(id), { state } = (await me.get(`/runs/${id}/model`)).data, alone = await here(file, options);
+  assert.deepEqual(state.seen, all(file, options?.passes));
+  assert.deepEqual(state, alone.state);
+  near(run.scores.test.rmse, alone.scores.test.rmse);
 }
