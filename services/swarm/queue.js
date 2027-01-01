@@ -5,6 +5,7 @@ import os from 'os';
 import { randomBytes } from 'crypto';
 import logger from '../../helpers/logger.js';
 import { getChannel } from '../aiVideo/messageQueue.js';
+import { closing, ending } from '../care/work/atwork.js';
 import { QUEUES } from './config.js';
 import { executeRun, releaseActiveRuns } from './executor.js';
 import { sweepRuns, pruneOld, getRunRow } from './runs.js';
@@ -103,7 +104,8 @@ export async function publishRun(runId) {
     const ch = await channel();
     if (ch) {
       const { consumerCount } = await ch.checkQueue(QUEUES.runs);
-      if (consumerCount > 0) {
+      // In a restart the consumer has stopped taking messages already. The next one finds this in the queue.
+      if (consumerCount > 0 || ending()) {
         ch.sendToQueue(QUEUES.runs, Buffer.from(JSON.stringify({ runId, requestId: runId })), {
           persistent: true, contentType: 'application/json', messageId: runId, correlationId: runId, replyTo: replyQueue,
         });
@@ -112,6 +114,7 @@ export async function publishRun(runId) {
       logger.warn('[swarm] no consumer is listening, running in the API process');
     }
   } catch (err) { ready = null; logger.warn(`[swarm] publish failed: ${err.message}`); }
+  if (closing()) return 'later';             // it stands in the table, the next process sends it
   runInline(runId);
   return 'inline';
 }

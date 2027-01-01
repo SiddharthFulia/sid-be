@@ -4,19 +4,15 @@ import app from './app.js';
 import { PORT } from './helpers/constants.js';
 import logger from './helpers/logger.js';
 import { startCrons } from './master_cron_server.js';
-import { disconnect as disconnectRabbit } from './services/aiVideo/messageQueue.js';
-import { closeRelay, initSentinelRelay } from './services/sentinel/relay.js';
-import { startSwarm, stopSwarm } from './services/swarm/queue.js';
-import { closeStreams } from './controllers/swarm/index.js';
-import { closeStreams as closeMlStreams } from './controllers/ml/index.js';
-import { closeStreams as closeCareStreams } from './services/care/jobs.js';
-import { startMl, stopMl } from './services/ml/index.js';
-import { startEditor, stopEditor } from './services/editor/devWorker.js';
-import { initRooms, startRooms, stopRooms } from './services/rooms/handover.js';
-import { startCopies, stopCopies } from './services/dbCopies/index.js';
+import { initSentinelRelay } from './services/sentinel/relay.js';
+import { startSwarm } from './services/swarm/queue.js';
+import { startMl } from './services/ml/index.js';
+import { startEditor } from './services/editor/devWorker.js';
+import { initRooms, startRooms } from './services/rooms/handover.js';
+import { startCopies } from './services/dbCopies/index.js';
 import { countLine } from './services/metrics/lines.js';
 import { startLog } from './services/database/threads.js';
-import { flushMetrics } from './services/metrics/apiMetrics.js';
+import { beginAndEnd } from './services/care/stop.js';
 
 const server = http.createServer(app);
 initSentinelRelay(server);
@@ -44,56 +40,8 @@ server.listen(PORT, () => {
   startMl();
   // Copies of the database, made by a process of their own.
   startCopies();
+  // Takes up what the last process could not end, and knows how this one ends.
+  beginAndEnd(server);
   // Keep-alive consumer lives in its own PM2 process now — see
   // consumers/index.js + ecosystem.config.cjs. Nothing to start here.
 });
-
-// ── Graceful shutdown ──────────────────────────────────────────
-// Order matters:
-//   1. server.close(): stop accepting new HTTP requests (in-flight ones
-//      keep running to completion).
-//   2. disconnectRabbit(): close the AMQP channel + connection cleanly
-//      so CloudAMQP doesn't count us against its 40-connection cap for
-//      the next 30s heartbeat window.
-//   3. process.exit(0).
-//
-// PM2 sends SIGINT by default; systemd sends SIGTERM. Force-exit after
-// 8 seconds if HTTP requests hang — CloudAMQP's TCP timeout is the only
-// backstop after that.
-let shuttingDown = false;
-async function shutdown(signal) {
-  if (shuttingDown) return;
-  shuttingDown = true;
-  logger.info(`${signal} received — closing HTTP + RabbitMQ`);
-  const forceExitTimer = setTimeout(() => {
-    logger.warn('graceful shutdown timed out after 8s — forcing exit');
-    process.exit(1);
-  }, 8000);
-  forceExitTimer.unref();
-  stopSwarm();       // hand any run this process was doing back to the queue
-  stopEditor();
-  stopCopies();
-  closeStreams();    // open event streams would keep server.close() waiting
-  closeCareStreams();
-  closeRelay();      // and so would the live video sockets
-  const roomsEnded = stopRooms();
-  const mlEnded = stopMl().finally(closeMlStreams);   // a run with a file keeps what it has learned
-
-  try {
-    await new Promise((resolve) => server.close((err) => {
-      if (err) logger.warn(`HTTP server close error (ignoring): ${err.message}`);
-      resolve();
-    }));
-    logger.info('HTTP server closed');
-    await mlEnded;
-    await roomsEnded;  // the next API starts its own rooms, and those read what these write down
-    await Promise.race([flushMetrics(), new Promise((r) => { setTimeout(r, 2000); })]);
-    await disconnectRabbit();
-    process.exit(0);
-  } catch (err) {
-    logger.error(`shutdown error: ${err.message}`);
-    process.exit(1);
-  }
-}
-process.on('SIGTERM', () => shutdown('SIGTERM'));
-process.on('SIGINT',  () => shutdown('SIGINT'));

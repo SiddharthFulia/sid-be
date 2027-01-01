@@ -11,6 +11,7 @@
 // status. Never a name, a prompt or a file of a visitor: only the kind, when it began and how far it is.
 
 import { db } from '../../aiVideo/db.js';
+import { idOf } from './atwork.js';
 
 export const KINDS = {
   // In the API
@@ -102,7 +103,7 @@ const HERE = [
   },
 ];
 const list = (lists, now) => lists.flatMap(({ kind, sql }) => ask(sql, { now, day: new Date(now - 7 * 86_400_000).toISOString(), lost: new Date(now - LOST).toISOString() })
-  .map(({ what, ref, at, progress }) => ({ kind: typeof kind === 'string' ? kind : kind({ what }), ref: String(ref), at, progress })));
+  .map(({ what, ref, at, progress }) => { const name = typeof kind === 'string' ? kind : kind({ what }); return { id: idOf(name, ref), kind: name, ref: String(ref), at, progress }; }));
 /** What the consumer, the editor's worker and the trainings of this server work on. */
 export const inTables = (now = Date.now()) => list(HERE, now);
 /** What the PC works on, as far as the tables know. */
