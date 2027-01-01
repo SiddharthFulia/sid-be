@@ -1,9 +1,10 @@
 // What the tests of the room share. They need the room itself (scripts/judge-setup.sh install) and a Linux: elsewhere they are skipped.
+// Where the room has to be there (JUDGE_TEST_MUST=1, as on GitHub) nothing is skipped: without a room every test is red.
 import { execFileSync } from 'node:child_process'
 import { open, state } from '../../../services/judge/room.js'
 
 export const there = state()
-export const skip = there.ok ? false : there.why
+export const skip = there.ok || process.env.JUDGE_TEST_MUST ? false : there.why
 export const wait = (ms) => new Promise((yes) => setTimeout(yes, ms))
 
 /** One program from its text to its end. */
