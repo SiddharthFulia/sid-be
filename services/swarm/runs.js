@@ -190,35 +190,51 @@ const createTx = db.transaction(({ who, chatId, text, imageUrl, docs }) => {
 });
 export const createRun = (args) => createTx.immediate(args);
 
-// Claim a run for execution. Returns null when there is nothing to do: already
-// finished, stopped while waiting, or another runner is alive on it. The broker
-// redelivers when it loses a consumer, but that consumer (or the API) may still
-// be working, so then the answer is "look again in waitMs".
-const claimTx = db.transaction((runId, { redelivered }) => {
-  const row = getRunRow(runId);
-  if (!row || !['queued', 'running'].includes(row.status)) return null;
-  const now = Date.now();
-  if (row.status === 'running') {
-    const age = now - (row.heartbeatAt || 0);
-    if (age < RUN.aliveMs) return redelivered ? { waitMs: RUN.aliveMs - age + 500 } : null;
+// Who gets a free place: whoever has the fewest answers in the making, and then who waits longest. Of one chat only
+// the run whose turn it is stands here, and one whose runner is gone stands here again.
+const nextStmt = db.prepare(`
+  SELECT runId FROM swarm_runs r WHERE (status = 'queued' AND published = 1 AND publishedAt <= @now) OR (status = 'running' AND heartbeatAt < @dead)
+   ORDER BY (SELECT count(*) FROM swarm_runs w WHERE w.status = 'running' AND w.heartbeatAt >= @dead AND w.ipHash = r.ipHash), createdAt LIMIT 1`);
+
+// Claim a run for execution. With `any` the message only says that there is work, and which run it is
+// gets decided here. Returns null when there is nothing to do: already finished, stopped while waiting,
+// or another runner is alive on it. The broker redelivers when it loses a consumer, but that consumer
+// (or the API) may still be working, so then the answer is "look again in waitMs".
+//
+// Each claim has a number of its own (attempt). What a runner says later counts only as long as its number
+// stands there: one that was silent for too long, and has been replaced, changes nothing any more.
+const claimTx = db.transaction((asked, { redelivered, any }) => {
+  const now = Date.now(), named = getRunRow(asked), age = now - (named?.heartbeatAt || 0);
+  if (named?.status === 'running' && age < RUN.aliveMs) {
+    if (redelivered) return { waitMs: RUN.aliveMs - age + 500 };
+    if (!any) return null;
   }
-  if (row.attempt >= RUN.maxAttempts) return { ...row, exhausted: true };
-  db.prepare(`UPDATE swarm_runs SET status = 'running', published = 1, attempt = attempt + 1, partial = '',
+  const row = any ? getRunRow(nextStmt.get({ now, dead: now - RUN.aliveMs })?.runId) : named;
+  if (!row || !['queued', 'running'].includes(row.status) || !row.published) return null;
+  const { runId } = row;
+  if (row.attempt - row.given >= RUN.maxAttempts) return { ...row, exhausted: true };
+  db.prepare(`UPDATE swarm_runs SET status = 'running', attempt = attempt + 1, partial = '',
                 startedAt = COALESCE(startedAt, ?), heartbeatAt = ? WHERE runId = ?`).run(now, now, runId);
   return getRunRow(runId);
 });
 export const claimRun = (runId, opts = {}) => claimTx.immediate(runId, opts);
 
-const beatStmt = db.prepare(`UPDATE swarm_runs SET heartbeatAt = ?, partial = ? WHERE runId = ? AND status = 'running'`);
-export const heartbeat = (runId, partial) => beatStmt.run(Date.now(), partial, runId);
+// Also one that was put back into the line because it was silent goes on, as long as nobody else has begun.
+const beatStmt = db.prepare(`UPDATE swarm_runs SET status = 'running', heartbeatAt = ?, partial = ? WHERE runId = ? AND attempt = ? AND status IN ('queued','running')`);
+/** False: somebody else has this run, or nobody waits for it. */
+export const heartbeat = (runId, attempt, partial) => beatStmt.run(Date.now(), partial, runId, attempt).changes > 0;
 
 const stopStmt = db.prepare('SELECT stopRequested FROM swarm_runs WHERE runId = ?');
 // A deleted chat takes its runs with it, which also means "stop".
 export const stopRequested = (runId) => { const r = stopStmt.get(runId); return !r || !!r.stopRequested; };
 
-// Put a run back in line without spending an attempt.
-export const releaseRun = (runId) => db.prepare(`
-  UPDATE swarm_runs SET status = 'queued', attempt = max(attempt - 1, 0), partial = '', publishedAt = ? WHERE runId = ? AND status = 'running'`).run(Date.now(), runId).changes > 0;
+// Put a run back in line without spending an attempt. Nobody takes it before `inMs` are over.
+const releaseStmt = db.prepare(`UPDATE swarm_runs SET status = 'queued', given = given + 1, partial = '', publishedAt = ? WHERE runId = ? AND attempt = ? AND status = 'running'`);
+export const releaseRun = (runId, attempt, inMs = 0) => releaseStmt.run(Date.now() + inMs, runId, attempt).changes > 0;
+
+// It waits and no message about it is under way, so the next look sends one, not the one after a minute and a half.
+const soonStmt = db.prepare("UPDATE swarm_runs SET publishedAt = 0 WHERE runId = ? AND status = 'queued' AND published = 1");
+export const sendSoon = (runId) => soonStmt.run(runId);
 
 // The next message goes out only when nothing else in the chat is in progress:
 // stopping a waiting message must not start another beside the running one.
@@ -233,10 +249,11 @@ const releaseNext = (chatId) => {
 };
 
 // Close a run and, in the same transaction, release the next message waiting in
-// the chat. Returns { message, next, event }, or null if it was already closed.
-const finishTx = db.transaction((runId, { status, content, imageUrl, error, errorCode, usage, elapsedMs }) => {
+// the chat. Returns { message, next, event }, or null if it was already closed, or
+// if `attempt` is not the one that has it any more.
+const finishTx = db.transaction((runId, { status, content, imageUrl, error, errorCode, usage, elapsedMs }, attempt = null) => {
   const row = getRunRow(runId);
-  if (!row || !['queued', 'running'].includes(row.status)) return null;
+  if (!row || !['queued', 'running'].includes(row.status) || (attempt !== null && row.attempt !== attempt)) return null;
   if (status === 'done' && row.stopRequested) status = 'stopped';      // pressed after the last look at it: whoever did was told that it stops
   let message = null;
   if (content) {
@@ -251,7 +268,7 @@ const finishTx = db.transaction((runId, { status, content, imageUrl, error, erro
     : appendEvent(runId, 'run.failed', { message: error, code: errorCode || 'FAILED' });
   return { message, event, next: releaseNext(row.chatId) };
 });
-export const finishRun = (runId, result) => finishTx.immediate(runId, result);
+export const finishRun = (runId, result, attempt) => finishTx.immediate(runId, result, attempt);
 
 // Stop: a waiting run closes at once, a running one is told to wind down.
 const stopTx = db.transaction((workspaceId, runId) => {
@@ -296,7 +313,7 @@ const sweepTx = db.transaction((now) => {
 
   for (const r of db.prepare(`SELECT * FROM swarm_runs WHERE status = 'running' AND heartbeatAt < ?`).all(now - RUN.staleMs)) {
     if (r.stopRequested) { const c = finishTx(r.runId, { status: 'stopped' }); if (c?.event) closed.push({ runId: r.runId, event: c.event }); if (c?.next) publish.push(c.next); }
-    else if (r.attempt >= RUN.maxAttempts) close(r.runId, 'This one kept getting interrupted. Please send it again.', 'INTERRUPTED');
+    else if (r.attempt - r.given >= RUN.maxAttempts) close(r.runId, 'This one kept getting interrupted. Please send it again.', 'INTERRUPTED');
     else {
       db.prepare(`UPDATE swarm_runs SET status = 'queued', publishedAt = ? WHERE runId = ?`).run(now, r.runId);
       publish.push(r.runId);

@@ -119,6 +119,10 @@ db.exec(`
     workspaceId, title, content, tokenize = 'porter unicode61');
 `);
 
+// How often a run was given back, by a restart or because the models were busy. `attempt` only goes up, so that
+// it can tell two runners apart; what counts against RUN.maxAttempts is the two taken together.
+addColumn('swarm_runs', 'given', 'INTEGER NOT NULL DEFAULT 0');
+
 // Free text → the words worth searching for.
 const STOP = new Set('a an and are as at be but by can do for from have how i in is it me my of on or our please so that the this to was we what when where which who why will with you your'.split(' '));
 export function searchTerms(text, maxTerms = 12) {
