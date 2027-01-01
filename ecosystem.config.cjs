@@ -29,6 +29,12 @@ module.exports = {
       treekill:          false,
       env: {
         NODE_ENV: 'production',
+        // Large memory goes back to the system instead of staying with the process. Measured on ARM with five bodies
+        // of 40 MB at once: 499 MB with the first two, 652 MB without. One alone brings little. For the API only:
+        // helpers/mallocHere.js keeps them from what it starts.
+        MALLOC_ARENA_MAX: '2',
+        MALLOC_MMAP_THRESHOLD_: '262144',
+        MALLOC_TRIM_THRESHOLD_: '262144',
       },
     },
 
