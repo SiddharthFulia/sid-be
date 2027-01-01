@@ -13,7 +13,7 @@ const lane = (part, name, a, { id = 'jobId', url = 'outputUrl!', where = done, s
 
 export default [
   { at: 'POST /api/gpu-worker/register', part: 'lifecycle', body: ['workerId!', 'role'], what: 'Takes a sign of life from the PC with the graphics card. From it the site knows that the PC is switched on.' },
-  { at: 'GET /api/gpu-worker/next-job', part: 'lifecycle', query: ['workerId', 'role', 'worker'], what: 'Gives the PC with the graphics card the next video to make, for when the queue has nothing for it or cannot be reached.' },
+  { at: 'GET /api/gpu-worker/next-job', part: 'lifecycle', query: ['workerId', 'role', 'worker', 'has'], what: 'Gives the PC with the graphics card the next video to make, for when the queue has nothing for it or cannot be reached. One it has already, and does not name in `has`, it gets once more.' },
   { at: 'POST /api/gpu-worker/claim', part: 'lifecycle', body: ['queue!', 'jobId!', 'worker!'], what: 'Asks whether an order out of the queue is still to be done, and gives it to one program only.' },
   { at: 'POST /api/gpu-worker/give-back', part: 'lifecycle', body: ['queue!', 'jobId!', 'worker!', 'attempt!:number'], what: 'Gives an order back that the PC has begun and can not end, so that it goes into its line again.' },
 

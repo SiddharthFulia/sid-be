@@ -142,6 +142,21 @@ for (const first of ['together', 'next-job first', 'the broker first']) test(`M1
   const got = all.flat().filter(Boolean), who = `who got what: ${JSON.stringify(got)}`; assert.equal(got.length, 6, who); assert.equal(new Set(got.map(([id]) => id)).size, 6, who);
   for (const id of ids) await s.pc('POST', '/job-failed', { jobId: id, error: 'x', requeue: false, attempt: 1 });
 });
+test('M2 a video whose answer was lost is given once more to the one who has it, the same attempt, and to nobody else', async () => {
+  const ask = (w, has) => s.pc('GET', `/next-job?role=local&worker=${w}${has === undefined ? '' : `&has=${has}`}`).then((r) => r.data && [r.data.jobId, r.data.attempt]), t = Date.now(), a = video(`vid_${t}_a`);
+  assert.deepEqual(await ask('m2.all', ''), [a, 1]);
+  const b = video(`vid_${t}_b`), row = () => s.db.prepare('SELECT status, attemptCount FROM jobs WHERE videoId = ?').get(a), was = row();
+  assert.deepEqual(await ask('m2.all', ''), [a, 1], 'its answer was lost'); assert.deepEqual(row(), was, 'that counts as no attempt');
+  assert.deepEqual(await ask('m2.all', `x,${a}`), [b, 1], 'made, and waits to be sent');
+  assert.deepEqual(await ask('m2.all', b), [a, 1]);
+  const c = video(`vid_${t}_c`);
+  assert.deepEqual(await ask('m2.all'), [c, 1], 'an older one gets the next, as always');
+  assert.equal(await ask('other', ''), null); assert.equal(await ask('M2.all', ''), null);
+  await s.pc('POST', '/job-failed', { jobId: c, error: 'x', requeue: false, attempt: 1 });
+  s.db.prepare('UPDATE messages SET until = 1 WHERE key = ?').run(a); s.db.prepare('DELETE FROM jobs WHERE videoId = ?').run(b);
+  assert.equal(await ask('m2.all', ''), null, 'its time is over, it was deleted, it has failed');
+  await s.pc('POST', '/job-failed', { jobId: a, error: 'x', requeue: false, attempt: 1 });
+});
 test('V1 "failed" of a video twice: it goes back into the line once and has its second try', async () => {
   const id = video(`vid_${Date.now()}_f`), one = await next('w');
   assert.equal(one.jobId, id); assert.equal(one.attempt, 1);
