@@ -5,9 +5,11 @@ import test, { before } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import http from 'node:http';
+import express from 'express';
 import routes from '../../routes/index.js';
 import { AT_ONCE, heldNow, inLine } from '../../services/limits/atOnce.js';
-import { LARGE, SMALL, smallBodies, workerBody } from '../../services/limits/bodies.js';
+import { LARGE, SMALL, largeBody, smallBodies, workerBody } from '../../services/limits/bodies.js';
+import { patchWorkerSession } from '../../controllers/sentinel/index.js';
 import { reading } from '../../services/limits/readLarge.js';
 
 const MB = 1024 * 1024;
@@ -95,6 +97,21 @@ test('the PC sends 50 MB, by the key in its header; nobody else more than 200 KB
 test('without the signature of the PC no result is read', async () => {
   const at = '/sentinel/worker/sessions/x';
   assert.equal((await send('PATCH', at, { 'x-timestamp': String(Date.now()), 'x-signature': 'no' }, filled(SMALL + 1))).http, 401);
+});
+
+test('a large result of the PC: the controller gets what it reads, the rest stays behind', async (t) => {
+  const app = express(), at = 'PATCH /sentinel/worker/sessions/:id'; app.patch('/api/sentinel/worker/sessions/:id', largeBody(at), (req, res) => res.json(req.body));
+  const server = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); }); t.after(() => server.close());
+  const patch = async (body) => { const res = await fetch(`http://127.0.0.1:${server.address().port}/api/sentinel/worker/sessions/x`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }); return [res.status, await res.json()]; };
+  const read = { status: 'done', error: null, attempt: 2, recording: { rawUrl: 'a', stats: { faces: [1, 2, { name: 'ü' }] } } }, much = { summary: { tracks: Array.from({ length: 20_000 }, (_, i) => ({ t: i, box: [0.1, 0.2, 0.3, 0.4] })) } };
+  assert.ok(JSON.stringify(much).length > 512 * 1024);
+  // The names first: to print how 20,000 rows differ from none took 50 GB once, and ended the machine and not the test.
+  const [code200, kept] = await patch({ ...much, ...read });
+  assert.deepEqual([code200, Object.keys(kept)], [200, Object.keys(read)]); assert.deepEqual(kept, read);
+  assert.deepEqual(await patch({ ...read, more: 1 }), [200, { ...read, more: 1 }], 'a small one is left as it is');
+  // What the table says is what the controller takes out of it.
+  const code = patchWorkerSession.toString(), taken = /const \{([^}]+)\} = req\.body/.exec(code)[1].split(',').map((name) => name.split(':')[0].trim()).sort();
+  assert.deepEqual([taken, code.match(/req\.body/g).length], [[...LARGE[at].keeps].sort(), 1]);
 });
 
 // What the pages let somebody choose (portfolio src/pages and src/components), as the file itself.

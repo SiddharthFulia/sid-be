@@ -67,16 +67,16 @@ const whole = ({ json, found, ...bytes }) => {
 
 /**
  * A step that reads large JSON as `small` (express.json) would, or leaves it to that one.
- * `shape`: how many brackets and things it may have. `files`: long texts are files.
+ * `shape`: how many brackets and things it may have. `files`: long texts are files. `keeps`: what the controller reads.
  */
-export const readLarge = (small, { limit, shape, files }) => async function readBody(req, res, next) {
+export const readLarge = (small, { limit, shape, files, keeps }) => async function readBody(req, res, next) {
   const length = Number(req.headers['content-length']), packed = (req.headers['content-encoding'] || 'identity').toLowerCase();
   const known = packed === 'identity' && Number.isFinite(length);
   if ((known && (length <= LARGE_FROM || length > limit)) || (packed !== 'identity' && !UNPACK[packed]) || req.readableEnded || !req.is('application/json')) return small(req, res, next);
   if (!/^utf-?8$/i.test(/charset\s*=\s*"?([^\s;"]+)/i.exec(req.headers['content-type'])?.[1] ?? 'utf-8')) return small(req, res, next);
   try {
     const { pieces, give } = await gather(req, limit, known ? length : 0);
-    req.body = whole(await reading.run('parse', [pieces, { shape, files }], { give }));
+    req.body = whole(await reading.run('parse', [pieces, { shape, files, keeps }], { give }));
   } catch (err) {
     if (err.code === 'TOO_MUCH') Object.assign(err, { status: 413, type: 'entity.too.large' });
     return next(Object.assign(err, { type: err.type ?? err.data?.type }));

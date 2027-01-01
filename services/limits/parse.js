@@ -49,7 +49,7 @@ function cutOut(bytes) {
   return { text: text + bytes.toString('utf8', last), signs };
 }
 
-export function parse(pieces, { shape, files }) {
+export function parse(pieces, { shape, files, keeps }) {
   const bytes = pieces.length === 1 ? Buffer.from(pieces[0].buffer, pieces[0].byteOffset, pieces[0].byteLength) : Buffer.concat(pieces);
   pieces.length = 0;
   if (shape && isTangled(bytes, shape)) throw wrong('not a body any page sends', 'entity.parse.failed', 400);
@@ -58,6 +58,7 @@ export function parse(pieces, { shape, files }) {
   // As body-parser: nothing at all is an empty object, and what isn't an object or a list is refused.
   if (!signs) try { json = bytes.length ? JSON.parse(bytes.toString().replace(/^\uFEFF/, '')) : {}; } catch (err) { throw wrong(err.message, 'entity.parse.failed', 400); }
   if (json === null || typeof json !== 'object') throw wrong('neither an object nor a list', 'entity.parse.failed', 400);
+  if (keeps && !Array.isArray(json)) for (const key of Object.keys(json)) if (!keeps.includes(key)) delete json[key];
   const found = [];
   if (files) {
     let taken = 0;
