@@ -285,7 +285,7 @@ test('what was built for a visitor starts again only for them, and as it was bui
       assert.equal(await ms(other), null);
       assert.equal(typeof await ms(me, `${lang === 'python' ? '#' : '//'} one line more\n${text}`), 'number', 'another text');
       stack.api.send({ forget: id });
-      await stack.until('deleted', () => !stack.ask('SELECT id FROM runs WHERE id = ?', id).length);
+      await stack.until('deleted', () => !stack.ask("SELECT id FROM runs WHERE id = ? AND owner <> ''", id).length);          // only the time it took is left
       assert.equal(typeof await ms(me), 'number', 'after everything of them was deleted');
       assert.equal(await ms(other), null, 'and nothing of somebody else');
       await kill(stack.judge);
