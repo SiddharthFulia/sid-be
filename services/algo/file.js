@@ -75,7 +75,7 @@ export function copyTo(file) {
   fs.rmSync(fresh, { force: true });
   const db = new Database(fresh);
   try {
-    db.pragma('journal_mode = OFF'); db.pragma('synchronous = OFF');
+    db.pragma('auto_vacuum = INCREMENTAL'); db.pragma('journal_mode = OFF'); db.pragma('synchronous = OFF');
     db.prepare('ATTACH ? AS live').run(FILE);
     db.transaction(() => {
       make(db);
