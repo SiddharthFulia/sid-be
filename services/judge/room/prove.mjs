@@ -2,6 +2,7 @@
 // measures what a start costs, and writes installed.json, which is what room.js goes by. What doesn't work isn't offered.
 //   node prove.mjs          everything
 //   node prove.mjs quick    the walls and one version of each language; the others stay as they were
+//   node prove.mjs look     opens one room, writes nothing down, and says everything gVisor says when it does not open
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { LANGUAGES, toolsOf } from '../languages.js'
@@ -15,6 +16,14 @@ const say = (line) => console.log(line.replaceAll(home, '(room)').replaceAll(pro
 const keep = (o) => { writeFileSync(join(home, 'installed.new'), JSON.stringify(o) + '\n'); renameSync(join(home, 'installed.new'), join(home, 'installed.json')) }
 const there = (v) => toolsOf(v).every((t) => existsSync(join(home, 'done', t)))
 const middle = (a) => [...a].sort((x, y) => x - y)[a.length >> 1]
+
+if (process.argv[2] === 'look') {
+  const v = { ...LANGUAGES[0].versions[0], lang: LANGUAGES[0] }, t = performance.now()
+  try {
+    const room = await _openRaw({ socket, v, files: {}, talk: true }); await room.close()
+    say(`A room opened after ${Math.round(performance.now() - t)} ms. Every wall stands: ${Object.keys(room.ready.walls).join(', ')}`); say(`In it: ${room.ready.seen}`); process.exit(0)
+  } catch (e) { say(`No room opened. ${e.message} ${e.detail || ''}`); say(e.log || 'gVisor said nothing.'); process.exit(2) }
+}
 
 async function tryOut(v) {
   const room = await _openRaw({ socket, v, files: { [v.lang.file]: HELLO[v.lang.id] } })
@@ -45,7 +54,7 @@ all: for (const l of LANGUAGES) for (const v of quick ? l.versions.filter(there)
 }
 if (!walls || open) {
   keep({ version: 1, ready: false, why: 'The room could not be locked on this server, so no program runs.', mode, gvisor, at: new Date().toISOString() })
-  say('NOT READY: the room could not be locked. Nothing will run.'); process.exit(2)
+  say('NOT READY: the room could not be locked. Nothing will run. "judge-setup.sh look" says more.'); process.exit(2)
 }
 keep({
   version: 1, ready: true, mode, socket, gvisor, at: new Date().toISOString(), walls,

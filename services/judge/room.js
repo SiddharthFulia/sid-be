@@ -115,7 +115,7 @@ export async function open({ lang, version, files, signal }) {
   return openRaw({ socket: now.socket, v, files, signal })
 }
 
-async function openRaw({ socket, v, files, signal, flags, pin = true }) {
+async function openRaw({ socket, v, files, signal, flags, talk, pin = true }) {
   signal?.throwIfAborted()
   let core = null
   for (let i = cpus().length - 1; pin && i >= 0; i--) if (!cores.has(i)) { core = i; cores.add(i); break }
@@ -128,8 +128,8 @@ async function openRaw({ socket, v, files, signal, flags, pin = true }) {
       const over = (fn) => (x) => { clearTimeout(late); signal?.removeEventListener('abort', gone); fn(x) }
       const gone = () => over(fail)(signal.reason)
       signal?.addEventListener('abort', gone, { once: true })
-      wire.on = { r: over(yes), '!': over((x) => fail(new RoomError('The room could not be locked, so nothing runs.', 'NO_ROOM', { detail: x.why }))), gone: over((e) => fail(new RoomError('The room cannot be reached.', 'NO_ROOM', { detail: e.message }))) }
-      wire.send('o', { v: VERSION, files, core, ...(flags ? { flags } : {}) })
+      wire.on = { r: over(yes), '!': over((x) => fail(new RoomError('The room could not be locked, so nothing runs.', 'NO_ROOM', { detail: x.why, log: x.log }))), gone: over((e) => fail(new RoomError('The room cannot be reached.', 'NO_ROOM', { detail: e.message }))) }
+      wire.send('o', { v: VERSION, files, core, ...(flags ? { flags } : {}), ...(talk ? { talk } : {}) })
     })
     const missing = WALLS.filter((w) => ready.walls?.[w] !== true)
     if (ready.v !== VERSION || missing.length) throw new RoomError('The room could not be locked, so nothing runs.', 'NO_ROOM', { detail: 'missing: ' + missing.join(', ') })
