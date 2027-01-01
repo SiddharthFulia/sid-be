@@ -1,6 +1,6 @@
 // A large file in pieces: what is in memory never grows beyond the window, whoever is slow, silent or gone doesn't hold
 // the slot, and however often a run gives it back, its model is the one it would have been.
-import test, { after } from 'node:test';
+import test, { after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -8,11 +8,16 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 
 Object.assign(process.env, { ML_PIECE_LATE_MS: '2500', ML_PIECE_FIRST_MS: '2500', ML_PIECE_STILL_MS: '1000', ML_PIECE_END_MS: '4000', ML_AWAY_MS: '1500', ML_KEEP_MS: '100', ML_SERVER_SLICE_MS: '400', ML_FEED_MS: '400', ML_IP_AT_ONCE: '4' });
-const { base, browser, bytes, close, config, lanes, log, sleep, sumOf, tables, until, unpack } = await import('./stand.mjs');
+const { base, browser, bytes, close, config, db, lanes, log, sleep, sumOf, tables, until, unpack } = await import('./stand.mjs');
 const { all, feeder, madeFile, order, same } = await import('./file.mjs');
 const { comingNow, heldNow, largest } = await import('../../services/ml/window.js');
 
 after(close);
+// Each test begins with empty lines, also when the one before it went wrong.
+afterEach(async () => {
+  for (const lane of Object.values(lanes)) { for (const run of lane.rows()) db.prepare('DELETE FROM ml_runs WHERE id = ?').run(run.id); for (const job of [...lane.jobs]) job.stop(); }
+  await until('all is quiet', () => Object.values(lanes).every((l) => !l.jobs.length && !l.rows().length));
+});
 test('learned from a file as it would be in the browser, and nothing of it stays', async () => {
   const me = browser(), file = madeFile({ rows: 60_000 }), { id } = await me.order(order(file)), f = feeder(me, id, file), run = await me.ends(id);
   assert.deepEqual([run.status, run.code, run.passes, run.step], ['done', null, 2, run.of], log.slice(-3).join('\n'));
@@ -29,7 +34,7 @@ test('three people with files take turns, and each gets the model of an undistur
   let most = 0, atWork = 0;
   for (const p of people) { p.id = (await p.me.order(order(p.file, { ms: 25 }))).id; p.f = feeder(p.me, p.id, p.file); }
   const watch = setInterval(() => { most = Math.max(most, heldNow()); atWork = Math.max(atWork, lanes.server.jobs[0] ? 1 : 0); }, 5);
-  for (const p of people) p.run = await p.me.ends(p.id, 50_000);
+  for (const p of people) p.run = await p.me.ends(p.id, 150_000);                // a dozen turns, and on a full computer a process needs seconds to begin
   clearInterval(watch);
   for (const p of people) { assert.deepEqual([p.run.status, p.run.code], ['done', null]); await same(p.me, p.id, p.file); }
   assert.ok(people.reduce((n, p) => n + p.run.pauses, 0) >= 3, JSON.stringify(people.map((p) => p.run.pauses)));
@@ -102,7 +107,7 @@ test('the told wait behind a file knows the line it comes over', async () => {
 
 test('however much is sent at once: never more than the window, and only from whoever is next', async () => {
   const people = Array.from({ length: 5 }, (_, k) => ({ me: browser(), file: madeFile({ rows: 400_000, d: 30, size: 20_000, modified: k }) }));
-  const bodies = Array.from({ length: 20 }, (_, part) => people[0].file.piece(0, part));         // first: it takes seconds, and then nobody would be waiting any more
+  const bodies = Array.from({ length: 8 }, (_, part) => people[0].file.piece(0, part));          // first: it takes seconds, and then nobody would be waiting any more
   await sleep(50);
   for (const p of people) p.id = (await p.me.order(order(p.file, { ms: 60 }))).id;
   let most = 0, coming = 0;

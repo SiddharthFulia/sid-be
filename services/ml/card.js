@@ -35,7 +35,7 @@ gpu.work = {
   slots: () => pc.slots,
   /** Called once, and again after a minute if nobody came. One at a time: the next one when the PC has fetched it. */
   start(run) {
-    if (gpu.called && Date.now() - gpu.called.at < CALL_MS && (gpu.called.id === run.id || gpu.rows().some((r) => r.id === gpu.called.id && gpu.ready(r)))) return;
+    if (gpu.called && Date.now() - gpu.called.at < CALL_MS && (gpu.called.id === run.id || gpu.rows().some((r) => r.id === gpu.called.id && gpu.could(r)))) return;
     gpu.called = { id: run.id, at: Date.now() };
     publishMlJob({ runId: run.id }).catch((err) => logger.warn('Machine learning: no message to the PC, it asks by itself', err.message));
   },
@@ -104,7 +104,7 @@ export async function takeJob(id, workerId) {
   if (!run || run.lane !== 'gpu') throw over();
   // The answer to the first time was lost on its way.
   if (before?.workerId === me && !before.stopping) return jobPack(mine(id, me));
-  if (before || !gpu.hasSlot() || gpu.closed || !['queued', 'feeding'].includes(run.status) || !gpu.ready(run)) { if (gpu.called?.id === id) gpu.called = null; lookSoon(); throw over(); }
+  if (before || !gpu.hasSlot() || gpu.closed || !['queued', 'feeding'].includes(run.status) || !gpu.could(run)) { if (gpu.called?.id === id) gpu.called = null; lookSoon(); throw over(); }
   const job = adopt(gpu.begin(run, { workerId: me }), me);
   // Its numbers are made or read now, by a helper that may have to wait. Until they are here the PC has nothing to say.
   job.heard = Infinity;

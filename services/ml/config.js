@@ -165,6 +165,9 @@ export const PIECES = {
   slowMs:         int('ML_PIECE_SLOW_MS', 5 * SECOND),                   // a slot that waited so long for pieces, and more than it worked, goes to somebody else meanwhile
   most:           16,                                                    // pieces in one window
   atOnce:         int('ML_PIECES_AT_ONCE', 4),                           // on their way for one run
+  perSecond:      int('ML_PIECES_MB_PER_SECOND', 48) * MB,               // of everybody together. Taking them in costs the API a quarter of a processor then
+  waitMs:         1000,                                                  // a piece that is too early for that waits so long, those of a run at work as long as it takes
+  lookMs:         int('ML_LOOK_MS', 10 * SECOND),                        // for looking through one in the thread. It takes 30 ms: after this the thread hangs, and a new one is begun
   lateMs:         int('ML_PIECE_LATE_MS', 20 * SECOND),                  // the next piece has to be here by then
   firstMs:        int('ML_PIECE_FIRST_MS', 5 * SECOND),                  // the first byte of the first one, when the slot is empty
   stillMs:        int('ML_PIECE_STILL_MS', 10 * SECOND),                 // every so often at least stillBytes of a piece have to come
