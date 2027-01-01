@@ -1,0 +1,113 @@
+name: The room for programs on Linux
+
+# Runs on the kind of computer the server has. It deploys nothing.
+on:
+  push:
+    branches: ['linux-cage*']
+
+permissions:
+  contents: read
+
+jobs:
+  walls:
+    name: With sudo, walls
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - run: bash scripts/judge-setup.sh plan small
+      - run: bash scripts/judge-setup.sh install small
+      - name: What must not work
+        if: always()
+        run: timeout 300 node --test --test-concurrency=1 tests/judge/room/walls.test.mjs
+      - name: Without one of the walls
+        if: always()
+        run: JUDGE_TEST_BREAK=1 timeout 300 node --test --test-concurrency=1 tests/judge/room/refuses.test.mjs
+      - name: Once more, and a newer gVisor
+        if: always()
+        run: |
+          bash scripts/judge-setup.sh install small
+          bash scripts/judge-setup.sh renew
+          bash scripts/judge-setup.sh state
+      - name: Away again
+        if: always()
+        run: |
+          bash scripts/judge-setup.sh undo
+          ls -d /opt/sid-judge /etc/systemd/system/*judge* /run/sid-judge* 2>/dev/null && exit 1 || echo 'nothing left'
+      - name: What the services said
+        if: always()
+        run: sudo journalctl --no-pager -o cat -u 'sid-judge@*' | sort | uniq -c | sort -rn | head -40
+
+  plain:
+    name: Without sudo, walls
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - name: A user without any right
+        run: |
+          sudo useradd -m -s /bin/bash plain
+          sudo cp -r "$PWD" /home/plain/repo && sudo chown -R plain: /home/plain/repo
+          printf '#!/bin/bash\ncd /home/plain/repo && exec sudo -u plain env HOME=/home/plain PATH="%s" "$@"\n' "$PATH" > "$HOME/as" && chmod +x "$HOME/as"
+      - name: Before the system lets its services run
+        run: |
+          "$HOME/as" bash scripts/judge-setup.sh plan small
+          "$HOME/as" bash scripts/judge-setup.sh install small && exit 1 || echo "said no with $?"
+          sudo loginctl enable-linger plain
+      - run: '"$HOME/as" bash scripts/judge-setup.sh install small'
+      - name: What must not work
+        if: always()
+        run: '"$HOME/as" timeout 300 node --test --test-concurrency=1 tests/judge/room/walls.test.mjs'
+      - name: Without one of the walls
+        if: always()
+        run: '"$HOME/as" env JUDGE_TEST_BREAK=1 timeout 300 node --test --test-concurrency=1 tests/judge/room/refuses.test.mjs'
+      - name: Away again
+        if: always()
+        run: |
+          "$HOME/as" bash scripts/judge-setup.sh undo
+          sudo ls -A /home/plain /home/plain/.config/systemd/user || true
+      - name: What the services said
+        if: always()
+        run: sudo journalctl --no-pager -o cat _UID="$(id -u plain)" | sort | uniq -c | sort -rn | head -40
+
+  measure:
+    name: How exactly it measures
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - run: bash scripts/judge-setup.sh install small
+      - run: timeout 600 node tests/judge/room/measure.mjs
+
+  languages:
+    name: ${{ matrix.of }}
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { of: C and C++, tools: gcc15 gcc13 gcc11, run: c cpp }
+          - { of: Java and Kotlin, tools: jdk8 jdk11 jdk17 jdk21 jdk25 kotlin, run: java kotlin }
+          - { of: Python, tools: py310 py311 py312 py313 py314 py315 pypy312, run: python }
+          - { of: JavaScript and TypeScript, tools: node20 node22 node24 node26 ts71 ts59, run: js ts }
+          - { of: Rust and Go and C sharp, tools: rust go126 go127 dotnet10, run: rust go csharp }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - run: bash scripts/judge-setup.sh install ${{ matrix.tools }}
+      - run: timeout 600 node tests/judge/room/languages.mjs ${{ matrix.run }}
+      - name: How large
+        if: always()
+        run: du -sm /opt/sid-judge/base /opt/sid-judge/gvisor /opt/sid-judge/lang/* /opt/sid-judge
