@@ -83,3 +83,22 @@ test('busy in eight processes at once: ended when the clock says so, on two core
   assert.equal(how.end, 'time'); assert.ok(how.cpuMs <= how.wallMs + 1); assert.ok(how.wallMs < LIMIT + 500, `${how.wallMs} ms`)
   assert.ok(how.totalCpuMs > (cores > 1 ? 1.5 : 0.8) * how.wallMs, `only ${how.totalCpuMs} ms are told`); assert.ok(how.totalCpuMs < (cores + 0.3) * how.wallMs + 100, `${how.totalCpuMs} ms: on more than ${cores} cores`)
 })
+
+// What a program holds is told from its own memory alone. Things that are kept for it elsewhere, like what stands in a pipe that nobody reads, are in no
+// number a visitor sees. They still have to count against the room.
+const PIPES = '#include <fcntl.h>\n#include <stdio.h>\n#include <string.h>\n#include <unistd.h>\nstatic char b[65536];\nint main(void) { memset(b, 1, sizeof b); for (int i = 0; i < 23; i++) if (!fork()) break; for (;;) { int f[2]; if (pipe(f)) continue; fcntl(f[1], F_SETFL, O_NONBLOCK); while (write(f[1], b, sizeof b) > 0); } }'
+test('fills pipes that nobody reads, in two rooms at the same time: the room holds it, it ends at its limits, and the next program runs', { skip }, async () => {
+  assert.deepEqual(await empty(), []); const MEMORY = 64, since = now()
+  const rooms = await Promise.all([1, 2].map(() => open({ lang: 'c', files: { 'main.c': PIPES } })))
+  try {
+    for (const r of rooms) assert.ok((await r.compile()).ok)
+    const { got, took, late } = await watched(() => Promise.all(rooms.map(async (r) => [(await once(r, { memory: MEMORY, cpuMs: 3000, wallMs: 9000 })).how, (await once(r, { memory: MEMORY, cpuMs: 3000, wallMs: 9000 })).how])))
+    const peaks = groups('memory.peak').filter((f) => f.endsWith('/room/memory.peak')).map((f) => Number(readFileSync(f, 'utf8')) / 1048576), ends = got.flat()
+    console.log(`  ends: ${ends.map((x) => `${x.end} after ${Math.round(x.wallMs)} ms with ${(x.memory / 1048576).toFixed(1)} MB told`).join(' · ')} · the server had ${Math.round(took)} MB less for a moment · a timer outside came ${Math.round(late)} ms late at most · peaks of the rooms: ${peaks.map(Math.round).join(', ')} MB`)
+    for (const x of ends) { assert.ok(['memory', 'time'].includes(x.end), JSON.stringify(x)); assert.ok(x.wallMs < 10_500, `${x.wallMs} ms`) }
+    for (const p of peaks) assert.ok(p < MEMORY + 128 + 300, `${p} MB in one room`)
+    assert.ok(took < 2 * (MEMORY + 128 + 300) + 200, `${took} MB`); assert.ok(late < 1000, `${late} ms`)
+  } finally { for (const r of rooms) await r.close() }
+  const after = await run({ code: 'print("fine")' }); assert.equal(after.out, 'fine\n'); assert.deepEqual(await empty(), [])
+  assert.deepEqual(journal(since, '-k').filter((x) => /Out of memory: Killed|constraint=CONSTRAINT_NONE/.test(x)), [])
+})
