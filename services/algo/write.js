@@ -1,0 +1,77 @@
+// The thread that writes data/algo/algo.db, the only one. store.js gives it what has come together since the last time,
+// it does all of that in one transaction, and everybody gets their answer when that is on the disk. So a hundred people
+// who press at once wait for the disk once, and the API doesn't wait for it at all.
+
+import { LIMITS, dayNo } from './config.js';
+import { deeds } from './deeds.js';
+import { openToWrite, ready } from './file.js';
+import { questions } from './list.js';
+import { WRITES } from './sql.js';
+
+let db = null, q = null, does = null, one = null, all = null, full = false;
+
+/** Opens the file, makes what is missing in it, and writes down new questions. */
+export function open() {
+  if (db) return true;
+  const file = openToWrite();
+  try {
+    q = ready(file, WRITES);
+    const there = new Set(q.questions.all().map((x) => x.slug)), missing = [...questions().keys()].filter((slug) => !there.has(slug));
+    if (missing.length) file.transaction(() => { for (const slug of missing) q.addQuestion.run(slug); }).immediate();
+  } catch (err) { file.close(); throw err; }
+  db = file;
+  does = deeds(q);
+  one = db.transaction((deed, given) => does[deed](given));
+  all = db.transaction((list) => list.map(([deed, given]) => {
+    // Each stands for itself: what goes wrong with one takes nothing from the others.
+    try { return { ok: one(deed, given) }; } catch (err) {
+      if (!db.inTransaction) throw err;                       // the disk is full, for instance: then all of it is undone
+      return { no: err.name === 'AlgoError' ? { status: err.status, code: err.code, message: err.message, more: err.more } : { fault: err.code ?? err.message } };
+    }
+  }));
+  return true;
+}
+
+/** list: [[deed, what it needs]]. Gives { answers: [{ ok } or { no }], changed: numbers for everybody that are others now, wiped }. */
+export function batch(list) {
+  open();
+  const answers = all.immediate(list);
+  return { answers, ...does.after() };
+}
+
+/** What was deleted still stands in the write-ahead log. Here it goes into the file, and the log is emptied. false: somebody was reading, so again later. */
+export function cut() {
+  open();
+  return db.pragma('wal_checkpoint(TRUNCATE)')[0].busy === 0;
+}
+
+const pages = (name) => db.pragma(name, { simple: true });
+const usedBytes = () => (pages('page_count') - pages('freelist_count')) * pages('page_size');
+const inOne = (work) => db.transaction(work).immediate();
+
+/**
+ * Once an hour, a piece at a time, so that nobody waits long: what is over its time, and when the file is full the
+ * history of the guests who were away longest. more: there is some left.
+ */
+export function tidy(now) {
+  open();
+  const today = dayNo(now), done = { guests: 0, histories: 0, lines: 0 };
+  const historyOf = (list) => inOne(() => { for (const p of list) { does.forgetHistory(p); does.keepPerson(p); } return list.length; });
+  done.histories = historyOf(q.oldHistory.all(today - LIMITS.historyDays));
+  done.guests = inOne(() => { const list = q.oldGuests.all(today - LIMITS.guestDays); for (const p of list) does.forgetPerson(p); return list.length; });
+  const bytes = usedBytes();
+  if (bytes > LIMITS.fileBytes) full = true; else if (bytes < LIMITS.fileBytes * 0.9) full = false;
+  // Nobody who was here since yesterday.
+  if (full) { const n = historyOf(q.oldHistory.all(today - 1)); done.histories += n; if (!n) full = false; }
+  done.lines = inOne(() => q.oldJudged.run(today - LIMITS.judgedDays).changes + q.oldUsed.run(today).changes + q.oldDays.run(today - LIMITS.countDays).changes + q.oldCounts.run(today - LIMITS.countDays).changes);
+  const [{ id = 0 } = {}] = db.prepare('SELECT MAX(id) AS id FROM algo_newest').all();
+  if (id > LIMITS.newest) done.lines += inOne(() => q.oldNewest.run({ id: id - LIMITS.newest }).changes);
+  // Empty pages go back to the disk, 8 MB at a time. A few stay for what comes next.
+  const spare = pages('freelist_count') > 4096;
+  if (spare) db.pragma('incremental_vacuum(2048)');
+  return { ...done, more: done.histories > 0 || done.guests > 0 || done.lines > 1000 || spare, ...does.after() };
+}
+/** Is there room for more codes? Asked with every start and every hour. */
+export const room = () => { open(); return { bytes: usedBytes(), most: LIMITS.fileBytes }; };
+
+export function end() { const was = db; db = q = null; was?.close(); }
