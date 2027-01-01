@@ -227,24 +227,18 @@ class Room {
   }
 }
 
-// Three ways to say what a program needed. All of them are told with every answer (`ways`, not for a page), and one of them is `memory`:
-//   level   less what the empty program holds, at its start or, in a later lap, while it waits; where gVisor knows it exactly, that
-//   ten     less one fixed number per version, rounded up to full 10 MB
-//   bare    like level, but without the pieces of 8 MB that gVisor takes for itself
-const SHOWN = ['level', 'ten', 'bare'].includes(process.env.JUDGE_SHOWN) ? process.env.JUDGE_SHOWN : 'level', TEN = 10 << 20
-
 class Proc {
   constructor(room, job, limit, onOut) {
-    // What belongs to the program: all that is held, less what the empty program of this version holds. A program that is faster than the look of the
-    // warden is asked by gVisor's own count, where that is exact: a large runtime gets its memory in pieces of 2 MB and touches little of them.
+    // What belongs to the program: all that is held, less what the empty program of this version holds. About one room in fifty is 8 MB off, because
+    // gVisor takes a piece more or less for itself: nobody should decide anything on less than 16 MB (tests/judge/room/help.mjs, near). A program that is
+    // faster than the look of the warden is asked by gVisor's own count, where that is exact: a large runtime gets its memory in pieces of 2 MB and
+    // touches little of them.
     const base = room.v.base || { held: 0, rss: 0 }, exact = (room.v.reserve ?? room.v.lang.reserve) <= 16
     const own = (held, rss = 0) => Math.min(limit, Math.max(0, held - base.held, exact ? rss - base.rss : 0))
     // A program that gets its tests one by one has started long ago when the first lap begins. Then what it goes on holding is taken off, not the
     // highest moment of a start: that one is some megabytes more, and every test would be told too small by them.
     const after = (held) => Math.min(limit, Math.max(0, held - (base.level ?? base.held)))
-    const within = (x) => Math.min(limit, Math.max(0, x)), ten = (held, rss = 0) => Math.min(limit, Math.max(TEN, Math.ceil(Math.max(0, held - (base.most ?? base.held), exact ? rss - base.rss : 0) / TEN) * TEN))
-    const bare = base.bare || { held: 0, level: 0 }
-    let laps = 0, late = 0, lateBare = 0
+    let laps = 0, late = 0
     this.room = room; this.wire = room.wire; this.taken = 0; this.sent = 0; this.queue = []; this.asked = { L: [], U: [] }; this.finished = false
     const { on } = this.wire
     this.done = new Promise((yes) => {
@@ -261,17 +255,15 @@ class Proc {
         // A language that hits its own wall says so and ends by itself. That is no crash, its memory was full.
         const full = (x.end === 'exit' && x.code !== 0 || x.end === 'signal') && room.v.lang.full?.test(stderr)
         const end = full ? 'memory' : x.end
-        const ways = { level: Math.max(own(x.memory, x.rss), late, laps ? after(x.lap ?? 0) : 0), ten: ten(x.memory, x.rss),
-          bare: Math.max(within((x.bare ?? 0) - bare.held), exact ? within(x.rss - base.rss) : 0, lateBare, laps ? within((x.bareLap ?? 0) - bare.level) : 0) }
-        finish(hide({ end, code: x.code, signal: x.signal, cpuMs: x.cpuMs, wallMs: x.wallMs, totalCpuMs: x.totalCpuMs, memory: end === 'memory' ? limit : ways[SHOWN], whole: x.memory, rss: x.rss, rested: x.rested, kernel: x.kernel, heap: x.heap, start: x.start, way: x.way, bare: x.bare, stderr: clean(stderr), stderrCut: x.stderrCut }, { detail: x.why, ways }))
+        finish(hide({ end, code: x.code, signal: x.signal, cpuMs: x.cpuMs, wallMs: x.wallMs, totalCpuMs: x.totalCpuMs, memory: end === 'memory' ? limit : Math.max(own(x.memory, x.rss), late, laps ? after(x.lap ?? 0) : 0), whole: x.memory, rss: x.rss, rested: x.rested, kernel: x.kernel, heap: x.heap, start: x.start, stderr: clean(stderr), stderrCut: x.stderrCut }, { detail: x.why }))
       }
       on.w = (piece) => { try { onOut?.(piece) } catch { /* the fault of the listener is not the program's */ } }
       on.a = (n) => { this.taken += n.readUInt32BE(0); while (this.queue.length && this.queue[0].until <= this.taken) this.queue.shift().yes() }
       for (const k of ['L', 'U']) on[k] = (x) => {
-        const ways = { level: laps ? after(x.memory) : own(x.memory), ten: ten(x.memory), bare: within((x.bare ?? 0) - (laps ? bare.level : bare.held)) }
-        if (laps) { late = Math.max(late, ways.level); lateBare = Math.max(lateBare, ways.bare) }
+        const memory = laps ? after(x.memory) : own(x.memory)
+        if (laps) late = Math.max(late, memory)
         if (k === 'L') laps++
-        this.asked[k].shift()?.(hide({ cpuMs: x.cpuMs, wallMs: x.wallMs, memory: ways[SHOWN] }, { ways, bare: x.bare }))
+        this.asked[k].shift()?.({ cpuMs: x.cpuMs, wallMs: x.wallMs, memory })
       }
       if (room.closed || room.broken || !room.compiled) { finish(broken(room.broken || (room.closed ? 'The room is closed.' : 'Nothing is compiled.'))); return }
       this.wire.send('s', job)

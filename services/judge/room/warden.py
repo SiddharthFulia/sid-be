@@ -34,7 +34,6 @@ TICK = 0.01           # how often time and memory are looked at
 QUICK, FIRST = 0.003, 0.06      # and in the first moments of a program or a lap, so that a short one is seen at its highest as well
 STEP = 0.001          # and while its memory grows: a program may give back what it took a moment later
 GATHER = 0.001        # a program that prints piece by piece: how long its pieces gather before they are fetched
-PIECE = 8 << 20       # numbers of the same program differ by exactly this much. It looks like a piece gVisor takes for each process of its own; to be proven or dropped
 CALM = 4 << 20        # what may be left of the last program when the next one starts
 REST = 0.15           # how long that may take before a new sandbox is made instead
 TIGHT = 5             # looks in a row at which the room stands above the line where the kernel slows it down, then the program has too much memory
@@ -306,7 +305,9 @@ class Sandbox:
             if talk:
                 why.log = self.told()
             raise why
-        self.base, self.fixed, self.last, self.some = self.memory(), self.held(), 0, self.stands()
+        # From here on everything in this sandbox is counted. At once: some milliseconds later gVisor takes a piece of 8 MB for itself, which belongs to
+        # what an empty program holds. Waiting until the memory stands still made that piece count in one room and not in the next.
+        self.base, self.fixed, self.last = self.memory(), self.held(), 0
 
     def told(self):
         """Everything gVisor wrote down about a room that did not open, with the exact call. Only when somebody asks (judge-setup.sh look)."""
@@ -432,10 +433,6 @@ class Sandbox:
         ("anon") isn't counted here: it grows by eight megabytes and falls again when gVisor sweeps, whatever the program does. The kernel's limit holds both."""
         return number(ROOM + '/memory.stat', kind)
 
-    def stands(self):
-        """How many processes the server sees in this room. gVisor makes one for every program in it, some beforehand, and uses them again."""
-        return read(ROOM + '/cgroup.procs').count('\n')
-
     def kernel(self):
         """What gVisor itself did so far: its processor time in ms, and how often it read from and wrote to the server. Only to be measured, nothing hangs on it."""
         try:
@@ -525,9 +522,8 @@ class Program:
         box.limit(most, most + BEHIND)
         block = b''.join(x.encode() + b'\0' for x in job['argv'] + job['env'])
         self.waiting, self.closing, self.err, self.err_all = [], False, b'', 0
-        self.peak = self.top = self.last = self.bare = self.bare_peak = self.bare_top = 0
+        self.peak = self.top = self.last = 0
         self.rising, self.tight = False, 0
-        self.way = [] if os.path.exists(HOME + '/measure') else None      # how the memory went up and down, only to be measured
         self.heard, self.hold = {}, {}
         self.born = self.looked = time.monotonic()
         self.first_cpu = box.cpu()
@@ -535,7 +531,7 @@ class Program:
         box.order(b'run %d %d %d %d %d %d %d\n' % (slot, uid, int(job['processes']), int(job.get('fileBytes', 64 << 20)), int(job['stack']) << 20, len(job['argv']), len(block)) + block)
 
     def lap(self, limits):
-        self.cpu0, self.at0, self.peak, self.out, self.bare_peak = self.box.cpu(), time.monotonic(), 0, 0, 0
+        self.cpu0, self.at0, self.peak, self.out = self.box.cpu(), time.monotonic(), 0, 0
         self.cpu_limit, self.wall_limit = float(limits['cpuMs']), float(limits['wallMs'])
 
     def times(self):
@@ -547,17 +543,11 @@ class Program:
     def used(self):
         self.seen()
         cpu, wall = self.times()
-        return {'cpuMs': round(cpu, 1), 'wallMs': round(wall, 1), 'memory': self.peak, 'bare': self.bare_peak}
+        return {'cpuMs': round(cpu, 1), 'wallMs': round(wall, 1), 'memory': self.peak}
 
     def seen(self):
-        some, now = self.box.stands(), max(0, self.box.memory() - self.box.base)
-        # The same without gVisor's pieces. They come a moment before or after their process, so only what two looks in a row see counts.
-        bare = max(0, now - max(0, max(some, self.box.stands()) - self.box.some) * PIECE)
-        both, self.bare = min(bare, self.bare), bare
-        self.bare_peak, self.bare_top = max(self.bare_peak, both), max(self.bare_top, both)
+        now = max(0, self.box.memory() - self.box.base)
         self.peak, self.top = max(self.peak, now), max(self.top, now)
-        if self.way is not None and len(self.way) < 200 and (not self.way or abs(now - self.way[-1][1]) > CALM >> 3):
-            self.way.append([round((time.monotonic() - self.born) * 1000, 1), now, some])
         return now
 
     def stop(self, reason):
@@ -721,8 +711,7 @@ class Warden:
         after = before and box.kernel()
         if after:
             last['kernel'] = [round(b - a, 1) for a, b in zip(before, after)]
-            last['heap'], last['start'] = box.memory('anon'), [box.base, box.some]
-            last['way'] = p.way
+            last['heap'], last['start'] = box.memory('anon'), box.base
         code, sig, rss = p.ended or (None, 0, 0)
         if p.reason:
             end = p.reason
@@ -732,7 +721,7 @@ class Warden:
             end, broken = 'broken', 'the server had no memory left for this room' if box.robbed() else broken
         else:
             end = 'signal' if sig else 'exit'
-        last['lap'], last['memory'], last['bareLap'], last['bare'] = last['memory'], p.top, last['bare'], p.bare_top
+        last['lap'], last['memory'] = last['memory'], p.top
         box.last = p.top
         try:
             name = signal.Signals(sig).name if sig else None
