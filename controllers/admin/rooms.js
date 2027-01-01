@@ -17,6 +17,7 @@
 import logger from '../../helpers/logger.js';
 import { error, success } from '../../helpers/res_helper.js';
 import { db } from '../../services/aiVideo/db.js';
+import { owning } from '../../services/database/threads.js';
 import { askRooms, roomsFigures } from '../../services/rooms/handover.js';
 import { addressesKnown } from '../../services/rooms/tickets.js';
 import { bare } from '../../services/rooms/shared/names.js';
@@ -28,6 +29,13 @@ const wrong = (message, status = 400) => Object.assign(new Error(message), { sta
 let kept = null;
 const tables = () => {
   try { return (kept ??= playTables(db)); } catch (err) { logger.error('[rooms] tables', err.message); throw wrong('The history of the rooms is not available right now.', 503); }
+};
+
+/** A thread reads them. Where nobody has played yet the tables are made first. */
+const history = async (...asked) => {
+  try { return await owning.run('history', asked); } catch (err) { if (!/no such table/.test(err.message)) throw err; }
+  tables();
+  return owning.run('history', asked);
 };
 
 const answer = (what) => async (req, res) => {
@@ -49,7 +57,7 @@ export const getRooms = answer(async () => {
 const matches = (asked) => {
   const name = text(asked.q);
   if (name && bare(name).length < 2) throw wrong('At least two letters of a name.');
-  return tables().matches({ game: text(asked.game), day: day(asked.day, ''), name, offset: Math.min(Math.max(Math.trunc(Number(asked.offset)) || 0, 0), 1e6) });
+  return history('matches', { game: text(asked.game), day: day(asked.day, ''), name, offset: Math.min(Math.max(Math.trunc(Number(asked.offset)) || 0, 0), 1e6) });
 };
 export const getRoomMatches = answer((req) => matches(req.query));
 export const searchRoomMatches = answer((req) => matches(req.body ?? {}));
@@ -57,7 +65,7 @@ export const searchRoomMatches = answer((req) => matches(req.body ?? {}));
 export const getRoomDays = answer((req) => {
   const to = day(req.query.to, daysAgo(0)), from = day(req.query.from, daysAgo(29));
   const longest = new Date(Date.parse(to) - 366 * 86_400_000).toISOString().slice(0, 10);
-  return tables().days(from < longest ? longest : from, to);
+  return history('days', from < longest ? longest : from, to);
 });
 
 export const deleteRoom = answer(async (req) => {

@@ -14,16 +14,16 @@ import { BoardError, listsOf, ownerLines, removeLine, weekOf } from '../../servi
 
 const PAGE = 50;
 
-const answer = (what) => (req, res) => {
+const answer = (what) => async (req, res) => {
   try {
-    return success(res, what(req));
+    return success(res, await what(req));
   } catch (err) {
     if (!(err instanceof BoardError)) logger.error('admin scoreboards', err.message);
     return error(res, err.message, err.status || 500);
   }
 };
 
-export const getBoards = answer(() => ({ week: weekOf(), games: Object.keys(BOARDS), lists: listsOf(Object.keys(BOARDS)) }));
+export const getBoards = answer(async () => ({ week: weekOf(), games: Object.keys(BOARDS), lists: await listsOf(Object.keys(BOARDS)) }));
 
 export const getBoardLines = answer((req) => {
   const { game, difficulty, level } = req.query;

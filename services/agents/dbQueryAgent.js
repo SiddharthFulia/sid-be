@@ -66,7 +66,7 @@ export async function run(input, ctx = {}) {
   if (!execute) return base;
 
   // 4. Execute — readonly connection + SAVEPOINT belt-and-suspenders.
-  const result = runSelect(vet.sql);
+  const result = await runSelect(vet.sql);
   return {
     ...base,
     rows:       result.rows,

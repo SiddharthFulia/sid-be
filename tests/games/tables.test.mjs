@@ -117,15 +117,15 @@ test('with 100,000 lines no list reads a whole table', async () => {
   assert.match(plans['top:all'][0], /SEARCH l USING INDEX idx_scoreboard_all_time \(game=\? AND difficulty=\? AND level=\? AND kind=\?\)/);
   assert.match(plans.ownerNew[0], /idx_scoreboard_new /); assert.match(plans.ownerGameNew[0], /idx_scoreboard_game_new /);
 
-  const time = (what) => { const t = []; let out; for (let i = 0; i < 25; i++) { const from = performance.now(); out = what(i); t.push(performance.now() - from); } return { out, ms: t.sort((a, b) => a - b)[12] }; };
+  const time = async (what) => { const t = []; let out; for (let i = 0; i < 25; i++) { const from = performance.now(); out = await what(i); t.push(performance.now() - from); } return { out, ms: t.sort((a, b) => a - b)[12] }; };
   const seen = {
-    'the window, this week': time(() => readBoard(list, 'week', 'x'.repeat(32))),
-    'the window, all time': time(() => readBoard(list, 'all', 'x'.repeat(32))),
-    'sending a score': time((i) => saveScore(list, { key: 'x'.repeat(32), figure: 'kwame', value: 10 + i, seconds: 60, rank: -(10 + i) })),
-    'Settings, all lists': time(() => listsOf(games)),
-    'Settings, newest of a game': time(() => ownerLines({ game: 'galaga', limit: 50, offset: 0 })),
-    'Settings, newest of all': time(() => ownerLines({ limit: 50, offset: 0 })),
-    'Settings, one list from the top': time(() => ownerLines({ game: 'galaga', list, limit: 50, offset: 0 })),
+    'the window, this week': await time(() => readBoard(list, 'week', 'x'.repeat(32))),
+    'the window, all time': await time(() => readBoard(list, 'all', 'x'.repeat(32))),
+    'sending a score': await time((i) => saveScore(list, { key: 'x'.repeat(32), figure: 'kwame', value: 10 + i, seconds: 60, rank: -(10 + i) })),
+    'Settings, all lists': await time(() => listsOf(games)),
+    'Settings, newest of a game': await time(() => ownerLines({ game: 'galaga', limit: 50, offset: 0 })),
+    'Settings, newest of all': await time(() => ownerLines({ limit: 50, offset: 0 })),
+    'Settings, one list from the top': await time(() => ownerLines({ game: 'galaga', list, limit: 50, offset: 0 })),
   };
   assert.equal(seen['the window, all time'].out.lines.length, SHOWN);
   assert.equal(seen['Settings, all lists'].out.length, games.length * 3);

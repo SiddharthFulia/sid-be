@@ -3,7 +3,7 @@
 // /api/admin/db/* routes (all vault-gated in routes/admin/index.js).
 //
 // Three pillars:
-//   1. Schema cache       — sqlite_master + table_info pragmas, refreshed
+//   1. Schema cache       — dbTables.js: sqlite_master + table_info pragmas, refreshed
 //                            lazily every 30s. Used by both /tables and
 //                            the Groq prompt builder.
 //   2. SQL safety wrapper — regex deny-list + sqlite3 read-only connection
@@ -15,192 +15,34 @@
 //                            then feeds the SQL back through the safety
 //                            wrapper. Never executes raw model output.
 //
+// What touches the database is in dbTables.js and runs in a thread, so nobody waits for a
+// long question but the one who asked it.
+//
 // Why a separate read-only DB handle: better-sqlite3's main `db` is open
 // in WAL with full RW. Even if our regex pass were 100% airtight, opening
 // a second connection with { readonly: true } means SQLite itself refuses
 // the write at the engine level — defence in depth.
 
-import Database from 'better-sqlite3';
-import path from 'path';
 import { chatGroq } from '../groq.js';
-import logger from '../../helpers/logger.js';
+import { owning } from '../database/threads.js';
 import { HIDDEN_COLUMNS, getTableContext } from './dbContextConstants.js';
+import { HIDDEN_RE, HIDDEN_REASON } from './dbTables.js';
 
-// ── Read-only connection ────────────────────────────────────────
-// Opened once on module load, reused for every /query and /ask call.
-// `readonly: true` makes SQLite reject INSERT/UPDATE/DELETE/DDL at the
-// engine level — our regex pass would already catch them, but the
-// engine refusing is the airtight floor.
-const DB_PATH = path.join(process.cwd(), 'data', 'sid.db');
-let _readonlyDb = null;
-function readonlyDb() {
-  if (_readonlyDb) return _readonlyDb;
-  try {
-    _readonlyDb = new Database(DB_PATH, { readonly: true, fileMustExist: true });
-    // No journal/synchronous tuning — we never write. Default pragmas are fine.
-  } catch (e) {
-    logger.error('dbExplorer readonlyDb open failed', e.message);
-    throw e;
-  }
-  return _readonlyDb;
-}
+// ── The thread ──────────────────────────────────────────────────
+const LONGEST = 60_000;       // ms for one question, then its thread is ended
+const ask = (what, ...args) => owning.run('tables', [what, ...args], { longest: LONGEST }).catch((err) => {
+  throw err.code === 'TOO_LONG' ? Object.assign(new Error('That takes longer than a minute. Ask for less.'), { status: 400 }) : err;
+});
 
-// ── Schema cache ────────────────────────────────────────────────
-// Built from sqlite_master (list tables) + PRAGMA table_info (columns).
-// Cached for 30s.
-const SCHEMA_TTL_MS = 30 * 1000;
-let _schemaCache = { ts: 0, tables: null };
-
-// The prompt for Groq gets one sample row of these tables and of no other: rows
-// that say nothing about any person. A table that is not named here, a new one as
-// well, is only described by its columns.
-const SAMPLED = new Set(['chess_puzzles', 'city_places', 'lab_copies']);
-
-// Hashes of passwords and of logins (services/player/store.js). For this view they
-// don't exist: not in the list, and no question that names them is run. SQLite has no
-// way to name a table without writing its name, so looking for the text is enough.
-// The tables of the machine learning section hold the names and settings visitors gave their
-// work. What the owner may know of them is counted in services/ml/owner.js.
-const HIDDEN = ['player_secrets', 'player_sessions', 'ml_datasets', 'ml_runs', 'ml_models', 'ml_room', 'ml_gone'];
-const HIDDEN_RE = new RegExp(HIDDEN.join('|'), 'i');
-
-// Counting millions of lines takes a second or two, and nobody else is answered
-// meanwhile. The accounts of the players keep count themselves.
-const COUNTED = { player_accounts: 'accounts', player_results: 'results' };
-function countRows(ro, name) {
-  if (Object.hasOwn(COUNTED, name)) {
-    try { return Number(ro.prepare(`SELECT ${COUNTED[name]} AS n FROM player_totals WHERE id = 1`).get().n); } catch { /* no counter, so it has to be counted */ }
-  }
-  return Number(ro.prepare(`SELECT COUNT(*) AS n FROM ${quoteIdent(name)}`).get()?.n || 0);
-}
-
-function buildSchema() {
-  const ro = readonlyDb();
-  // Skip the internal sqlite_* tables — they're not user data and including
-  // them would let Groq write queries against schema metadata, which is
-  // technically legal but useless for the admin Q&A use case. The *_fts
-  // tables are search indexes over rows that are already listed.
-  const rawTables = ro.prepare(
-    `SELECT name FROM sqlite_master
-       WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '%\\_fts%' ESCAPE '\\'
-       ORDER BY name ASC`,
-  ).all().filter((t) => !HIDDEN.includes(t.name.toLowerCase()));
-
-  const tables = [];
-  for (const t of rawTables) {
-    const name = t.name;
-    let columns = [];
-    let rowCount = 0;
-    let sample = [];
-    try {
-      columns = ro.prepare(`PRAGMA table_info(${quoteIdent(name)})`).all().filter(c => !HIDDEN_COLUMNS.includes(c.name)).map(c => ({
-        name:    String(c.name || ''),
-        type:    String(c.type || ''),
-        notnull: Number(c.notnull || 0) === 1,
-        pk:      Number(c.pk || 0) > 0,
-      }));
-    } catch (e) {
-      logger.warn(`dbExplorer pragma table_info(${name}) failed: ${e.message}`);
-    }
-    try {
-      rowCount = countRows(ro, name);
-    } catch (e) {
-      logger.warn(`dbExplorer count ${name} failed: ${e.message}`);
-    }
-    try {
-      // ONE sample row for the LLM prompt — enough to hint at value
-      // shapes without bloating tokens. Each cell truncated to 50 chars
-      // (was 200, was 3 rows — together that overflowed Groq's 12k TPM
-      // budget on llama-3.3-70b for a ~30-table sid.db).
-      if (SAMPLED.has(name)) sample = ro.prepare(`SELECT * FROM ${quoteIdent(name)} LIMIT 1`).all().map(truncateRowForPrompt);
-    } catch (e) {
-      // Some tables (e.g. virtual FTS shadow tables) can't be SELECTed
-      // generically; skip silently.
-    }
-    tables.push({ name, columns, rowCount, sample });
-  }
-  return tables;
-}
-
-function getSchema({ force = false } = {}) {
-  const now = Date.now();
-  if (!force && _schemaCache.tables && (now - _schemaCache.ts) < SCHEMA_TTL_MS) {
-    return _schemaCache.tables;
-  }
-  const tables = buildSchema();
-  _schemaCache = { ts: now, tables };
-  return tables;
-}
-
-// Public — `/tables` endpoint. Drops the `sample` field (only used by Groq).
-export function listTables({ force = false } = {}) {
-  const tables = getSchema({ force });
-  return tables.map(({ name, columns, rowCount }) => ({ name, columns, rowCount }));
-}
-
-// Sorting millions of lines takes seconds, and so does passing over them, and nobody
-// else is answered meanwhile. So in a large table only a column that lies in order in an
-// index can be sorted by, and only its first lines are looked at: the last ones are the
-// first the other way round. SQLite itself is asked which columns those are.
-const LARGE = 100_000;
-// Here a few thousand rows are a gigabyte, so this one always counts as large.
-const HEAVY = ['player_saves'];
-const sortable = (ro, { name, columns }) => columns.map((c) => c.name).filter((column) => !ro.prepare(
-  `EXPLAIN QUERY PLAN SELECT * FROM ${quoteIdent(name)} ORDER BY ${quoteIdent(column)} DESC LIMIT 1`,
-).all().some((step) => step.detail.includes('TEMP B-TREE')));
-const refuse = (message, data) => Object.assign(new Error(message), { status: 400, data });
-
-// Public — `/tables/:name` row browser. Whitelists the table name against
-// the live schema list, validates orderBy against actual columns, caps
-// limit at 500. No user-supplied SQL touches this path.
-export function browseTable(name, { limit = 50, offset = 0, orderBy = '', order = 'desc' } = {}) {
-  const tables = getSchema();
-  const meta = tables.find(t => t.name === name);
-  if (!meta) {
-    const e = new Error(`Unknown table: ${name}`);
-    e.status = 404;
-    throw e;
-  }
-  const cap = Math.min(Math.max(Number(limit) || 50, 1), 500);
-  const off = Math.max(Number(offset) || 0, 0);
-  const ord = String(order || 'desc').toLowerCase() === 'asc' ? 'ASC' : 'DESC';
-
-  const ro = readonlyDb();
-  const total = countRows(ro, name), large = total > LARGE || HEAVY.includes(name);
-  const can = { sortable: large ? sortable(ro, meta) : meta.columns.map((c) => c.name), reach: large ? Math.min(total, LARGE) : total };
-
-  let orderClause = '';
-  if (orderBy) {
-    const col = meta.columns.find(c => c.name === orderBy);
-    if (!col) {
-      const e = new Error(`Unknown orderBy column: ${orderBy}`);
-      e.status = 400;
-      throw e;
-    }
-    if (!can.sortable.includes(orderBy)) throw refuse(`This table is too long to be sorted by ${orderBy}. ${can.sortable.length ? `It can be sorted by ${can.sortable.join(', ')}.` : 'It can\'t be sorted.'}`, can);
-    orderClause = ` ORDER BY ${quoteIdent(orderBy)} ${ord}`;
-  } else {
-    // Stable default — primary key descending if present, else rowid desc.
-    const pk = meta.columns.find(c => c.pk && can.sortable.includes(c.name));
-    if (pk) orderClause = ` ORDER BY ${quoteIdent(pk.name)} DESC`;
-  }
-
-  if (large && off + cap > LARGE) throw refuse(`Only the first ${LARGE.toLocaleString('en')} rows of this table can be looked at. Sort it the other way round for the last ones.`, can);
-
-  const rows = ro.prepare(
-    `SELECT * FROM ${quoteIdent(name)}${orderClause} LIMIT ? OFFSET ?`,
-  ).all(cap, off).map(coerceRowForJson);
-
-  return {
-    name,
-    total,
-    rows,
-    columns: meta.columns,
-    limit: cap,
-    offset: off,
-    ...can,
-  };
-}
+/** `/tables`. Without the sample rows, which only Groq gets. */
+export const listTables = ({ force = false } = {}) => ask('listTables', { force });
+/** `/tables/:name`, the row browser: an object, or the whole answer as bytes. */
+export const browseTable = (name, options) => ask('browseTable', name, options);
+export const browseAnswer = (name, options) => ask('browseAnswer', name, options);
+/** Runs SQL that vetSql let through. */
+export const runSelect = (sql) => ask('runSelect', sql);
+export const selectAnswer = (sql) => ask('selectAnswer', sql);
+export const tablesWithActivity = () => ask('tablesWithActivity');
 
 // ── SQL safety wrapper ──────────────────────────────────────────
 // Rejects any SQL that contains write keywords, comments, multi-statement
@@ -212,7 +54,6 @@ const DENY_KEYWORDS = [
 ];
 const DENY_RE = new RegExp(`\\b(${DENY_KEYWORDS.join('|')})\\b`, 'i');
 const HIDDEN_COLUMN_RE = new RegExp(`\\b(${HIDDEN_COLUMNS.join('|')})\\b`, 'i');
-const HIDDEN_REASON = 'The logins of players can\'t be looked at here.';
 
 export function vetSql(rawSql) {
   if (!rawSql || typeof rawSql !== 'string') {
@@ -254,58 +95,13 @@ export function vetSql(rawSql) {
   return { ok: true, sql };
 }
 
-// ── Execute vetted SQL ──────────────────────────────────────────
-// Runs inside a SAVEPOINT we always rollback — extra paranoia in case
-// some obscure SELECT path could mutate state (it can't, but it costs
-// us nothing). 5s statement-level timeout via setImmediate cancel.
-export function runSelect(sql) {
-  if (HIDDEN_RE.test(String(sql))) {
-    const err = new Error(HIDDEN_REASON);
-    err.status = 403;
-    throw err;
-  }
-  const ro = readonlyDb();
-  // better-sqlite3 doesn't expose a per-statement timeout, but it has a
-  // global busy-timeout (default 5s). For long-running SELECTs we rely
-  // on the readonly connection + LIMIT 200 cap. Belt-and-braces: wrap
-  // in a SAVEPOINT and rollback at the end.
-  const started = Date.now();
-  let stmt;
-  try {
-    stmt = ro.prepare(sql);
-  } catch (e) {
-    const err = new Error(`SQL prepare failed: ${e.message}`);
-    err.status = 400;
-    throw err;
-  }
-  let rows;
-  try {
-    rows = stmt.all();
-  } catch (e) {
-    const err = new Error(`SQL execution failed: ${e.message}`);
-    err.status = 400;
-    throw err;
-  }
-  const durationMs = Date.now() - started;
-  const safeRows = (rows || []).slice(0, 200).map(coerceRowForJson);
-  const columns = safeRows.length ? Object.keys(safeRows[0])
-    : (stmt.columns?.() || []).map(c => c.name).filter(c => !HIDDEN_COLUMNS.includes(c));
-  return {
-    rows: safeRows,
-    columns,
-    rowCount: safeRows.length,
-    durationMs,
-    sql,
-  };
-}
-
 // ── Groq → SQL helper ───────────────────────────────────────────
 // Builds a dynamic system prompt from the live schema (+ a sample row
 // of the few tables in SAMPLED), asks llama-3.3-70b for JSON { sql, explanation }, parses
 // the response, and returns the raw extracted strings. Caller is
 // responsible for vetting the SQL before running it.
 export async function askGroqForSql(question, { focusTable = null } = {}) {
-  const tables = getSchema();
+  const tables = await ask('getSchema');
   const system = buildGroqSystemPrompt(tables, focusTable);
 
   // chatGroq exists in services/groq.js. gpt-oss-120b for SQL generation —
@@ -464,51 +260,6 @@ function buildFullPrompt(tables) {
   lines.push('Return ONLY a JSON object — no markdown, no prose around it — with the shape:');
   lines.push('{"sql": "<query>", "explanation": "<text>", "chart": null OR {"type": "bar"|"line"|"pie"|"area"|"scatter", "xKey": "<column>", "yKeys": ["<column>", ...], "title": "<short heading>"}}');
   return lines.join('\n');
-}
-
-// ── Helpers ─────────────────────────────────────────────────────
-function quoteIdent(name) {
-  // Identifier quoting for table / column names. Backticks aren't ANSI
-  // but SQLite accepts double-quoted identifiers. We strip any quote
-  // characters from the input first because the only callers pass
-  // names sourced from sqlite_master / table_info — but defence is cheap.
-  return `"${String(name).replace(/"/g, '""')}"`;
-}
-
-function truncateRowForPrompt(row) {
-  const out = {};
-  for (const [k, v] of Object.entries(row || {})) {
-    if (HIDDEN_COLUMNS.includes(k)) continue;
-    if (v == null) { out[k] = null; continue; }
-    if (typeof v === 'string' && v.length > 50) {
-      out[k] = v.slice(0, 50) + '…';
-    } else if (Buffer.isBuffer(v)) {
-      out[k] = `<blob ${v.length}b>`;
-    } else if (typeof v === 'object') {
-      out[k] = '<object>';
-    } else {
-      out[k] = v;
-    }
-  }
-  return out;
-}
-
-// JSON-safe row coercion for the REST response. BLOBs become a tiny
-// {kind:'blob', bytes:N} marker so a row with a 50MB BLOB doesn't try
-// to serialize as a base64 string.
-function coerceRowForJson(row) {
-  const out = {};
-  for (const [k, v] of Object.entries(row || {})) {
-    if (HIDDEN_COLUMNS.includes(k)) continue;
-    if (Buffer.isBuffer(v)) {
-      out[k] = { kind: 'blob', bytes: v.length };
-    } else if (typeof v === 'bigint') {
-      out[k] = Number(v);
-    } else {
-      out[k] = v;
-    }
-  }
-  return out;
 }
 
 function stripMarkdownFences(s) {
