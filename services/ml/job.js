@@ -235,7 +235,7 @@ export class Job {
    * How much of its work is still there: all of it, or what was kept before the PC went away. The time of the rest doesn't
    * count as its own, and the wait of everybody behind it isn't reckoned from it.
    */
-  keptPart(why) { if (why !== 'restart' || !this.window?.next) return 1; const { run, window } = this; return Math.min(1, (run.pass * run.parts + run.part) / window.next); }
+  keptPart(why) { if (!['restart', 'room'].includes(why) || !this.window?.next) return 1; const { run, window } = this; return Math.min(1, (run.pass * run.parts + run.part) / window.next); }
   /** Back into the line, or a pause. What was kept last is what it goes on with. */
   letGo(why = this.leaving ?? 'slice') {
     if (this.stopping) { this.stopped(); return; }                       // told to stop while it was already giving back: it doesn't go on later
@@ -249,9 +249,9 @@ export class Job {
     if (!aside) slow.delete(id);
     this.log.gave(said);
     if (PAUSES.has(why) && (why !== 'late' || late >= PIECES.lates)) { this.lane.pause(this.run, why, this.diary); if (this.window) this.lane.close(id, this.window); } else {
-      // After a restart of the server, or when that was too busy to begin, it has the place it had. Everybody else goes to the end.
-      const back = why === 'restart' || why === 'busy';
-      q.again.run({ id, at: back || aside ? this.run.queuedAt : at, late, attempt: back ? this.run.attempt : 0, pauses: back ? 0 : 1 });
+      // After a restart of the server, when that was too busy to begin, or when the PC had no room, it has the place it had. Everybody else goes to the end.
+      const back = ['restart', 'busy', 'room'].includes(why);
+      q.again.run({ id, at: back || aside ? this.run.queuedAt : at, late, attempt: back ? this.run.attempt : 0, pauses: back && (why !== 'room' || this.file) ? 0 : 1 });
       this.lane.free(this, null, { turn: back || aside });               // before it is asked where it stands now: what is at work counts
       note(this.diary, 'run.queued', { ...this.lane.placeOf(id), where: this.lane.name, why: said });
       if (this.window) { this.window.changed = null; this.window.atWork = false; if (!aside) this.window.resize(PIECES.aheadBytes); this.window.back([this.run.pass, this.run.part]); this.lane.hand(id, this.window); }

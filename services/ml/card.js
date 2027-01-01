@@ -26,14 +26,15 @@ const PLACE = '<what was kept>';                          // where it goes into 
 const gpu = new Lane('gpu', CARD);
 gpu.resends = true;
 const begun = Date.now();
-const pc = { at: 0, known: false, workerId: null, temperature: null, memoryFree: null, memoryTotal: null, busy: null, warm: false, models: null, sets: [], running: [], slots: 1 };
+const pc = { at: 0, known: false, workerId: null, temperature: null, memoryFree: null, memoryTotal: null, busy: null, waits: null, warm: false, models: null, sets: [], running: [], slots: 1 };
+const rooms = new Map();                                  // run with a file → how often in a row it was given back without having learned anything that was kept
 const isOn = () => pc.at > 0 && Date.now() - pc.at < CARD.onMs;
 /** What a visitor and the owner see of the PC. */
-export const card = () => (isOn() ? { on: true, busy: gpu.jobs.length ? 'ml' : pc.busy, temperature: pc.temperature, warm: pc.warm, memoryFree: pc.memoryFree, memoryTotal: pc.memoryTotal, models: pc.models, seenAt: pc.at }
-  : { on: false, busy: null, temperature: null, warm: false, memoryFree: null, memoryTotal: null, models: pc.models, seenAt: pc.at || null });
+export const card = () => (isOn() ? { on: true, busy: gpu.jobs.length ? 'ml' : pc.busy, waits: pc.waits, temperature: pc.temperature, warm: pc.warm, memoryFree: pc.memoryFree, memoryTotal: pc.memoryTotal, models: pc.models, seenAt: pc.at }
+  : { on: false, busy: null, waits: null, temperature: null, warm: false, memoryFree: null, memoryTotal: null, models: pc.models, seenAt: pc.at || null });
 
 gpu.work = {
-  free: () => (!isOn() ? 'off' : pc.busy === 'other' ? 'busy' : pc.warm ? 'warm' : null),
+  free: () => (!isOn() ? 'off' : pc.busy === 'other' || pc.waits ? 'busy' : pc.warm ? 'warm' : null),
   slots: () => pc.slots,
   /** It was lost to us, but the PC says that it still works on it: then nobody else gets it, and the next one goes first. */
   holds: (run) => run.workerId !== null && run.workerId === pc.workerId && pc.running.includes(run.id),
@@ -58,13 +59,13 @@ export function beat(body) {
   const workerId = who(body.workerId), before = gpu.work.free(), { slots } = pc, now = Date.now();
   pc.known = true;
   if (body.off === true) { if (pc.workerId === workerId) pc.at = 0; lookSoon(); return { ok: true }; }
-  Object.assign(pc, { at: Date.now(), workerId, temperature: number(body.temperature), memoryFree: number(body.memoryFree), memoryTotal: number(body.memoryTotal), busy: ['ml', 'other'].includes(body.busy) ? body.busy : null, warm: body.warm === true, models: names(body.models), sets: names(body.sets) ?? [], running: names(body.running) ?? [],
+  Object.assign(pc, { at: Date.now(), workerId, temperature: number(body.temperature), memoryFree: number(body.memoryFree), memoryTotal: number(body.memoryTotal), busy: ['ml', 'other'].includes(body.busy) ? body.busy : null, waits: body.waits === 'memory' ? 'memory' : null, warm: body.warm === true, models: names(body.models), sets: names(body.sets) ?? [], running: names(body.running) ?? [],
     slots: body.slots === undefined || body.slots === null ? 1 : Math.min(CARD.slots, Math.max(0, Math.floor(number(body.slots) ?? 1))) });
   // A worker that was started anew knows nothing of the runs of before. One it names is alive, however long its step takes.
   const running = names(body.running);
   if (running) for (const job of [...gpu.jobs]) if (job.workerId === workerId) { if (running.includes(job.run.id)) job.heard = Math.max(job.heard, now); else if (now - job.heard > CARD.lostMs) lost(job); }
   if (before !== gpu.work.free() || slots !== pc.slots) lookSoon();
-  return { ok: true };
+  return { ok: true, knows: ['ROOM'] };
 }
 /** The one whose turn it is, for a PC without the broker. */
 export function nextRun() {
@@ -105,7 +106,25 @@ function lost(job) {
 /** The PC was closed or went away, and nothing was wrong with this run: it begins again at its old turn. With a file it goes on from what was kept. */
 function again(job) {
   if (job.stopping) { job.stopped(); return; }
-  if (job.run.attempt < (job.file ? PIECES.attempts : CARD.attempts)) job.letGo('restart'); else job.failed('GPU_LOST');
+  // How often it was given back for want of room doesn't count: nothing was wrong then either.
+  if (job.run.attempt - (job.file ? rooms.get(job.run.id)?.many ?? 0 : job.run.pauses) < (job.file ? PIECES.attempts : CARD.attempts)) job.letGo('restart'); else job.failed('GPU_LOST');
+}
+
+/**
+ * The PC needs the memory of the card for something else, and this run has to wait until there is room again: it keeps its turn, and no
+ * start is counted. Until the next beat nobody else is sent there. A run that had to go again and again ends, and one with a file rests.
+ */
+function room(job) {
+  if (job.stopping) { job.stopped(); return; }
+  Object.assign(pc, { waits: 'memory' });
+  const { id, pass, part } = job.run, at = pass * job.run.parts + part;
+  if (!job.file) { if (job.run.pauses >= CARD.rooms) job.failed('BUSY'); else job.letGo('room'); return; }
+  const before = rooms.get(id), many = before?.at === at ? before.many + 1 : 1;
+  rooms.delete(id);
+  if (many > CARD.rooms) { job.letGo('card'); return; }
+  rooms.set(id, { at, many });
+  if (rooms.size > 1000) rooms.delete(rooms.keys().next().value);
+  job.letGo('room');
 }
 
 export async function takeJob(id, workerId) {
@@ -199,7 +218,8 @@ export async function keep(body) {
     return { ok: !body.release, stop: job.stopping || job.ended };
   }
   await job.kept(at, packed);
-  if (body.release) job.letGo();
+  // The server may have asked for it in the same moment, for a reason of its own: then that one counts.
+  if (body.release && body.why === 'ROOM' && !job.leaving) room(job); else if (body.release) job.letGo();
   return { ok: true, stop: job.stopping || job.ended };
 }
 
@@ -225,7 +245,7 @@ async function late(run, body) {
   return { ok: true };
 }
 export const complete = async (body) => { who(body.workerId); const run = awaited(body); return run ? late(run, body) : inTime(body); };
-export const failed = endOf((job, body) => (body.code === 'CLOSED' ? again(job) : job.failed(text(body.code, 20) ?? 'FAILED', text(body.message, 300))));
+export const failed = endOf((job, body) => (body.code === 'CLOSED' ? again(job) : body.code === 'ROOM' ? room(job) : job.failed(text(body.code, 20) ?? 'FAILED', text(body.message, 300))));
 export const stopped = endOf((job) => job.stopped());
 
 /** After a restart of this server: the PC didn't notice and goes on with its runs. */

@@ -277,7 +277,7 @@ export class Lane {
     this.called = null;
     this.places.delete(run.id);
     const job = new Job(this, q.runById.get({ id: run.id }), this.numbers, window), { pauses, attempt } = job.run;
-    job.log.add('slot', { attempt: run.startedAt === null ? 1 : Math.max(2, pauses + attempt) });
+    job.log.add('slot', { attempt: run.startedAt === null ? 1 : Math.max(2, (job.file ? pauses : 0) + attempt) });
     this.jobs.push(job);
     this.seen = null;
     return job;

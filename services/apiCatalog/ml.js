@@ -77,8 +77,8 @@ const datasets = [
 
 // The rows of a visitor only go to the PC while their run works there.
 const pc = [
-  { at: 'POST /api/gpu-worker/ml-beat', body: ['workerId!', 'temperature:number', 'memoryFree:number', 'memoryTotal:number', 'busy', 'models:array'],
-    what: 'Takes a sign of life from the training on the PC with the graphics card: temperature, free memory and what else it is doing.' },
+  { at: 'POST /api/gpu-worker/ml-beat', body: ['workerId!', 'temperature:number', 'memoryFree:number', 'memoryTotal:number', 'busy', 'waits', 'slots:number', 'running:array', 'models:array'],
+    what: 'Takes a sign of life from the training on the PC with the graphics card: temperature, free memory, what it is at work on and what else it is doing.' },
   { at: 'GET /api/gpu-worker/ml-next', query: ['workerId'],
     what: 'Gives the PC with the graphics card the next training, for when the queue has nothing for it or cannot be reached.' },
   { at: 'GET /api/gpu-worker/ml-job/:runId', query: ['workerId'], limit: `${CARD.packBytes / MB} MB`,
@@ -87,7 +87,7 @@ const pc = [
     what: 'Gives the PC with the graphics card the next piece of a large file, and waits for it up to ten seconds.' },
   { at: 'POST /api/gpu-worker/ml-progress', body: ['runId!', 'step:number', 'of:number', 'points:array', 'views:object', 'temperature:number'],
     what: 'Says how far a training on the graphics card is, and hears whether it should stop or give back its place.' },
-  { at: 'POST /api/gpu-worker/ml-keep', body: ['runId!', 'keep!:object', 'release:boolean'], limit: `${LIMITS.workerJson / MB} MB as JSON, ${LIMITS.keepBytes / MB} MB as bytes`,
+  { at: 'POST /api/gpu-worker/ml-keep', body: ['runId!', 'keep!:object', 'release:boolean', 'why'], limit: `${LIMITS.workerJson / MB} MB as JSON, ${LIMITS.keepBytes / MB} MB as bytes`,
     what: 'Keeps what a training on a large file has learned up to now, so that it can go on after a break.' },
   { at: 'POST /api/gpu-worker/ml-complete', body: ['runId!', 'attempt:number', 'result!:object', 'state:object'], limit: `${LIMITS.workerJson / MB} MB as JSON, a model of ${LIMITS.stateBytes / MB} MB as bytes`,
     what: 'Takes the scores and the model of a finished training from the PC with the graphics card.' },

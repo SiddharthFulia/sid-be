@@ -70,6 +70,8 @@ export async function moveTo(run, where, { still, turn, auto = 0, moves = run.mo
 
 const refused = new Map();                                              // run → until when the other place isn't asked again
 let busy = false;
+/** Nobody is moved who has begun, but for one without a file that the PC had to give back: it begins anew wherever it is. */
+const hasBegun = (run) => run.startedAt !== null && !(run.lane === 'gpu' && run.kind !== 'file' && run.pauses > 0);
 /** The one for whom a move brings the most, or null. */
 function bestMove(now) {
   let best = null;
@@ -81,7 +83,7 @@ function bestMove(now) {
     const { list, free } = lane.look();
     for (let i = 0; i < list.length; i++) {
       const run = list[i];
-      if (!run.auto || run.startedAt !== null || run.pass + run.part > 0 || refused.get(run.id) > now) continue;
+      if (!run.auto || hasBegun(run) || run.pass + run.part > 0 || refused.get(run.id) > now) continue;
       // Somebody whose pieces are on their way stays, and nobody is sent to and fro. But a place that is gone holds nobody.
       if (!gone && (lane.aheadOf(run.id)?.window.begun || run.moves >= GAIN.moves)) continue;
       const there = doneIn(otherThan(name), run), here = gone ? Infinity : doneAfter(lane, run, free[i]), gain = here - there;
@@ -99,7 +101,7 @@ async function balance() {
   const { run, where } = best, { q } = tables();
   try {
     if (timeLeft(run.owner, where, run.ipHash) <= 0) throw new MlError(429, 'TIME_USED', 'No time left there.');
-    const still = () => { const is = q.runById.get({ id: run.id }); if (!is || !WAITS.has(is.status) || is.lane !== run.lane || !is.auto || is.startedAt !== null) throw new MlError(409, 'NOT_NOW', 'It has changed meanwhile.'); };
+    const still = () => { const is = q.runById.get({ id: run.id }); if (!is || !WAITS.has(is.status) || is.lane !== run.lane || !is.auto || hasBegun(is)) throw new MlError(409, 'NOT_NOW', 'It has changed meanwhile.'); };
     await moveTo(run, where, { still, turn: run.queuedAt, auto: 1, moves: run.moves + 1 });
     lookSoon();
   } catch (err) {
