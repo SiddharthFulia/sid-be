@@ -11,6 +11,7 @@
 // status. Never a name, a prompt or a file of a visitor: only the kind, when it began and how far it is.
 
 import { db } from '../../aiVideo/db.js';
+import { WAITS_FOR_PC } from '../../aiVideo/roomStore.js';
 import { idOf } from './atwork.js';
 
 export const KINDS = {
@@ -86,7 +87,7 @@ const PC = [
   onPc('model', 'mesh_jobs', 'jobId'),
   onPc('face', 'deepfake_jobs', 'jobId'),
   onPc('fetch', 'yt_jobs', 'id', 'NULL', 'progress / 100.0', "AND worker = 'home'"),
-  { kind: 'furnish', sql: "SELECT jobId AS ref, renderStartedAt AS at, NULL AS progress FROM room_jobs WHERE status = 'rendering' AND createdAt > @day AND renderStartedAt > @lost AND progressMessage <> 'Queued for the GPU worker' LIMIT 20" },
+  { kind: 'furnish', sql: `SELECT jobId AS ref, renderStartedAt AS at, NULL AS progress FROM room_jobs WHERE status = 'rendering' AND createdAt > @day AND renderStartedAt > @lost AND progressMessage <> '${WAITS_FOR_PC}' LIMIT 20` },
   { kind: 'watch', sql: "SELECT id AS ref, started_at AS at, NULL AS progress FROM sessions WHERE status IN ('processing', 'live') AND created_at > @day AND started_at > @lost LIMIT 20" },
   { kind: 'train', sql: "SELECT id AS ref, startedAt AS at, CAST(step AS REAL) / NULLIF(steps, 0) AS progress FROM ml_runs WHERE lane = 'gpu' AND status = 'running' LIMIT 20" },
 ];
@@ -114,7 +115,7 @@ const QUEUES = [
   queued('Agent chat', 'swarm_runs'), queued('Editor', 'editor_jobs', "AND lane <> 'toolbox'"), queued('Tools', 'editor_jobs', "AND lane = 'toolbox'"),
   queued('Learning on the server', 'ml_runs', "AND lane = 'server'"), queued('Learning on the PC', 'ml_runs', "AND lane = 'gpu'"),
   queued('Videos', 'jobs'), queued('Pictures', 'enhanced_images'), queued('Lip sync', 'lipsync_jobs'), queued('Sound', 'audio_jobs'), queued('3D models', 'mesh_jobs'), queued('Faces', 'deepfake_jobs'), queued('Downloads', 'yt_jobs'),
-  { queue: 'Furnished rooms', sql: "SELECT count(*) AS n FROM room_jobs WHERE status = 'rendering' AND progressMessage = 'Queued for the GPU worker'" },
+  { queue: 'Furnished rooms', sql: `SELECT count(*) AS n FROM room_jobs WHERE status = 'rendering' AND progressMessage = '${WAITS_FOR_PC}'` },
 ];
 /** How many wait in each line. Only those with somebody in them. */
 export const waiting = () => QUEUES.map(({ queue, sql }) => ({ queue, count: ask(sql)[0]?.n ?? 0 })).filter((q) => q.count > 0);
