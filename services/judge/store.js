@@ -16,7 +16,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import Database from 'better-sqlite3';
-import { DATA_DIR, KEEP, MB } from './config.js';
+import { DATA_DIR, HAD, KEEP, MB } from './config.js';
 import { briefOf, finished } from './short.js';
 
 const SCHEMA = `
@@ -33,7 +33,7 @@ const SCHEMA = `
     same       TEXT    NOT NULL,                 -- hash of the program and its tests
     guess      INTEGER NOT NULL,                 -- ms it will probably take
     queuedAt   INTEGER NOT NULL,
-    startedAt  INTEGER,
+    startedAt  INTEGER,                          -- when it got the place. At work without it: only prepared, the one before still runs
     finishedAt INTEGER,
     attempt    INTEGER NOT NULL DEFAULT 0,       -- how often it was begun and cut off. What we ended ourselves doesn't count
     turn       INTEGER NOT NULL DEFAULT 0,       -- how often it was begun at all: its events are numbered with it
@@ -89,17 +89,18 @@ export function tables() {
     dropOrder: 'DELETE FROM orders WHERE id = @id',
     waiting: `SELECT ${LIGHT} FROM runs WHERE status = 'queued' ORDER BY queuedAt`,
     running: `SELECT ${LIGHT} FROM runs WHERE status = 'running'`,
-    counts: "SELECT COALESCE(SUM(status = 'queued'), 0) AS waiting, COALESCE(SUM(status = 'running'), 0) AS running FROM runs WHERE status IN ('queued', 'running')",
+    counts: "SELECT COALESCE(SUM(startedAt IS NULL), 0) AS waiting, COALESCE(SUM(startedAt IS NOT NULL), 0) AS running FROM runs WHERE status IN ('queued', 'running')",
     ofOwner: `SELECT COUNT(*) AS n FROM runs WHERE owner = @owner AND ${ACTIVE}`,
     ofAddress: `SELECT COUNT(*) AS n FROM runs WHERE ip = @ip AND ${ACTIVE}`,
-    served: 'SELECT owner, MAX(startedAt) AS at FROM runs WHERE finishedAt > @from GROUP BY owner',
+    had: 'SELECT owner, ip, MAX(startedAt) AS at, SUM(finishedAt - MAX(startedAt, @from)) AS ms FROM runs WHERE finishedAt > @from AND startedAt IS NOT NULL GROUP BY owner, ip',
     newest: 'SELECT ip FROM runs WHERE startedAt IS NOT NULL ORDER BY startedAt DESC LIMIT 1',
     sameDone: `SELECT id FROM runs WHERE same = @same AND again = 1 AND finishedAt > @from ORDER BY finishedAt DESC LIMIT 1`,
     // The step that decides who works on it: only one can change the line.
-    claim: "UPDATE runs SET status = 'running', judge = @judge, startedAt = @at, attempt = attempt + 1, turn = turn + 1 WHERE id = @id AND status = 'queued' AND stop = 0",
+    claim: "UPDATE runs SET status = 'running', judge = @judge, attempt = attempt + 1, turn = turn + 1 WHERE id = @id AND status = 'queued' AND stop = 0",
+    begin: "UPDATE runs SET startedAt = @at WHERE id = @id AND status = 'running' AND judge = @judge",
     // Only the judge who has it may end it or give it back.
     end: 'UPDATE runs SET status = @status, code = @code, finishedAt = @at, again = @again, made = @made, cpuMs = cpuMs + @cpuMs, judge = NULL WHERE id = @id AND status = \'running\' AND judge = @judge',
-    giveBack: "UPDATE runs SET status = 'queued', judge = NULL, startedAt = NULL, attempt = attempt - @free, cpuMs = cpuMs + @cpuMs WHERE id = @id AND status = 'running' AND judge = @judge",
+    giveBack: "UPDATE runs SET status = 'queued', judge = NULL, startedAt = NULL, attempt = attempt - @free, turn = turn - (startedAt IS NULL), cpuMs = cpuMs + @cpuMs WHERE id = @id AND status = 'running' AND judge = @judge",
     lost: "UPDATE runs SET status = 'queued', judge = NULL, startedAt = NULL WHERE status = 'running' AND judge <> @judge",
     endWaiting: "UPDATE runs SET status = @status, code = @code, made = @made, finishedAt = @at WHERE id = @id AND status = 'queued'",
     askStop: `UPDATE runs SET stop = 1 WHERE id = @id AND ${ACTIVE}`,
@@ -148,12 +149,16 @@ export function line(now = Date.now()) {
   const { db, q } = tables();
   return db.transaction(() => {
     const waiting = q.waiting.all(), running = q.running.all();
-    const served = new Map(waiting.length ? q.served.all({ from: now - 10 * 60_000 }).map((r) => [r.owner, r.at]) : []);
-    return { waiting, running, served, last: waiting.length ? q.newest.get()?.ip : null };
+    const served = new Map(), spent = new Map(), counts = (r, ms) => spent.set(r.ip, (spent.get(r.ip) ?? 0) + ms);
+    for (const r of waiting.length ? q.had.all({ from: now - HAD.ms }) : []) { served.set(r.owner, Math.max(served.get(r.owner) ?? 0, r.at)); counts(r, r.ms); }
+    for (const r of running) if (r.startedAt) counts(r, now - r.startedAt);
+    return { waiting, running, served, spent, last: waiting.length ? q.newest.get()?.ip : null };
   }).deferred();
 }
 
-export const claim = (id, judge, at = Date.now()) => tables().q.claim.run({ id, judge, at }).changes === 1;
+export const claim = (id, judge) => tables().q.claim.run({ id, judge }).changes === 1;
+/** It has the place from now on. Until then it was only prepared. */
+export const begin = (id, judge, at = Date.now()) => tables().q.begin.run({ id, judge, at }).changes === 1;
 /** It is over. false: somebody else has it by now, or it was deleted. */
 export function end(id, judge, { status = 'done', code = null, result = null, made = result && id, again = false, cpuMs = 0 }, at = Date.now()) {
   return step((q) => {
@@ -162,7 +167,7 @@ export function end(id, judge, { status = 'done', code = null, result = null, ma
     return true;
   });
 }
-/** Back into the line, with its old place. free: the attempt doesn't count, because it was us who ended it. */
+/** Back into the line, with its old place. free: the attempt doesn't count, because it was us who ended it. One that was only prepared never began. */
 export const giveBack = (id, judge, { free = false, cpuMs = 0 } = {}) => tables().q.giveBack.run({ id, judge, free: free ? 1 : 0, cpuMs: Math.round(cpuMs) }).changes === 1;
 /** There is one judge. What is at work under another name was cut off. */
 export const takeBack = (judge) => tables().q.lost.run({ judge }).changes;

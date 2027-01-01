@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import logger from '../../helpers/logger.js';
 import { receive } from './broker.js';
+import { Built } from './built.js';
 import { BEAT_MS, MB, PRESS, ROOM } from './config.js';
 import { seqOf, stoppedResult } from './events.js';
 import { Maker } from './maker.js';
@@ -49,8 +50,9 @@ const offer = (LANGUAGES, { languages: here = {} }) => LANGUAGES.map(({ id, name
  */
 export function startJudge({ rooms, languages, slots: many = PRESS.slots, exitMs = 8000 }) {
   const name = `${process.pid}-${store.newId().slice(0, 8)}`, slots = Array.from({ length: Math.max(2, many) }, () => ({ maker: new Maker(), at: null }));
-  let fit = false, why = 'The judge has just started.', list = [], second = false, roomy = false, lag = 0, working = 0, broke = 0, stopping = false, looking = false;
+  let fit = false, why = 'The judge has just started.', list = [], second = false, roomy = false, lag = 0, working = 0, gaveWay = 0, broke = 0, stopping = false, looking = false;
   const used = meter(), timers = [], atTheGate = new Set();
+  const built = PRESS.keepBuilt ? new Built({ alive: (id) => Boolean(store.runOf(id)) }) : null;
 
   // ── What it says ──
 
@@ -68,7 +70,7 @@ export function startJudge({ rooms, languages, slots: many = PRESS.slots, exitMs
 
   /** Resolves when it may use the processor, or when nobody wants it any more. */
   const gate = (at) => new Promise((go) => {
-    const enter = () => { atTheGate.delete(enter); if (!at.stop.signal.aborted) { at.working = true; working += 1; } go(); };
+    const enter = () => { atTheGate.delete(enter); if (!at.stop.signal.aborted) { at.working = true; working += 1; gaveWay = 0; store.begin(at.run.id, name); } go(); };
     at.stop.signal.addEventListener('abort', enter, { once: true });
     atTheGate.add(enter);
     openGate();
@@ -97,7 +99,7 @@ export function startJudge({ rooms, languages, slots: many = PRESS.slots, exitMs
       const order = store.orderOf(id);
       if (!order) { over({ status: 'failed', code: 'BROKEN' }); return; }
       const { file } = languages.find((l) => l.id === run.lang);
-      const { result, cpuMs } = await press({ order: { ...order, file }, rooms, maker: slot.maker, tell, signal: at.stop.signal, gate: () => gate(at) });
+      const { result, cpuMs } = await press({ order: { ...order, file }, rooms, maker: slot.maker, tell, signal: at.stop.signal, gate: () => gate(at), keeper: built?.of(run, rooms.builtKey) });
       broke = 0;
       // Its time depends on the moment, so a program that was too slow may try again.
       done(result, { cpuMs, again: result.verdict !== 'time' });
@@ -127,13 +129,23 @@ export function startJudge({ rooms, languages, slots: many = PRESS.slots, exitMs
 
   /** The second one only while nobody else on this machine notices. To prepare one needs nothing but memory. */
   const mayBegin = () => { const busy = slots.filter((s) => s.at).length; return fit && !stopping && busy < slots.length && (busy === 0 || (many > 1 ? second : roomy)); };
+  /** The next one was chosen while the one before still runs. When somebody else stands before it by now, it goes back. */
+  function giveWay() {
+    const at = slots.map((s) => s.at).find((one) => one && !one.working && !one.why);
+    if (!at || working < many || gaveWay >= 3) return;   // a room was opened for nothing each time, so not for ever
+    const { waiting, running, ...more } = store.line(), mine = running.find((r) => r.id === at.run.id);
+    if (!mine || inOrder([...waiting.filter((r) => !r.stop), mine], { ...more, running: running.filter((r) => r.startedAt) })[0].ip === mine.ip) return;
+    gaveWay += 1;
+    at.why = 'ending';
+    at.stop.abort();
+  }
   function look() {
     if (looking) return;
     looking = true;
     try {
+      giveWay();
       while (mayBegin()) {
-        const { waiting, running, served, last } = store.line();
-        const next = inOrder(waiting.filter((r) => !r.stop), { running, served, last })[0];
+        const { waiting, ...more } = store.line(), next = inOrder(waiting.filter((r) => !r.stop), more)[0];
         if (!next) break;
         if (next.attempt >= PRESS.attempts) { store.endWaiting(next.id, 'failed', 'BROKEN'); broker.settle(next.id, 'failed'); continue; }
         if (!store.claim(next.id, name)) continue;
@@ -180,7 +192,7 @@ export function startJudge({ rooms, languages, slots: many = PRESS.slots, exitMs
     came: allAgain,
     hear: (m) => {
       if (m.type === 'look') look();
-      else if (m.type === 'stop') checkStops();
+      else if (m.type === 'stop') { checkStops(); built?.tidy(); }
       else if (m.type === 'lag') lag = m.ms;
     },
   });
@@ -189,7 +201,7 @@ export function startJudge({ rooms, languages, slots: many = PRESS.slots, exitMs
   every(BEAT_MS, beat);
   let tidying = null;
   const tidy = () => { tidying = null; try { if (store.tidy() && !stopping) { tidying = setTimeout(tidy, 25); } } catch (err) { logger.error('[judge] old runs could not be deleted', err.code ?? err.message); } };
-  every(TIDY_MS, () => { tidying ??= setTimeout(tidy, 0); });
+  every(TIDY_MS, () => { built?.tidy(); tidying ??= setTimeout(tidy, 0); });
   every(LOOK_MS, () => { checkStops(); look(); });
   every(ROOM.lookMs, () => {
     const { busy, own } = used(), at = working;

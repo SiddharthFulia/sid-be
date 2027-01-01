@@ -3,26 +3,32 @@
 
 import logger from '../../helpers/logger.js';
 import { refuse } from '../../helpers/refuse.js';
-import { LIMITS } from '../../services/judge/config.js';
+import { LIMITS, MB } from '../../services/judge/config.js';
 import { JudgeError, notFound } from '../../services/judge/errors.js';
 import { countBytes, takeCall } from '../../services/judge/limits.js';
 import * as line from '../../services/judge/line.js';
+import { inTurn } from '../../services/judge/turns.js';
 import { mustBe, whoOf } from '../../services/judge/who.js';
+import { ipHash } from '../../services/swarm/workspace.js';
 
 const ok = (res, data, status = 200) => res.status(status).json({ status: true, message: 'ok', data });
 
-// A hundred people may press at the same moment. Between two of them everybody else who wants something of this server has
-// their turn, so nobody waits for a hundred presses.
-const turns = [];
-let going = false;
-function next() { going = turns.length > 0; if (going) { setImmediate(next); turns.shift()(); } }
-const inTurn = (what) => { turns.push(what); if (!going) { going = true; setImmediate(next); } };
+/** Stands behind the door in app.js, before the body is read and before anybody asks who it is: counts, and says no to too many. */
+export function countCall(req, res, next) {
+  const press = req.method === 'POST', bytes = Number(req.headers['content-length']) || (req.headers['transfer-encoding'] ? MB : 0);
+  try { takeCall(ipHash(req), { press, bytes: press ? bytes : 0, told: /\/events\/?$/i.test(req.path) }); } catch (err) {
+    if (!(err instanceof JudgeError)) return next(err);
+    return refuse(res, err.status, err.code, err.message, err.more);
+  }
+  res.locals.judgeCounted = true;
+  return next();
+}
 
 const safely = (what) => (req, res) => inTurn(() => {
   if (res.destroyed) return;                           // gone by now
   try {
-    // Without the door in front (app.js) anybody's page could ask: then nothing works.
-    if (!res.locals.playerDoor) throw new Error('the door is missing');
+    // Without the door and the counting in front (app.js) anybody could ask, and without end: then nothing works.
+    if (!res.locals.playerDoor || !res.locals.judgeCounted) throw new Error('the door is missing');
     what(req, res);
   } catch (err) {
     if (res.headersSent) { res.destroy(); return; }
@@ -30,13 +36,13 @@ const safely = (what) => (req, res) => inTurn(() => {
     logger.error(`judge: ${req.method} ${req.route?.path ?? ''}`, err.code ?? err.message);
     refuse(res, 500, 'FAILED', 'That did not work. Try again in a minute.');
   }
-});
-const answer = (what, counts = () => ({})) => safely((req, res) => { const who = mustBe(req, res); takeCall(who.ip, counts(req)); what(req, res, who); });
+}, { press: req.method === 'POST' });
+const answer = (what) => safely((req, res) => what(req, res, mustBe(req, res)));
 const ID = /^[A-Za-z0-9_-]{22}$/;
 const idOf = (req) => { if (!ID.test(req.params.id)) throw notFound(); return req.params.id; };
 
-export const getLanguages = safely((req, res) => { const who = whoOf(req, res); if (who) takeCall(who.ip); ok(res, line.status(who)); });
-export const postRun = answer((req, res, who) => ok(res, line.create(who, req.body), 202), (req) => ({ bytes: Number(req.headers['content-length']) || 0 }));
+export const getLanguages = safely((req, res) => ok(res, line.status(whoOf(req, res))));
+export const postRun = answer((req, res, who) => ok(res, line.create(who, req.body), 202));
 export const deleteRun = answer((req, res, who) => { line.stop(who, idOf(req)); ok(res, { stopped: true }); });
 
 // ── Events ──────────────────────────────────────────────────────
@@ -87,4 +93,4 @@ export const getEvents = answer((req, res, who) => {
   write(': hello\n\n');
   timer = setInterval(() => write(': hb\n\n'), BEAT_MS);
   timer.unref();
-}, () => ({ told: true }));
+});
