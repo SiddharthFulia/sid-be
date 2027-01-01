@@ -152,6 +152,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22.22.2
+      # A branch without these programs proves nothing here, and the log has to say so: the job is green all the same.
+      - if: hashFiles('tests/judge/programs.mjs') == ''
+        run: echo "::warning::NOT RUN. The programs of the judge are not in this branch, so this job proves nothing."
       - if: hashFiles('tests/judge/programs.mjs') != ''
         run: bash scripts/judge-setup.sh install ${{ matrix.tools }}
       - if: hashFiles('tests/judge/programs.mjs') != ''
