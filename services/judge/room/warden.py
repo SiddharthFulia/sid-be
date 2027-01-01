@@ -540,6 +540,7 @@ class Program:
         self.waiting, self.closing, self.err, self.err_all = [], False, b'', 0
         self.peak = self.top = self.last = 0
         self.rising, self.tight = False, 0
+        self.way = [] if os.path.exists(HOME + '/measure') else None      # how the memory went up and down, only to be measured
         self.heard, self.hold = {}, {}
         self.born = self.looked = time.monotonic()
         self.first_cpu = box.cpu()
@@ -564,6 +565,8 @@ class Program:
     def seen(self):
         now = max(0, self.box.memory() - self.box.base)
         self.peak, self.top = max(self.peak, now), max(self.top, now)
+        if self.way is not None and len(self.way) < 200 and (not self.way or abs(now - self.way[-1][1]) > CALM >> 3):
+            self.way.append([round((time.monotonic() - self.born) * 1000, 1), now])
         return now
 
     def stop(self, reason):
@@ -729,6 +732,7 @@ class Warden:
         if after:
             last['kernel'] = [round(b - a, 1) for a, b in zip(before, after)]
             last['heap'], last['start'] = box.memory('anon'), [box.first, box.base]
+            last['way'] = p.way
         code, sig, rss = p.ended or (None, 0, 0)
         if p.reason:
             end = p.reason
