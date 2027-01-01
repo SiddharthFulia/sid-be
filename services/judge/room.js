@@ -48,13 +48,13 @@ export function state() {
       const told = JSON.parse(readFileSync(path, 'utf8'))
       const languages = {}
       for (const l of LANGUAGES) {
-        const there = l.versions.filter((v) => told.works?.includes(`${l.id}/${v.id}`)).map((v) => v.id)
+        const there = l.versions.filter((v) => told.works?.includes(`${l.id}/${v.id}`) && told.base?.[`${l.id}/${v.id}`]).map((v) => v.id)
         if (there.length) languages[l.id] = there
       }
       const value = told.version !== VERSION ? no('The room is of another version than the server. The setup has to run once more.')
         : !told.ready ? no(told.why || 'The setup of the room is not finished.')
           : Date.now() - looked > OLD ? no('The walls of the room have not been renewed for 90 days, so nothing runs in it. "judge-setup.sh renew" does that.')
-          : hide({ ok: true, why: null, languages, startMs: told.startMs || {}, mode: told.mode, gvisor: told.gvisor, at: told.at, looked }, { socket: told.socket })
+          : hide({ ok: true, why: null, languages, startMs: told.startMs || {}, mode: told.mode, gvisor: told.gvisor, at: told.at, looked }, { socket: told.socket, base: told.base })
       kept = { path, at, looked: Date.now(), value }
       return value
     } catch (e) { if (e.code !== 'ENOENT') return no('What the setup wrote down cannot be read.') }
@@ -114,7 +114,7 @@ const number = (x, least, most, name) => { const n = Number(x); if (!Number.isFi
 export async function open({ lang, version, files, signal }) {
   const now = state()
   if (!now.ok) throw new RoomError(now.why)
-  const v = findVersion(lang, version)
+  const found = findVersion(lang, version), v = found && { ...found, base: now.base[`${lang}/${found.id}`] }
   if (!v || !now.languages[lang]?.includes(v.id)) throw new RoomError('This version of the language is not installed.', 'NO_LANGUAGE')
   const names = Object.keys(files || {})
   if (!names.includes(v.lang.file)) throw new RoomError(`The file ${v.lang.file} is missing.`, 'BAD_FILES')
@@ -177,7 +177,7 @@ class Room {
     return hide({ ok: this.compiled, ms: how.wallMs, cpuMs: how.cpuMs, memory: how.memory, text: clean(said), end: this.signal?.aborted && how.end !== 'broken' ? 'stopped' : how.end, code: how.code ?? null, signal: how.signal ?? null }, { detail: how.detail ?? how.why })
   }
 
-  /** Starts the program. Limits are those of the task; what a virtual machine needs for itself is added here. */
+  /** Starts the program. Limits are those of the task; what the language needs for itself is added here, and taken off again from what is told. */
   start({ memory, outputBytes = 1 << 20, cpuMs, wallMs, onOut }) {
     if (this.proc) throw new RoomError('One program at a time in a room.', 'BUSY')
     const own = number(memory, 16, 1024, 'The memory')
@@ -195,6 +195,10 @@ class Room {
 
 class Proc {
   constructor(room, job, limit, onOut) {
+    // What belongs to the program: all that is held, less what the empty program of this version holds. A program that is faster than the look of the
+    // warden is asked by gVisor's own count, where that is exact: a runtime gets its memory in pieces of 2 MB and touches little of them.
+    const base = room.v.base || { held: 0, rss: 0 }, exact = !(room.v.reserve ?? room.v.lang.reserve)
+    const own = (held, rss = 0) => Math.min(limit, Math.max(0, held - base.held, exact ? rss - base.rss : 0))
     this.room = room; this.wire = room.wire; this.taken = 0; this.sent = 0; this.queue = []; this.asked = { L: [], U: [] }; this.finished = false
     const { on } = this.wire
     this.done = new Promise((yes) => {
@@ -210,11 +214,12 @@ class Proc {
         const stderr = Buffer.from(x.stderr, 'base64').toString('utf8')
         // A language that hits its own wall says so and ends by itself. That is no crash, its memory was full.
         const full = (x.end === 'exit' && x.code !== 0 || x.end === 'signal') && room.v.lang.full?.test(stderr)
-        finish(hide({ end: full ? 'memory' : x.end, code: x.code, signal: x.signal, cpuMs: x.cpuMs, wallMs: x.wallMs, totalCpuMs: x.totalCpuMs, memory: Math.min(x.memory, limit), stderr: clean(stderr), stderrCut: x.stderrCut, rss: x.rss }, { detail: x.why }))
+        const end = full ? 'memory' : x.end
+        finish(hide({ end, code: x.code, signal: x.signal, cpuMs: x.cpuMs, wallMs: x.wallMs, totalCpuMs: x.totalCpuMs, memory: end === 'memory' ? limit : own(x.memory, x.rss), whole: x.memory, rss: x.rss, rested: x.rested, stderr: clean(stderr), stderrCut: x.stderrCut }, { detail: x.why }))
       }
       on.w = (piece) => { try { onOut?.(piece) } catch { /* the fault of the listener is not the program's */ } }
       on.a = (n) => { this.taken += n.readUInt32BE(0); while (this.queue.length && this.queue[0].until <= this.taken) this.queue.shift().yes() }
-      for (const k of ['L', 'U']) on[k] = (x) => this.asked[k].shift()?.({ cpuMs: x.cpuMs, wallMs: x.wallMs, memory: Math.min(x.memory, limit) })
+      for (const k of ['L', 'U']) on[k] = (x) => this.asked[k].shift()?.({ cpuMs: x.cpuMs, wallMs: x.wallMs, memory: own(x.memory) })
       if (room.closed || room.broken || !room.compiled) { finish(broken(room.broken || (room.closed ? 'The room is closed.' : 'Nothing is compiled.'))); return }
       this.wire.send('s', job)
       if (room.signal?.aborted) this.kill()
