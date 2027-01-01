@@ -74,11 +74,14 @@ ensureColumn('city_graphs', 'updated_at', 'INTEGER');
 // hit an index instead of scanning every row and JOIN'ing to the catalog.
 ensureColumn('city_graphs', 'state', 'TEXT');
 
-// Backfill so rows written before the migration land in a valid state.
-db.exec(`
-  UPDATE city_graphs SET created_at = fetched_at WHERE created_at IS NULL;
-  UPDATE city_graphs SET updated_at = fetched_at WHERE updated_at IS NULL;
-`);
+// Backfill so rows written before the migration land in a valid state. On a full disk it
+// waits for the next start: the site has to come up all the same.
+try {
+  db.exec(`
+    UPDATE city_graphs SET created_at = fetched_at WHERE created_at IS NULL;
+    UPDATE city_graphs SET updated_at = fetched_at WHERE updated_at IS NULL;
+  `);
+} catch (err) { logger.warn(`[city-graphs] the times of old rows stay empty for now: ${err.message}`); }
 
 // ── Places table + index ───────────────────────────────────────────
 db.exec(`

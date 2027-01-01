@@ -29,8 +29,23 @@ const LEGACY_JSON = path.join(DATA_DIR, 'inflight-jobs.json');
 // ── Connection ──────────────────────────────────────────────────
 // WAL mode so reads don't block writes (FE polls /status while worker
 // writes /job-progress every second).
-export const db = new Database(DB_PATH);
-db.pragma('journal_mode = WAL');
+function connect() {
+  const made = new Database(DB_PATH);
+  try { made.pragma('journal_mode = WAL'); return made; } catch (err) { made.close(); throw err; }
+}
+// Even to read, SQLite first makes a small file beside the database. On a full disk that fails, and the
+// site would stay away just when its owner wants to clean. So the megabyte the settings have set aside
+// (services/care/jobs.js) is given away for it, once.
+function connectSomehow() {
+  try { return connect(); } catch (err) {
+    const room = path.join(DATA_DIR, 'care', 'room');
+    if (!/^SQLITE_(FULL|IOERR|CANTOPEN)/.test(err.code) || !fs.existsSync(room)) throw err;
+    fs.rmSync(room, { force: true });
+    logger.warn(`SQLite: ${err.code}. Is the disk full? What was set aside for that is given away.`);
+    return connect();
+  }
+}
+export const db = connectSomehow();
 db.pragma('synchronous = NORMAL');     // WAL + NORMAL is the recommended fast+safe combo
 db.pragma('foreign_keys = ON');
 
