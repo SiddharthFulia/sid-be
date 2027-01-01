@@ -54,7 +54,10 @@ test('what is too much for one step is done in the next, and the log does not gr
   assert.equal(new Set(all.map((r) => r.id)).size > 0 && all.every((r) => r.solved), true);
   assert.equal(one('SELECT runs FROM algo_questions WHERE slug = ?', slug), 300);
   const grown = size(); assert.ok(grown > before);
-  await sleep(800); await round(400);
+  // At rest all of it goes into the file, and the next one writes at the beginning of the log again: two numbers in its head are new then.
+  const head = () => { const f = fs.openSync(`${config.FILE}-wal`), b = Buffer.alloc(8); fs.readSync(f, b, 0, 8, 16); fs.closeSync(f); return b.toString('hex'); }, old = head(), latest = Date.now() + 20_000;
+  for (let i = 0; head() === old; i++) { assert.ok(Date.now() < latest, 'the log only grows'); await sleep(2200); await browser().star(SLUGS[61]); }
+  await round(400);
   assert.ok(size() <= grown * 1.4, `${size()} bytes after ${grown}`);
   right();
 });
