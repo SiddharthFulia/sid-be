@@ -84,8 +84,10 @@ export function live({ sections, sectionOf, owner }, now = Date.now()) {
   }
   rows.sort((a, b) => b.row.calls60 - a.row.calls60);
   // Should everything be busy at once, the least used ones go without their minutes, and the last ones aren't told.
-  let room = FULL - rows.reduce((sum, { row }) => sum + JSON.stringify(row).length + 1, 0);
+  // However many there are, a fifth of the room is for minutes.
+  let room = FULL * 0.8 - rows.reduce((sum, { row }) => sum + JSON.stringify(row).length + 1, 0);
   while (room < 0) room += JSON.stringify(rows.pop().row).length + 1;
+  room += FULL * 0.2;
   for (const { row, calls } of rows) {
     room -= JSON.stringify(calls).length + 11;
     if (room < 0) break;
