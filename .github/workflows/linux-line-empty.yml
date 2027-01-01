@@ -1,0 +1,56 @@
+name: The queues with a real RabbitMQ, on Linux
+
+# tests/queues on the kind of computer the server has, with a real broker in the place of the stand-in, and a whole line
+# emptied while orders come in. Each test gets a virtual host of its own (tests/queues/real.mjs). It deploys nothing, knows
+# no secrets and talks to nobody. The tests left out by name tell the broker when to fail, which only the stand-in can do.
+on:
+  push:
+    branches: ['linux-line-empty-*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  queues:
+    name: ${{ matrix.part }}
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { part: the consumer and the late stop, files: consumer stopend }
+          - { part: lost messages, files: lost }
+          - { part: the owner and the PC, files: owner claim }
+    env:
+      RABBITMQ_REAL: amqp://127.0.0.1:5672
+      CHECK_HOMES: /tmp/check
+      ONLY_STAND_IN: "^(C5 |D7 |T3 |D5 |T7 |the broker never says|a program that does not claim holds|N7 ordered while|N7 the broker doesn)"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - name: RabbitMQ
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq rabbitmq-server ffmpeg > /dev/null
+          sudo systemctl start rabbitmq-server
+          sudo rabbitmqctl await_startup --timeout 60
+          sudo rabbitmqctl version; nproc; free -m | head -2
+      - run: npm ci --no-audit --no-fund
+      - name: ${{ matrix.part }}
+        shell: bash          # with pipefail, or tee would hide what is red
+        run: |
+          mkdir -p /tmp/check
+          node --test --test-force-exit --test-reporter=spec --test-concurrency=1 --test-skip-pattern="$ONLY_STAND_IN" $(printf 'tests/queues/%s.test.mjs ' ${{ matrix.files }}) | tee /tmp/check/said.txt
+          if grep -q 'tests 0$' /tmp/check/said.txt; then echo 'no test has run'; exit 1; fi
+      - name: The last words of the programs
+        if: failure()
+        run: |
+          for f in $(ls -t /tmp/check/*/log-*.txt 2>/dev/null | head -12); do echo "== $f"; tail -n 60 "$f" | cut -c1-260; done
+          sudo rabbitmqctl list_vhosts; sudo sh -c 'tail -n 60 /var/log/rabbitmq/rabbit@*.log' | cut -c1-260
