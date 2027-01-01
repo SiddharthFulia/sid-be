@@ -14,7 +14,8 @@
 //      { queue, dlx, failed, prefetch, handle }, plus optionally
 //      setup(channel) for extra queues and shutdown() to wind work down.
 //      handle(payload, ctx) may return { ack: false } to leave a message
-//      unacknowledged so the broker delivers it again.
+//      unacknowledged so the broker delivers it again. work(payload) says what
+//      that is for the owner's list: [a kind of services/care/work/kinds.js, ref].
 //   2. Add it to the HANDLERS array below
 //   3. Push. PM2 picks up the change on the next deploy.
 //
@@ -23,6 +24,8 @@
 import 'dotenv/config';
 import amqplib from 'amqplib';
 import logger from '../helpers/logger.js';
+import { takePart } from '../services/care/restart.js';
+import { beginClosing, beginEnd, ending, signIn } from '../services/care/work/atwork.js';
 import keepAlive from './keepAlive.js';
 import agentRuns from './agentRuns.js';
 
@@ -92,15 +95,27 @@ async function connect() {
   }
 }
 
+let tags = [];
+async function subscribe() {
+  const from = channel;
+  tags = [];
+  for (const h of HANDLERS) {
+    if (shuttingDown || ending()) return;
+    await from.prefetch(h.prefetch || 1);
+    const { consumerTag } = await from.consume(h.queue, (msg) => onMessage(h, msg, from), { noAck: false });
+    tags.push([from, consumerTag]);
+  }
+}
+/** No more messages come. Those that came already go on. */
+async function unsubscribe() {
+  for (const [from, tag] of tags.splice(0)) { try { await from.cancel(tag); } catch { /* that line is down, so nothing comes over it either */ } }
+}
+
 async function subscribeAll() {
   if (shuttingDown) return;
   try {
     await connect();
-    for (const h of HANDLERS) {
-      await channel.prefetch(h.prefetch || 1);
-      const from = channel;
-      await from.consume(h.queue, (msg) => onMessage(h, msg, from), { noAck: false });
-    }
+    await subscribe();
   } catch (err) {
     logger.error(`[consumer] subscribe failed: ${err.message}`);
     setTimeout(subscribeAll, backoff());
@@ -115,13 +130,15 @@ const publish = (queue, content, options) => channel.sendToQueue(queue, content,
 
 function onMessage(handler, msg, from) {
   if (!msg) return;
+  // It was on its way when we stopped taking any.
+  if (shuttingDown || ending()) { try { from.nack(msg, false, true); } catch { /* the broker has it anyway */ } return; }
   const work = run(handler, msg, from).finally(() => inFlight.delete(work));
   inFlight.add(work);
 }
 
 async function run(handler, msg, from) {
   const started = Date.now();
-  let payload = {};
+  let payload = {}, me = null;
   try {
     payload = JSON.parse(msg.content.toString() || '{}');
   } catch {
@@ -131,6 +148,8 @@ async function run(handler, msg, from) {
   }
 
   try {
+    const [kind, ref] = handler.work(payload);
+    me = signIn(kind, ref);
     const result = await handler.handle(payload, { publish, replyTo: msg.properties.replyTo, redelivered: msg.fields.redelivered });
     if (result?.ack === false) return;
     try { from.ack(msg); } catch {}
@@ -139,17 +158,30 @@ async function run(handler, msg, from) {
     const permanent = err instanceof PermanentError;
     logger.error(`[consumer/${handler.queue}] ${permanent ? 'permanent' : 'transient'} error: ${err.message}`);
     try { from.nack(msg, false, !permanent); } catch {}
-  }
+  } finally { me?.signOut(); }
 }
 
 // ── Shutdown ───────────────────────────────────────────────────
 
+const WAIT_MS = Number(process.env.CARE_WAIT_MS ?? 7_000);
+const part = takePart('sid-be-consumer', {
+  rest: unsubscribe,
+  goOn: () => { subscribe().catch((err) => logger.error(`[consumer] subscribe failed: ${err.message}`)); },
+});
+
+// What is at work gets a few seconds to end. What is left goes back to the queue.
 async function shutdown(signal) {
   if (shuttingDown) return;
   shuttingDown = true;
   logger.info(`[consumer] ${signal} — draining`);
+  const announced = ending() !== null;
+  if (!announced) beginEnd(Date.now() + WAIT_MS);
+  await unsubscribe();
+  await part.finish(announced ? Math.min(WAIT_MS, 1_000) : WAIT_MS);
+  beginClosing();
   for (const h of HANDLERS) h.shutdown?.();
-  await Promise.race([Promise.allSettled([...inFlight]), sleep(5_000)]);
+  await Promise.race([Promise.allSettled([...inFlight]), sleep(4_000)]);
+  part.left();
   try { if (channel)    await channel.close(); }    catch {}
   try { if (connection) await connection.close(); } catch {}
   process.exit(0);
@@ -161,4 +193,5 @@ process.on('SIGINT',  () => shutdown('SIGINT'));
 
 logger.info('[consumer] boot');
 await subscribeAll();
+part.follow();
 await new Promise(() => {}); // block forever — shutdown() calls process.exit
