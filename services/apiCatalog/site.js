@@ -13,5 +13,6 @@ export default [
   { at: 'POST /api/auth/vault-login', kind: 'auth/vault', page: ['/ai/image', '/deepfake', '/settings'], limit: '10 wrong tries in 15 minutes for one address', body: ['password!'], what: 'Checks the password of the vault and gives the key for everything that only the owner may do.' },
   { at: 'GET /api/auth/vault-status', kind: 'auth/vault', page: ['/deepfake', '/settings'], who: 'vault', what: 'Says whether the key of the vault is still good.' },
   { at: 'GET /api/events/job/:jobId', kind: 'events/sse', page: JOBS, what: 'Stays open and tells a page at once when its job moves on, so that the page need not keep asking. It says how far the job is, not what is in it.' },
+  { at: 'GET /api/orders/:queue/:job/log', kind: 'events/orders', page: JOBS, limit: '12 open at once for one address', query: ['since:number=0'], header: ['X-Client-Key', 'X-Workspace-Key', 'X-Toolbox-Key'], example: '/api/orders/image/img_1/log', what: 'Tells whoever ordered something what became of it: that it arrived, how many are before it, that the work has begun, and how it ended. As it happens, if the page asks for a stream.' },
   { at: 'GET /api/events/stats', kind: 'events/stats', who: 'vault', what: 'Counts the pages that are waiting for news of a job right now. No page calls it.' },
 ].map(entry('site'));
