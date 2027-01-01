@@ -79,6 +79,7 @@ function settle(id) {
       const to = await history();
       if (to) try {
         const order = store.orderOf(id);
+        if (!order) return null;                       // deleted in between
         ({ id: saved } = await to.keep({ runId: id, owner: row.owner, ip: row.ip, slug: row.slug, kind: row.kind, lang: row.lang, version: row.version, result: { ...brief, verdict: WORDS[brief.verdict] }, code: order.code }));
       } catch (err) { later.set(id, Date.now() + HISTORY_AGAIN_MS); logger.warn('[judge] the history did not take a run, it is tried again', err.code ?? err.message); return null; }
     }
@@ -227,8 +228,16 @@ export function status(who) {
   return { ready: !!at?.ok, languages: at?.languages ?? [], queue: { waiting, running, slots: at?.slots ?? 0 }, limits: limitsFor(who) };
 }
 
-/** Somebody deletes their account, or what this browser has here. */
+/** Somebody deletes their account, or what this browser has here. What their programs needed stays counted. */
 export function forgetOwner(owner) {
-  for (const id of store.dropAll(owner)) { live.delete(id); hangUp(id); wire?.send({ type: 'stop', id }); }
+  const all = store.dropAll(owner);
+  for (const { id, ip, cpuMs } of all) {
+    live.delete(id);
+    told.delete(id);
+    hangUp(id);
+    wire?.send({ type: 'stop', id });
+    guarded('the time of a run could not be counted', () => countTime({ owner, ip, cpuMs }));
+  }
+  if (all.length) store.emptyLog();
 }
 export const lineNow = () => ({ ...store.counts(), listening: ears.size });
