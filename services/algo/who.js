@@ -24,15 +24,18 @@ function count(name, most, now = Date.now()) {
 export const takeCall = (req) => count(`call:${ipHash(req)}`, LIMITS.callsPerMinute);
 export const takeWrite = (req) => count(`write:${ipHash(req)}`, LIMITS.writesPerMinute);
 
-/** { owner, born, ip }, or null when there is neither a cookie that counts nor a key. ip: a hash of the address, with IPv6 of the network around it. */
+/**
+ * { owner, born, ip, owners }, or null when there is neither a cookie that counts nor a key. ip: a hash of the address, with IPv6
+ * of the network around it. owners: every name this request stands for, in an account also the one of the browser before it logged in.
+ */
 export async function person(req, res) {
   const sent = req.get('x-client-key'), key = typeof sent === 'string' && KEY_RE.test(sent) ? sent : null;
   const ip = customerOf({ ip: ipHash(req), ...networkOf(req) });
   let account;
   // Without accounts right now, everybody is a guest. What is in an account waits there.
   try { account = whoIs(req, res); } catch { account = undefined; }
-  if (!account) return key ? { owner: guestOwner(key), born: null, ip } : null;
-  const who = { owner: accountOwner(account.id), born: account.createdAt, ip };
+  if (!account) return key ? { owner: guestOwner(key), born: null, ip, owners: [guestOwner(key)] } : null;
+  const owner = accountOwner(account.id), who = { owner, born: account.createdAt, ip, owners: key ? [owner, guestOwner(key)] : [owner] };
   if (key) await bringAlong({ owner: guestOwner(key) }, who);
   return who;
 }
