@@ -110,5 +110,5 @@ const WHAT = ['runs', 'solved', 'stars'];
 export async function dropMine(who, { sure, what = WHAT }) {
   if (sure !== true) throw invalid('sure', 'Say that you are sure.');
   if (!Array.isArray(what) || !what.length || what.some((w) => !WHAT.includes(w))) throw invalid('what', 'Runs, solved or stars.');
-  return write('dropMine', { who, what });
+  return write('dropMine', { who, what, now: Date.now() });
 }

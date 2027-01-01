@@ -94,7 +94,7 @@ export function deeds(q) {
     const kind = p.guest ? 'guest' : 'account', most = { runs: LIMITS.runs[kind], texts: LIMITS.texts[kind], bytes: LIMITS.bytes[kind] };
     if (p.runs <= most.runs * 1.05 && p.texts <= most.texts * 1.05 && p.bytes <= most.bytes) return;
     let rows = q.refs.all({ person: p.id });
-    for (const { at } of rows.slice(most.runs)) { q.dropRun.run({ person: p.id, at }); p.runs -= 1; add({ runs: -1 }); wiped = true; }
+    for (const { at } of rows.slice(most.runs)) { q.dropRun.run({ person: p.id, at }); q.dropNewest.run({ person: p.id, at }); p.runs -= 1; add({ runs: -1 }); wiped = true; }
     rows = rows.slice(0, most.runs);
     const sizes = q.texts.all({ person: p.id }), size = new Map(sizes.map((t) => [t.id, t.bytes])), kept = new Set();
     let bytes = 0, full = false;
@@ -247,7 +247,7 @@ export function deeds(q) {
     },
 
     /** what: which of 'runs', 'solved' and 'stars', or all three: then the person goes too. */
-    dropMine({ who, what }) {
+    dropMine({ who, what, now }) {
       const p = known(who), gone = { runs: 0, solved: 0, stars: 0 }, [runs, solved, stars] = ['runs', 'solved', 'stars'].map((w) => what.includes(w));
       if (!p) return { deleted: gone };
       if (runs) { gone.runs = p.runs; forgetHistory(p); }
@@ -258,7 +258,7 @@ export function deeds(q) {
       }
       wiped = true;
       // How many runs there were today stays, or emptying would begin the day anew.
-      if (runs && solved && stars && p.day !== dayNo(Date.now())) forgetPerson(p); else keepPerson(p);
+      if (runs && solved && stars && p.day !== dayNo(now)) forgetPerson(p); else keepPerson(p);
       return { deleted: gone };
     },
 
