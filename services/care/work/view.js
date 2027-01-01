@@ -5,7 +5,7 @@ import logger from '../../../helpers/logger.js';
 import { roomsFigures } from '../../rooms/handover.js';
 import { atWork, ending, idOf } from './atwork.js';
 import { getLater } from './files.js';
-import { HOME, inTables, onThePc, shape, waiting } from './kinds.js';
+import { HOME, KINDS, inTables, onThePc, shape, waiting } from './kinds.js';
 import { longRequests, requests } from './requests.js';
 
 // The PC tells what runs there by itself, in a version that has that part. Without it, or while it is silent, the tables know something.
@@ -19,13 +19,14 @@ function rooms() {
   const live = now.live ? `, ${many(now.live, 'live match', 'live matches')}` : '';
   return [shape({ id: idOf('match', 'now'), kind: 'match', label: `Matches of /play: ${many(now.rooms, 'room', 'rooms')}, ${many(now.players, 'player', 'players')}${live}`, at: null, progress: null })];
 }
-const named = ({ kind, ref, at, progress }) => shape({ id: idOf(kind, ref), kind, at, progress });
 
-/** Everything at work on this server with what only a program needs to know, ref and kind. Of the PC only what the tables know. */
-export const everything = ({ all = false } = {}) => [...atWork(), ...longRequests({ all }), ...inTables()];
+/** Everything at work on this server. */
+const everything = () => [...atWork(), ...longRequests(), ...inTables()];
+/** What is at work in the API itself and in its children, with its ref: for the restart. */
+export const inApi = () => [...everything(), ...rooms()].filter((i) => HOME[KINDS[i.kind].where] === 'sid-be');
 const items = () => {
   const there = pc?.work() ?? [];
-  return [...everything().map(named), ...rooms(), ...(there.length ? there : onThePc().map(named))];
+  return [...everything().map(shape), ...rooms(), ...(there.length ? there : onThePc().map(shape))];
 };
 
 /** null, or { since, until } while one of the three processes is about to end. This one knows it about itself, the others wrote it down. */
