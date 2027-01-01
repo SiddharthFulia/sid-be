@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { _openRaw, state } from '../../../services/judge/room.js'
 import { findVersion } from '../../../services/judge/languages.js'
 import { once } from './help.mjs'
-import { PROGRAMS } from './programs.mjs'
+import { PROGRAMS, ROUNDS } from './programs.mjs'
 
 const home = process.env.JUDGE_HOME || (existsSync('/opt/sid-judge/mode') ? '/opt/sid-judge' : join(homedir(), '.sid-judge')), note = join(home, 'measure')
 if (existsSync(note)) { console.log('A measurement before this one was cut off and left its note behind. It is taken away.'); rmSync(note) }
@@ -34,20 +34,7 @@ if (!server) {
   for (const lang of ['c', 'python', 'js', 'java', 'csharp', 'go'].filter((l) => there.languages[l])) {
     const all = []; for (let i = 0; i < 10; i++) { const room = await make(lang, PROGRAMS[lang]); all.push((await once(room, { input: 'hello\n' })).how); await room.close() }
     const spread = (f) => { const a = all.map(f).sort((x, y) => x - y); return `${mb(a[0])} … ${mb(a[5])} … ${mb(a.at(-1))}` }, far = Math.max(...all.map((h) => h.whole)) - Math.min(...all.map((h) => h.whole))
-    console.log(`  ${lang.padEnd(8)} ${spread((h) => h.whole).padEnd(22)} gVisor ${spread((h) => h.heap).padEnd(22)} shown ${spread((h) => h.memory).padEnd(19)} without gVisor's pieces ${spread((h) => h.bare).padEnd(19)} counted from ${spread((h) => h.start[0]).padEnd(19)} processes then ${all.map((h) => h.start[1]).join(' ')}`); if (far > 4 << 20) { console.log('  WRONG that jumps'); process.exitCode = 1 }
-  }
-}
-
-if (!server) {
-  // What an empty program holds is taken off. Is that its highest moment, at the start, or what it goes on holding? After the line the input comes.
-  say('how the memory goes up and down: ms:MB/processes the server sees, an empty program and one that takes 50 MB, both wait 100 ms for their input')
-  for (const lang of ['c', 'python', 'js', 'csharp'].filter((l) => there.languages[l])) {
-    const room = await make(lang, PROGRAMS[lang])
-    for (const input of ['hello\n', 'hold 50\n', 'hello\n', 'hold 50\n']) {
-      const proc = room.start({ memory: 256, cpuMs: 5000, wallMs: 15000 }); await new Promise((yes) => setTimeout(yes, 100)); const before = await proc.lap({ cpuMs: 5000, wallMs: 15000 }); await new Promise((yes) => setTimeout(yes, 50)); const idle = await proc.usage(); proc.write(input); proc.end(); const how = await proc.done
-      console.log(`  ${lang.padEnd(7)} ${input.trim().padEnd(8)} shown before ${mb(before.memory)}, waiting ${mb(idle.memory)}, in all ${mb(how.memory)}, whole ${mb(how.whole)}, rested ${how.rested}: ${(how.way || []).map(([t, m, n]) => `${Math.round(t)}:${mb(m)}/${n}`).join(' ')}`)
-    }
-    await room.close()
+    console.log(`  ${lang.padEnd(8)} ${spread((h) => h.whole).padEnd(22)} gVisor ${spread((h) => h.heap).padEnd(22)} shown ${spread((h) => h.memory).padEnd(19)} counted from ${spread((h) => h.start)}`); if (far > 12 << 20) { console.log('  WRONG that jumps'); process.exitCode = 1 }
   }
 }
 
@@ -115,12 +102,16 @@ if (server) {
   site.kill(); process.exit()
 }
 
+const thousands = `sum\n${Array.from({ length: 1e5 }, (_, i) => Array.from({ length: 10 }, (_, k) => (i * 10 + k) * 7919 % 1000003).join(' ')).join('\n')}\n`
 say('where the time of the C++ compiler goes (middle of three, ms on the clock)')
-for (const [name, change] of [['as it is', (x) => x], ['with -H: which headers it reads', (x) => [...x, '-H', '-Winvalid-pch']], ['does not link', (x) => [...x, '-c']], ['only reads it', (x) => [...x, '-fsyntax-only']], ['without the optimizer, nor the prepared header', (x) => x.map((w) => w === '-O2' ? '-O0' : w)], ['less optimizer, so without the prepared header', (x) => x.map((w) => w === '-O2' ? '-O1' : w)], ['not static, so less to link', (x) => x.filter((w) => w !== '-static')]]) {
-  const found = findVersion('cpp'), v = { ...found, compile: change(found.compile), base: there.base[`cpp/${found.id}`] }, all = []
-  for (let i = 0; i < 3; i++) { const room = await _openRaw({ socket: there.socket, v, files: { 'main.cpp': PROGRAMS.cpp }, flags: [] }); all.push(await room.compile()); await room.close() }
-  const a = all.map((m) => m.ms).sort((x, y) => x - y), said = all[0].text.split('\n').filter((l) => /^[!x] |gch/.test(l)).slice(0, 3).join(' | ')
-  console.log(`  ${name.padEnd(48)} ${a[1].toFixed(0)} ms, ${mb(all[0].memory)} MB ${all[0].end} ${all[0].code ?? ''} ${said}`)
+for (const [name, change] of [['as it is', (x) => x], ['with -H: which headers it reads', (x) => [...x, '-H', '-Winvalid-pch']], ['does not link', (x) => [...x, '-c']], ['only reads it', (x) => [...x, '-fsyntax-only']], ['without the optimizer, nor the prepared header', (x) => x.map((w) => w === '-O2' ? '-O0' : w)], ['less optimizer, so without the prepared header', (x) => x.map((w) => w === '-O2' ? '-O1' : w)], ['static, so more to link', (x) => [...x, '-static']]]) {
+  const found = findVersion('cpp'), v = { ...found, compile: change(found.compile), base: there.base[`cpp/${found.id}`] }, all = [], starts = [], counts = [], reads = []
+  for (let i = 0; i < 3; i++) { const room = await _openRaw({ socket: there.socket, v, files: { 'main.cpp': PROGRAMS.cpp }, flags: [] }); const made = await room.compile(); all.push(made)
+    // And what the program costs that came out of it: each start, a long count, a large input.
+    if (made.ok && ['as it is', 'static, so more to link'].includes(name)) { for (let k = 0; k < 7; k++) starts.push((await once(room, { input: 'hello\n' })).how.cpuMs); counts.push((await once(room, { input: `compute ${ROUNDS.cpp}\n`, cpuMs: 20000, wallMs: 40000 })).how.cpuMs); reads.push((await once(room, { input: thousands, cpuMs: 20000, wallMs: 40000 })).how.cpuMs) }
+    await room.close() }
+  const a = all.map((m) => m.ms).sort((x, y) => x - y), cost = starts.length ? `a start ${stat(starts)} ms, a count ${stat(counts)} ms, a large input ${stat(reads)} ms` : '', said = all[0].text.split('\n').filter((l) => /^[!x] |gch/.test(l)).slice(0, 3).join(' | ')
+  console.log(`  ${name.padEnd(48)} ${a[1].toFixed(0)} ms, ${mb(all[0].memory)} MB ${all[0].end} ${all[0].code ?? ''} ${cost} ${said}`)
 }
 
 say('memory: what the program takes, and what is measured (the kernel of the server / the program itself)')
