@@ -1,0 +1,55 @@
+name: The line for programs on Linux
+
+# Runs on the kind of computer the server has. It deploys nothing.
+on:
+  push:
+    branches: ['linux-run*']
+
+permissions:
+  contents: read
+
+jobs:
+  line:
+    name: The line and what can go wrong with it
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - run: npm ci --no-audit --no-fund
+      - run: timeout 600 node --test --test-force-exit --test-concurrency=1 "tests/judge/*.test.mjs"
+
+  measure:
+    name: How long somebody waits, on two cores
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - run: npm ci --no-audit --no-fund
+      - run: bash scripts/judge-setup.sh install small
+      - name: Two cores, like the server
+        run: |
+          for c in 2 3; do echo 0 | sudo tee "/sys/devices/system/cpu/cpu$c/online" > /dev/null || true; done
+          nproc; free -m
+      - run: timeout 900 node tests/judge/measure.mjs
+      - name: What the services said
+        if: always()
+        run: sudo journalctl --no-pager -o cat -u 'sid-judge@*' | sort | uniq -c | sort -rn | head -40
+
+  rest:
+    name: The rest of the server
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - run: npm ci --no-audit --no-fund
+      - name: The parts that were touched
+        run: timeout 900 node --test --test-force-exit --test-concurrency=2 "tests/routes/*.test.mjs" "tests/swarm/*.test.mjs" "tests/player/*.test.mjs" "tests/ml/*.test.mjs" "tests/codeRun/*.test.mjs" "tests/admin/*.test.mjs"
