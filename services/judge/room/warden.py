@@ -34,6 +34,7 @@ TICK = 0.01           # how often time and memory are looked at
 QUICK, FIRST = 0.003, 0.06      # and in the first moments of a program or a lap, so that a short one is seen at its highest as well
 STEP = 0.001          # and while its memory grows: a program may give back what it took a moment later
 GATHER = 0.001        # a program that prints piece by piece: how long its pieces gather before they are fetched
+SETTLE = 0.05         # how long a new sandbox may take until its memory stands still
 CALM = 4 << 20        # what may be left of the last program when the next one starts
 REST = 0.15           # how long that may take before a new sandbox is made instead
 TIGHT = 5             # looks in a row at which the room stands above the line where the kernel slows it down, then the program has too much memory
@@ -305,7 +306,8 @@ class Sandbox:
             if talk:
                 why.log = self.told()
             raise why
-        self.base, self.fixed, self.last = self.memory(), self.held(), 0
+        self.first, self.base = self.memory(), self.calm()
+        self.fixed, self.last = self.held(), 0
 
     def told(self):
         """Everything gVisor wrote down about a room that did not open, with the exact call. Only when somebody asks (judge-setup.sh look)."""
@@ -430,6 +432,22 @@ class Sandbox:
         """What the programs in the room hold. gVisor keeps all of their memory, and the files they write, in one file in memory ("shmem"). Its own heap
         ("anon") isn't counted here: it grows by eight megabytes and falls again when gVisor sweeps, whatever the program does. The kernel's limit holds both."""
         return number(ROOM + '/memory.stat', kind)
+
+    def calm(self):
+        """The point from which everything in this sandbox is counted. gVisor has just started and may still give back, or take, some megabytes of its own:
+        read too early, every number of this room would be wrong by them. So it is read when nothing has moved for three looks."""
+        at, was, calm = time.monotonic(), self.memory(), 0
+        while calm < 3 and time.monotonic() - at < SETTLE:
+            time.sleep(0.002)
+            now = self.memory()
+            calm, was = calm + 1 if abs(was - now) < CALM >> 4 else 0, now
+        return was
+
+    def lower(self):
+        """Less is held now, with nothing running, than at that point: then it was read too early after all."""
+        now = self.memory()
+        if self.base - now > CALM >> 2:
+            self.base = now
 
     def kernel(self):
         """What gVisor itself did so far: its processor time in ms, and how often it read from and wrote to the server. Only to be measured, nothing hangs on it."""
@@ -670,6 +688,7 @@ class Warden:
         if rested is None or box.last and box.held() > box.fixed + (int(job.get('base') or 0) + SPARE // 2 << 20):
             self.drop()
             box, rested = self.sandbox(), -1
+        box.lower()
         before = box.kernel() if os.path.exists(HOME + '/measure') else None
         p = self.program = Program(box, job, uid, keep_first)
         broken = None
@@ -709,7 +728,7 @@ class Warden:
         after = before and box.kernel()
         if after:
             last['kernel'] = [round(b - a, 1) for a, b in zip(before, after)]
-            last['heap'] = box.memory('anon')
+            last['heap'], last['start'] = box.memory('anon'), [box.first, box.base]
         code, sig, rss = p.ended or (None, 0, 0)
         if p.reason:
             end = p.reason
