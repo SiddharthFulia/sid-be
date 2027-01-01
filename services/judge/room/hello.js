@@ -1,5 +1,17 @@
 // One small program for each language, written for its oldest version. Reads whole numbers, one a line, and answers each with its double.
 // The setup runs them in every version before it says that the version works, and measures with them what a start costs.
+// How fast this server is, in the three things that count: computing, system calls, and lines that are printed one by one.
+export const SPEED = `#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+#include <sys/syscall.h>
+int main(void) {
+  char what[20]; if (scanf("%19s", what) != 1) return 1;
+  if (!strcmp(what, "compute")) { unsigned x = 2463534242u, s = 0; for (int i = 0; i < 100000000; i++) { x ^= x << 13; x ^= x >> 17; x ^= x << 5; s += x & 255; } printf("%u\\n", s); }
+  if (!strcmp(what, "calls")) { int n = 0; for (int i = 0; i < 100000; i++) n += syscall(SYS_getppid) >= 0; printf("%d\\n", n); }
+  if (!strcmp(what, "lines")) for (int i = 0; i < 30000; i++) { printf("%d\\n", i); fflush(stdout); }
+}
+`
 export const HELLO = {
   c: '#include <stdio.h>\nint main(void) { long n; while (scanf("%ld", &n) == 1) { printf("%ld\\n", n * 2); fflush(stdout); } return 0; }\n',
   cpp: '#include <bits/stdc++.h>\nusing namespace std;\nint main() { vector<long long> v; long long n; while (cin >> n) { v.push_back(n * 2); cout << v.back() << endl; } }\n',
