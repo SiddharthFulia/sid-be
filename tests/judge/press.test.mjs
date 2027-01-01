@@ -270,10 +270,12 @@ test('what was compiled for a Run starts again for the Submit, and is thrown awa
 });
 
 test('stopping ends it at once', async () => {
-  const stop = new AbortController(), from = Date.now();
-  setTimeout(() => stop.abort(), 600);
-  await assert.rejects(go({ kind: 'run', code: code.ENDLESS }, stop.signal), Stopped);
-  assert.ok(Date.now() - from < 1500, `${Date.now() - from} ms`);
+  const stop = new AbortController();
+  let from = null;
+  // In the middle of the endless loop, however long the start of it took.
+  const maker = { begin: (o, hear, fail) => theirs.begin(o, (m) => { if (m.t === 'ready') setTimeout(() => { from = Date.now(); stop.abort(); }, 300); hear(m); }, fail), send: (m) => theirs.send(m), out: (b) => theirs.out(b), end: () => theirs.end(), drop: () => theirs.drop() };
+  await assert.rejects(go({ kind: 'run', code: code.ENDLESS }, stop.signal, maker), Stopped);
+  assert.ok(from && Date.now() - from < 1000, `${Date.now() - from} ms`);
 });
 
 test('trouble with the room is ours and says nothing about the program', async () => {
