@@ -97,6 +97,8 @@ export async function takeJob(id, workerId) {
   if (before?.run.id === id && before.workerId === me && !before.stopping) return jobPack(mine(id, me));
   if (before || !['queued', 'feeding'].includes(run.status) || !gpu.ready(run)) { if (gpu.called?.id === id) gpu.called = null; lookSoon(); throw over(); }
   const job = adopt(gpu.begin(run, { workerId: me }), me);
+  // Its numbers are made or read now, by a helper that may have to wait. Until they are here the PC has nothing to say.
+  job.heard = Infinity;
   try { const body = await jobPack(job); if (job.ended) throw over(); job.heard = Date.now(); job.started(); return body; } catch (err) { job.failed(err.code === 'UNFIT' ? 'UNFIT' : err.code === 'TOO_BIG' ? 'MEMORY' : 'FAILED', err.message); throw over(); }
 }
 /** The order for the PC: a pack, or a function that sends it. */

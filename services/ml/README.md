@@ -258,7 +258,7 @@ All in `config.js`, each can be changed with an environment variable, `GET /stat
 | runs in a day (UTC) | 60 | 120 | 2,000 |
 | time at work in a day, server | 20 min | 40 min | 8 h |
 | time at work in a day, card | 15 min | 30 min | 3 h |
-| pieces in a day | 4 GB | 12 GB | 150 GB |
+| pieces in a day | 8 GB | 24 GB | 150 GB |
 | waiting, running or feeding at once | 2 | 3 | server 20, card 10 |
 | paused at once | 2 | 5 | |
 | room for data sets, runs and models | 40 MB | 120 MB | 768 MB, and never more than a quarter of what is free on the disk above its floor |
@@ -266,7 +266,7 @@ All in `config.js`, each can be changed with an environment variable, `GET /stat
 | kept after the last use | 14 days | 365 days | |
 | pieces on their way | 4 a run | 4 a run | 16 |
 
-An address counts too: runs, time and pieces twice those of a guest, new data 200 MB a day, 300 requests, 30 orders (also refused ones) and 1,200 pieces a minute, 12 open streams.
+An address counts too: runs and time twice those of a guest, pieces as many as somebody signed in (24 GB), new data 200 MB a day, 300 requests, 30 orders (also refused ones) and 1,200 pieces a minute, 12 open streams.
 A piece counts as a piece only. Runs that pause count for what may be paused, and a new run is refused (`TOO_MANY`) while that is full.
 
 | | server | card |
@@ -277,6 +277,7 @@ A piece counts as a piece only. Runs that pause count for what may be paused, an
 | how long the line may be when somebody comes | 30 min, else `QUEUE_FULL` with `data.estimateMs` | the same |
 | waits for its first start at most | 90 min | 120 min, and 10 min while the card does something else or is off |
 | rows × features | 20,000,000 from sample sets | 200,000,000 |
+| rows of a sample set | what the set allows (`sets[].rows.server`) and the model takes (`needs.rows[1]`, what a browser can carry) | what the set allows (`sets[].rows.gpu`, up to 10,000,000); t-SNE 50,000 |
 
 **Memory, all together at the worst.** The training 300 MB, above that it is ended. Short work on somebody's table (what a recipe makes of it, the pack for the card) is one more process, one at a
 time, ended at 200 MB: the largest table, 200,000 rows × 40 columns, needs 180. Up to six wait for it at most 20 s, then `BUSY`. The API itself had 372 MB at the most, measured with the windows of both

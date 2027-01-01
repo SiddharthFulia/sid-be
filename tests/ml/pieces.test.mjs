@@ -63,6 +63,25 @@ test('whoever lost the window hears that nothing is wanted, and every refusal sa
   const g = feeder(a, first, file); assert.equal((await a.ends(first)).status, 'done'); g.stop();
   await same(a, first, file);
 });
+test('one address with as many large files as it may have: whoever comes from elsewhere has a turn soon', async () => {
+  const { from } = browser(), crowd = [browser({ from }), browser({ from })], runs = [], turns = [], { begin } = lanes.server;
+  assert.ok(config.LIMITS.pieceBytes.account === 24 * 1024 ** 3);      // so many bytes never run out here: it is the slices that count
+  lanes.server.begin = function (run, more) { turns.push(run.id); return begin.call(this, run, more); };
+  try {
+    for (const me of crowd) for (const modified of [1, 2]) { const file = madeFile({ rows: 250_000, size: 2500, modified }), { id } = await me.order(order(file, { ms: 25 })); runs.push({ me, id, f: feeder(me, id, file) }); }
+    const more = await browser({ from }).post('/runs', order(madeFile({ modified: 9 }), {}, { where: 'server' }));
+    assert.deepEqual([more.http, more.code], [429, 'TOO_MANY']);
+    await until('the address is busy with itself', () => turns.length > 2);
+    const [small, large] = [browser(), browser()], at = turns.length, file = madeFile({ rows: 20_000, size: 2500, modified: 5 }), one = (await small.slow({ steps: 2 })).id, two = (await large.order(order(file, { ms: 5 }))).id, f = feeder(large, two, file);
+    for (const [me, id, most] of [[small, one, 2], [large, two, 3]]) {
+      assert.equal((await me.ends(id)).status, 'done');
+      const before = new Set(turns.slice(at, turns.indexOf(id))); before.delete(one);
+      assert.ok(before.size < most, `${before.size} runs of the address went first`);
+    }
+    f.stop();
+    for (const r of runs) assert.equal((await r.me.run(r.id)).finishedAt, null, 'the large ones are still at it');
+  } finally { lanes.server.begin = begin; for (const r of runs) { r.f.stop(); await r.me.del(`/runs/${r.id}`); } }
+});
 test('the told wait behind a file knows the line it comes over', async () => {
   const file = madeFile({ rows: 60_000 }), [a, b] = [browser(), browser()], ran = async (slow) => { const id = (await a.order(order(file, { ms: 1 }))).id, g = feeder(a, id, file, { slow, atOnce: 1 }), run = await a.ends(id); g.stop(); return run; };
   await ran(120);                                                        // the files of the tests before came quickly, and they count a little still

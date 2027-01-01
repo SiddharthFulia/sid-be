@@ -17,7 +17,7 @@ export const LIMITS = {
   runsPerDay:     mine('RUNS_PER_DAY', 60, 120),
   serverSeconds:  mine('SERVER_SECONDS_PER_DAY', 20 * 60, 40 * 60),      // time at work in a day
   gpuSeconds:     mine('GPU_SECONDS_PER_DAY', 15 * 60, 30 * 60),
-  pieceBytes:     mine('PIECES_MB_PER_DAY', 4 * 1024, 12 * 1024, MB),
+  pieceBytes:     mine('PIECES_MB_PER_DAY', 8 * 1024, 24 * 1024, MB),     // 1 GB of text in three passes is about 6 GB of pieces
   atOnce:         mine('AT_ONCE', 2, 3),                                 // waiting or running
   paused:         mine('PAUSED', 2, 5),
   bytes:          mine('MB', 40, 120, MB),
@@ -35,7 +35,7 @@ export const LIMITS = {
   totalBytes:     int('ML_TOTAL_MB', 768) * MB,                          // the most; with little room on the disk it is less (limits.js)
   ofFreeDisk:     0.25,                                                  // so much of what is free above the floor may be filled
 
-  // One address. Runs, time and pieces: twice those of a guest
+  // One address. Runs and time: twice those of a guest. Pieces: as many as somebody signed in
   callsPerMinute: int('ML_IP_CALLS_PER_MINUTE', 300),
   triesPerMinute: int('ML_IP_TRIES_PER_MINUTE', 30),
   piecesPerMinute: int('ML_IP_PIECES_PER_MINUTE', 1200),
@@ -109,6 +109,7 @@ export const HELPER = {
 export const CARD = {
   ...place('GPU', { runMs: 10 * MINUTE, streamMs: 30 * MINUTE, sliceMs: 3 * MINUTE, ops: 100_000_000_000_000, cells: 200_000_000, queue: 10, waitMs: 120 * MINUTE }),
   busyMs:         int('ML_GPU_BUSY_MS', 10 * MINUTE),                    // waiting for a card that does something else, or is off
+  rows:           { 't-sne': 50_000 },                                   // it compares all rows with each other. Every other model takes what a set has and `cells` allow
   memoryBytes:    int('ML_GPU_MEMORY_MB', 3072) * MB,
   temperature:    int('ML_GPU_TEMPERATURE', 83),
   onMs:           int('ML_GPU_ON_MS', 60 * SECOND),                      // after a beat

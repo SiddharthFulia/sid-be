@@ -5,10 +5,10 @@ import assert from 'node:assert/strict';
 
 Object.assign(process.env, {
   ML_GUEST_RUNS_PER_MINUTE: '3', ML_ACCOUNT_RUNS_PER_MINUTE: '5', ML_GUEST_RUNS_PER_DAY: '4', ML_ACCOUNT_RUNS_PER_DAY: '9', ML_GUEST_SERVER_SECONDS_PER_DAY: '20', ML_GUEST_MB: '1', ML_GUEST_DATASETS: '3', ML_GUEST_RUNS: '100',
-  ML_IP_MB_PER_DAY: '2', ML_IP_TRIES_PER_MINUTE: '12', ML_IP_CALLS_PER_MINUTE: '60', ML_IP_PIECES_PER_MINUTE: '70', ML_GUEST_PIECES_MB_PER_DAY: '1', ML_STREAMS_PER_IP: '3',
+  ML_IP_MB_PER_DAY: '2', ML_IP_TRIES_PER_MINUTE: '12', ML_IP_CALLS_PER_MINUTE: '60', ML_IP_PIECES_PER_MINUTE: '70', ML_GUEST_PIECES_MB_PER_DAY: '1', ML_ACCOUNT_PIECES_MB_PER_DAY: '3', ML_STREAMS_PER_IP: '3',
 });
 const { browser, bytes, close, db, sleep, sumOf } = await import('./stand.mjs');
-const { madeFile, order } = await import('./file.mjs');
+const { feeder, madeFile, order } = await import('./file.mjs');
 const { addTime } = await import('../../services/ml/limits.js'), { guestOwner } = await import('../../services/ml/who.js');
 
 after(close);
@@ -78,6 +78,28 @@ test('pieces: a file that is too much for a day is refused at the order, and wha
   assert.deepEqual(a.data, { taken: true }, a.text);
   assert.equal(before - (await me.get('/status')).data.you.pieceBytesLeft, body.length);
   await me.post(`/runs/${id}/stop`);
+});
+test('pieces: somebody signed in, alone at one address, can use all that is his, and /status says the number that goes through', async () => {
+  await calm();
+  const me = browser(); await me.join('pieces1');
+  const left = async () => (await me.get('/status')).data.you.pieceBytesLeft, all = await left(), file = madeFile({ rows: 25_000 });
+  assert.equal(all, 3 * 1024 * 1024);
+  assert.equal((await me.get('/status')).data.limits.pieceBytes, all);
+  let sent = 0;
+  const put = me.put; me.put = async (url, body, more) => { const a = await put(url, body, more); if (a.data?.taken) sent += body.length; return a; };
+  // Each sends 1 MB in two passes, so the third one needs more than two guests have. The last one is as large as what is left then, without the heads of its pieces.
+  const go = async (data) => {
+    const { id } = await me.order(order(data)), f = feeder(me, id, data);
+    await f.ears.done; f.stop();
+    assert.equal((await me.run(id)).status, 'done');
+    assert.equal(all - (await left()), sent);
+  };
+  for (let i = 0; i < 3; i++) await go(file);
+  await go(madeFile({ rows: Math.floor(((await left()) - 2 * 600) / (2 * 20)), modified: 2 }));
+  assert.ok(sent <= all && all - sent < 1200, `${all - sent} of ${all} could not be used`);
+  no(await me.post('/runs', { where: 'server', ...order(file) }), 429, 'PIECES_USED');
+  // The next browser at this address finds the same amount used.
+  assert.ok((await browser({ from: me.from }).get('/status')).data.you.pieceBytesLeft <= all - sent);
 });
 test('questions and pieces of one address have a minute each of their own', async () => {
   await calm();

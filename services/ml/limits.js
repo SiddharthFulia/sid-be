@@ -30,7 +30,7 @@ export const takePieceBytes = (owner, ip, bytes) => {
   const code = 'PIECES_USED', say = `The data of large files that can be sent in a day are used up. A sample of the file still trains, and the whole file trains in the browser.`;
   count([
     { name: `pieces:${owner}`, ms: DAY, limit: LIMITS.pieceBytes[kindOf(owner)], cost: bytes, code, say },
-    { name: `pieces:ip:${ip}`, ms: DAY, limit: LIMITS.pieceBytes.guest * 2, cost: bytes, code, say },
+    { name: `pieces:ip:${ip}`, ms: DAY, limit: LIMITS.pieceBytes.account, cost: bytes, code, say },
     { name: 'pieces:all', ms: DAY, limit: LIMITS.allPieceBytes, cost: bytes, code, say: 'The server took as much data of large files today as it can. The whole file trains in the browser.' },
   ]);
 };
@@ -97,7 +97,7 @@ export function allowance({ owner, ip }) {
   return {
     runsLeft: Math.max(0, Math.min(LIMITS.runsPerDay[kind] - used(`run:${owner}`), LIMITS.runsPerDay.guest * 2 - used(`run:ip:${ip}`), LIMITS.allPerDay - used('run:all'))),
     secondsLeft: { server: Math.floor(timeLeft(owner, 'server', ip)), gpu: Math.floor(timeLeft(owner, 'gpu', ip)) },
-    bytesLeft: Math.max(0, LIMITS.ipBytesPerDay - used(`bytes:${ip}`)), pieceBytesLeft: Math.max(0, Math.min(LIMITS.pieceBytes[kind] - used(`pieces:${owner}`), LIMITS.pieceBytes.guest * 2 - used(`pieces:ip:${ip}`), LIMITS.allPieceBytes - used('pieces:all'))),
+    bytesLeft: Math.max(0, LIMITS.ipBytesPerDay - used(`bytes:${ip}`)), pieceBytesLeft: Math.max(0, Math.min(LIMITS.pieceBytes[kind] - used(`pieces:${owner}`), LIMITS.pieceBytes.account - used(`pieces:ip:${ip}`), LIMITS.allPieceBytes - used('pieces:all'))),
     waiting: tables().q.countActive.pluck().get({ owner }), bytes: mine.bytes, maxBytes: LIMITS.bytes[kind], datasets: mine.datasets, runs: mine.runs, models: mine.models,
   };
 }

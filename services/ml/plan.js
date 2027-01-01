@@ -14,6 +14,9 @@ const many = (n) => Math.round(n).toLocaleString('en-US');
 /** card: { on, models } of card.js. Does this model train there? */
 export const trainsAt = (model, lane, card) => (lane === 'gpu' && card.models ? card.models.includes(model.slug) : runsIn(model, lane));
 
+/** How many rows a model takes at this place. needs.rows is what a browser can carry, and the server takes no more. */
+const mostRows = (model, lane) => (lane === 'gpu' ? CARD.rows[model.slug] : model.needs?.rows?.[1]) ?? Infinity;
+
 export function costOf(model, { n, d, params, way, classes, look }) {
   const cost = model.cost?.({ n, d, params, way, classes, look }) ?? {}, of = (v) => (Number.isFinite(v) && v > 0 ? v : 0);
   return { ops: of(cost.ops), bytes: of(cost.bytes) };
@@ -49,7 +52,6 @@ async function ofSet(model, { set: id, rows: asked, seed, noise }, lane) {
     if (few.n !== wish) n = few.n;
     const { problemWith } = await core(), problem = problemWith(model, few);
     if (problem) throw unfit(problem);
-    if (n > (model.needs?.rows?.[1] ?? Infinity)) throw unfit(`This model takes at most ${many(model.needs.rows[1])} rows, here are ${many(n)}.`);
   }
   return { kind: 'set', setId: id, options: JSON.stringify({ rows: n, seed: seed ?? 1, noise: noise ?? null }), rows: n, columns: set.features, classes: set.classes || 0 };
 }
@@ -88,6 +90,9 @@ export async function planFor(order, data, card) {
   if (!model.needs !== (data.kind === 'none')) throw unfit(model.needs ? 'This model needs data.' : 'This model makes its own world and takes no data.');
   const what = { kind: 'none', rows: 0, columns: 0, classes: 0, setId: null, options: null, datasetId: null, fromRows: null, print: null, parts: 0, passes: 0,
     ...(data.kind === 'set' ? await ofSet(model, data, lane) : data.kind === 'own' ? await ofOwn(model, data) : data.kind === 'dataset' ? await ofDataset(model, data) : data.kind === 'file' ? await ofFile(model, data, { params, way, passes: order.passes }) : data.what ?? {}) };
+  // Of a file only a piece is ever there, so it may have any number of rows.
+  const most = mostRows(model, lane);
+  if (data.kind !== 'file' && what.rows > most) throw unfit(`This model takes at most ${many(most)} rows ${WHERE[lane]}, here are ${many(what.rows)}.`);
   const cells = what.rows * what.columns, look = order.look && data.kind !== 'file' && cells <= LIMITS.lookCells, wish = { d: what.columns, params, way, classes: what.classes, look };
   let ops = 0;
   if (data.kind === 'file') {

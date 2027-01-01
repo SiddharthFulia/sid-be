@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 Object.assign(process.env, { ML_GPU_ON_MS: '1500', ML_GPU_SILENT_MS: '1200', ML_GPU_BUSY_MS: '900', ML_GPU_POLL_MS: '300', ML_GPU_SLICE_MS: '300', ML_PIECE_LATE_MS: '2000', ML_PIECE_FIRST_MS: '1500', ML_GUEST_AT_ONCE: '4' });
-const { base, browser, close, lanes, sleep, tables, until, unpack, vault, worker } = await import('./stand.mjs');
+const { base, browser, close, config, lanes, sleep, tables, until, unpack, vault, worker } = await import('./stand.mjs');
 const { feeder, madeFile, order, same } = await import('./file.mjs');
 
 after(close);
@@ -161,6 +161,25 @@ test('the PC goes away in the middle, and says itself that it was too hot or out
   }
 });
 
+test('the PC is not silent while it waits for the numbers of its run', async () => {
+  const me = browser(), { silentMs } = config.CARD; await on();
+  const { id } = await me.order(set); await until('a run is called', async () => (await pc.get('/ml-next')).data?.runId === id);
+  config.CARD.silentMs = 20;                                             // far less than a helper process needs to begin
+  let job; try { job = await pc.get(`/ml-job/${id}`); } finally { config.CARD.silentMs = silentMs; }
+  assert.equal(job.http, 200, job.buf.toString().slice(0, 200));
+  await finish(id); assert.equal((await me.ends(id)).status, 'done');
+});
+test('the card takes more rows of a sample set than a browser can carry', async () => {
+  const me = browser(); await on();
+  const { id, data } = await me.order({ model: 'k-means', where: 'gpu', data: { set: 'mixture-large', rows: 1_000_000 } });
+  assert.equal(data.rows, 1_000_000);
+  const back = await me.post(`/runs/${id}/move`, { where: 'server' });
+  assert.deepEqual([back.http >= 400, ['TOO_BIG', 'UNFIT'].includes(back.code), (await me.run(id)).where], [true, true, 'gpu'], back.text);
+  await me.del(`/runs/${id}`);
+  // t-SNE compares all rows with each other, there as well.
+  const all = await me.post('/runs', { model: 't-sne', where: 'gpu', data: { set: 'mixture-large', rows: 60_000 } });
+  assert.deepEqual([all.http, all.code], [400, 'UNFIT'], all.text); assert.match(all.message, /at most 50,000 rows/);
+});
 test('words from the PC that are odd do no harm', async () => {
   const me = browser(); await on();
   const { id } = await me.order(set); await fetchNext();
