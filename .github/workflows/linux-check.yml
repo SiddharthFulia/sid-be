@@ -28,6 +28,11 @@ jobs:
           - { part: Ollama, run: ollama.mjs, sudo: sudo }
           - { part: home folder, run: home.mjs, sudo: sudo }
           - { part: what nobody uses, run: unused.mjs, sudo: sudo }
+          - { part: hidden use, run: hidden.mjs used, sudo: sudo }
+          - { part: all of it goes, run: hidden.mjs goes, sudo: sudo }
+          - { part: hidden use without root, run: hidden.mjs poor, sudo: password }
+          - { part: a line that breaks, run: hidden.mjs phone, sudo: sudo }
+          - { part: two slow cores, run: hidden.mjs cores, sudo: sudo }
           - { part: restarting, run: restart.mjs, sudo: sudo }
           - { part: without root, run: password.mjs, sudo: password }
           - { part: full disk, run: full.mjs, sudo: sudo, size: small }
@@ -55,6 +60,24 @@ jobs:
           sudo tail -n 40 /home/ubuntu/.pm2/pm2.log || true
           sudo sh -c 'tail -n 25 /home/ubuntu/.pm2/logs/sid-be*-error*.log' || true
           sudo sh -c 'for f in $(ls -t /home/ubuntu/sid-be/data/care/*.jsonl 2>/dev/null | head -4); do echo "$f"; tail -n 30 "$f"; done' || true
+  # One made-up server for each way in which something is used without being connected or open.
+  cases:
+    name: case by case
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - run: npm ci --no-audit --no-fund
+      - run: UN=$PWD node --test --test-concurrency=3 --test-force-exit --test-reporter=spec tests/care/check/*.test.mjs
+      - name: the same quiet ways with the script of 1 January
+        if: always()
+        continue-on-error: true
+        run: |
+          mkdir before && git fetch -q --depth 1 origin 5e921f3a0842a1dedc4cb5adede33987eac01564 && git archive 5e921f3a0842a1dedc4cb5adede33987eac01564 scripts tests services helpers package.json | tar x -C before
+          UN=$PWD/before node --test --test-force-exit --test-reporter=spec --test-name-pattern='quietly' tests/care/check/holes.test.mjs
   # The script by itself, as it is checked on any computer.
   script:
     runs-on: ubuntu-22.04-arm
