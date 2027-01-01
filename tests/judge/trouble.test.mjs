@@ -1,0 +1,138 @@
+// What a bad day looks like: very many people at the same moment, and processes that go away in the middle. The programs are
+// of straw (room.mjs), so it is the line that is tested here. Real ones run in live.test.mjs and press.test.mjs.
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import '../ownFolder.mjs';
+import * as code from './code.mjs';
+import { kill, quit, sleep, startStack } from './stack.mjs';
+
+const { SLUG } = code;
+const submit = (text, more = {}) => ({ lang: 'js', slug: SLUG, kind: 'submit', code: text, ...more });
+const quick = (text = code.straw(0)) => submit(text, { kind: 'run', only: ['Only the 0'] });
+const last = (events) => events.findLast((e) => e.type === 'done' || e.type === 'failed');
+const fine = (end, why = '') => assert.equal(end?.verdict, 'accepted', `${why} ${JSON.stringify(end)?.slice(0, 700)}`);
+const at = async (opts, fn) => { const stack = await startStack(opts); try { await fn(stack); } finally { await stack.close(); } };
+const working = (stack, n = 1) => stack.until('at work', () => stack.ask("SELECT id FROM runs WHERE status = 'running'").length === n);
+
+// A busy computer needs minutes for this, and whoever waits that long isn't overtaken any more. That rule has its own test (order.test.mjs).
+test('many people press at the same moment', () => at({ env: { JUDGE_AGED_MS: '3600000' } }, async (stack) => {
+  const many = Number(process.env.JUDGE_TEST_PEOPLE) || 200, people = Array.from({ length: many }, () => stack.person()), from = Date.now();
+  // One of them presses three times before anybody else, and a fourth time. The others don't wait for that.
+  // Two programs keep both slots until everybody stands in the line, however long this computer needs for that.
+  const holding = await Promise.all([stack.person(), stack.person()].map(async (p) => { const { id } = await p.post(quick(code.straw(50_000))); return () => p.call('DELETE', `/runs/${id}`); }));
+  await working(stack, 2);
+  const greedy = stack.person(), three = [];
+  for (let i = 0; i < 3; i++) three.push((await greedy.post(quick())).id);
+  assert.equal((await greedy.call('POST', '/runs', quick())).code, 'AT_ONCE');
+  const patient = Promise.all(three.map((id) => greedy.watch(id)));   // who doesn't listen loses a place that only waits
+  const pressed = await Promise.all(people.map((p) => p.post(quick())));
+  const accepted = Date.now() - from;
+  for (const letGo of holding) await letGo();
+  const free = Date.now();
+  const slow = [];
+  let asking = true;
+  const asked = (async () => { while (asking) { const t = performance.now(); await stack.person().call('GET', '/languages'); slow.push(performance.now() - t); await sleep(50); } })();
+  const streams = await Promise.all(people.map((p, i) => p.watch(pressed[i].id)));
+  asking = false;
+  await asked;
+  assert.deepEqual(stack.ask('SELECT status, code, turn, startedAt, finishedAt, queuedAt FROM runs WHERE turn > 1'), [], `no press is cut off:\n${stack.judge.log.slice(-2500)}`);
+  for (const events of streams) {
+    assert.equal(last(events)?.verdict, 'accepted', JSON.stringify(last(events))?.slice(0, 300));
+    const places = events.filter((e) => e.type === 'queued').map((e) => e.position);
+    assert.deepEqual(places, [...places].sort((a, b) => b - a), `nobody is moved back: ${events.map((e) => `${e.type} ${e.position ?? ''}${e.again ? ' again' : ''} ${e.at - free}/${e.came - free}`).join(', ')}\n${stack.judge.log.slice(-1500)}`);
+  }
+  const ends = streams.map((events) => last(events).came - free).sort((a, b) => a - b);
+  for (const events of await patient) fine(last(events), 'the greedy one too');
+  const begun = (id) => stack.ask('SELECT startedAt FROM runs WHERE id = ?', id)[0].startedAt, others = pressed.map(({ id }) => begun(id));
+  assert.ok(begun(three[0]) <= Math.min(...others), 'the first press keeps its place');
+  assert.ok(begun(three[1]) >= Math.max(...others), 'the second press of somebody waits for the first one of everybody');
+  slow.sort((a, b) => a - b);
+  console.log(`# ${many} people: all in the line after ${accepted} ms, first result ${ends[0]} ms, last ${ends.at(-1)} ms, ${(many / (ends.at(-1) / 60_000)).toFixed(0)} a minute; the API answered meanwhile in ${slow[slow.length >> 1]?.toFixed(0)} ms (middle), ${slow.at(-1)?.toFixed(0)} ms (slowest of ${slow.length})`);
+  assert.equal(stack.broker.open('code_runs'), 0, 'every message is settled');
+}));
+
+test('the judge is killed in the middle: the run comes again, and nobody has to do anything', () => at({}, async (stack) => {
+  const me = stack.person(), { id } = await me.post(submit(code.straw(150))), watched = me.watch(id);
+  await stack.until('some tests are told', () => stack.ask("SELECT id FROM runs WHERE status = 'running'").length === 1);
+  await sleep(600);
+  await kill(stack.judge);
+  await sleep(300);
+  await stack.startJudge();
+  const events = await watched, again = events.findIndex((e) => e.type === 'compiling' && e.again);
+  assert.ok(again > 0, 'the page hears that it begins anew');
+  fine(last(events));
+  const after = events.slice(again + 1).filter((e) => e.type === 'test');
+  assert.equal(after.length, last(events).total, 'every test is told again');
+  assert.ok(after[0].seq > 2000);
+  assert.equal(stack.ask('SELECT attempt FROM runs WHERE id = ?', id)[0].attempt, 2);
+  await stack.until('settled', () => stack.broker.open('code_runs') === 0);
+}));
+
+test('a run that is cut off every time ends with a sentence, not with a loop', () => at({ env: { JUDGE_SLOTS: '1' } }, async (stack) => {
+  stack.trouble({ dies: true });
+  const events = await stack.person().press(submit(code.straw(5000)));
+  assert.deepEqual([last(events).type, last(events).code], ['failed', 'BROKEN']);
+  assert.match(last(events).message, /not your code/);
+  await stack.until('in the dead letters', () => stack.broker.depth('code_runs_failed') === 1);
+  stack.trouble({});
+  fine(last(await stack.person().press(quick())), 'the next one is fine');
+}));
+
+test('an orderly end: what is nearly done is finished, the rest goes back without losing an attempt', () => at({ env: { JUDGE_SLOTS: '1' } }, async (stack) => {
+  const a = stack.person(), b = stack.person(), short = await a.post(quick(code.straw(900))), next = await b.post(quick()), both = Promise.all([a.watch(short.id), b.watch(next.id)]);
+  await working(stack);
+  await quit(stack.judge);
+  assert.equal(stack.ask('SELECT status FROM runs WHERE id = ?', short.id)[0].status, 'done');
+  assert.equal(stack.ask('SELECT status FROM runs WHERE id = ?', next.id)[0].status, 'queued', 'nothing new is begun');
+  await stack.startJudge();
+  for (const events of await both) fine(last(events));
+  const long = await a.post(submit(code.straw(900))), end = a.watch(long.id);
+  await working(stack);
+  await quit(stack.judge);
+  assert.deepEqual(stack.ask('SELECT status, attempt, turn FROM runs WHERE id = ?', long.id), [{ status: 'queued', attempt: 0, turn: 1 }]);
+  await a.call('DELETE', `/runs/${long.id}`);
+  assert.equal(last(await end).verdict, 'stopped');
+}));
+
+test('the broker goes away and comes back', () => at({}, async (stack) => {
+  const port = stack.broker.port, { startBroker } = await import('../swarm/broker.mjs');
+  await stack.broker.close();
+  const from = Date.now();
+  fine(last(await stack.person().press(quick())), 'without it the short way is enough');
+  assert.ok(Date.now() - from < 8000);
+  stack.broker = await startBroker(port);
+  await stack.until('the judge listens again', () => stack.broker.consumers('code_runs') === 1, 40_000);
+  fine(last(await stack.person().press(quick())));
+  await stack.until('settled', () => stack.broker.open('code_runs') === 0);
+}));
+
+test('the API restarts while somebody waits: the page comes back and hears everything', () => at({}, async (stack) => {
+  const me = stack.person(), { id } = await me.post(submit(code.straw(200)));
+  const first = await me.watch(id, { stopAt: (e) => e.type === 'test' });
+  await quit(stack.api);
+  await stack.startApi();
+  const rest = await me.watch(id, { after: first.at(-1).seq }), all = [...first, ...rest].filter((e) => e.type === 'test').map((e) => e.n);
+  fine(last(rest));
+  assert.deepEqual(all, [...Array(last(rest).total).keys()], 'no test is missing and none comes twice');
+}));
+
+test('no judge, no room: the page is told so at once, and nothing runs without the walls', () => at({ judge: false }, async (stack) => {
+  const me = stack.person(), none = await me.call('POST', '/runs', quick());
+  assert.deepEqual([none.http, none.code, none.data], [503, 'NOT_READY', null]);
+  assert.equal((await me.call('GET', '/languages')).data.ready, false);
+  stack.trouble({ state: true });
+  stack.startJudge().catch(() => {});                  // it never gets as far as that
+  await stack.until('it says so', () => /no room, nothing runs/.test(stack.judge?.log));
+  await sleep(1000);
+  assert.equal((await me.call('POST', '/runs', quick())).code, 'NOT_READY');
+  assert.deepEqual((await me.call('GET', '/languages')).data.languages.filter((l) => l.ready), []);
+}));
+
+test('somebody deletes what they have here while it runs', () => at({}, async (stack) => {
+  const me = stack.person(), { id } = await me.post(submit(code.straw(400))), watched = me.watch(id);
+  await working(stack);
+  stack.api.send({ forget: id });
+  const events = await watched;
+  assert.ok(events.ended && !last(events));
+  await stack.until('nothing is left', () => !stack.ask('SELECT id FROM runs').length && !stack.ask('SELECT id FROM orders').length && !stack.ask('SELECT id FROM results').length);
+}));
