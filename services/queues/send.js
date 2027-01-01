@@ -13,13 +13,16 @@ import logger from '../../helpers/logger.js';
 import { closing, isAtWork, signIn } from '../care/work/atwork.js';
 import { addLine, allLines, dropLine } from '../care/work/lines.js';
 import { LANES, laneOf } from './lanes.js';
-import { SEND_MS, adopt, clear, forget as drop, isSent, late, messageOf, parcel, put, stillWaits, toSend } from './messages.js';
+import { SEND_MS, adopt, allOut, clear, forget as drop, isSent, late, messageOf, parcel, put, stillWaits, toSend } from './messages.js';
 import { ask, table } from './table.js';
 
 const LOST_MS = Number(process.env.QUEUE_LOST_MS ?? 120_000), LOOK_MS = Number(process.env.QUEUE_LOOK_MS ?? 60_000);
-let send = null, countAt = async () => null;
-/** fn(queue, message, done): true when it is on its way. done(err) comes later, with null when the broker has it. count(queue): how many wait there. */
-export const sendWith = (fn, count) => { send = fn; countAt = count ?? countAt; };
+let send = null, countAt = async () => null, emptyAt = async () => null;
+/**
+ * fn(queue, message, done): true when it is on its way. done(err) comes later, with null when the broker has it.
+ * count(queue): how many wait there. purge(queue): takes them away and says how many those were. Both null: no broker.
+ */
+export const sendWith = (fn, count, purge) => { send = fn; countAt = count ?? countAt; emptyAt = purge ?? emptyAt; };
 
 const onTheWay = new Map();             // ref → since when. A broker that never says anything about it is not waited for without end
 const isOut = (ref) => Date.now() - (onTheWay.get(ref) ?? 0) < 30_000;
@@ -35,6 +38,7 @@ async function go({ queue, key, body, at }) {
     dropLine('order', ref);
   };
   try {
+    while (emptying.has(queue)) await emptying.get(queue);
     if (await send(atBroker(queue, body), { ...body, enqueuedAt: at }, over)) return true;
     over('not sent');
   } catch (err) { over(err); }
@@ -60,6 +64,26 @@ export async function order(queue, key, body) {
 }
 /** For a line that tells its visitor at once that it did not work out. */
 export function forget(queue, key) { drop(queue, key); hide(`${queue}:${key}`); dropLine('order', `${queue}:${key}`); }
+
+// ── A whole line is emptied ─────────────────────────────────────
+
+const emptying = new Map(), PURGE_MS = 8_000;        // queue → the end of it
+/**
+ * Every order that waits is taken out in one step, then the broker's queue is emptied. What is at work goes on. What is ordered
+ * between the two stands in the table and is sent afterwards, or its message would go with the others and nobody would know.
+ * `at`: only one of the queues of a line at the broker. { out, removed }: orders and messages, null when the broker didn't say.
+ */
+export async function emptyLine(queue, at = null) {
+  while (emptying.has(queue)) await emptying.get(queue);
+  let over = null, late = null;
+  emptying.set(queue, new Promise((r) => { over = r; }));
+  try {
+    const names = at ? [at] : LANES[queue].at, keys = allOut(queue, (body) => names.includes(atBroker(queue, body)));
+    for (const key of keys) whenGivenUp({ queue, key });
+    const all = Promise.all(names.map(emptyAt)).then((n) => (n.includes(null) ? null : n.reduce((a, b) => a + b, 0)), (err) => { logger.warn(`The queue of ${queue} could not be emptied: ${err.message}`); return null; });
+    return { out: keys.length, removed: await Promise.race([all, new Promise((r) => { late = setTimeout(r, PURGE_MS, null); })]) };
+  } finally { clearTimeout(late); emptying.delete(queue); over(); }
+}
 
 /** Lines that the version before this has left behind, after going back to it and on again. */
 function takeOver() {
@@ -98,6 +122,8 @@ async function lost(now) {
 let whenGivenUp = () => {};
 /** What else has to happen when a job is given up, for the lines where something waits for it. */
 export const onGivenUp = (fn) => { whenGivenUp = fn; };
+/** For one that the owner took out by itself. */
+export const givenUp = (queue, key) => whenGivenUp({ queue, key });
 
 let looking = false, timer = null, rounds = 0, counted = 0;
 /** When the server starts, whenever the broker is there again, and every few seconds. Looks into indexes that are empty as a rule. */

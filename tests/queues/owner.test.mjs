@@ -11,6 +11,7 @@ const mesh = async () => { people += 1; const r = await s.call('POST', '/api/mes
 const claim = async (jobId, worker) => (await s.pc('POST', '/claim', { queue: 'mesh_queue', jobId, worker })).data;
 const line = (id) => s.db.prepare('SELECT * FROM messages WHERE key = ?').get(id);
 const job = (id) => s.db.prepare('SELECT * FROM mesh_jobs WHERE jobId = ?').get(id);
+const empty = (queue, head = vault()) => s.call('POST', `/api/admin/queues/lines/${queue}/empty`, {}, head);
 const press = (id, what, head = vault()) => s.call('POST', `/api/admin/queues/messages/${line(id).id}/${what}`, {}, head);
 
 test('N6 without the owner\'s key: nothing is shown and nothing is done', async () => {
@@ -18,6 +19,7 @@ test('N6 without the owner\'s key: nothing is shown and nothing is done', async 
   for (const head of [{}, { authorization: 'Bearer x' }, { 'x-client-key': person(people) }, { authorization: 'Bearer made-up-worker-token' }]) {
     for (const url of ['/lines', '/messages', '/live']) { const r = await s.call('GET', `/api/admin/queues${url}`, undefined, head); assert.ok([401, 403].includes(r.code), `${url} ${r.code}`); assert.ok(!r.text.includes(id)); }
     for (const what of ['again', 'out']) assert.ok([401, 403].includes((await press(id, what, head)).code));
+    assert.ok([401, 403].includes((await empty('mesh', head)).code)); assert.ok([401, 403].includes((await s.call('POST', '/api/admin/queues/purge', { queue: 'mesh_queue' }, head)).code));
   }
   assert.equal(JSON.stringify(line(id)), before);
 });
@@ -52,6 +54,51 @@ test('N2 an answer of the agents that is taken out stops, and stays stopped', as
   assert.equal((await s.call('POST', `/api/admin/queues/messages/${was.id}/out`, {}, vault())).code, 200);
   await s.until('its end', () => run().status === 'stopped'); assert.deepEqual([(await list()).state, (await list()).can], ['stopped', []]);
   assert.equal((await s.call('POST', `/api/admin/queues/messages/${was.id}/out`, {}, vault())).code, 409);
+});
+const sent = (ids) => s.until('the broker has them', () => ids.every((id) => line(id).due === null));
+const waits = (queue) => s.db.prepare("SELECT count(*) FROM messages WHERE queue = ? AND state = 'queued'").pluck().get(queue);
+test('N7 a line is emptied: what waits is over in both tables and at the broker, what is at work and the other lines go on', async () => {
+  const busy = await mesh(), a = await claim(busy, 'w1'), ids = [await mesh(), await mesh()], who = person(people);
+  const song = (await s.call('POST', '/api/audio', { kind: 'music', prompt: 'a song', duration: 5 }, { 'x-real-ip': '203.0.113.250', 'x-client-key': person(900) })).data.jobId; await sent([...ids, song]);
+  s.broker.inject('mesh_queue', { jobId: 'ordered-before-there-were-rows' });
+  const n = waits('mesh'), there = s.broker.depth('mesh_queue'), r = await empty('mesh'); assert.ok(n >= 2 && there > n, `${n} ${there}`);
+  assert.deepEqual([r.code, r.data.out, r.data.left, r.data.removed], [200, n, 0, there], r.text);
+  assert.deepEqual([r.data.line.queue, r.data.line.waiting, r.data.line.working >= 1, r.data.line.can], ['mesh', 0, true, ['empty']]);
+  assert.equal(s.broker.depth('mesh_queue'), 0);
+  for (const id of ids) { assert.equal(line(id).state, 'stopped'); assert.equal(job(id).status, 'failed'); assert.match(job(id).error, /took this out of the line/); assert.equal((await claim(id, 'w2')).why, 'stopped'); }
+  const { data: log } = await s.call('GET', `/api/orders/mesh/${ids[1]}/log`, undefined, { 'x-client-key': who }); assert.deepEqual([log.state, log.end, log.lines.at(-1).step], ['stopped', true, 'stopped']);
+  assert.equal(line(song).state, 'queued'); assert.ok(s.broker.waiting('audio_queue').some((m) => m.jobId === song));
+  assert.equal(line(busy).state, 'processing'); await s.pc('POST', '/mesh-complete', { jobId: busy, glbUrl: 'https://x.test/b.glb', attempt: a.attempt }); assert.equal(job(busy).status, 'completed');
+  assert.equal((await empty('mesh')).data.out, 0, 'pressed twice');
+  assert.equal((await press(ids[0], 'again')).code, 200, 'one of them can go into the line once more'); await sent([ids[0]]);
+  assert.ok(s.broker.waiting('mesh_queue').some((m) => m.jobId === ids[0]));
+});
+test('N7 ordered while the line is emptied: the order is taken out, or it is whole. None without its message', async () => {
+  await mesh(); s.broker.once('purgeQueue', () => true, 'later');
+  const pressed = empty('mesh'), ids = await Promise.all(Array.from({ length: 24 }, (_, i) => sleep(i * 15).then(mesh))); assert.equal((await pressed).code, 200); await sent(ids);
+  const there = new Set(s.broker.waiting('mesh_queue').map((m) => m.jobId)), whole = ids.filter((id) => line(id).state === 'queued');
+  assert.ok(whole.length >= 5, `only ${whole.length} came after it`);
+  for (const id of ids) { const on = line(id).state === 'queued'; assert.equal(job(id).status, on ? 'queued' : 'failed'); if (on) assert.ok(there.has(id), 'it waits, and nobody would ever hear of it'); }
+});
+test('N7 the broker doesn\'t answer: the orders are out all the same, and new ones are sent', async () => {
+  const id = await mesh(); await sent([id]); const off = s.broker.on('purgeQueue', () => 'swallow'), r = await empty('mesh'); off();
+  assert.deepEqual([r.code, r.data.removed, line(id).state], [200, null, 'stopped']); await sent([await mesh()]);
+}, { timeout: 40_000 });
+test('N7 the button of the page before this does the same for its queue', async () => {
+  const id = await mesh(); await sent([id]); const r = await s.call('POST', '/api/admin/queues/purge', { queue: 'mesh_queue' }, vault());
+  assert.equal(r.code, 200); assert.ok(r.data.purged >= 1); assert.deepEqual([line(id).state, job(id).status, s.broker.depth('mesh_queue')], ['stopped', 'failed', 0]);
+});
+test('N7 the answers of the agents that wait are stopped, the one at work goes on', async () => {
+  const head = { 'x-workspace-key': person(801), 'x-real-ip': '198.51.100.81' }, one = (chatId) => s.call('POST', '/api/swarm/messages', { text: 'slow please', ...(chatId && { chatId }) }, head).then((r) => r.data.run);
+  const a = await one(), status = (id) => s.db.prepare('SELECT status FROM swarm_runs WHERE runId = ?').pluck().get(id); await s.until('the work', () => status(a.runId) === 'running');
+  const b = await one(a.chatId); assert.equal(status(b.runId), 'queued');
+  const r = await empty('agents'); assert.deepEqual([r.code, r.data.out, r.data.left], [200, 1, 0], r.text); assert.deepEqual([status(a.runId), status(b.runId)], ['running', 'stopped']);
+  assert.equal(s.db.prepare('SELECT stopRequested FROM swarm_runs WHERE runId = ?').pluck().get(a.runId), 0, 'nor is it asked to stop');
+});
+test('N7 a line that is none, and one that nobody empties from here', async () => {
+  for (const name of ['none', 'mesh_queue', 'constructor', '..%2F']) assert.equal((await empty(name)).code, 404, name);
+  const r = await empty('export'); assert.deepEqual([r.code, r.json.code], [409, 'NOT_NOW']);
+  assert.deepEqual((await s.call('GET', '/api/admin/queues/lines', undefined, vault())).data.lines.filter((l) => !l.can.length).map((l) => l.queue).sort(), ['export', 'learning', 'media', 'tool']);
 });
 test('N5 what he sees: what was ordered, and no addresses, no keys and no files', async () => {
   const id = await mesh(), a = await claim(id, 'w1');

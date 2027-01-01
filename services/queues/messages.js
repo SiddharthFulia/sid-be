@@ -166,13 +166,23 @@ export const again = step((id) => {
   (lane.anew ?? lane.back)?.(m.key);
   return set(m, { ...waiting(m, lane, Date.now()), body: m.body ?? JSON.stringify(lane.body(m.key)) }, 'The owner of this site has put it into the line once more.');
 });
+const takeOut = (m, lane) => { lane.fail?.(m.key, TAKEN_OUT); return set(m, { ...ended(m, 'stopped', TAKEN_OUT, Date.now(), lane), open: 0 }, TAKEN_OUT); };
 /** Nobody begins it any more, and who works on it is not listened to any more. */
 export const out = step((id) => {
   const was = byId(id), m = was && follow(was.queue, was.key, Date.now()), lane = was && LANES[was.queue];
   if (!was || (!m && lane.own)) return null;
   if (!OUT.has(m.state)) return false;
-  lane.fail?.(m.key, TAKEN_OUT);
-  return set(m, { ...ended(m, 'stopped', TAKEN_OUT, Date.now(), lane), open: 0 }, TAKEN_OUT);
+  return takeOut(m, lane);
+});
+/** Every one of a line that waits, all of them or none. What somebody works on stays with them. `fits(body)`: only these. Gives their keys. */
+export const allOut = step((queue, fits = () => true) => {
+  if (!table()) return [];
+  const lane = LANES[queue];
+  for (const key of alone(queue, -1)) follow(queue, key, Date.now());
+  return ask("SELECT key FROM messages WHERE queue = ? AND state = 'queued' ORDER BY queued_at").pluck().all(queue).filter((key) => {
+    const m = follow(queue, key, Date.now());
+    return m?.state === 'queued' && fits(m.body && JSON.parse(m.body)) && takeOut(m, lane);
+  });
 });
 
 // ── The look at what is late ────────────────────────────────────
@@ -207,13 +217,11 @@ export const parcel = (m) => ({ queue: m.queue, key: m.key, body: m.body && JSON
 export function adopt() {
   if (!table()) return 0;
   let n = 0;
-  for (const [queue, lane] of Object.entries(LANES)) {
-    if (!lane.orphans) continue;
-    for (const { key } of ask(`${lane.orphans} AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.queue = '${queue}' AND m.key = CAST(t.${ID[queue]} AS TEXT)) LIMIT 50`).all()) { adoptOne(queue, key); n += 1; }
-  }
+  for (const queue of Object.keys(LANES)) for (const key of alone(queue, 50)) { adoptOne(queue, key); n += 1; }
   return n;
 }
 const ID = { video: 'videoId', image: 'imageId', download: 'id', lipsync: 'jobId', audio: 'jobId', mesh: 'jobId', deepfake: 'jobId', room: 'jobId' };
+const alone = (queue, most) => (LANES[queue].orphans ? ask(`${LANES[queue].orphans} AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.queue = '${queue}' AND m.key = CAST(t.${ID[queue]} AS TEXT)) LIMIT ${most}`).pluck().all() : []);
 const adoptOne = step((queue, key) => follow(queue, key, Date.now()));
 
 const KEEP_MS = 14 * 86_400_000;

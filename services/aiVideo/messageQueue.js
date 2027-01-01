@@ -292,7 +292,8 @@ async function send(queue, message, done = () => {}) {
   logger.error(`RabbitMQ: nothing could be sent to ${queue}: ${wrong}`);
   return false;
 }
-sendWith(send, async (queue) => { const ch = await ensureChannel(); return ch ? (await ch.checkQueue(queue)).messageCount : null; });
+const asks = (fn) => async (queue) => { const ch = await ensureChannel(); return ch ? (await fn(ch, queue)).messageCount : null; };
+sendWith(send, asks((ch, queue) => ch.checkQueue(queue)), asks((ch, queue) => ch.purgeQueue(queue)));
 
 // What only comes to the PC this way (services/queues). Resolves to true when it was sent. When not, it is sent later.
 // Without a broker in the settings there is no PC that listens.

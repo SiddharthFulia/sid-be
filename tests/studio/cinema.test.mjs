@@ -11,6 +11,7 @@ const { db } = await import('../../services/aiVideo/db.js');
 const { createCinemaProject, deleteCinemaProject, getCinemaProject } = await import('../../services/aiVideo/cinemaStore.js');
 const { getCinemaRender, updateCinemaRender } = await import('../../services/aiVideo/cinemaRenderStore.js');
 const { createInflightJob, getInflightJob, setInflightVault } = await import('../../services/aiVideo/storage.js');
+const { messageOf, put } = await import('../../services/queues/messages.js');
 const { getLocalVideo } = await import('../../services/aiVideo/videoStore.js');
 const { noteMaker, makerOf } = await import('../../services/auth/madeBy.js');
 const { filmId } = await import('../../services/ffmpeg/filmId.js');
@@ -98,6 +99,16 @@ test('the shot the PC is at when its film is stopped is not lost: it comes to th
   assert.equal(r.http, 200, r.message); assert.notEqual(r.data.taken, false); assert.equal(getLocalVideo(videoId)?.videoUrl, 'https://res.cloudinary.com/test/boat.mp4');
 });
 
+test('a shot that the owner takes out of the line, by itself or with all of them, ends its film in plain words', async () => {
+  for (const whole of [false, true]) {
+    const plan = planned(null), { data: { renderId } } = await ask('POST', `/cinema/${plan}/render`, {}, {}), { videoId } = await createInflightJob({ prompt: 'a boat', provider: 'local', status: 'queued' });
+    await ask('PATCH', `/cinema/render/${renderId}`, vault, { shotJobIds: [videoId] });
+    if (whole) assert.ok((await ask('POST', '/admin/queues/lines/video/empty', vault)).data.out >= 1);
+    else { put('video', videoId, { jobId: videoId }); assert.equal((await ask('POST', `/admin/queues/messages/${messageOf('video', videoId).id}/out`, vault)).http, 200); }
+    await new Promise((r) => { setTimeout(r, 100); });
+    assert.equal((await getInflightJob(videoId)).status, 'failed'); const film = getCinemaRender(renderId); assert.equal(film.status, 'failed'); assert.match(film.error, /Shot 1 failed: The owner of this site took this out/);
+  }
+});
 test('a video of the vault doesn\'t get into a visitor\'s film by its id', async () => {
   const ann = browser(); const plan = planned(ann);
   const { videoId } = await createInflightJob({ prompt: 'private', provider: 'local' }); await setInflightVault([videoId], true);
