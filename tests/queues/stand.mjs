@@ -2,6 +2,7 @@
 // with RABBITMQ_REAL, a real one. Ends only what it has started, by its own handle. With CHECK_HOMES the folders stay, with the words of the programs.
 
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
@@ -13,7 +14,12 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 export const VERSION = path.resolve(process.env.CHECK_VERSION ?? path.join(here, '../..'));
 export const Database = createRequire(path.join(VERSION, 'package.json'))('better-sqlite3');
 const HOMES = process.env.CHECK_HOMES ?? os.tmpdir();
-const PORT = Number(process.env.CHECK_PORT ?? 4300);
+/** Two ports nobody uses, so that several files can run at once. CHECK_PORT names the first one. */
+async function ports() {
+  if (process.env.CHECK_PORT) return [Number(process.env.CHECK_PORT), Number(process.env.CHECK_PORT) + 1];
+  const held = await Promise.all([0, 1].map(() => new Promise((r) => { const door = net.createServer().listen(0, '127.0.0.1', () => r(door)); })));
+  return Promise.all(held.map((door) => new Promise((r) => { const { port } = door.address(); door.close(() => r(port)); })));
+}
 const REAL = process.env.RABBITMQ_REAL;
 export const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
 export const TOKEN = 'made-up-worker-token';
@@ -23,7 +29,7 @@ export const person = (n) => `${String(n).padStart(4, '0')}${'k'.repeat(36)}`;
 
 export async function stand(name, { env = {}, api = true, consumer = true, home = path.join(HOMES, `sid-be-tests-${process.pid}-${name}-${Date.now()}`) } = {}) {
   fs.mkdirSync(path.join(home, 'data'), { recursive: true });
-  const broker = REAL ? null : await startRabbit(PORT + 1);
+  const [PORT, brokers] = await ports(), broker = REAL ? null : await startRabbit(brokers);
   const s = { home, broker, base: `http://127.0.0.1:${PORT}`, children: [], all: {
     PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: home, TMP: home, TMPDIR: home, USERPROFILE: home, HOME: home,
     PORT: String(PORT), NODE_ENV: 'development', CRONS: 'off', ROOMS: 'off', EDITOR_WORKER: 'off', DOTENV_CONFIG_PATH: path.join(home, 'none.env'),

@@ -72,18 +72,19 @@ for (const [op, name] of [['assertQueue', 'agent_runs'], ['assertExchange', 'age
   });
 }
 test('T3 only its channel closes, or its queue is taken away: it listens again by itself', async () => {
-  s = await stand('deaf', { api: false });
+  s = await stand('deaf', { api: false }); const lines = s.broker.lines();
   for (const how of ['queue', 'channel']) {
     if (how === 'queue') s.broker.deleteQueue('agent_runs');
     else { s.broker.inject('agent_runs', { runId: 'gone' }); for (const q of s.broker.queues.values()) for (const c of q.consumers) c.ch.unacked.clear(); s.broker.inject('agent_runs', { runId: 'gone' }); }
     await sleep(500);
     await s.until('it listens again', () => s.broker.consumers('agent_runs') === 1 && s.broker.consumers('keep_alive') === 1, 45_000);
+    assert.ok(s.broker.lines() <= lines, `${s.broker.lines()} lines, the one before is still open`);
   }
 });
 test('a broker that takes the call and says nothing: it is given up, and called again', async () => {
   const held = [], door = net.createServer((c) => { c.on('error', () => {}); held.push(c); }); await new Promise((r) => { door.listen(0, '127.0.0.1', r); });
   s = await stand('silent', { api: false, consumer: false, env: { CHECK_REAL_BROKER: '1', RABBITMQ_URL: `amqp://127.0.0.1:${door.address().port}` } });       // the real amqplib, because its waiting is what this is about
-  try { s.start('consumers/index.js'); await s.until('a second call', () => held.length >= 2, 40_000); } finally { for (const c of held) c.destroy(); door.close(); }
+  try { const c = s.start('consumers/index.js'); await s.until('both lines are given up', () => /no line to the broker/.test(c.log) && /RabbitMQ connect failed/.test(c.log), 40_000); const n = held.length; await s.until('another call', () => held.length > n, 40_000); } finally { for (const c of held) c.destroy(); door.close(); }
 });
 test('L1 messages nobody understands are laid aside once, and the next one is worked on', async () => {
   s = await stand('strange'); const from = s.consumer.log.length;
