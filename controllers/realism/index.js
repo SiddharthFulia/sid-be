@@ -30,6 +30,7 @@ import { downloadPublic } from '../../services/swarm/safeFetch.js';
 import { refuse } from '../../helpers/refuse.js';
 import { NoRoom } from '../../services/diskRoom.js';
 import { forgetOrder, place } from '../../services/queues/keys.js';
+import { files } from '../../services/files/thread.js';
 
 // Style libraries — kept small + concrete so users can pick without
 // being overwhelmed. Each entry is a sentence fragment that gets
@@ -220,9 +221,11 @@ function videoPath(id)   { return path.join(LIB_DIR, `${id}.mp4`); }
 function posterPath(id)  { return path.join(LIB_DIR, `${id}.jpg`); }
 const ID_RE = /^[a-f0-9]{16}$/i;
 
-function readSidecar(id) {
-  try { return JSON.parse(fs.readFileSync(sidecarPath(id), 'utf8')); } catch { return null; }
+async function readSidecar(id) {
+  try { return JSON.parse(await fs.promises.readFile(sidecarPath(id), 'utf8')); } catch { return null; }
 }
+const statOf = (p) => fs.promises.stat(p).catch(() => null);
+/** Without a wait: it is a few hundred bytes, and written in one step with the key of the order (place). */
 function writeSidecar(id, data) {
   try { fs.writeFileSync(sidecarPath(id), JSON.stringify(data)); }
   catch (e) { logger.warn(`[realism/sidecar] ${id}: ${e.message}`); }
@@ -252,8 +255,8 @@ export const postSaveFromUrl = async (req, res) => {
 
   try {
     await downloadPublic(url, half, { kind: 'video', maxBytes: 300 * 1024 * 1024 });
-    fs.renameSync(half, dest);
-    const stat = fs.statSync(dest);
+    await fs.promises.rename(half, dest);
+    const stat = await fs.promises.stat(dest);
     const meta = {
       id, ext: '.mp4',
       title, model, resolution, steps, sourceJobId,
@@ -265,7 +268,7 @@ export const postSaveFromUrl = async (req, res) => {
     logger.info(`[realism/save-from-url] ${id} · ${title} · ${(stat.size / (1024 * 1024)).toFixed(1)} MB`);
     return success(res, { ...meta, ...links(meta) });
   } catch (e) {
-    fs.rmSync(half, { force: true });
+    await fs.promises.rm(half, { force: true }).catch(() => {});
     logger.error(`[realism/save-from-url] ${id} failed: ${e.message}`);
     if (e instanceof NoRoom) return refuse(res, e.status, e.code, e.message);
     return error(res, e.message, 502);
@@ -273,27 +276,22 @@ export const postSaveFromUrl = async (req, res) => {
 };
 
 // GET /api/realism/list: for the vault. Whoever made one has its link.
-export const getRealismList = (req, res) => {
-  const items = fs.readdirSync(LIB_DIR)
-    .filter((n) => n.endsWith('.json'))
-    .map((n) => readSidecar(path.parse(n).name))
-    .filter(Boolean)
-    .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
-    .map((m) => ({ ...m, ...links(m) }));
+export const getRealismList = async (req, res) => {
+  const items = (await files.run('library', [LIB_DIR])).map((m) => ({ ...m, ...links(m) }));
   return success(res, listFor(req, { items, count: items.length, vaultUnlocked: !!req.vault }));
 };
 
 // GET /api/realism/file/:name      Range streaming + vault check
-export const getRealismFile = (req, res) => {
+export const getRealismFile = async (req, res) => {
   const raw = String(req.params.name || '');
   if (!/^[a-f0-9]{16}\.mp4$/i.test(raw)) return error(res, 'Bad id', 400);
   const id  = path.parse(raw).name;
   const fp  = videoPath(id);
-  if (!fs.existsSync(fp)) return error(res, 'Not found', 404);
-  const meta = readSidecar(id);
+  const stat = await statOf(fp);
+  if (!stat) return error(res, 'Not found', 404);
+  const meta = await readSidecar(id);
   if (meta?.vault && !mayReadFile(req, `realism:${id}`)) return error(res, 'Vault required', 401);
 
-  const stat = fs.statSync(fp);
   res.setHeader('Content-Type', 'video/mp4');
   res.setHeader('Content-Length', stat.size);
   res.setHeader('Cache-Control', meta?.vault ? 'private, max-age=300' : 'public, max-age=86400');
@@ -320,11 +318,11 @@ export const getRealismPoster = async (req, res) => {
   if (!/^[a-f0-9]{16}\.jpg$/i.test(raw)) return error(res, 'Bad id', 400);
   const id   = path.parse(raw).name;
   const fp   = posterPath(id);
-  const meta = readSidecar(id);
+  const meta = await readSidecar(id);
   if (meta?.vault && !mayReadFile(req, `realism:${id}`)) return error(res, 'Vault required', 401);
-  if (!fs.existsSync(fp)) {
+  if (!await statOf(fp)) {
     const src = videoPath(id);
-    if (!fs.existsSync(src)) return error(res, 'Not found', 404);
+    if (!await statOf(src)) return error(res, 'Not found', 404);
     try {
       await new Promise((resolve, reject) => {
         const p = spawn('ffmpeg', [
@@ -346,16 +344,12 @@ export const getRealismPoster = async (req, res) => {
 };
 
 // DELETE /api/realism/:id   vault-required
-export const deleteRealism = (req, res) => {
+export const deleteRealism = async (req, res) => {
   const id = req.params.id;
   if (!ID_RE.test(id)) return error(res, 'Bad id', 400);
   const fp = videoPath(id);
-  if (!fs.existsSync(fp) && !fs.existsSync(sidecarPath(id))) return error(res, 'Not found', 404);
-  try {
-    try { fs.unlinkSync(fp); } catch (_) {}
-    try { fs.unlinkSync(sidecarPath(id)); } catch (_) {}
-    try { fs.unlinkSync(posterPath(id));  } catch (_) {}
-  } catch (e) { return error(res, e.message, 500); }
+  if (!await statOf(fp) && !await statOf(sidecarPath(id))) return error(res, 'Not found', 404);
+  for (const p of [fp, sidecarPath(id), posterPath(id)]) await fs.promises.unlink(p).catch(() => {});
   forgetOrder('kept', id);
   return success(res, { id, deleted: true });
 };

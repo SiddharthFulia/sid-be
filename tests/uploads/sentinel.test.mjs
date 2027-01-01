@@ -59,3 +59,14 @@ test('a part that breaks off is not taken for a whole one', async () => {
   cut.req.destroy(); await S.until('it is gone', () => files(sid).join() === '0.part');
   assert.equal((await put(sid, film(1), 1, 2)).assembled, true);
 });
+
+test('while a video is joined others are answered, and a part that comes late changes nothing', async () => {
+  const sid = await start(), parts = Array.from({ length: 30 }, () => film(0.09));
+  for (let i = 0; i < 29; i += 1) await put(sid, parts[i], i, 30);
+  const [last, late, other] = await Promise.all([put(sid, parts[29], 29, 30), put(sid, film(0.01), 3, 30), S.get('/health')]);
+  // Either of the two can be the first that finds all 30 there: one joins, the other is told that it's over.
+  const said = [last, late]; assert.equal(said.filter((r) => r.assembled).length, 1, JSON.stringify(said)); assert.equal(other.http, 200);
+  assert.deepEqual(files(sid), ['source.mov']);
+  const made = fs.readFileSync(path.join(S.cwd, 'uploads', 'sentinel', sid, 'source.mov'));
+  assert.ok(made.subarray(-parts[29].length).equals(parts[29]));
+});
