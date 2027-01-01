@@ -1,0 +1,143 @@
+// The API of the settings in front of the real script on a made-up server.
+process.env.VAULT_PASSWORD = 'the password';
+process.env.VAULT_JWT_SECRET = 'for the tests';
+process.env.ROOMS = 'off';
+await import('../ownFolder.mjs');
+const { default: test, after } = await import('node:test');
+const { default: assert } = await import('node:assert/strict');
+const { default: fs } = await import('node:fs');
+const { default: express } = await import('express');
+const { BASH } = await import('./box.mjs');
+const { furnish } = await import('./furnished.mjs');
+
+const b = furnish();
+fs.rmSync(b.at(`${b.app}/data/sid.db`), { force: true });
+const own = process.cwd();
+process.chdir(b.at(b.app));
+Object.assign(process.env, b.env, { CARE_BASH: BASH });
+const { default: admin } = await import('../../routes/admin/index.js');
+const { readBody } = await import('../../controllers/care/index.js');
+const { makeKeys } = await import('../../services/care/key.js');
+const { openJob, closeStreams } = await import('../../services/care/jobs.js');
+const { signVaultToken } = await import('../../services/auth/vault.js');
+
+const app = express();
+app.use('/api/admin/care', readBody);
+app.use('/api', admin);
+const server = app.listen(0, '127.0.0.1');
+await new Promise((r) => { server.once('listening', r); });
+after(() => { closeStreams(); server.close(); server.closeAllConnections(); process.chdir(own); });
+const base = `http://127.0.0.1:${server.address().port}/api/admin/care`;
+const token = signVaultToken('owner');
+const call = async (path = '', { body, key, login = token, method = body === undefined ? 'GET' : 'POST', headers = {} } = {}) => {
+  const res = await fetch(base + path, { method, headers: { ...(login && { authorization: `Bearer ${login}` }), ...(key && { 'x-care-key': key }), ...(body !== undefined && { 'content-type': 'application/json' }), ...headers }, body: typeof body === 'string' ? body : JSON.stringify(body) });
+  return { ...(await res.json()), status: res.status, headers: res.headers };
+};
+const events = async (id, after_ = '') => {
+  const res = await fetch(`${base}/jobs/${id}/events${after_ && `?after=${after_}`}`, { headers: { authorization: `Bearer ${token}` } });
+  const text = await res.text();
+  return { headers: res.headers, text, lines: text.split('\n').filter((l) => l.startsWith('data: ')).map((l) => JSON.parse(l.slice(6))) };
+};
+let key;
+
+test('nothing of it without the login of the vault', async () => {
+  for (const [path, body] of [[''], ['/jobs'], ['/jobs/x/events'], ['/open', { password: 'the password' }], ['/jobs', { kind: 'clean', ids: ['pip-cache'] }]]) {
+    assert.equal((await call(path, { body, login: null })).status, 401, path);
+  }
+});
+
+test('what the page gets', async () => {
+  const { status, data, headers } = await call();
+  assert.equal(status, 200);
+  assert.equal(headers.get('cache-control'), 'no-store');
+  assert.deepEqual([data.supported, data.why, data.root, data.busy, data.playing, data.bootsByItself, data.open], [true, null, true, null, null, true, null]);
+  assert.deepEqual(data.processes.map((p) => p.name), ['sid-be', 'sid-be-consumer', 'sid-be-editor', 'face-service']);
+  assert.deepEqual(Object.keys(data.processes[0]).sort(), ['cpu', 'memory', 'name', 'restarts', 'since', 'status']);
+  assert.ok(data.items.every((i) => i.label && typeof i.can === 'boolean' && (i.can ? i.why === null : i.why.length > 5) && i.command === null));
+  assert.equal(data.items.find((i) => i.id === 'pip-cache').sizeBytes, null);      // the disk was not measured yet
+  assert.ok(!JSON.stringify(data).includes('never-show-this'));
+});
+
+test('the second key: a wrong password, a good one, another login, and its end', async () => {
+  const order = { kind: 'clean', ids: ['site-logs'] };
+  assert.deepEqual([(await call('/jobs', { body: order })).status, (await call('/jobs', { body: order, key: 'x'.repeat(43) })).code], [403, 'CARE_KEY']);
+  const wrong = await call('/open', { body: { password: 'no' } });
+  assert.deepEqual([wrong.status, wrong.code], [403, 'WRONG_PASSWORD']);
+  for (const body of [{}, [], { password: { $ne: 1 } }]) assert.equal((await call('/open', { body })).status, 403);
+  const { data } = await call('/open', { body: { password: 'the password' } });
+  assert.match(data.key, /^[\w-]{43}$/);
+  assert.ok(Math.abs(Date.parse(data.until) - Date.now() - 15 * 60_000) < 5000);
+  key = data.key;
+  assert.equal((await call('', { key })).data.open, data.until);
+  assert.equal((await call('', { key, login: signVaultToken('somebody') })).data.open, null);
+
+  let now = 1000;
+  const keys = makeKeys({ now: () => now });
+  const req = { headers: { authorization: 'Bearer x' }, body: { password: 'the password' }, socket: { remoteAddress: '127.0.0.1' }, ip: '127.0.0.1' };
+  let sent;
+  const res = { status() { return this; }, json(x) { sent = x; return this; }, setHeader() {} };
+  await keys.postOpen(req, res);
+  req.headers['x-care-key'] = sent.data.key;
+  assert.equal(keys.until(req), new Date(now + 15 * 60_000).toISOString());
+  now += 15 * 60_000;
+  assert.equal(keys.until(req), null);
+  for (let i = 0; i < 6; i++) await keys.postOpen({ ...req, body: { password: 'no' }, headers: { ...req.headers, 'x-forwarded-for': `1.2.3.${i}` } }, res);      // eslint-disable-line no-await-in-loop
+  assert.equal(sent.code, 'TOO_MANY');
+  assert.ok(sent.retryAfterMs > 1000);
+});
+
+test('an order that is not on the list is refused before anything runs', async () => {
+  const before = b.calls().length;
+  for (const body of [{}, [], 'x', null, { kind: 'rm' }, { kind: '__proto__' }, { kind: 'toString' }, { kind: 'clean' }, { kind: 'clean', ids: [] }, { kind: 'clean', ids: 'pip-cache' }, { kind: 'clean', ids: ['pip-cache', 'pip-cache'] },
+    { kind: 'clean', ids: ['../../etc'] }, { kind: 'clean', ids: ['--force'] }, { kind: 'clean', ids: [['pip-cache']] }, { kind: 'clean', ids: [1] }, { kind: 'clean', ids: ['constructor'] }, { kind: 'clean', ids: ['pip-cache'], mode: 'x' }]) {
+    assert.equal((await call('/jobs', { body, key })).status, 400, JSON.stringify(body));      // eslint-disable-line no-await-in-loop
+  }
+  assert.equal((await call('/jobs', { body: { kind: 'clean', ids: ['x'.repeat(20_000)] }, key })).status, 413);
+  assert.equal(b.calls().length, before);
+});
+
+test('a job: 202 once and 409 for the other, its lines, its end, and the list', async () => {
+  const two = await Promise.all([1, 2].map(() => call('/jobs', { body: { kind: 'clean', ids: ['site-logs', 'pip-cache'] }, key })));
+  const [good, busy] = two.sort((x, y) => x.status - y.status);
+  assert.deepEqual([good.status, busy.status, busy.code], [202, 409, 'BUSY']);
+  const { job } = good.data;
+  assert.equal(busy.data.job.id, job.id);
+  assert.deepEqual([job.kind, job.ids, job.end, job.endedAt], ['clean', ['site-logs', 'pip-cache'], null, null]);
+  const { headers, lines, text } = await events(job.id);
+  assert.match(headers.get('content-type'), /^text\/event-stream/);
+  assert.equal(headers.get('x-accel-buffering'), 'no');
+  assert.deepEqual(lines.map((l) => l.n), lines.map((_, i) => i + 1));
+  assert.deepEqual([lines[0].step, lines.at(-1).end, lines.at(-1).code], ['start', 'done', null]);
+  assert.ok(text.includes(`id: ${lines.length}\ndata: {"n":${lines.length},`) && !text.includes('event:'));
+  assert.deepEqual((await events(job.id, 2)).lines.map((l) => l.n), lines.slice(2).map((l) => l.n));
+  assert.deepEqual((await events(job.id, 999)).lines.map((l) => l.n), [lines.length]);
+  assert.equal((await events(job.id, 'x')).lines.length, lines.length);
+  const { data } = await call('/jobs');
+  assert.deepEqual([data.jobs[0].id, data.jobs[0].end, data.jobs[0].freedBytes], [job.id, 'done', lines.at(-1).freedBytes]);
+});
+
+test('a job that was cut off is over, and a number of a process is not believed', async () => {
+  const id = '20200101T000000000Z-clean-00000000';
+  fs.writeFileSync(b.file(id), '{"at":"2020-01-01T00:00:00.000Z","step":"start","say":"Cleaning begins.","kind":"clean","ids":["pip-cache"],"by":"script"}\n{"at":"2020-01-01T00:00:01.000Z","step":"pi');
+  fs.writeFileSync(b.at(`${b.app}/data/care/at-work.${id}`), '');
+  const { lines } = await events(id);
+  assert.deepEqual(lines.map((l) => [l.n, l.code]), [[1, undefined], [2, 'DIED']]);
+  assert.equal((await call()).data.busy, null);
+  const job = (await call('/jobs')).data.jobs.at(-1);
+  assert.deepEqual([job.id, job.end, job.code, job.freedBytes, job.endedAt], [id, 'failed', 'DIED', null, '2020-01-01T00:00:00.000Z']);
+  for (const no of ['20200101T000000000Z-clean-00000001', '..%2F..%2Fsid', 'x']) assert.equal((await call(`/jobs/${no}/events`)).code, 'NO_JOB');
+});
+
+test('a job the API does itself is in the same list and the same stream', async () => {
+  const job = openJob({ kind: 'pc', ids: ['worker'], mode: 'force', say: 'The PC is told.' });
+  const all = events(job.job.id);
+  job.line({ step: 'affected', say: 'Two things run.', items: [{ id: 'a' }] });
+  setTimeout(() => job.end('failed', { code: 'NO_WORD', say: 'It said nothing.' }), 600);
+  const { lines } = await all;
+  assert.deepEqual(lines.map((l) => [l.n, l.step ?? l.end]), [[1, 'start'], [2, 'affected'], [3, 'failed']]);
+  assert.deepEqual(lines[1].items, [{ id: 'a' }]);
+  const shown = (await call('/jobs')).data.jobs[0];
+  assert.deepEqual([shown.kind, shown.mode, shown.code, shown.say], ['pc', 'force', 'NO_WORD', 'It said nothing.']);
+  job.line({ step: 'late', say: 'no' });
+  assert.equal((await events(job.job.id)).lines.length, 3);
+});

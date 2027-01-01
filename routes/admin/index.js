@@ -24,9 +24,12 @@ import { getRooms, getRoomMatches, searchRoomMatches, getRoomDays, deleteRoom, p
 import { getBoards, getBoardLines, deleteBoardLine } from '../../controllers/admin/scoreboards.js';
 import { getPlayCounts, getPlayCountsOf } from '../../controllers/admin/playCounts.js';
 import { getMl } from '../../controllers/admin/ml.js';
+import careRoutes from './care.js';
 import { getPlayers, searchPlayers, getPlayersSummary, getPlayer, deletePlayer } from '../../controllers/admin/players.js';
 
 const router = Router();
+
+router.use(careRoutes);   // cleaning, restarting and deploying the server
 
 router.get( '/admin/server-stats', requireVault, getServerStats);
 router.get( '/admin/db-stats',     requireVault, getDbStats);
