@@ -62,8 +62,8 @@ export const PRESS = {
   // long it is ended, and the press with it.
   idle:           { ms: int('JUDGE_IDLE_MS', 2 * SECOND), part: 0.02 },
   clock:          int('JUDGE_CLOCK_PERCENT', 10) / 100,                  // a press costs its processor's time, or this much of the time it had the slot, whichever is more
-  // 1: what the compiler made for a Run starts again for the Submit of the same program (built.js)
-  keepBuilt:      int('JUDGE_KEEP_BUILT', 0) === 1,
+  // What the compiler made for a Run starts again for the Submit of the same program (built.js). 0: it is compiled each time
+  keepBuilt:      int('JUDGE_KEEP_BUILT', 1) === 1,
   builtMs:        3 * SECOND,                                            // to take it out of the room. After that it is compiled again next time
   makeMs:         int('JUDGE_MAKE_MS', 20 * SECOND),                     // our own part of one test: making the input, or the right answer
   ownMs:          { one: int('JUDGE_OWN_MS', SECOND), all: int('JUDGE_OWN_ALL_MS', 3 * SECOND) },   // and to check inputs of a visitor and answer them. It counts as their time
