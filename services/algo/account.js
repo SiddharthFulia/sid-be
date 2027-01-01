@@ -28,11 +28,18 @@ export async function forgetGone() {
   }
   return gone;
 }
-/** Has this account anything here? true as well when nobody can say right now. */
-export const accountHasMarks = (id) => (isOpen() ? personOf({ owner: accountOwner(id), born: bornOf(id) }) !== undefined : fs.existsSync(FILE));
+/** Is there a file with stars and runs that is not open yet? Then nobody can say whose they are. */
+const unread = () => !isOpen() && fs.existsSync(FILE);
+/** Waits until it can be said what an account has here. Never fails: accountHasMarks() and exportOf() say it when it could not be opened. */
+export const whenRead = async () => { if (!isOpen()) await ready().catch(() => {}); };
+/** Has this account anything here? An error while nobody can say: "yes" would be noted down for good, and "no" would take the account away. */
+export function accountHasMarks(id) {
+  if (unread()) throw Object.assign(new Error('the stars and runs are not open yet'), { code: 'NOT_READ' });
+  return isOpen() && personOf({ owner: accountOwner(id), born: bornOf(id) }) !== undefined;
+}
 
 const when = (ms) => (ms ? new Date(ms).toISOString() : null);
-/** Everything we keep of an account in this section, for its export. */
+/** Everything we keep of an account in this section, for its export. null: nobody can say right now. */
 export function exportOf(account) {
   if (!isOpen()) return null;
   const p = personOf({ owner: accountOwner(account.id), born: account.createdAt });
