@@ -24,7 +24,7 @@ const jobNames = ({ ownerId, ipHash }) => [`toolbox:job:key:${ownerId}`, `toolbo
 const workName = (ipHash) => `toolbox:work-seconds:ip:${ipHash}`;
 const ENOUGH = `Your jobs have kept our server busy for ${Math.round(LIMITS.ipWorkSeconds / 60)} minutes today, which is the limit. ${RESET}`;
 const usedUp = ({ ipHash }) => usedToday(workName(ipHash)) >= LIMITS.ipWorkSeconds;
-export const chargeWork = ({ ipHash }, ms) => take([{ name: workName(ipHash), ms: DAY, limit: Number.MAX_SAFE_INTEGER, cost: Math.ceil(ms / 1000) }]);
+export const chargeWork = ({ ipHash }, ms) => take([{ name: workName(ipHash), ms: DAY, limit: Number.MAX_SAFE_INTEGER, cost: Math.ceil(ms / 1000), shared: true }]);
 export const assertWork = (who) => { if (usedUp(who)) throw new FileError(ENOUGH, 'WORK_USED'); };
 
 export function takeJob(who, bytes) {

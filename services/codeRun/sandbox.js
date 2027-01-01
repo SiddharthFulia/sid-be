@@ -77,13 +77,14 @@ let total = 0;
 function takeRun(who) {
   if (who !== AGENTS && (underway.get(who) || 0) >= LIMITS.atOnce) throw new RunError(429, 'STILL_RUNNING', 'Your last runs are not finished yet. Wait for one of them, then try again.', 3_000);
   if (total >= LIMITS.siteAtOnce) throw new RunError(429, 'SITE_BUSY', 'Several people are running code right now. Try again in a few seconds.', 5_000);
+  // The agents of the chat run programs too, in a program of their own: so the table counts (shared).
   const r = take([
     ...(who === AGENTS ? [] : [
       visitorRule('code', who, LIMITS.perMinute, MINUTE, 'RATE_MINUTE'),
       visitorRule('code', who, LIMITS.perDay, DAY, 'RATE_DAY'),
     ]),
-    { name: 'code:site', ms: MINUTE, limit: LIMITS.sitePerMinute, say: 'SITE_BUSY' },
-    { name: 'code:site', ms: DAY, limit: LIMITS.sitePerDay, say: 'SITE_DAY' },
+    { name: 'code:site', ms: MINUTE, limit: LIMITS.sitePerMinute, say: 'SITE_BUSY', shared: true },
+    { name: 'code:site', ms: DAY, limit: LIMITS.sitePerDay, say: 'SITE_DAY', shared: true },
   ]);
   if (r.ok) return;
   const words = {
