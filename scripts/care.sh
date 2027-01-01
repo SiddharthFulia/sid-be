@@ -34,7 +34,7 @@ shopt -s nullglob
 unset CDPATH GLOBIGNORE BASH_ENV ENV
 
 readonly IDS=(pip-cache npm-cache apt-cache journal old-logs site-logs join-uploads ollama old-snaps)
-readonly NAMES=(sid-be-consumer sid-be-editor face-service sid-be)     # the API last
+readonly NAMES=(sid-be-consumer sid-be-editor sid-be-judge face-service sid-be)     # the API last
 MOST=2400                                                              # seconds for a whole job
 readonly KEEP_JOBS=50
 readonly START_NEEDS=$(( 200 * 1024 * 1024 ))                           # free on the disk, or nothing is restarted
@@ -1420,11 +1420,11 @@ room_to_start() { ! free_room "$APP" || (( FREE >= START_NEEDS )); }
 
 # ── In order, or at once ────────────────────────────────────────
 
-# Three programs take part (services/care/restart.js). Each says in process-<name>.json who it is, and
-# only a process that stands there may get SIGUSR2: an older version would die of it. In order: they
-# hear of it, begin nothing long any more, finish what they can, and say in `left` how much still is
-# at work. Whoever presses "Force it now" leaves the file force.<job>, and then nobody is waited for.
-readonly PARTS=(sid-be sid-be-consumer sid-be-editor)
+# Four programs take part (services/care/restart.js, the judge with services/judge/part.js). Each says
+# in process-<name>.json who it is, and only a process that stands there may get SIGUSR2: an older
+# version would die of it. In order: they hear of it, begin nothing long any more, finish what they
+# can, and say in `left` how much still is at work. Whoever presses "Force it now" leaves the file force.<job>, and then nobody is waited for.
+readonly PARTS=(sid-be sid-be-consumer sid-be-editor sid-be-judge)
 declare -A WAS=() FROM=()      # of each program: its number before, and the second its restart began
 
 # The numbers of a made-up server belong to nobody, or to somebody else on that computer. So there no
@@ -1680,10 +1680,10 @@ do_deploy() {
   stop_again
   if ! up sid-be "${before[sid-be]:-0}" "$from"; then go_back 'The new version does not answer.'; return; fi
   seconds "$AFTER"; line sid-be "It answers, after $J." '' true
-  # The others count too, if they ran before.
-  for name in sid-be-consumer sid-be-editor; do
-    [[ -n ${online[$name]-} ]] || continue
-    if ! up "$name" "${before[$name]}" "$from"; then go_back "$name does not stay up with the new version."; return; fi
+  # The others count too, if they ran before or came with this version.
+  for name in sid-be-consumer sid-be-editor sid-be-judge; do
+    if [[ -z ${online[$name]-} ]] && { [[ -n ${before[$name]-} ]] || ! processes || ! row "$name"; }; then continue; fi
+    if ! up "$name" "${before[$name]:-0}" "$from"; then go_back "$name does not stay up with the new version."; return; fi
     line "$name" 'It runs.' '' true
   done
   DEPLOY=''
@@ -1717,7 +1717,10 @@ start_all() {
 runs() {
   local name bad=''
   runtime
-  for name in sid-be sid-be-consumer sid-be-editor; do up "$name" 0 "$(( SECONDS - 600 ))" || bad+="${bad:+, }$name"; done
+  for name in sid-be sid-be-consumer sid-be-editor sid-be-judge; do
+    if [[ $name == sid-be-judge ]] && ! grep -qF "$name" "$APP/ecosystem.config.cjs" 2>/dev/null; then continue; fi      # not in this version
+    up "$name" 0 "$(( SECONDS - 600 ))" || bad+="${bad:+, }$name"
+  done
   [[ -z $bad ]] || quit 1 "This does not stay up: $bad"
   pm2_room
   printf 'Everything runs, and the API answers.\n'
@@ -2408,8 +2411,8 @@ help() {
 care.sh looks after this server.
   state                    what can be cleaned and what runs, as JSON. Changes nothing
   clean <id> [<id> ...]    pip-cache npm-cache apt-cache journal old-logs site-logs join-uploads ollama old-snaps
-  restart <name> | all     sid-be sid-be-consumer sid-be-editor face-service. What is at work may end first, two
-                           minutes at most. With `force` behind it everything is ended at once
+  restart <name> | all     sid-be sid-be-consumer sid-be-editor sid-be-judge face-service. What is at work may end
+                           first, two minutes at most. With `force` behind it everything is ended at once
   runs                     waits until all programs run and the API answers, and says whether they do
   deploy [again]           the newest version of GitHub, and back to the one before if it doesn't answer
   home                     what lies in the home folder and in its trash, as JSON. Changes nothing
