@@ -32,7 +32,12 @@ async function begin(env = {}) {
   hold();
   asker = fork(beside('asker.mjs'), [`http://127.0.0.1:${stack.port}/api/health`]);
 }
-async function finish() { asker?.disconnect(); await stack?.close(); }
+async function finish() {
+  asker?.disconnect();
+  const bad = [...new Set((stack?.judge?.log ?? '').split('\n').filter((x) => /WARN|ERROR/.test(x)).map((x) => x.replace(/^\S+ /, '').slice(0, 300)))];
+  if (bad.length) console.log(`what the judge had to say:\n  ${bad.slice(0, 12).join('\n  ')}`);
+  await stack?.close();
+}
 const told = (what) => new Promise((ok) => { asker.once('message', ok); asker.send(what); });
 
 /** ms of the processor the API has needed: its own thread, and all of it. Its memory in MB. */
@@ -293,6 +298,29 @@ test('what was built for a visitor starts again only for them, and as it was bui
       assert.equal(typeof await ms(me), 'number', 'after the judge was ended by force');
       say(t, `${lang}: compiled in ${first} ms, and started again without that`);
     }
+  } finally { await finish(); }
+});
+
+test('many presses are taken back at once, again and again: everybody else is served all the same', { timeout: 5 * 60_000 }, async (t) => {
+  await begin({ JUDGE_SLOTS: '1' });
+  try {
+    const looks = [], waits = [], ends = [];
+    let going = true;
+    const look = stack.person(), looking = (async () => { while (going) { looks.push((await look.call('GET', '/languages')).data?.ready ?? 'asked too often'); await sleep(250); } })();
+    const pauses = [0, 20, 70, 200];                   // ms between two that are taken back: a room opens for about 130
+    for (const [round, pause] of [...pauses, ...pauses].entries()) {
+      const ip = `198.51.100.${210 + round}`, runs = [];
+      for (let n = 0; n < 6; n++) { const me = stack.person({ ip }); for (let i = 0; i < 3; i++) runs.push({ me, id: (await me.post(lasting(20_000))).id }); }
+      const other = stack.person(), from = Date.now(), { id } = await other.post(REAL ? program("console.log('quick');") : lasting(100)), end = other.watch(id).then((events) => { ends.push(events.at(-1)); waits.push(Date.now() - from); });
+      for (const { me, id: mine } of runs) { await me.call('DELETE', `/runs/${mine}`); if (pause) await sleep(pause); }
+      await end;
+    }
+    going = false;
+    await looking;
+    say(t, `144 presses were taken back. One from elsewhere each time was ready after ${waits.join(', ')} ms; ${looks.filter((x) => !x).length} of ${looks.length} looks said that the judge is not there`);
+    assert.ok(ends.every((e) => e.type === 'done' && e.verdict !== 'error'), JSON.stringify(ends));
+    assert.ok(Math.max(...waits) < 15_000, waits.join(', '));
+    assert.ok(looks.length > 20 && looks.every(Boolean), 'the judge was there all the time');
   } finally { await finish(); }
 });
 
