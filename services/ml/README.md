@@ -29,10 +29,12 @@ Send both, always. Who is signed in is asked of `services/player`, there is no o
   `application/octet-stream` (a stop or a DELETE without a body too). Else 403 `FORBIDDEN`.
 - No cookie, or one that stands for nothing: a guest. No key either: 400 `CLIENT_KEY`.
   Only `GET /status` and `GET /sets` answer without both. There is never a 401 in `/api/ml`.
-- Joining or logging in takes the guest's work along (the login sends `X-Client-Key` already),
-  and so does the next request of somebody signed in. All of it or nothing: when the account
+- Joining or logging in takes the guest's work along, when `POST /player/join`, `login` or `recover` comes
+  with `X-Client-Key`, and so does the next request here with both. All of it or nothing: when the account
   has no room for it, it stays with the browser, and `status.you.left` says how much that is.
   After that the key alone opens nothing of it any more.
+- A page on another address than this server: the answers allow our page only (`Access-Control-Allow-Credentials`), and
+  `X-Piece-Sum` and `Content-Encoding` are among the headers it may send.
 - An id of somebody else answers exactly like one that doesn't exist: 404 `NOT_FOUND`.
 - Deleting the account takes its data sets, runs, events and models in the same step.
 
@@ -44,7 +46,7 @@ and `message` is a sentence for the visitor. Times are milliseconds since 1970, 
 | | Path | Body → data |
 |---|---|---|
 | GET | `/status` | → `Status` |
-| GET | `/sets` | → `{ items: [{ id, title, task, rows, features, classes, most: { server, gpu } }] }`: the sample sets that can be made here. `most`: rows |
+| GET | `/sets` | → `{ items: [{ id, title, task, rows, features, classes, most: { server, gpu }, only? }] }`: the sample sets that can be made here. `rows`: how many there are usually, `most`: how many can be asked for. Real ones have as many as they have, whatever is asked. `only: 'gpu'`: no other place has it |
 | POST | `/runs` | `NewRun` as JSON, or a pack (see below) → **202** `{ run }` |
 | GET | `/runs?model=&dataset=&status=&after=&limit=` | → `{ items: [Run], next }`, newest first. `next` goes into `after`, null at the end. `limit` 1 to 50, usually 20 |
 | GET | `/runs/compare?ids=a,b,c` | 2 to 6 ids → `{ runs: [Run + { result, curves }], differ: ['params.k', 'way', …] }` |
@@ -69,7 +71,7 @@ and `message` is a sentence for the visitor. Times are milliseconds since 1970, 
 | DELETE | `/datasets/:id` | → `{ deleted: true, runs, models }`. Its rows, all runs on it and their models go at once. Say so before |
 
 ```
-NewRun   { model, way?, params?, seed?, where: 'server' | 'gpu', name?, look?, request?, data }
+NewRun   { model, way?, params?, seed?, where: 'server' | 'gpu', name?, look?, passes?, request?, data }
   data     { set: 'id', rows?, seed?, noise? }                  a sample set, made here
          | { dataset: 'id', recipe? }                           own data that is saved. Without a recipe: the saved one
          | { d, x: [n × d numbers], y?: [n numbers], classes?, columns?, target?, from? }    small own data inside the JSON: up to 40,000 numbers
@@ -77,6 +79,7 @@ NewRun   { model, way?, params?, seed?, where: 'server' | 'gpu', name?, look?, r
          | { file: {…}, stats: {…} }                            a large file, in pieces. See below
          | null                                                 a model that needs no data
   look     true: also views for the stage. Only when rows × features is at most 20,000, else it is ignored (run.look says what counts)
+  passes   how often a file is gone through, for models that leave it open. It is brought into the limits of the model
   request  22 random characters of [A-Za-z0-9_-]. The same order with the same `request` comes back as the run that is there already, so a
            retry after a lost answer never starts two
   What is missing gets the model's own defaults. Every setting is brought into the limits of model.params here again:
@@ -88,7 +91,7 @@ Run      { id, name, model, way, params, seed, where, look,
            data: { kind: 'set' | 'dataset' | 'own' | 'file' | 'none', id, rows, features, classes, from },     id is null for 'own' and 'file'
            phase, step, of, scores: { test: {…}, train: {…} } | null, code, error, modelId, createdAt, startedAt, finishedAt,
            ms, memory, temperature,                              ms: time at work. memory: the most it took. temperature: the highest, card only
-           feed: Feed | null, pauses, why, until }               only with a file. why, until: of the last pause
+           feed: Feed | null, passes, pauses, why, until }       only with a file. why, until: of the last pause
 result   what core/worker.js gives to the page for these data (without what is in `thinned` below), the same from all three places. Null until it is done
 curves   { step: [0, 1, …], loss: [12.4, …], … }   every value of the frames over the steps, at most 1,000 points each. null where a frame had none
 Model    { id, runId, name, model, way, params, data, scores, bytes, createdAt }     state: what model.save() gave; model.load(state) brings it back
@@ -97,7 +100,7 @@ Column   { name, kind: 'number' | 'class', classes?: ['red', …], missing? }   
 Status   { you: { signedIn, runsLeft, secondsLeft: { server, gpu }, bytesLeft, waiting, bytes, maxBytes, datasets, runs, models, left: null | { datasets, runs, models, bytes } },
            server: { on, running, waiting, estimateMs },         estimateMs: how long a new run would wait now
            gpu: { on, busy: null | 'ml' | 'other', waiting, estimateMs, temperature, warm, memoryFree, memoryTotal, models: [slug] | null, seenAt },
-           limits: { every number of the table below } }         you is null without key and cookie. warm: it cools down and takes nothing right now
+           limits: { the numbers of the tables below that are yours } }    you is null without key and cookie. warm: it cools down and takes nothing right now
 ```
 
 Ids are 22 random characters (128 bits). Nobody's rows are in an address, a log or an error.
@@ -123,7 +126,7 @@ then      n × d values, row after row, then n values of y when head.y is true. 
 |---|---|
 | a data set | `{ n, d, type, name, source?, columns: [Column], recipe? }`, d = columns.length, no y. A missing value is NaN (so not with `u8`), a class is its index in `classes` |
 | a run | `{ n, d, type, y: true \| false, classes?, columns?, target?, from?, run: NewRun without data }`. No NaN: these are numbers that are ready for the model |
-| a piece | `{ n, d, type: 'f32' \| 'f64', y, pass, part, of, from }`, see below |
+| a piece | `{ n, d, type: 'f32' \| 'f64', y, pass, part, of, from }`, or `spans: [[from, rows], …]` in place of `from` when its rows lie in several places of the file, see below |
 | a job of the worker | see there |
 
 ```js
@@ -145,7 +148,7 @@ missing values. This server only keeps it (32 KB at most) and hands it to `prepa
 
 ### What this server needs from `src/ml/data` (owner DATA)
 
-`sets`, `setOf`, `loadSet` of `index.js` as they are. And for own data that is saved, one file `src/ml/data/recipe.js`, numbers only:
+One file without a window: `src/ml/data/server.js`, with `SETS`, `makeSet(id, { rows, seed, options })` and for own data that is saved:
 
 ```js
 export function prepare({ n, columns, values }, recipe) // values: Float64Array n × columns.length, NaN = missing → { X, y, n, d, columns, target, classes }, see shape.js
@@ -158,9 +161,9 @@ Only for models with `stream` in model.js. All others get a fair sample from the
 The browser goes through the file once by itself, then orders the run. Nothing is sent before the run asks for it.
 
 ```
-data.file   { print: { size, modified, sum }, rows, parts, bytes, d, classes: [names] | null, columns: [Column], target }
-              print: to know the file again. sum: SHA-256 of its first 1 MB in hex. For rows made from a seed: { size: 0, modified: 0, sum: of the settings }
-              rows: that are used. parts: pieces in one pass. bytes: of all packs of one pass, about
+data.file   { print: { size, modified, sum }, size, rows, parts, bytes, d, classes: [names] | null, columns: [Column], target }
+              print: to know the file again. sum (or check): SHA-256 of its first 1 MB in hex. For rows made from a seed: { size: 0, modified: 0, sum: of the settings }
+              size: of the file in bytes. rows: that are used. parts: pieces in one pass. bytes: of all packs of one pass, about
 data.stats  { n, mean: [d], scale: [d], min: [d], max: [d], classes?: [rows of each class] }
 ```
 
@@ -175,12 +178,13 @@ about one size. `head.from`: number of its first row in this pass, among the row
 | 422 `SUM` | damaged on its way, send it again |
 | 400 `VALIDATION` | its numbers or its head don't fit this run |
 | 404, 410 `OVER` | the run is gone or has ended |
-| 408 `TOO_SLOW` | a piece has to be here 20 s after it began |
+| 408 `TOO_SLOW` | less than 160 KB of it came in 10 s, or it took more than 90 s. Said at once, and the connection is closed |
+| 411 `VALIDATION` | `Content-Length` is missing. A browser always sends it |
 | 429 `RATE_MINUTE`, `PIECES_USED`, 503 `BUSY` | with `retryAfterMs`. Wait longer each time, with some chance in it |
 
 ```
 Feed     { want: [[pass, part], …], pass, passes, part, parts, window: { bytes, max }, until }
-           pass, part: the piece the run learns next. window: of this run, here now. until: when `want` has to have begun to arrive, null when there is time
+           pass, part: the piece the run learns next. window: of this run, here now. until: when the first of `want` has to be here, null when there is time
 ```
 
 - **Pull, never push.** `want` is what should be sent now, in this order; the newest `run.feed` replaces the one before, and a piece stays in it until it is here. After a lost
@@ -190,11 +194,14 @@ Feed     { want: [[pass, part], …], pass, passes, part, parts, window: { bytes
 - **The line** is fair: one run of everybody, then the second one of everybody. Who comes new stands before the second run of others. A run with a file gets the slot only when its next piece is here.
 - **Time.** While others wait, a run with a file gives back the slot after 2 minutes (server) or 3 (card), at the next piece. What it has learned is kept, and it stands in the line again. That
   costs it nothing: it goes on with exactly the state it had.
-- **Late.** When the next piece doesn't come within 20 s, the slot goes to somebody else. The run goes back into the line, and the third time in a row it pauses (`why: 'late'`).
+- **Late.** When the next piece doesn't come within 20 s, the slot goes to somebody else, and so it does while that piece is still on its way: a slow line costs nobody else their time. An empty slot
+  waits 5 s for the first byte. The run goes back into the line, and the third time in a row it pauses (`why: 'late'`); one that never sent anything pauses the first time.
 - **Away.** When nobody listens to the events of a run with a file for 10 s and it would be its turn, it pauses (`why: 'away'`). The page opens again, the visitor picks the same file, `resume`.
 - A paused run is kept for 3 days with all it has learned, then it ends with `LEFT`.
 - A restart of the server: the run goes on from what was last kept (every 30 s, and at an orderly end at the last piece). Its pieces after that are asked for again.
-- One run may work for 15 minutes in all on the server, 30 on the card, and its daily time counts as for any other.
+- One run may work for 15 minutes in all on the server, 30 on the card, and its daily time counts as for any other. When the day's time is used up in the middle of it, it pauses (`why: 'time'`);
+  when the card is off or does something else for 10 minutes, too (`why: 'card'`).
+- What all its pieces weigh is asked at the order already: more than is left for today is refused with `PIECES_USED` then, and not in the middle.
 
 ### What the child needs from `src/ml/core/stream.js` (owner STREAM)
 
@@ -210,15 +217,21 @@ event. Come back with `?after=<last seq>` (or `Last-Event-ID`); nothing is misse
 
 | type | fields | |
 |---|---|---|
-| `run.queued` | `position`, `inLine`, `estimateMs`, `where`, `why: 'new' \| 'slice' \| 'late' \| 'restart' \| 'resumed' \| 'moved'` | it stands in the line |
+| `run.queued` | `position`, `inLine`, `estimateMs`, `where`, `why: 'new' \| 'slice' \| 'late' \| 'restart' \| 'busy' \| 'resumed' \| 'moved'` | it stands in the line. `busy`: the server was too busy to begin, once more |
 | `run.place` | `position`, `inLine`, `estimateMs` | **without `seq`**, only the newest counts: each time the place changes, and when the stream opens |
 | `run.started` | `attempt`, `goesOn`, `rows`, `features` | `goesOn: false` with `attempt` > 1: it begins anew, clear what was drawn. `true`: it goes on after a pause |
 | `run.feed` | the fields of `Feed` | **without `seq`**, only the newest counts. It comes when the stream opens, when `want` changes, and every 5 s while something is missing |
-| `run.progress` | `phase`, `step`, `of`, `say?`, `eq?`, `put?`, `points: [{ step, loss, … }]`, `views?`, `pieces?: [[pass, part], …]`, `ms`, `memory`, `temperature?` | at most four a second, fewer later. The frame is the newest one, `points` has the values of all since the last event (thinned out when there are thousands), `views` everything that changed since then, `pieces` what was learned and let go since then |
-| `run.paused` | `why: 'late' \| 'away' \| 'visitor'`, `until` | it needs `resume` |
-| `run.done` | `run`, `result` | terminal. Then `GET /runs/:id/model` |
+| `run.progress` | `phase`, `step`, `of`, `frames?` or `say?`, `eq?`, `put?`, `views?`, `points: [{ step, loss, … }]`, `pieces?: [[pass, part], …]`, `ms`, `memory`, `temperature?` | at most four a second, fewer later. The frame is the newest one, `points` has the values of all since the last event (thinned out when there are thousands), `views` everything that changed since then, `pieces` what was learned and let go since then. `frames`: see below |
+| `run.paused` | `why: 'late' \| 'away' \| 'visitor' \| 'time' \| 'card'`, `until` | it needs `resume` |
+| `run.done` | `run`, `result`, `notKept?: 'FULL' \| 'TOO_LARGE' \| 'DISK_FULL'` | terminal. Then `GET /runs/:id/model`, unless `notKept` says why there is none |
 | `run.failed` | `run`, `code`, `message` | terminal |
-| `run.stopped` | `run`, `result` | terminal. The curves so far stay. With `result` and `run.modelId` when the model could still give what it had |
+| `run.stopped` | `run`, `result`, `notKept?` | terminal. The curves so far stay. With `result` and `run.modelId` when the model could still give what it had |
+
+**`frames`** is there when a run with `look` had several frames since the last event and all of them together are small (128 KB, and 2 MB in the whole run):
+`[{ phase, step, of, say?, eq?, put?, values?, views? }, …]`, each as the model gave it, in order, the newest at the end. Then the event has no `say`, `eq`, `put` and `views` of its own: show the
+frames one after the other. Without `frames` the event is the newest frame, with `views` as the sum of all changes. `points` is the same in both.
+
+After 24 hours a finished run has only its `result` and `curves`, its stream is empty and ends at once.
 
 ## Limits
 
@@ -238,18 +251,20 @@ All in `config.js`, each can be changed with an environment variable, `GET /stat
 | kept after the last use | 14 days | 365 days | |
 | pieces on their way | 4 a run | 4 a run | 16 |
 
-An address counts too: runs, time and pieces twice those of a guest, new data 200 MB a day, 300 requests and 1,200 pieces a minute, 12 open streams.
+An address counts too: runs, time and pieces twice those of a guest, new data 200 MB a day, 300 requests, 30 orders (also refused ones) and 1,200 pieces a minute, 12 open streams.
+A piece counts as a piece only. Runs that pause count for what may be paused, and a new run is refused (`TOO_MANY`) while that is full.
 
 | | server | card |
 |---|---|---|
 | one run | 5 min, 15 with a file | 10 min, 30 with a file |
 | memory | 200 MB planned (`cost().bytes` and the data), ended at 300 MB | 3 GB |
 | steps of arithmetic, `cost().ops` | 3 · 10¹¹ | 10¹⁴ |
-| waits at most | 30 min | 10 min while the card does something else |
+| how long the line may be when somebody comes | 30 min, else `QUEUE_FULL` with `data.estimateMs` | the same |
+| waits for its first start at most | 90 min | 120 min, and 10 min while the card does something else or is off |
 | rows × features | 20,000,000 from sample sets | 200,000,000 |
 
 One pack or data set: 8 MB, 200,000 rows, 1,000 columns, 200 classes. JSON bodies: 1 MB and 50,000 parts. Names 80 characters. Numbers between −10¹⁵ and 10¹⁵.
-A trained model: 8 MB as JSON, the same for what a pause keeps. A run whose data don't have what `needs` in model.js asks for is refused before it waits.
+A trained model: 8 MB as JSON. What a pause keeps, the model and the rows for its scores: 24 MB. A run whose data don't have what `needs` in model.js asks for is refused before it waits.
 
 ## Codes
 
@@ -258,17 +273,18 @@ A trained model: 8 MB as JSON, the same for what a pause keeps. A run whose data
 | 400 | `CLIENT_KEY`, `VALIDATION` (`field` says what), `UNFIT` (model and data don't go together) | |
 | 403 | `FORBIDDEN` | not from our page |
 | 404 | `NOT_FOUND`, `NO_MODEL` (no such model here, or not there: `where`) | |
-| 408 | `TOO_SLOW` | a piece that took too long |
+| 408 | `TOO_SLOW` | a body that took too long |
 | 409 | `NO_RESULT` (no model yet, or none was kept), `OTHER_FILE`, `NOT_WANTED`, `NOT_NOW` (pause, resume or move don't fit its status) | |
 | 410 | `OVER` | a piece for a run that has ended |
+| 411 | `VALIDATION` | no `Content-Length` |
 | 413 | `TOO_LARGE` (the body), `TOO_BIG` (too much for this place; `data: { rows }` = how many rows would fit, `data.where` = a place that can do it) | |
 | 422 | `SUM` | a damaged piece |
 | 429 | `RATE_MINUTE`, `RATE_DAY`, `TIME_USED`, `PIECES_USED`, `TOO_MANY` (waiting or paused already). With `retryAfterMs` | |
-| 503 | `GPU_OFF` (`data: { server: true \| false }`: can the server take it instead?), `QUEUE_FULL`, `BUSY` (with `retryAfterMs`), `NOT_AVAILABLE` (the tables wait for a copy of the database) | |
+| 503 | `GPU_OFF` (`data: { server: true \| false }`: can the server take it instead?), `QUEUE_FULL` (`retryAfterMs`: when a place gets free, about), `BUSY` (with `retryAfterMs`), `NOT_AVAILABLE` (the tables wait for a copy of the database) | |
 | 507 | `FULL` (own room, or too many kept), `DISK_FULL` (everybody's room) | |
 | 500 | `FAILED` | |
 
-Codes of a run that failed: `MEMORY`, `TIMEOUT`, `BAD_NUMBERS` (the training ran away: NaN or infinite), `UNFIT`, `HOT`, `GPU_LOST`, `WAITED` (waited too long),
+Codes of a run that failed: `MEMORY`, `TIMEOUT`, `BAD_NUMBERS` (the training ran away: NaN or infinite), `UNFIT`, `HOT`, `GPU_LOST`, `WAITED` (waited too long), `BUSY` (could not begin, twice),
 `LEFT` (paused for 3 days), `INTERRUPTED`, `FAILED`. Each has its sentence in `error`.
 
 ## The worker of the graphics card (`/api/gpu-worker/ml-*`, owner GPU)
@@ -283,8 +299,8 @@ when the message itself can't be read.
 | GET | `/ml-next` | without the broker: → `{ runId }` of the one whose turn it is, or `{ runId: null }` |
 | GET | `/ml-job/:runId?workerId=` | takes the run and → its pack. 410 `OVER` when it was stopped, deleted, or isn't waiting: ack and forget it |
 | GET | `/ml-piece/:runId/:pass/:part?workerId=` | a piece of a file. 200 with the pack and `X-Piece-Sum`, 204 after 10 s without one (ask again), 409 `GIVE_BACK` (send `ml-keep` with `release`), 410 `OVER`. Asking for a piece says that all before it were learned |
-| POST | `/ml-keep` | `{ runId, workerId, at: [pass, part], keep, release? }` → `{ ok: true, stop }`. Every 30 s without `release`, so that a crash costs little. With `release: true` the slot is given back. `at`: the next piece to learn, `keep` 8 MB at most |
-| POST | `/ml-progress` | `{ runId, workerId, phase, step, of, say?, eq?, put?, points: [{ step, … }], views?, pieces?, temperature, memory }` → `{ ok: true, stop: false, giveBack: false }`. At least every 10 s, at most four a second |
+| POST | `/ml-keep` | `{ runId, workerId, at: [pass, part], keep, release? }` → `{ ok: true, stop }`. Every 30 s without `release`, so that a crash costs little. With `release: true` the slot is given back. `at`: the next piece to learn, `keep` 24 MB at most |
+| POST | `/ml-progress` | `{ runId, workerId, phase, step, of, frames? or say?, eq?, put?, views?, points: [{ step, … }], temperature, memory }` → `{ ok: true, stop: false, giveBack: false }`. At least every 10 s, at most four a second |
 | POST | `/ml-complete` | `{ runId, workerId, result, state, ms, temperature, memory }` → `{ ok: true }`, also when it comes twice. 410 when the run is gone |
 | POST | `/ml-failed` | `{ runId, workerId, code: 'MEMORY' \| 'HOT' \| 'TIMEOUT' \| 'BAD_NUMBERS' \| 'UNFIT' \| 'FAILED', message? }`. The visitor reads our sentence for the code; only with `UNFIT` they read `message`, which names no value of the data |
 | POST | `/ml-stopped` | `{ runId, workerId }`, after `stop: true` |
@@ -295,6 +311,7 @@ when the message itself can't be read.
 - With a file: n and d of one pass, no numbers, `data: { kind: 'file', rows, parts, passes, stats, resume: { at, keep } | null }`. `giveBack: true` in the answer to a progress means the same as 409 `GIVE_BACK`.
 - `stop: true` is also the answer when the run was deleted meanwhile, or taken from this worker because it was silent for 45 s (the run ends as `GPU_LOST` then; one with a file goes back into the line).
 - `result`, `state`, `points` and `views` have the shapes of the browser: what core/worker.js posts and what `model.save()` of the same model gives, so that `model.load(state)` predicts in the page.
+- `frames` in a progress, when `head.look` is true: all frames since the last one, as in the event stream. Just send them: when they are too large together, this server makes the short form of them.
 - No NaN and no Infinity in JSON: null. `memory` and `memoryFree` in bytes, `temperature` in °C. A body can have 50 MB; `state` 8 MB, `result` 1 MB after thinning, one progress 256 KB.
 - When a run is over, whatever its end, the PC keeps nothing of its data.
 
@@ -314,20 +331,36 @@ is at the top of `schema.js`: afterwards nobody can open what was being deleted,
 `GET /api/admin/ml` (vault): what runs and waits, runs by model, place and end for 30 days, time at work, the most memory, the highest temperature, room taken. Counts and sizes
 only. The view of the database in the settings doesn't open the tables of this section.
 
+## Before this goes live
+
+- nginx, for `api.siddharthfulia.com`: bodies of this section have to come through as they come in, and the events at once.
+  ```
+  location ~ ^/api/ml/runs/[^/]+/pieces/ { client_max_body_size 9m; proxy_request_buffering off; proxy_pass …; }
+  location ~ ^/api/ml/runs/[^/]+/events$ { proxy_buffering off; proxy_read_timeout 1h; proxy_pass …; }
+  location /api/ml/                      { client_max_body_size 9m; proxy_pass …; }
+  ```
+  `/api/gpu-worker/` needs 50 MB, as it has for the other work of the PC. Without the first rule everything works, but nginx writes each piece to the disk on its way.
+- `data/ml/` is made at the first start. It is not in the nightly copies, and must not be put there.
+- `RABBITMQ_URL` and `GPU_WORKER_TOKEN` as they are. `ml_queue` is made when the worker or the first run asks for it.
+
 ## Files
 
 | | |
 |---|---|
-| `config.js`, `errors.js` | every number, refusals |
-| `who.js` | account or browser, taking a guest's work along |
+| `config.js`, `errors.js`, `index.js` | every number, the refusals, start and end |
+| `who.js`, `account.js` | account or browser; taking a guest's work along, deleting and copying an account's |
 | `schema.js`, `queries.js`, `private.js`, `store.js` | the tables and every question to them. Those of visitors have the owner in them |
-| `pack.js`, `input.js`, `limits.js`, `thin.js` | the bytes, every check of what was sent, counters, large results |
-| `line.js` | the two lines: who is next, and how long it takes |
+| `pack.js`, `body.js`, `input.js`, `limits.js` | the bytes, reading them, every check of what was sent, counters |
+| `thin.js`, `frames.js`, `curves.js`, `stream.js` | large results, what an event holds, the curves, the event stream |
+| `models.js`, `plan.js`, `helper.js` | which models there are; what an order will cost, asked of the model in a short child process |
+| `line.js`, `pace.js`, `job.js` | the two lines: who is next, how long it takes, and one run at work |
 | `window.js`, `feed.js` | the pieces in memory, taking one in |
-| `lane.js`, `../../workers/mlRun.js`, `mlWatch.js` | the server: one child, memory, time, stop |
+| `lane.js`, `child.js`, `../../workers/mlRun.js`, `mlWatch.js` | the server: one child, memory, time, stop |
 | `card.js` | the graphics card: queue, beat, lost workers |
-| `runs.js`, `datasets.js`, `stream.js`, `sweep.js`, `owner.js` | |
-| `shared/` | copies of `core`, `data` and `models/*/model.js` of the website. `node scripts/copy-ml.mjs <website>` makes them, `--check` compares |
+| `runs.js`, `datasets.js`, `sweep.js`, `owner.js` | |
+| `shared/` | copies of `core`, `data` and `models/*` of the website, as far as the server needs them. `node scripts/copy-ml.mjs <website>` makes them, `--check` compares |
+
+Only for tests, ignored on the live server: `ML_TEST_MODELS` (a folder with more models), `ML_GIVES_WAY=no` (usual priority for the child).
 
 `npm run test:ml`. To try a page against it: `node tests/ml/serve.mjs --port 4213 [--card]` starts the whole API with an empty database in a folder of its own, without a broker; `--card` adds
 a worker that pretends to be the PC.

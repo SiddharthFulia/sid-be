@@ -9,6 +9,7 @@ import logger from '../../helpers/logger.js';
 import { publishMlJob } from '../aiVideo/messageQueue.js';
 import { CARD, LIMITS, PIECES } from './config.js';
 import { MlError } from './errors.js';
+import { framesIn } from './frames.js';
 import { helper } from './helper.js';
 import { ID } from './input.js';
 import { Job } from './job.js';
@@ -133,11 +134,12 @@ export async function pieceFor(id, pass, part, workerId) {
 const words = (v) => (typeof v === 'string' ? v.slice(0, 2000) : v && typeof v === 'object' ? plain(v) : undefined);
 const object = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
 export function progress(body) {
-  const job = mine(body.runId, body.workerId);
+  const job = mine(body.runId, body.workerId), { frames, left = job.framesLeft, frame = frames ? {} : body, views = frames ? null : body.views } = job.run.look ? framesIn(body.frames, LIMITS.eventBytes / 2, job.framesLeft) : {};
+  job.framesLeft = left;
   job.progress({
     phase: text(body.phase, 40), step: number(body.step) ?? 0, of: number(body.of) ?? 0, memory: number(body.memory) ?? 0, temperature: number(body.temperature),
-    points: Array.isArray(body.points) ? body.points.slice(0, 1000).filter(object).map(plain) : [], ...(object(body.views) && { views: plain(body.views) }),
-    say: words(body.say), eq: words(body.eq), put: words(body.put),
+    points: Array.isArray(body.points) ? body.points.slice(0, 1000).filter(object).map(plain) : [], ...(frames && { frames }), ...(object(views) && { views: plain(views) }),
+    say: words(frame.say), eq: words(frame.eq), put: words(frame.put),
   });
   return { ok: true, stop: job.stopping || job.ended, giveBack: !!job.leaving };
 }

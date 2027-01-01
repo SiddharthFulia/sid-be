@@ -62,14 +62,14 @@ export class Job {
     note(this.diary, 'run.started', { attempt: this.run.attempt, goesOn: this.goesOn, rows, features });
     if (this.window) this.feed();
   }
-  progress({ phase = null, step = 0, of = 0, points = [], memory = 0, temperature = null, views, say: words, eq, put }) {
+  progress({ phase = null, step = 0, of = 0, points = [], memory = 0, temperature = null, frames, views, say: words, eq, put }) {
     if (this.ended) return;
     this.curves.add(points);
     this.step = step;
     this.memory = Math.max(this.memory ?? 0, memory || 0);
     if (Number.isFinite(temperature)) this.temperature = Math.max(this.temperature ?? -99, temperature);
     const pieces = this.learned.splice(0);
-    note(this.diary, 'run.progress', { phase, step, of, ...(words && { say: words }), ...(eq && { eq }), ...(put && { put }), points, ...(views && { views }), ...(pieces.length && { pieces }), ms: Math.round(this.ms()), memory: Math.round(memory || 0), ...(Number.isFinite(temperature) && { temperature }) });
+    note(this.diary, 'run.progress', { phase, step, of, ...(frames && { frames }), ...(words && { say: words }), ...(eq && { eq }), ...(put && { put }), points, ...(views && { views }), ...(pieces.length && { pieces }), ms: Math.round(this.ms()), memory: Math.round(memory || 0), ...(Number.isFinite(temperature) && { temperature }) });
     if (Date.now() - this.written < 2000) return;                        // the line in the big database: not with each event
     this.written = Date.now();
     tables().q.progress.run({ id: this.run.id, phase, step, steps: of, ms: Math.round(this.ms()), memory: Math.round(this.memory), temperature: this.temperature });

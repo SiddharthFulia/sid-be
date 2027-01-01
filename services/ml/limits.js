@@ -51,17 +51,18 @@ export function addTime(owner, ip, lane, seconds) {
 
 /** What everybody together may have: 768 MB, and never more than a quarter of what is free on the disk above its floor. */
 export const totalCap = () => Math.min(LIMITS.totalBytes, roomOf('').bytes + LIMITS.ofFreeDisk * Math.max(0, diskLeft() - FLOOR));
-/** null when `bytes` more fit, else the code of what is full. what: 'datasets', 'runs' or 'models'. */
+const tooMany = (mine, what, kind) => what !== null && mine[what] >= LIMITS[what][kind];
+/** null when `bytes` more fit, else the code of what is full. what: 'datasets', 'runs' or 'models', or null when something that is there already grows. */
 export function roomLeft(owner, what, bytes) {
   const mine = roomOf(owner), kind = kindOf(owner);
-  if (mine[what] >= LIMITS[what][kind] || mine.bytes + bytes > LIMITS.bytes[kind]) return 'FULL';
+  if (tooMany(mine, what, kind) || mine.bytes + bytes > LIMITS.bytes[kind]) return 'FULL';
   return roomOf('').bytes + bytes > totalCap() ? 'DISK_FULL' : null;
 }
 const NAMES = { datasets: 'data sets', runs: 'runs', models: 'models' };
 export function assertRoom(owner, what, bytes) {
   const code = roomLeft(owner, what, bytes), kind = kindOf(owner);
   if (code === 'DISK_FULL') throw new MlError(507, 'DISK_FULL', `The server has no room for anything new right now. ${HERE}`);
-  if (code) throw new MlError(507, 'FULL', roomOf(owner)[what] >= LIMITS[what][kind] ? `You have ${LIMITS[what][kind]} ${NAMES[what]}, and that is the most. Delete some to make room.` : `Your ${Math.round(LIMITS.bytes[kind] / MB)} MB are full. Delete data sets, runs or models to make room.`);
+  if (code) throw new MlError(507, 'FULL', tooMany(roomOf(owner), what, kind) ? `You have ${LIMITS[what][kind]} ${NAMES[what]}, and that is the most. Delete some to make room.` : `Your ${Math.round(LIMITS.bytes[kind] / MB)} MB are full. Delete data sets, runs or models to make room.`);
 }
 
 // ── A new run ───────────────────────────────────────────────────

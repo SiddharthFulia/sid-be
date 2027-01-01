@@ -43,7 +43,7 @@ export function change({ owner }, id, body) {
   if (body.recipe !== undefined) {
     const recipe = recipeIn(body.recipe), before = p.rowsHead.get({ id })?.recipe;
     bytes += (recipe?.length ?? 0) - (before?.length ?? 0);
-    if (bytes > row.bytes) assertRoom(owner, 'none', bytes - row.bytes);
+    if (bytes > row.bytes) assertRoom(owner, null, bytes - row.bytes);
     p.setRecipe.run({ id, recipe });
   }
   q.setDataset.run({ id, owner, name, bytes: Math.max(0, bytes), at: Date.now(), endsAt: endsAt(owner) });

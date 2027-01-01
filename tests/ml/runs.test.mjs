@@ -60,6 +60,16 @@ test('rows that come along, as a pack and as JSON, give the same', async () => {
   assert.equal(tables().own.prepare('SELECT COUNT(*) FROM inputs').pluck().get(), 0);
 });
 
+test('the recipe of a saved data set can grow, shrink and go, and its size follows', async () => {
+  const me = browser(), { id, bytes: size } = await me.save(), of = async (recipe) => { const a = await me.patch(`/datasets/${id}`, { recipe }); assert.equal(a.http, 200, a.text); return [a.data.dataset.recipe, a.data.dataset.bytes - size]; };
+  const [long, more] = await of({ target: 'c', task: 'regression' });
+  assert.ok(long.target === 'c' && more > 10);
+  const [short, less] = await of({ target: 'a' });
+  assert.ok(short.target === 'a' && less < more && less > 0);
+  assert.deepEqual(await of(null), [null, 0]);
+  await me.del(`/datasets/${id}`);
+});
+
 test('a saved data set: sent, listed, changed, trained with its recipe, and deleted with its runs', async () => {
   const me = browser(), columns = [{ name: 'a', kind: 'number' }, { name: 'b', kind: 'number' }, { name: 'kind', kind: 'class', classes: ['x', 'y'] }], rows = 90;
   const X = Float64Array.from({ length: rows * 3 }, (_, i) => (i % 3 === 2 ? Math.floor(i / 3) % 2 : Math.sin(i) + (i % 3 === 0 ? (Math.floor(i / 3) % 2) * 4 : 0)));
@@ -137,10 +147,20 @@ test('watched: pictures come with the events, and not without asking', async () 
   for (const look of [true, false]) {
     const { id } = await me.order({ model: 'test-slow', way: 'pictures', params: { steps: 5, ms: 30 }, look }), ears = me.listen(id);
     await ears.done;
-    const views = ears.of('progress').flatMap((e) => (e.views ? [e.views] : []));
+    const views = ears.of('progress').flatMap((e) => [e, ...(e.frames ?? [])]).flatMap((f) => (f.views ? [f.views] : []));
     assert.equal(views.length > 0, look);
     if (look) assert.deepEqual(views.at(-1).scatter.points, { x: [5, 2], y: [3, 4] });
   }
+});
+
+test('a quick run that is watched: every frame arrives once and in order, and nothing of it stands there twice', async () => {
+  const me = browser(), { id } = await me.order({ model: 'test-slow', way: 'pictures', params: { steps: 150, ms: 0 }, look: true }), ears = me.listen(id);
+  await ears.done;
+  const all = ears.of('progress'), frames = all.flatMap((e) => e.frames ?? [e]);
+  assert.deepEqual(frames.map((f) => f.step), Array.from({ length: 150 }, (_, i) => i + 1));
+  assert.ok(all.some((e) => e.frames) && frames.every((f) => f.say === `Step ${f.step}` && f.views.scatter.points.x[0] === f.step));
+  for (const e of all.filter((one) => one.frames)) assert.deepEqual([e.say, e.views, e.step], [undefined, undefined, e.frames.at(-1).step]);
+  assert.ok((await me.run(id)).curves.loss.length >= 100);                // the points are thinned, the frames are not
 });
 
 test('the same order twice is one run, and another browser with the same number has its own', async () => {

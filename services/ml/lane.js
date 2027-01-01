@@ -64,7 +64,7 @@ function work(job) {
   // What is left for the training itself. A run in pieces counts from its first turn on, so it gets the whole.
   const train = Math.max(left * 0.5, left - SERVER.scoreMs) + (job.file ? job.before : 0);
   try {
-    send({ type: 'start', job: { file: pathToFileURL(fileOf(run.model)).href, params: JSON.parse(run.params), way: run.way, seed: run.seed, look: !!run.look, lookCells: LIMITS.lookCells, stateBytes: LIMITS.stateBytes, keepBytes: LIMITS.keepBytes, memoryBytes: SERVER.memoryBytes, lifeMs: left + SERVER.startMs + 15_000, keepMs: PIECES.keepMs, budget: { ms: train, bytes: SERVER.planBytes }, data: dataFor(run), test: process.env.NODE_ENV === 'test' } });
+    send({ type: 'start', job: { file: pathToFileURL(fileOf(run.model)).href, params: JSON.parse(run.params), way: run.way, seed: run.seed, look: !!run.look, lookCells: LIMITS.lookCells, frameBytes: LIMITS.eventBytes / 2, stateBytes: LIMITS.stateBytes, keepBytes: LIMITS.keepBytes, memoryBytes: SERVER.memoryBytes, lifeMs: left + SERVER.startMs + 15_000, keepMs: PIECES.keepMs, budget: { ms: train, bytes: SERVER.planBytes }, data: dataFor(run), test: process.env.NODE_ENV === 'test' } });
   } catch (err) { logger.error('Machine learning: a run could not be started', err.code ?? err.message); job.failed('FAILED'); }
 }
 

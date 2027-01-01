@@ -25,14 +25,15 @@ async function work(runId) {
   const buf = Buffer.from(await res.arrayBuffer()), order = JSON.parse(buf.toString('utf8', 8, 8 + buf.readUInt32LE(4)));
   // Without numbers: a file, a set that is made here, or a model that needs none.
   const bare = ['file', 'none'].includes(order.data.kind) || order.data.make, { head, X, y, n, d } = bare ? { head: order, n: order.n, d: order.d } : unpack(buf, { rows: 2e7 }), { default: model } = await import(where(head.model)), base2 = { params: head.params, way: head.way, seed: head.seed };
-  let stop = false, back = false, run, points = [], views = null, last = 0, sending = Promise.resolve();
+  let stop = false, back = false, run, points = [], views = null, frames = [], last = 0, sending = Promise.resolve();
   const report = async (frame, now = false) => {
     if (frame.values) points.push({ step: frame.step, ...frame.values });
     if (frame.views) views = { ...views, ...frame.views };
+    if (head.look) frames.push(plain(frame));
     if (!now && performance.now() - last < 260) return;
     last = performance.now(); hot = Math.min(75, hot + 1);
-    const body = { runId, phase: frame.phase, step: frame.step, of: frame.of, say: frame.say, eq: frame.eq, put: frame.put && plain(frame.put), points: plain(points.slice(-400)), views: views && plain(views), temperature: hot, memory: 900e6 };
-    points = []; views = null;
+    const body = { runId, phase: frame.phase, step: frame.step, of: frame.of, say: frame.say, eq: frame.eq, put: frame.put && plain(frame.put), points: plain(points.slice(-400)), views: views && plain(views), temperature: hot, memory: 900e6, ...(frames.length > 1 && { frames }) };
+    points = []; views = null; frames = [];
     const answer = await post('/ml-progress', body);
     if (answer.http === 410 || answer.stop) { stop = true; run.stop('user'); } else if (answer.giveBack) { back = true; run.pause?.(); }
   };

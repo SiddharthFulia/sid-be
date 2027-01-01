@@ -101,7 +101,7 @@ export const clearSoon = () => { setImmediate(() => clear()); };
 
 // ── Events ──────────────────────────────────────────────────────
 
-const PICTURES = ['views', 'say', 'eq', 'put'];
+const PICTURES = ['frames', 'views', 'say', 'eq', 'put'];
 export class Diary {
   constructor(id) { this.id = id; const { seq, bytes } = tables().p.eventsSize.get({ id }); Object.assign(this, { seq, bytes }); }
   /** Writes one event down. Gives the line, or null when it found no place. An event that is too large loses its pictures first. */
