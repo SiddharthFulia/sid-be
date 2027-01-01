@@ -76,15 +76,21 @@ Stops it. The stream ends with `done`, `verdict: 'stopped'`.
 - `status`: `right` `wrong` `slow` `memory` `error` `loud` `skipped` `unknown`.
 - `ms` is the time of the solution itself, without starting, reading and comparing. Of a whole program it is the processor's
   time of all of it, the start of its language too. `memory` is in bytes.
+- `ms` is null when nothing of it ran, like with a function that isn't there. `got: null` is an answer too: the function gave nothing back.
 - `got` and `want` are values. What is longer than 2,000 letters comes as `gotCut`, `wantCut`: `{ text, long }`.
 - **A result is small by rule** (`short.js`): what all tests printed and answered has 64 KB together, as JSON. The first test
   that isn't right has up to 16 KB of it, each other one 3 KB. What is no letter is one sign. A test that lost something says
   `short: true`.
 - `why` of a program that doesn't compile: `time` `memory` `output`, when that ended the compiler.
 - `fault`: `{ fault, text?, line?, code?, signal? }`. `fault` is `deep` `memory` `error` `unread` `missing` `loud` from the program,
-  or `slow`, `idle` (it had its input and did nothing for two seconds), `ended` (it went away in the middle), `whole` (all tests together took too long).
+  or `slow` (it came to its end, `ms` says when), `cut` (we ended it, so its `ms` says nothing), `idle` (it had its input and did
+  nothing for two seconds), `ended` (it went away in the middle), `whole` (all tests together took too long).
 - A test that is less than half over its time is done a second time, and the better time counts.
-- A submit ends with the first test that is too slow, too large, too loud or has no answer. The rest is `skipped`.
+- A submit ends with the first test that is too slow, too large, too loud or has no answer, a run with the first one that is
+  too slow. The rest is `skipped`.
+- When nothing runs here the page runs JavaScript and Python in the browser, with the same verdicts and words. There lists,
+  objects, texts, maps and sets are held only by the browser's own limit and by the clock; typed arrays and buffers end at 1 GB
+  for each call, Python at 384 MB.
 
 ## How it is built
 
