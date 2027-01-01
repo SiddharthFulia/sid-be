@@ -1,5 +1,5 @@
 // How exactly the room measures: the same program many times, alone and with others beside it; memory; many tests in one process.
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { availableParallelism, homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -39,11 +39,11 @@ const programs = {
   'large input, line by line': ['cpp', PROGRAMS.cpp, { input: 'sum\n' + '123456 7890 12 345\n'.repeat(300000) }],
   'nothing but system calls': ['cpp', '#include <unistd.h>\n#include <sys/syscall.h>\n#include <cstdio>\nint main() { long s = 0; for (int i = 0; i < 100000; i++) s += syscall(SYS_getppid) >= 0; printf("%ld", s); }', {}],
   'new memory, piece by piece': ['cpp', '#include <sys/mman.h>\n#include <cstdio>\nint main() { int s = 0; for (int k = 0; k < 20; k++) { char *p = (char *) mmap(0, 1 << 24, 3, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0); madvise(p, 1 << 24, MADV_NOHUGEPAGE); for (int i = 0; i < 1 << 24; i += 4096) p[i] = 1, s++; munmap(p, 1 << 24); } printf("%d", s); }', {}],
-  'output with endl': ['cpp', '#include <iostream>\nint main() { for (int i = 0; i < 100000; i++) std::cout << i << std::endl; }', {}],
+  '30,000 lines, endl': ['cpp', '#include <iostream>\nint main() { for (int i = 0; i < 30000; i++) std::cout << i << std::endl; }', {}],
   'Python': ['python', PROGRAMS.python, { input: 'compute 1000000\n' }],
-  ...(there.languages.java ? { 'Java': ['java', PROGRAMS.java, { input: 'compute 200000000\n' }], 'Java, println': ['java', 'public class Main { public static void main(String[] a) { for (int i = 0; i < 100000; i++) System.out.println(i); } }', {}] } : {}),
-  ...(there.languages.js ? { 'JavaScript, console.log': ['js', 'for (let i = 0; i < 100000; i++) console.log(i)', {}] } : {}),
-  ...(there.languages.go ? { 'Go, Println': ['go', 'package main\nimport "fmt"\nfunc main() { for i := 0; i < 100000; i++ { fmt.Println(i) } }', {}] } : {}),
+  ...(there.languages.java ? { 'Java': ['java', PROGRAMS.java, { input: 'compute 200000000\n' }], '30,000 lines, Java': ['java', 'public class Main { public static void main(String[] a) { for (int i = 0; i < 30000; i++) System.out.println(i); } }', {}] } : {}),
+  ...(there.languages.js ? { '30,000 lines, JavaScript': ['js', 'for (let i = 0; i < 30000; i++) console.log(i)', {}] } : {}),
+  ...(there.languages.go ? { '30,000 lines, Go': ['go', 'package main\nimport "fmt"\nfunc main() { for i := 0; i < 30000; i++ { fmt.Println(i) } }', {}] } : {}),
 }
 // "shown" is what counts for a program: the smaller one of processor time and clock time.
 console.log(`\n${server ? 'everything on two cores, as on the server; ' : ''}in ms: lowest … middle … highest of what is shown (middle: processor, clock, gVisor's own part, writes)`)
@@ -60,7 +60,30 @@ for (const [name, [lang, code, how]] of Object.entries(programs)) {
     console.log(`  ${name.padEnd(27)} ${way} alone ${row(alone)} a second room beside it ${row(beside)} ${mb(Math.min(...alone.map((h) => h.memory)))} … ${mb(Math.max(...alone.map((h) => h.memory)))} MB ${way === 'two cores' && !server ? outside(lang, code, how) : ''}`)
   }
 }
-if (server) process.exit()
+if (server) {
+  // Two visitors press the button at the same moment, and the website needs the same two cores. Which way is the quickest for everybody?
+  // The website: a process that has one thousandth of a second of work every ten, as if somebody asked for something. How late is its answer?
+  const site = spawn(process.execPath, ['-e', `let late = []; let due = performance.now() + 10
+    const turn = () => { const t = performance.now() + 1; while (performance.now() < t); late.push(performance.now() - due - 1); due = Math.max(due + 10, performance.now()); setTimeout(turn, Math.max(0, due - performance.now())) }
+    setTimeout(turn, 10); process.on('message', () => { process.send(late.sort((a, b) => a - b)); late = [] })`], { stdio: ['ignore', 'inherit', 'inherit', 'ipc'] })
+  const cut = () => new Promise((yes) => { site.once('message', yes); site.send('cut') })
+  const said = (a) => `the website is late by ${a[a.length >> 1]?.toFixed(1)} ms (middle), ${a[Math.floor(a.length * 0.95)]?.toFixed(1)} (one in twenty), ${a.at(-1)?.toFixed(0)} (most)`
+  await new Promise((yes) => setTimeout(yes, 1500)); console.log(`\ntwo visitors at once on the two cores. Without them ${said(await cut())}`)
+  const lines = (lang) => programs[`30,000 lines, ${lang}`]?.[1]
+  const visits = [['C++, compiled, 10 tests', 'cpp', PROGRAMS.cpp, 'compute 20000000\n', 10], ['C++, compiled, 5 x 30,000 lines', 'cpp', lines('endl'), '', 5], ['Python, 10 tests', 'python', PROGRAMS.python, 'compute 200000\n', 10], ['Java, compiled, 10 tests', 'java', PROGRAMS.java, 'compute 20000000\n', 10], ['Java, compiled, 5 x 30,000 lines', 'java', lines('Java'), '', 5]]
+  const ways = { 'both at once, two cores together': [[0, 1], [0, 1]], 'both at once, a core for each': [[0], [1]], 'one after the other, both cores': null }
+  for (const [name, lang, code, input, n] of visits) {
+    if (!code || !there.languages[lang]) continue
+    for (const [way, pins] of Object.entries(ways)) {
+      const t = performance.now(), shown = []
+      const visit = async (pin) => { const room = await make(lang, code, { pin }); for (let i = 0; i < n; i++) { const { how } = await once(room, { input, cpuMs: 20000, wallMs: 40000, outputBytes: 1 << 22 }); shown.push(how.cpuMs); if (how.end !== 'exit') { console.log(`  WRONG ${JSON.stringify(how)}`); process.exitCode = 1 } } await room.close(); return performance.now() - t }
+      await cut()
+      const done = pins ? await Promise.all(pins.map(visit)) : [await visit([0, 1]), await visit([0, 1])]
+      console.log(`  ${name.padEnd(33)} ${way.padEnd(33)} done after ${done.sort((a, b) => a - b).map((x) => x.toFixed(0)).join(' and ')} ms, a test shows ${stat(shown).padEnd(18)} ms, ${said(await cut())}`)
+    }
+  }
+  site.kill(); process.exit()
+}
 
 console.log('\nJava: what an empty program holds (as the kernel of the server counts / as gVisor counts), and a program that throws much away')
 if (there.languages.java) {

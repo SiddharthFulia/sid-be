@@ -45,6 +45,7 @@ the setup). After 90 days without a look at that list, no room opens.
 - Why the smaller one: every system call of a program goes to gVisor and back. On one processor core that is two changes of process, about 30 µs, and
   printing one line is one system call in Java, Go, Rust, C#, JavaScript and with `endl`. With two cores both sides wait busily for each other and it takes
   5 µs, but the processor time counts both. So a room has two cores, the clock is right when nobody else is there, and the processor time when somebody is.
+  A program that works in two threads gets twice the work into the same limit by that. `totalCpuMs` tells all of it.
 - One room 1800 MB, all rooms 3500 MB, at most four at once, each on two processor cores of its own as long as there are enough. On a server with two cores
   they share both.
 - The memory of a task belongs to the visitor's program alone. What the empty program of a version holds is measured by the setup (`base`), comes on top of
