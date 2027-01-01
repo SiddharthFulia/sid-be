@@ -8,6 +8,7 @@ import { openToWrite, ready } from './file.js';
 import { questions } from './list.js';
 import { WRITES } from './sql.js';
 
+const LONG = 60;            // ms of work in one step. What is left over comes first in the next one
 let db = null, q = null, does = null, one = null, all = null, full = false;
 
 /** Opens the file, makes what is missing in it, and writes down new questions. */
@@ -22,24 +23,29 @@ export function open() {
   db = file;
   does = deeds(q);
   one = db.transaction((deed, given) => does[deed](given));
-  all = db.transaction((list) => list.map(([deed, given]) => {
-    // Each stands for itself: what goes wrong with one takes nothing from the others.
-    try { return { ok: one(deed, given) }; } catch (err) {
-      if (!db.inTransaction) throw err;                       // the disk is full, for instance: then all of it is undone
-      return { no: err.name === 'AlgoError' ? { status: err.status, code: err.code, message: err.message, more: err.more } : { fault: err.code ?? err.message } };
+  all = db.transaction((list) => {
+    const answers = [], until = performance.now() + LONG;
+    for (const [deed, given] of list) {
+      // Each stands for itself: what goes wrong with one takes nothing from the others.
+      try { answers.push({ ok: one(deed, given) }); } catch (err) {
+        if (!db.inTransaction) throw err;                     // the disk is full, for instance: then all of it is undone
+        answers.push({ no: err.name === 'AlgoError' ? { status: err.status, code: err.code, message: err.message, more: err.more } : { fault: err.code ?? err.message } });
+      }
+      if (performance.now() > until) break;
     }
-  }));
+    return answers;
+  });
   return true;
 }
 
-/** list: [[deed, what it needs]]. Gives { answers: [{ ok } or { no }], changed: numbers for everybody that are others now, wiped }. */
+/** list: [[deed, what it needs]]. Does as many of them as fit into one step. Gives { answers: [{ ok } or { no }], changed: numbers for everybody that are others now, wiped }. */
 export function batch(list) {
   open();
   const answers = all.immediate(list);
   return { answers, ...does.after() };
 }
 
-/** What was deleted still stands in the write-ahead log. Here it goes into the file, and the log is emptied. false: somebody was reading, so again later. */
+/** Takes the write-ahead log into the file and empties it: what was deleted still stands in there. false: somebody was reading, so again later. */
 export function cut() {
   open();
   return db.pragma('wal_checkpoint(TRUNCATE)')[0].busy === 0;
