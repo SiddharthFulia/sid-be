@@ -40,9 +40,9 @@ test('joining videos: done already, but the line is still there. It is not made 
   assert.equal(one('SELECT * FROM combined_videos').completedAt, completedAt);
 });
 
-test('after three attempts its visitor is told in plain words, and it is not begun a fourth time', async () => {
+test('after three attempts its visitor is told in plain words, it is not begun a fourth time, and one press starts it anew', async () => {
   S.hold('ffmpeg');
-  await S.join();
+  const film = await S.join();
   for (let n = 1; n <= 3; n += 1) {
     await S.until(`attempt ${n}`, () => lines()[0]?.attempt === n && S.programs() > 0);
     await S.kill();
@@ -51,6 +51,16 @@ test('after three attempts its visitor is told in plain words, and it is not beg
   const row = await S.until('told', () => { const r = one('SELECT * FROM combined_videos ORDER BY id DESC'); return r.status === 'failed' && r; });
   assert.match(row.error, /restarted several times.*send it again/);
   assert.equal(S.programs(), 0);
+  await quiet();
+
+  S.free('ffmpeg');
+  const press = () => S.call('POST', `/combine/${film}/again`);
+  const [a, b] = await Promise.all([press(), press()]);
+  assert.deepEqual([a.http, b.http].sort(), [200, 409], JSON.stringify([a, b]));
+  await S.until('made', () => one('SELECT * FROM combined_videos WHERE id = ?', row.id).status === 'completed');
+  assert.equal(one('SELECT * FROM combined_videos WHERE id = ?', row.id).error, null);
+  assert.match((await press()).message, /ready already/);
+  assert.equal((await S.call('POST', '/combine/nothing/again')).http, 404);
   await quiet();
 });
 
@@ -63,6 +73,22 @@ test('rows of a version without lines: today\'s is made, one from last week is e
   const was = one('SELECT * FROM combined_videos WHERE id = ?', old);
   assert.equal(was.status, 'failed');
   assert.match(was.error, /restarted.*send it again/);
+  await quiet();
+});
+
+test('a film whose video is gone says which one to add again', async () => {
+  S.hold('ffmpeg');
+  const film = await S.join(), row = () => one('SELECT * FROM combined_videos ORDER BY id DESC');
+  await S.until('joining', () => S.programs() > 0);
+  await S.kill();
+  S.db.prepare("UPDATE combined_videos SET status = 'failed', error = 'x' WHERE id = ?").run(row().id);
+  fs.rmSync(JSON.parse(row().sources)[0].url);
+  S.free('ffmpeg');
+  await S.start();
+  const r = await S.call('POST', `/combine/${film}/again`);
+  assert.deepEqual([r.http, r.code], [410, 'GONE']);
+  assert.doesNotMatch(r.message, /data[\\/]/);
+  assert.equal(row().status, 'failed');
   await quiet();
 });
 
