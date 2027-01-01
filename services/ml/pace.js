@@ -68,6 +68,15 @@ export class Arrivals {
   /** ms for so many. */
   guess(numbers) { return (numbers * this.ms) / this.numbers; }
 }
+/**
+ * How long it took lately from asking somebody for the first piece of a file until it was here: the middle one of the
+ * last nine, for each number in it. Before anybody sent one nobody can say, and nothing is guessed.
+ */
+export class Firsts {
+  constructor() { this.seen = []; }
+  learn(numbers, ms) { if (numbers > 0 && ms > 0) add(this.seen, ms / numbers, 9); }
+  guess(numbers) { return this.seen.length ? middle(this.seen) * numbers : null; }
+}
 // The first values. Server: on an ARM machine of GitHub the runs of tests/ml/speed.mjs that took over 1.5 s needed 0.61 to
 // 2.54 ns a step, the middle one 0.86 (1 Jan 2027). Ours is likely slower, an older core that has the rest of the API to do
 // as well: so 1.7 times the middle. Too slow is the better mistake, a model not seen here yet may have twice the time anyway.

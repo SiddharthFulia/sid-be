@@ -92,7 +92,7 @@ NewRun   { model, way?, params?, seed?, where: 'server' | 'gpu' | 'auto', name?,
 
 Run      { id, name, model, way, params, seed, where: 'server' | 'gpu', auto, look,                     where: the place it has now. auto: it was ordered with 'auto' and may still move by itself
            status: 'queued' | 'feeding' | 'running' | 'paused' | 'done' | 'failed' | 'stopped',
-           position, inLine, estimateMs,                         position 1 = next, 0 when it doesn't wait. inLine: how many wait there. estimateMs: until it begins, null when nobody can say
+           position, inLine, estimateMs,                         position 1 = next, 0 when it doesn't wait. inLine: how many wait there. estimateMs: until it begins, with the time the first piece of its file needs over its own line. null when nobody can say
            data: { kind: 'set' | 'dataset' | 'own' | 'file' | 'none', id, rows, features, classes, from },     id is null for 'own' and 'file'
            phase, step, of, scores: { test: {…}, train: {…} } | null, code, error, modelId, createdAt, startedAt, finishedAt,
            ms, memory, temperature,                              ms: time at work. memory: the most it took. temperature: the highest, card only
@@ -278,7 +278,7 @@ event. Come back with `?after=<last seq>` (or `Last-Event-ID`); nothing is misse
 
 | type | fields | |
 |---|---|---|
-| `run.queued` | `position`, `inLine`, `estimateMs`, `where`, `why: 'new' \| 'slice' \| 'late' \| 'restart' \| 'busy' \| 'resumed' \| 'moved'` | it stands in the line. `busy`: the server was too busy to begin, once more. `estimateMs` is null while nobody can say: the place is off or switched off, the card does something else or cools down, or a file is at work or stands before it and no file was ever here to tell how fast they come in |
+| `run.queued` | `position`, `inLine`, `estimateMs`, `where`, `why: 'new' \| 'slice' \| 'late' \| 'restart' \| 'busy' \| 'resumed' \| 'moved'` | it stands in the line. `busy`: the server was too busy to begin, once more. `estimateMs` is null while nobody can say: the place is off or switched off, the card does something else or cools down, a file is at work or stands before it and no file was ever here to tell how fast they come in, or it has a file itself, none was ever here, it would begin within 20 s and nothing of its next piece has come yet |
 | `run.place` | `position`, `inLine`, `estimateMs` | **without `seq`**, only the newest counts: each time the place changes, or the wait by about a twentieth (5 s at least), and when the stream opens |
 | `run.started` | `attempt`, `goesOn`, `rows`, `features` | `goesOn: false` with `attempt` > 1: it begins anew, clear what was drawn. `true`: it goes on after a pause |
 | `run.feed` | the fields of `Feed` | **without `seq`**, only the newest counts. It comes when the stream opens, when `want` changes (also to nothing), and every 5 s while something is missing |

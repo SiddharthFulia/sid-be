@@ -19,7 +19,7 @@ import { onWork } from './account.js';
 import { AGED_MS, LIMITS, PIECES } from './config.js';
 import { logLine } from './facts.js';
 import { Job, close } from './job.js';
-import { Arrivals, paces } from './pace.js';
+import { Arrivals, Firsts, paces } from './pace.js';
 import { available, runsChanged, tables } from './schema.js';
 import { Diary } from './store.js';
 import { hangUp, isFromBefore, isSentAway, note, quietFor, say } from './stream.js';
@@ -30,7 +30,9 @@ const LOG = { ms: 20_000, atOnce: 25 };                 // so often a place in t
 const FRESH_MS = 250;                                   // so long a look at the line is good when no run was changed: the waits get shorter by themselves
 const ROWS_MS = 2000;                                   // and so long who stands in it. Nothing but this section writes there (queries.js)
 const clamp = (v, low, high) => Math.min(high, Math.max(low, v));
-const arrivals = new Arrivals();                        // the same lines lead to both lanes
+const arrivals = new Arrivals(), firsts = new Firsts(); // the same lines lead to both lanes
+/** How long the first piece of this run will need. Until somebody sent one since the start, the files of before say it. null: there were none. */
+const firstMs = (run) => firsts.guess(inPiece(run)) ?? (arrivals.known ? arrivals.guess(inPiece(run)) : null);
 let learning = false;                                   // see setLearning()
 /** The numbers in one piece, about. */
 const inPiece = (run) => (run.rows * (run.columns + 1)) / run.parts;
@@ -74,7 +76,7 @@ export class Lane {
   order(rows = this.rows(), now = Date.now()) { return this.marked(rows, now).marks.map((m) => m.run); }
   /**
    * The line of this moment: { rows, list: in the fair order, marks, many: how many everybody has, and every address, at: id → its place, from 0,
-   * waits: [ms] or null, free and last: the same and for somebody who stands behind all, also while nobody can begin }. Every change of a run makes it old.
+   * waits: [ms] or null, free, opens and last: see waits(), also while nobody can begin }. Every change of a run makes it old.
    */
   look() {
     const mark = runsChanged(), now = Date.now(), before = this.seen?.mark === mark && now >= this.seen.now ? this.seen : null;
@@ -116,22 +118,44 @@ export class Lane {
   sliceIsOver(run, since) { const { sliceMs } = this.numbers; return since > sliceMs && (since > 3 * sliceMs || this.rest(run) > sliceMs); }
   /** How long it keeps the slot from now on. */
   turn(run, since = 0) { const rest = this.rest(run), slice = Math.max(0, this.numbers.sliceMs - since); return run.kind !== 'file' || rest <= slice + this.numbers.sliceMs ? rest : slice; }
+  /** In how many ms a run with a file has its next piece here, when it is asked for it now or was already. null: nobody can say. */
+  readyIn(run, now) {
+    const ahead = this.aheadOf(run.id), comes = ahead?.window.lacks() ?? null, guess = firstMs(run), since = ahead ? now - ahead.at : 0;
+    return comes ?? (guess !== null && guess > since ? guess - since : null);
+  }
   /**
-   * { free: how long each of the list waits, in ms, last: and somebody behind all of them }, as if everything went on from now.
-   * waits, wait: the same as it is told. null when nobody can begin, and for those behind a file of which nobody can say how long it takes.
+   * As if everything went on from now: { free: how long each of the list waits, in ms, opens: how long somebody would who stood there and could
+   * begin at once, last: and behind all of them }. A file begins when its next piece is here, and until then whoever is ready goes first (fill()).
+   * waits, wait: the same as it is told. null when nobody can begin, for those behind a file of which nobody can say how long it takes, and for
+   * one of which nobody knows yet how fast its pieces come, unless it waits so long for the slot that the first one is here by then.
    */
   waits(list) {
     const now = Date.now(), slots = Math.max(1, this.slots()), ends = this.jobs.map((job) => this.turn(job.run, now - job.since) + GAP_MS).sort((a, b) => a - b);
     // More at work than there may be right now: the first of them to end leave their slots to nobody.
     const at = ends.length > slots ? ends.slice(ends.length - slots) : [...Array(slots - ends.length).fill(0), ...ends], next = () => at.indexOf(Math.min(...at));
-    const free = list.map((run) => { const one = next(), from = at[one]; at[one] = from + this.turn(run) + GAP_MS; return Math.round(from); });
-    const last = Math.round(at[next()]), can = !this.blocked() && !learning;
+    const rest = list.map((run, i) => ({ run, i, ready: run.kind === 'file' ? Infinity : 0, known: true })), files = rest.filter((one) => one.ready), free = [], opens = [], known = [];
+    // Only the first few are asked for their pieces, and the next one when one of those has begun.
+    const ask = (from) => { const one = files.shift(); if (!one) return; const ms = this.readyIn(one.run, now); one.ready = from + (ms ?? 1); one.known = ms !== null; };
+    for (let k = 0; k < PIECES.aheads; k++) ask(0);
+    let last = null;
+    while (rest.length) {
+      const slot = next(), from = at[slot]; let k = rest.findIndex((one) => one.ready <= from);
+      if (k < 0) { last ??= from; k = rest.reduce((best, one, j) => (one.ready < rest[best].ready ? j : best), 0); }
+      const [one] = rest.splice(k, 1), begins = Math.max(from, one.ready);
+      free[one.i] = Math.round(begins); opens[one.i] = Math.round(from); known[one.i] = one.known || from >= PIECES.lateMs;
+      at[slot] = begins + this.turn(one.run) + GAP_MS;
+      if (one.run.kind === 'file') ask(begins);
+    }
+    last = Math.round(last ?? at[next()]);
+    // Whoever stands there and is ready goes before all behind it, also before those who begin sooner now because this one isn't.
+    for (let i = list.length - 1, least = last; i >= 0; i--) { least = Math.min(least, opens[i]); opens[i] = least; }
+    const can = !this.blocked() && !learning;
     // So many of them can be told theirs: behind a file of which nobody knows how long it takes, nobody knows the wait. A slot that is free is free.
     const sure = this.jobs.some((job) => !this.isSure(job.run)) ? 0 : list.findIndex((run) => !this.isSure(run)) + 1 || Infinity;
-    return { free, last, waits: can ? free.map((ms, i) => (i < sure || !ms ? ms : null)) : null, wait: can && (sure === Infinity || !last) ? last : null };
+    return { free, opens, last, waits: can ? free.map((ms, i) => (known[i] && (i < sure || !ms) ? ms : null)) : null, wait: can && (sure === Infinity || !last) ? last : null, sure };
   }
   /** How long a run would wait that stood here with this turn, once somebody can begin. It is in no line, or in the other one. */
-  waitAs(run) { const { free, last } = this.look(), at = this.standsAt(run); return at < 0 ? last : free[at]; }
+  waitAs(run) { const { opens, last } = this.look(), at = this.standsAt(run); return Math.max(at < 0 ? last : opens[at], run.kind === 'file' ? firstMs(run) ?? 0 : 0); }
   /** Before whom of the list it would stand, or -1 behind all. */
   standsAt(run) {
     const { marks, many } = this.look(), mine = this.mark(run, many.get(run.owner) ?? 0, many.get(`ip:${run.ipHash}`) ?? 0, Date.now());
@@ -140,8 +164,8 @@ export class Lane {
   /** How long somebody would wait who came now, or null when nobody can say. */
   estimateFor(owner, ipHash = null) {
     if (this.blocked()) return null;
-    const { waits, wait } = this.look(), at = this.standsAt({ id: '~', owner, ipHash, queuedAt: Date.now() });
-    return at < 0 ? wait : waits?.[at] ?? null;
+    const { waits, wait, opens, sure } = this.look(), at = this.standsAt({ id: '~', owner, ipHash, queuedAt: Date.now() });
+    return at < 0 ? wait : waits && (at < sure || !opens[at]) ? opens[at] : null;
   }
   /** In how many ms a place in a full line gets free, about. */
   nextFreeMs() { const first = this.look().waits?.[0] ?? null; return first === null ? 120_000 : clamp(first, 5000, 600_000); }
@@ -212,9 +236,9 @@ export class Lane {
     note(new Diary(run.id), 'run.queued', { ...this.placeOf(run.id), where: this.name, why: 'late' });
   }
   open(run, window) {
-    const one = { id: run.id, window, at: Date.now(), toldAt: 0, wish: null, soon: null };
+    const one = { id: run.id, window, at: Date.now(), toldAt: 0, wish: null, soon: null, first: !window.begun && !isFromBefore(run.createdAt) };
     this.ahead.push(one);
-    window.changed = () => { clearImmediate(one.soon); one.soon = setImmediate(() => { if (!this.ahead.includes(one)) return; this.tellFeed(one); if (this.hasSlot()) this.tick(); }); };
+    window.changed = () => { if (one.first && window.ready()) { one.first = false; firsts.learn(inPiece(run), Date.now() - one.at); } clearImmediate(one.soon); one.soon = setImmediate(() => { if (!this.ahead.includes(one)) return; this.tellFeed(one); if (this.hasSlot()) this.tick(); }); };
     this.tellFeed(one);
     return one;
   }

@@ -1,6 +1,7 @@
 // A large file that doesn't exist: its rows come from their number, so any piece can be made at any time.
 import assert from 'node:assert/strict';
-import { bytes, sleep, sumOf, unpack } from './stand.mjs';
+import http from 'node:http';
+import { PAGE, bytes, sleep, sumOf, unpack } from './stand.mjs';
 import pieces from './models/test-pieces/model.js';
 import { piecesFrom, runStream } from '../../services/ml/shared/core/stream.js';
 
@@ -17,16 +18,29 @@ export function madeFile({ rows = 40_000, d = 4, size = 5000, classes = null, mo
     stats: { n: rows, mean: same(0), scale: same(1.4), min: same(-2), max: same(2), ...(classes ? { classes: [rows / 2, rows / 2] } : answers && { target: counts ? { mean: 1.5, scale: 1.2, min: 0, max: 20 } : { mean: 1, scale: 7, min: -21, max: 21 } }) } };
   return { rows, d, parts, print, data, piece };
 }
-/** Sends what the run asks for until it ends, like the page. slow: ms before each piece. only(pass, part): whether to send it. */
-export function feeder(me, id, file, { slow = 0, only = () => true, atOnce = 3, after = 0 } = {}) {
-  const sent = [], out = { sent, sizes: new Map(), answers: [], stopped: false, want: [] }, going = new Set();
+/** A line of so many bytes a second, for everything that goes over it at the same time: they come bit by bit, as from somebody's home. */
+function slowLine(me, speed) {
+  let free = 0;
+  return (url, body, headers) => new Promise((done, fail) => {
+    const req = http.request(`${me.base}/ml${url}`, { method: 'PUT', headers: { origin: PAGE, 'x-real-ip': me.from, 'x-client-key': me.key, 'x-player': '1', 'content-type': 'application/octet-stream', 'content-length': body.length, ...(me.cookie && { cookie: `sid_player=${me.cookie}` }), ...headers } }, async (res) => {
+      let text = ''; for await (const part of res) text += part; let json = null; try { json = JSON.parse(text); } catch { /* not JSON */ }
+      done({ http: res.statusCode, ...json });
+    });
+    req.once('error', fail); let at = 0; const size = Math.max(512, Math.round(speed / 20));
+    const step = () => { if (req.destroyed) return; const part = body.subarray(at, at + size); at += part.length; free = Math.max(free, Date.now()) + (part.length / speed) * 1000; if (at >= body.length) { setTimeout(() => req.end(part), free - Date.now()); return; } req.write(part); setTimeout(step, free - Date.now()); };
+    step();
+  });
+}
+/** Sends what the run asks for until it ends, like the page. speed: of its line, in bytes a second. slow: ms before each piece. only(pass, part): whether to send it. */
+export function feeder(me, id, file, { slow = 0, speed = 0, only = () => true, atOnce = 3, after = 0 } = {}) {
+  const sent = [], out = { sent, sizes: new Map(), answers: [], stopped: false, want: [] }, going = new Set(), send = speed ? slowLine(me, speed) : (url, body, headers) => me.put(url, body, { headers });
   const put = async ([pass, part]) => {
     const key = `${pass}/${part}`;
     going.add(key);
     try {
       if (slow) await sleep(slow);
       if (out.stopped) return;
-      const body = file.piece(pass, part), a = await me.put(`/runs/${id}/pieces/${key}`, body, { headers: { 'x-piece-sum': sumOf(body) } });
+      const body = file.piece(pass, part), a = await send(`/runs/${id}/pieces/${key}`, body, { 'x-piece-sum': sumOf(body) });
       out.answers.push([key, a.http, a.code ?? null]);
       if (a.data?.taken) sent.push(key);
     } catch (err) { out.answers.push([key, 0, err.message]); } finally { going.delete(key); next(); }

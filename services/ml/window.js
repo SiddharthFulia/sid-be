@@ -52,6 +52,12 @@ export class Window {
   /** Is the next piece on its way, and did some of it come in the last seconds? */
   arriving() { const one = this.coming.get(this.next); return !!one && one.alive(); }
   ready() { return this.next >= this.end || this.here.has(this.next); }
+  /** In how many ms the next piece is here if it goes on coming as fast as until now. null: too little of it came to say. */
+  lacks() {
+    if (this.ready()) return 0;
+    const one = this.coming.get(this.next), took = Date.now() - (one?.from ?? Infinity);
+    return one?.came > 0 && took >= 300 ? Math.min(PIECES.endMs, (Math.max(0, one.said - one.came) * took) / one.came) : null;
+  }
   /**
    * The server itself keeps a piece waiting: at the door, while it is looked at, or until its page may ask again. That time
    * is counted for each piece, and whoever asks whether somebody is late or slow takes it off.

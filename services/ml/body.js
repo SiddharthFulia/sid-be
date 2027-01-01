@@ -20,10 +20,11 @@ export function sizeFor(req, most) {
   return isPacked(req) ? most : said;
 }
 
-/** most: what sizeFor() gave. one (optional): gets alive(), end(error) and came, the bytes so far, for whoever gave this body a place. */
+/** most: what sizeFor() gave. one (optional): gets alive(), end(error), and came of said bytes since from, for whoever gave this body a place. */
 export function readBody(req, most, { one = {}, endMs = PIECES.endMs } = {}) {
   return new Promise((resolve, reject) => {
     const packed = isPacked(req), from = packed ? req.pipe(zlib.createGunzip({ chunkSize: 128 * 1024 })) : req, into = Buffer.allocUnsafeSlow(most), begun = Date.now(), said = Number(req.headers['content-length']) || Infinity;
+    Object.assign(one, { said, from: begun });
     let size = 0, came = 0, over = false; const last = { bytes: 0, at: begun };
     const done = (err) => {
       if (over) return;
