@@ -15,15 +15,19 @@ const HEAP = '--max-old-space-size=320';
 const NEW = { aSecond: 100, atOnce: 300 };     // connections. After a restart everybody comes back at the same time
 const OF_ADDRESS = { aSecond: 2, atOnce: 2 * MOST.ofAddress, known: 20_000 };
 const ON_THE_WAY = 200;                        // sockets that are being handed over
-const [SOON, LATEST] = [1000, 60_000];         // ms until the next start
+const [SOON, LATEST] = [1000, 15_000];         // ms until the next start. Players wait for a match for 15 s, and PM2 waits no longer either
+const STEADY = 60_000;                         // one that lived so long fell for another reason than the one before it
 const LOOK = 5000, SILENT = 3;                 // so many looks without a word from the process: it hangs
 const START = 30_000;                          // ms it may take to get ready. It waits 4 s for the one before it
 
-let child = null, ready = false, stopping = false, pause = SOON, born = 0, next = null, silent = 0;
+let child = null, ready = false, stopping = false, pause = 0, born = 0, next = null, silent = 0;
 let figures = null;
 let tokens = NEW.atOnce, filled = Date.now();
 const leaving = new Set();                     // sockets on their way
 const asked = new Map(); let asks = 0;
+
+/** How long after this fall the next one starts: it lived so long, and before it they waited so long. */
+export const pauseAfter = (lived, before) => (lived > STEADY || !before ? SOON : Math.min(before * 2, LATEST));
 
 function ended(why) {
   // The socket whose arrival it did not confirm any more: Node would keep that one open for
@@ -38,10 +42,9 @@ function ended(why) {
   for (const { fail, timer } of asked.values()) { clearTimeout(timer); fail(new Error('The rooms are being started.')); }
   asked.clear();
   if (stopping) return;
-  const wait = Date.now() - born > LATEST ? SOON : pause;
-  pause = Math.min(wait * 2, LATEST);
-  logger.warn(`[rooms] the process ended (${why}), the next one starts in ${wait / 1000} s`);
-  next = setTimeout(startRooms, wait);
+  pause = pauseAfter(Date.now() - born, pause);
+  logger.warn(`[rooms] the process ended (${why}), the next one starts in ${pause / 1000} s`);
+  next = setTimeout(startRooms, pause);
   next.unref();
 }
 
