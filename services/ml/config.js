@@ -102,7 +102,7 @@ const place = (name, { runMs, streamMs, sliceMs, ops, cells, queue, waitMs }) =>
   waitMs:         int(`ML_${name}_WAIT_MS`, waitMs),                     // for the first start, then it ends as WAITED
 });
 
-// The server: one child process at a time (lane.js).
+// The server: each training is a child process of its own (lane.js).
 export const SERVER = {
   ...place('SERVER', { runMs: 5 * MINUTE, streamMs: 15 * MINUTE, sliceMs: 2 * MINUTE, ops: 1_000_000_000_000, cells: 20_000_000, queue: 150, waitMs: 8 * HOUR }),
   slots:          int('ML_SERVER_SLOTS', 2),                             // trainings at the same time. The second one only while (slots.js):
@@ -123,7 +123,7 @@ export const SERVER = {
 export const trainMs = (left) => Math.max(left * 0.5, left - SERVER.scoreMs);
 SERVER.trainMs = trainMs(SERVER.runMs);
 
-// Short work on a table for the API (helper.js). One after the other, beside the slot: both together are the most that runs here.
+// Short work on a table for the API (helper.js). One after the other, beside the slots: all together are the most that runs here.
 export const HELPER = {
   memoryBytes:    int('ML_HELPER_MEMORY_MB', 200) * MB,                  // the whole process is ended above this. The largest table, 8 million numbers of one byte each, needs 180
   heapMb:         int('ML_HELPER_HEAP_MB', 80),
@@ -167,7 +167,7 @@ export const PIECES = {
   atOnce:         int('ML_PIECES_AT_ONCE', 4),                           // on their way for one run
   perSecond:      int('ML_PIECES_MB_PER_SECOND', 64) * MB,               // of everybody together. A crowd needs half as long again at 48, and the others don't feel the difference
   waitMs:         1000,                                                  // a piece that is too early for that waits so long, those of a run at work as long as it takes
-  lookMs:         int('ML_LOOK_MS', 10 * SECOND),                        // for looking through one in the thread. It takes 30 ms: after this the thread hangs, and a new one is begun
+  lookMs:         int('ML_LOOK_MS', 10 * SECOND),                        // for looking through one in the thread. It takes a few ms: after this the thread hangs, and a new one is begun
   lateMs:         int('ML_PIECE_LATE_MS', 20 * SECOND),                  // the next piece has to be here by then
   firstMs:        int('ML_PIECE_FIRST_MS', 5 * SECOND),                  // the first byte of the first one, when the slot is empty
   stillMs:        int('ML_PIECE_STILL_MS', 10 * SECOND),                 // every so often at least stillBytes of a piece have to come

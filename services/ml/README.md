@@ -388,9 +388,9 @@ A run that used up its time is `done` with `result.stopped: 'time'`, its scores 
 (`result.scored`).
 On the card a step takes from 0.004 to 3 ns (measured with 56,000 pictures), because there the number of batches decides and `cost()` doesn't tell it. So only what is expected to take ten times too long is refused.
 
-**Memory, all together at the worst.** The training 300 MB, above that it is ended. Short work on somebody's table (what a recipe makes of it, the pack for the card) is one more process, one at a
-time, ended at 200 MB: the largest table, 200,000 rows × 40 columns, needs 180. Up to six wait for it at most 20 s, then `BUSY`. The API itself had 372 MB at the most, measured with the windows of both
-lines full (129 MB), twelve people sending 8 MB at once and a table in preparation; quiet it has 117. So about 870 MB, and some 420 MB while one run trains and nobody sends a file.
+**Memory, all together at the worst.** A training 300 MB, above that it is ended, and there can be two. Short work on somebody's table (what a recipe makes of it, the pack for the card) is one more process, one at a
+time, ended at 200 MB: the largest table, 200,000 rows × 40 columns, needs 180. Up to 150 wait for it at most 50 s, then `BUSY`. The API itself had 338 MB at the most, measured on an ARM machine with 200 people who train, 200 who watch and pieces at
+48 MB a second; quiet it has 156. A training had 205 MB there. So about 1.1 GB when everything is at its limit, and the second training only begins while 2 GB are free.
 
 **Nobody waits for somebody else's numbers.** The longest standstill of the API, at the largest sizes that are allowed, on a full PC: 17 to 53 ms (a data set of 8 MB saved, a pack of 15 MB made, 24 MB
 kept and given out again, a model of 8 MB, a deletion). It was 573 and 753 ms when what is kept went through objects and the database.
@@ -509,7 +509,7 @@ only. The view of the database in the settings doesn't open the tables of this s
 | `place.js`, `slots.js` | where a run with `auto` goes, and when it moves over; how many may be at work on the server right now |
 | `live.js`, `facts.js`, `mine.js` | the live state of everything for who listens; the log of a run; all that one visitor has |
 | `window.js`, `feed.js` | the pieces in memory, taking one in |
-| `lane.js`, `child.js`, `../../workers/mlRun.js`, `mlWatch.js` | the server: one child, memory, time, stop |
+| `lane.js`, `child.js`, `../../workers/mlRun.js`, `mlWatch.js` | the server: a child for each training, its memory, time and stop |
 | `card.js` | the graphics card: queue, beat, lost workers |
 | `runs.js`, `datasets.js`, `sweep.js`, `owner.js` | |
 | `shared/` | copies of `core`, `data` and `models/*` of the website, as far as the server needs them. `node scripts/copy-ml.mjs <website>` makes them, `--check` compares |
