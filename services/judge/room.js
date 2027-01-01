@@ -17,7 +17,7 @@ import { LANGUAGES, findVersion, commandsOf } from './languages.js'
 
 const VERSION = 1
 const PIECE = 64 * 1024
-const OLD = 90 * 86400e3      // a wall that nobody has renewed for so long is none any more (judge-setup.sh renew, once a day)
+const OLD = 90 * 86400e3      // a wall that nobody has renewed for so long is none any more (judge-setup.sh renew: the button or the switch of the owner)
 const WALLS = ['kernel', 'network', 'readonly', 'apart', 'locked', 'held', 'limits']
 const PLACES = () => process.env.JUDGE_HOME ? [process.env.JUDGE_HOME] : ['/opt/sid-judge', join(homedir(), '.sid-judge')]
 

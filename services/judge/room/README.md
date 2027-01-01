@@ -23,7 +23,8 @@ The warden looks at both for every room before anything of a visitor gets in. If
 is no switch to go on without. A room also ends with its connection: when the judge stops or crashes, systemd ends everything in it.
 
 Walls need renewing. `judge-setup.sh renew` takes the newest gVisor from the list its makers sign, tries everything again and keeps the old one when
-something differs. After 90 days without that, no room opens.
+something differs. Nothing does that by itself: the owner presses it in the Server tab, or switches the daily clock on there (`switch on`, off after
+the setup). After 90 days without a look at that list, no room opens.
 
 ## Limits and numbers
 
