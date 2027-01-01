@@ -88,6 +88,7 @@ export function tables() {
     brief: 'SELECT r.brief FROM runs JOIN results r ON r.id = runs.made WHERE runs.id = @id',
     dropOrder: 'DELETE FROM orders WHERE id = @id',
     waiting: `SELECT ${LIGHT} FROM runs WHERE status = 'queued' ORDER BY queuedAt`,
+    stopped: `SELECT ${LIGHT} FROM runs WHERE status = 'queued' AND stop = 1`,
     running: `SELECT ${LIGHT} FROM runs WHERE status = 'running'`,
     counts: "SELECT COALESCE(SUM(startedAt IS NULL), 0) AS waiting, COALESCE(SUM(startedAt IS NOT NULL), 0) AS running FROM runs WHERE status IN ('queued', 'running')",
     ofOwner: `SELECT COUNT(*) AS n FROM runs WHERE owner = @owner AND ${ACTIVE}`,
@@ -151,7 +152,7 @@ export function line(now = Date.now()) {
     const waiting = q.waiting.all(), running = q.running.all();
     const served = new Map(), spent = new Map(), counts = (r, ms) => spent.set(r.ip, (spent.get(r.ip) ?? 0) + ms);
     for (const r of waiting.length ? q.had.all({ from: now - HAD.ms }) : []) { served.set(r.owner, Math.max(served.get(r.owner) ?? 0, r.at)); counts(r, r.ms); }
-    for (const r of running) if (r.startedAt) counts(r, now - r.startedAt);
+    for (const r of running) if (r.startedAt) counts(r, Math.min(HAD.ms, now - r.startedAt));
     return { waiting, running, served, spent, last: waiting.length ? q.newest.get()?.ip : null };
   }).deferred();
 }
@@ -177,6 +178,8 @@ export const endWaiting = (id, status, code, result = null, at = Date.now()) => 
   if (result) keepResult(q, id, result);
   return true;
 });
+/** Waiting, though their visitors don't want them any more: cut off before that was done. */
+export const stoppedWaiting = () => tables().q.stopped.all();
 export const askStop = (id) => tables().q.askStop.run({ id }).changes === 1;
 /** id → is it to stop, for everything that is at work. */
 export const stops = () => new Map(tables().q.stops.all().map((r) => [r.id, r.stop === 1]));
