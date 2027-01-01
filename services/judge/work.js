@@ -126,10 +126,11 @@ export function startJudge({ rooms, languages, slots: many = PRESS.slots, exitMs
       else {
         logger.error('[judge] a press broke', err instanceof Broken ? `${err.message} ${String(err.detail ?? '').slice(0, 300)}` : err.stack);
         broke += 1;
-        // Its room didn't open: it was never begun, and that may be because others have only just left theirs.
-        const out = err.message === 'NO_ROOM', times = (refused.get(id) ?? 0) + 1, free = out && times <= PRESS.refused;
+        // Its room didn't open: it was never begun, and that may be because others have only just left theirs. Too many at the
+        // same moment says nothing about the room either.
+        const full = err.message === 'TOO_MANY', out = full || err.message === 'NO_ROOM', times = (refused.get(id) ?? 0) + 1, free = out && times <= PRESS.refused;
         if (out) { if (refused.size > 1000) refused.clear(); refused.set(id, times); }
-        if (broke >= 2 || out) lookAtRoom();
+        if (full) broke -= 1; else if (broke >= 2 || out) lookAtRoom();
         if (!free && run.attempt >= PRESS.attempts) over({ status: 'failed', code: 'BROKEN', cpuMs });
         else store.giveBack(id, name, { free, cpuMs });
       }
