@@ -21,8 +21,12 @@ const OLD = 90 * 86400e3      // a wall that nobody has renewed for so long is n
 const WALLS = ['kernel', 'network', 'readonly', 'apart', 'locked', 'held', 'limits']
 const PLACES = () => process.env.JUDGE_HOME ? [process.env.JUDGE_HOME] : ['/opt/sid-judge', join(homedir(), '.sid-judge')]
 
+// What only the log and the setup may see: the inner reason, gVisor's own words, where the door is. It can be read by its name, but it doesn't come
+// along when somebody copies the object or turns it into JSON for a page. A visitor gets `message`, `text`, `stderr` and plain words, nothing else.
+const hide = (to, secret) => { for (const [k, value] of Object.entries(secret)) if (value !== undefined) Object.defineProperty(to, k, { value, enumerable: false }); return to }
+
 export class RoomError extends Error {
-  constructor(message, code = 'NO_ROOM', extra = {}) { super(message); this.code = code; Object.assign(this, extra) }
+  constructor(message, code = 'NO_ROOM', secret = {}) { super(message); this.code = code; hide(this, secret) }
 }
 
 // ── what is installed ───────────────────────────────────────────────────────
@@ -50,7 +54,7 @@ export function state() {
       const value = told.version !== VERSION ? no('The room is of another version than the server. The setup has to run once more.')
         : !told.ready ? no(told.why || 'The setup of the room is not finished.')
           : Date.now() - looked > OLD ? no('The walls of the room have not been renewed for 90 days, so nothing runs in it. "judge-setup.sh renew" does that.')
-          : { ok: true, why: null, languages, startMs: told.startMs || {}, mode: told.mode, socket: told.socket, gvisor: told.gvisor, at: told.at, looked }
+          : hide({ ok: true, why: null, languages, startMs: told.startMs || {}, mode: told.mode, gvisor: told.gvisor, at: told.at, looked }, { socket: told.socket })
       kept = { path, at, looked: Date.now(), value }
       return value
     } catch (e) { if (e.code !== 'ENOENT') return no('What the setup wrote down cannot be read.') }
@@ -137,7 +141,7 @@ async function openRaw({ socket, v, files, signal, flags, talk, pin = true }) {
   } catch (e) { stop(); throw e }
 }
 
-const BROKEN = { end: 'broken', code: null, signal: null, cpuMs: 0, wallMs: 0, totalCpuMs: 0, memory: 0, stderr: '' }
+const broken = (detail, more = {}) => hide({ end: 'broken', code: null, signal: null, cpuMs: 0, wallMs: 0, totalCpuMs: 0, memory: 0, stderr: '', ...more }, { detail })
 
 class Room {
   constructor(wire, v, signal, stop, ready) {
@@ -154,11 +158,11 @@ class Room {
   async compile({ timeMs, memory } = {}) {
     const job = commandsOf(this.v).compile
     if (!job) return { ok: true, ms: 0, cpuMs: 0, memory: 0, text: '', end: 'exit' }
-    if (this.closed || this.broken || this.proc) return { ...BROKEN, ok: false, ms: 0, text: '', why: this.broken || 'The room is closed or busy.' }
+    if (this.closed || this.broken || this.proc) return broken(this.broken || 'The room is closed or busy.', { ok: false, ms: 0, text: '' })
     if (timeMs) { job.cpuMs = number(timeMs, 100, 60000, 'The time'); job.wallMs = job.cpuMs * 3 }
     if (memory) job.memory = number(memory, 64, 1400, 'The memory')
     const how = await new Promise((yes) => {
-      this.waits = (why) => yes({ ...BROKEN, why })
+      this.waits = (why) => yes(broken(why))
       this.wire.on.C = (x) => { this.waits = null; yes(x) }
       this.proc = { kill: () => this.wire.send('k') }
       if (this.signal?.aborted) this.proc.kill()
@@ -167,7 +171,7 @@ class Room {
     this.proc = null
     const said = [how.text, how.stderr].map((x) => Buffer.from(x || '', 'base64').toString('utf8')).filter(Boolean).join('\n')
     this.compiled = how.end === 'exit' && how.code === 0
-    return { ok: this.compiled, ms: how.wallMs, cpuMs: how.cpuMs, memory: how.memory, text: clean(said), end: this.signal?.aborted && how.end !== 'broken' ? 'stopped' : how.end, code: how.code ?? null, signal: how.signal ?? null, ...(how.why ? { why: how.why } : {}) }
+    return hide({ ok: this.compiled, ms: how.wallMs, cpuMs: how.cpuMs, memory: how.memory, text: clean(said), end: this.signal?.aborted && how.end !== 'broken' ? 'stopped' : how.end, code: how.code ?? null, signal: how.signal ?? null }, { detail: how.detail ?? how.why })
   }
 
   /** Starts the program. Limits are those of the task; what a virtual machine needs for itself is added here. */
@@ -198,17 +202,17 @@ class Proc {
         for (const list of Object.values(this.asked)) for (const w of list.splice(0)) w({ cpuMs: x.cpuMs, wallMs: x.wallMs, memory: x.memory })
         yes(x)
       }
-      room.waits = (why) => finish({ ...BROKEN, why })
+      room.waits = (why) => finish(broken(why))
       on.d = (x) => {
         const stderr = Buffer.from(x.stderr, 'base64').toString('utf8')
         // A language that hits its own wall says so and ends by itself. That is no crash, its memory was full.
         const full = (x.end === 'exit' && x.code !== 0 || x.end === 'signal') && room.v.lang.full?.test(stderr)
-        finish({ end: full ? 'memory' : x.end, code: x.code, signal: x.signal, cpuMs: x.cpuMs, wallMs: x.wallMs, totalCpuMs: x.totalCpuMs, memory: Math.min(x.memory, limit), stderr: clean(stderr), stderrCut: x.stderrCut, rss: x.rss, ...(x.why ? { why: x.why } : {}) })
+        finish(hide({ end: full ? 'memory' : x.end, code: x.code, signal: x.signal, cpuMs: x.cpuMs, wallMs: x.wallMs, totalCpuMs: x.totalCpuMs, memory: Math.min(x.memory, limit), stderr: clean(stderr), stderrCut: x.stderrCut, rss: x.rss }, { detail: x.why }))
       }
       on.w = (piece) => { try { onOut?.(piece) } catch { /* the fault of the listener is not the program's */ } }
       on.a = (n) => { this.taken += n.readUInt32BE(0); while (this.queue.length && this.queue[0].until <= this.taken) this.queue.shift().yes() }
       for (const k of ['L', 'U']) on[k] = (x) => this.asked[k].shift()?.({ cpuMs: x.cpuMs, wallMs: x.wallMs, memory: Math.min(x.memory, limit) })
-      if (room.closed || room.broken || !room.compiled) { finish({ ...BROKEN, why: room.broken || (room.closed ? 'The room is closed.' : 'Nothing is compiled.') }); return }
+      if (room.closed || room.broken || !room.compiled) { finish(broken(room.broken || (room.closed ? 'The room is closed.' : 'Nothing is compiled.'))); return }
       this.wire.send('s', job)
       if (room.signal?.aborted) this.kill()
     })
@@ -253,7 +257,7 @@ export async function check() {
     const room = await openRaw({ socket: now.socket, v: findVersion(lang, versions[0]), files: {} })
     await room.close()
     return { ok: true, missing: [], walls: room.ready.walls, mode: now.mode }
-  } catch (e) { return { ok: false, missing: [{ wall: 'room', why: e.message, detail: e.detail }] } }
+  } catch (e) { return { ok: false, missing: [hide({ wall: 'room', why: e.message }, { detail: e.detail })] } }
 }
 
 /** Nothing to sweep: a room hangs on the connection to the process that opened it. Here so that nobody has to know that. */
