@@ -5,7 +5,7 @@
 import logger from '../../helpers/logger.js';
 import { LIMITS, PIECES } from './config.js';
 import { Curves } from './curves.js';
-import { ENDS } from './errors.js';
+import { ENDS, endOf } from './errors.js';
 import { Log, lastLines } from './facts.js';
 import { addTime, roomLeft, timeLeft } from './limits.js';
 import { headAndRest } from './pack.js';
@@ -36,7 +36,7 @@ export function close(run, { status, code = null, note: why = null, early = null
   });
   lastLines(diary, log, { status, ms, code: code ?? early, tested, saved: state && !notKept ? state.bytes : 0 });
   const line = q.runById.get({ id: run.id }), shown = showRun(line, { modelId: modelIdOf(line) });
-  if (status === 'failed') note(diary, 'run.failed', { run: shown, code, message: why ?? ENDS[code] ?? ENDS.FAILED });
+  if (status === 'failed') note(diary, 'run.failed', { run: shown, code, message: why ?? endOf(code, run.lane) });
   else note(diary, `run.${status}`, { run: shown, result: result ? JSON.parse(result) : null, ...(notKept && { notKept }) });
   q.setBytes.run({ id: run.id, bytes: sizeOf(run.id) });               // the last event has the result once more
   afterRun(run.owner);
