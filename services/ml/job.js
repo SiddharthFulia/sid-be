@@ -17,6 +17,7 @@ import { note, quietFor, say } from './stream.js';
 import { asJson } from './thin.js';
 
 const day = (at = Date.now()) => new Date(at).toISOString().slice(0, 10);
+const AGAIN = 100;                                                     // ms. So long the slot of a line that is known to be slow waits for the next piece
 const PAUSES = new Set(['late', 'away', 'visitor', 'time', 'card']);
 
 /** The last line of a run, from wherever it ends. Everything a visitor may still ask for is in place before the event goes out. state: { id, bytes } of the trained model, which is written already. log: of its turn (facts.js). tested: on so many rows. */
@@ -100,6 +101,7 @@ export class Job {
     const now = this.window.next === k ? this.window.take() : null;
     if (now) { this.came(now.ours); return Promise.resolve(this.hold(k, now.pack)); }
     this.waitingSince ??= Date.now();
+    if (this.lane.slow.has(this.run.id)) { clearTimeout(this.lookTimer); this.lookTimer = setTimeout(() => { if (!this.ended) this.lookAtWait(Date.now()); }, AGAIN + 5); }
     return new Promise((resolve) => {
       const timer = Number.isFinite(ms) ? setTimeout(() => answer(undefined), ms) : null;
       const answer = (pack) => { clearTimeout(timer); if (this.asking === answer) this.asking = null; resolve(pack); };
@@ -128,11 +130,11 @@ export class Job {
   /**
    * A line that is slower than the training: the slot waits more than it works. Then somebody else has it while the next pieces
    * come, and this run goes on as soon as its window is full. What it has sent stays, and it keeps its turn. The next times it
-   * is known already: then the slot is given back as soon as the window is empty.
+   * is known already: then the slot is given back as soon as the window is empty, and next() doesn't wait for the beat to see it.
    */
   isSlow(now) {
     const waits = this.waits(now), waited = this.waited + waits, kept = this.byUs + now - this.waitingSince - waits, known = this.lane.slow.has(this.run.id);
-    return (known ? waits > PIECES.slowMs / 10 : waited > PIECES.slowMs && waited > (now - this.since - kept) / 2) && this.lane.rest(this.run) > PIECES.slowMs && this.lane.othersReady();
+    return (known ? waits >= AGAIN : waited > PIECES.slowMs && waited > (now - this.since - kept) / 2) && this.lane.rest(this.run) > PIECES.slowMs && this.lane.othersReady();
   }
   /** Something came into the window or went out of it. */
   moved() {
@@ -158,6 +160,16 @@ export class Job {
   }
   sliceIsOver() { return this.file && this.lane.sliceIsOver(this.run, Date.now() - this.since) && this.lane.othersReady(); }
 
+  /** Does the slot wait too long for the next piece? */
+  lookAtWait(now) {
+    if (!this.waitingSince || this.leaving) return;
+    const waits = this.waits(now), comes = this.window.arriving();
+    // While a piece is visibly arriving and nobody else could go, there is nothing to win by letting go.
+    if (waits > PIECES.lateMs && !comes) this.leave('late');
+    else if (waits > PIECES.awayMs && !comes && quietFor(this.run.id, this.since) > PIECES.awayMs) this.leave('away');
+    else if (waits > PIECES.lateMs ? this.lane.othersReady() : this.isSlow(now)) this.leave('slow');
+  }
+
   // ── Looked at every second ──
 
   beat() {
@@ -165,13 +177,7 @@ export class Job {
     const now = Date.now();
     if (this.file) {
       if (this.window.want().length && now - this.feedAt > PIECES.feedMs) this.feed();
-      if (this.waitingSince && !this.leaving) {
-        const waits = this.waits(now), comes = this.window.arriving();
-        // While a piece is visibly arriving and nobody else could go, there is nothing to win by letting go.
-        if (waits > PIECES.lateMs && !comes) this.leave('late');
-        else if (waits > PIECES.awayMs && !comes && quietFor(this.run.id, this.since) > PIECES.awayMs) this.leave('away');
-        else if (waits > PIECES.lateMs ? this.lane.othersReady() : this.isSlow(now)) this.leave('slow');
-      }
+      this.lookAtWait(now);
       if (!this.leaving && timeLeft(this.run.owner, this.lane.name) <= (now - this.since) / 1000) this.leave('time');
     }
     this.hand?.beat?.(now);
@@ -217,7 +223,7 @@ export class Job {
     if (counts) addTime(this.run.owner, this.run.ipHash, this.lane.name, (Date.now() - this.since) / 1000);
     this.ended = true;
     this.before = ms;
-    clearImmediate(this.soon);
+    clearImmediate(this.soon); clearTimeout(this.lookTimer);
     if (this.asking) this.asking(null);
     this.hand?.kill?.();
     return true;
