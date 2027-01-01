@@ -17,6 +17,10 @@ const hasFfmpeg = spawnSync('ffmpeg', ['-version']).status === 0 && spawnSync('f
 before(async () => { stack = await startStack(); api = stack.base.replace('/swarm', ''); root = api.replace('/api', ''); });
 after(async () => { await stack.close(); fs.rmSync(dir, { recursive: true, force: true }); });
 
+// A new connection each time. ffmpeg holds up this process for seconds, meanwhile the server closes a connection that was
+// kept, and the next question on it would fail ("fetch failed").
+const fetch = (url, { headers, ...rest } = {}) => globalThis.fetch(url, { ...rest, headers: { ...headers, connection: 'close' } });
+
 const post = async (url, body, headers = {}) => { const r = await fetch(api + url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) }); return { ...await r.json(), status: r.status }; };
 const upload = async (headers) => {
   const form = new FormData(); form.append('video', new Blob(['not really a film']), 'a.mp4'); form.append('title', 'Mine');
