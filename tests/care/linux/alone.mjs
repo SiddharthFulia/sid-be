@@ -57,7 +57,7 @@ await run([
     // SQLite keeps two more files beside a database that is open. Where nobody has it open, they have to be made first.
     const start = (what) => {
       fill(); const files = root(`ls ${APP}/data | grep -F sid.db | tr '\\n' ' '`).out.trim();
-      const r = user(`cd ~/sid-be && PORT=4055 timeout -s TERM 15 node server.js > ${SHM}/start.log 2>&1; echo "ended with $?"; grep -nE 'SQLITE|ENOSPC|code:' ${SHM}/start.log | head -n 8 | cut -c1-260; echo ...; head -n 25 ${SHM}/start.log | cut -c1-260`, { ms: 40_000 });
+      const r = user(`cd ~/sid-be && ROOMS=off PORT=4055 timeout -k 5 -s TERM 15 node server.js > ${SHM}/start.log 2>&1; echo "ended with $?"; grep -nE 'SQLITE|ENOSPC|code:' ${SHM}/start.log | head -n 8 | cut -c1-260; echo ...; head -n 25 ${SHM}/start.log | cut -c1-260`, { ms: 40_000 });
       say(`${what}, ${freeBytes()} bytes free, there are ${files}:`, r.out);
     };
     start('beside the one that runs'); say(words());
