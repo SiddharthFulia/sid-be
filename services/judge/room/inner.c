@@ -5,7 +5,7 @@
 // Orders come on FD 3, one line each, some followed by bytes; answers go out on FD 4.
 //   put <name> <mode> <size>\n<bytes>                 a file into /box
 //   seal                                              from now on /box belongs to root, programs only read it
-//   run <slot> <uid> <processes> <filebytes> <argc> <size>\n<argc strings, then the environment, each ended by 0>
+//   run <slot> <uid> <processes> <filebytes> <stackbytes> <argc> <size>\n<argc strings, then the environment, each ended by 0>
 //                                                     input, output and messages are the FDs 10+3*slot .. 12+3*slot
 //   kill                                              ends the program with everything it started
 //   pack                                              every file of /box: "file <name> <mode> <size>\n<bytes>", then "packed"
@@ -83,8 +83,8 @@ static pid_t reap(int *st, int how) { struct rusage u; pid_t g = wait4(-1, st, h
 static void clear_all(void) { for (;;) { kill(-1, SIGKILL); int any = 0; while (reap(0, WNOHANG) > 0) any = 1; if (!any && reap(0, 0) < 0 && errno == ECHILD) return; } }
 
 static void run(char *head) {
-  int slot, uid, procs, argc; long long fsize; size_t size;
-  if (sscanf(head, "%d %d %d %lld %d %zu", &slot, &uid, &procs, &fsize, &argc, &size) != 6 || argc < 1 || argc > 200 || size > 200000) _exit(8);
+  int slot, uid, procs, argc; long long fsize, stack; size_t size;
+  if (sscanf(head, "%d %d %d %lld %lld %d %zu", &slot, &uid, &procs, &fsize, &stack, &argc, &size) != 7 || argc < 1 || argc > 200 || size > 200000) _exit(8);
   char *block = malloc(size + 1); bytes(block, size); block[size] = 0;
   char *argv[201], *envp[101]; int n = 0, e = 0; char *p = block;
   for (; n < argc; n++) { argv[n] = p; p += strlen(p) + 1; }
@@ -100,7 +100,7 @@ static void run(char *head) {
     if (close_range(3, ~0u, 0)) for (int i = 3; i < 1024; i++) close(i);
     setsid();
     limit(RLIMIT_CORE, 0); limit(RLIMIT_NOFILE, 256); limit(RLIMIT_FSIZE, fsize); limit(RLIMIT_NPROC, procs);
-    limit(RLIMIT_STACK, RLIM_INFINITY); limit(RLIMIT_MEMLOCK, 0);
+    limit(RLIMIT_STACK, stack); limit(RLIMIT_MEMLOCK, 0);
     signal(SIGPIPE, SIG_DFL); umask(022);
     if (chdir("/box")) _exit(126);
     prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
