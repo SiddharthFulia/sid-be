@@ -51,7 +51,7 @@ function managementBaseUrl(p) {
 
 /**
  * List every queue on the broker. Returns array of
- * { name, messageCount, consumerCount, memory, state } (extra fields
+ * { name, messageCount, ready, unacked, consumerCount, state } (extra fields
  * dropped so callers don't accidentally rely on management-plugin-specific
  * shapes).
  *
@@ -86,6 +86,8 @@ export async function listAllQueues({ force = false } = {}) {
     const queues = raw.map((q) => ({
       name:          String(q.name || ''),
       messageCount:  Number(q.messages ?? q.message_count ?? 0),
+      ready:         Number(q.messages_ready ?? 0),
+      unacked:       Number(q.messages_unacknowledged ?? 0),
       consumerCount: Number(q.consumers ?? q.consumer_count ?? 0),
       state:         String(q.state || ''),
     }));
