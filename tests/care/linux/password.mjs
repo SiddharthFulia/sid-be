@@ -31,7 +31,7 @@ await run([
     const env = environments(); check(Object.values(env).every((e) => !e.secret), 'no secret in the surroundings');
     release('B');
     await job('deploy'); check((await healthy())?.json.message === 'B', 'a new version runs');
-    const logins = () => root('grep "sudo.*ubuntu" /var/log/auth.log').out.split('\n').filter(Boolean);
+    const logins = () => root('grep "sudo.*ubuntu.*COMMAND=" /var/log/auth.log').out.split('\n').filter(Boolean);
     let lines = logins().length; for (let i = 0, quiet = 0; i < 30 && quiet < 3; i += 1) { await sleep(1000); const now = logins().length; quiet = now === lines ? quiet + 1 : 0; lines = now; }      // what came before is written by then
     for (let i = 0; i < 20; i += 1) await look();
     await sleep(1000);
