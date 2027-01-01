@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { _openRaw, state } from '../../../services/judge/room.js'
 import { findVersion } from '../../../services/judge/languages.js'
 import { once } from './help.mjs'
-import { PROGRAMS } from './programs.mjs'
+import { PROGRAMS, ROUNDS } from './programs.mjs'
 
 const home = process.env.JUDGE_HOME || (existsSync('/opt/sid-judge/mode') ? '/opt/sid-judge' : join(homedir(), '.sid-judge')), note = join(home, 'measure')
 if (existsSync(note)) { console.log('A measurement before this one was cut off and left its note behind. It is taken away.'); rmSync(note) }
@@ -102,12 +102,16 @@ if (server) {
   site.kill(); process.exit()
 }
 
+const thousands = `sum\n${Array.from({ length: 1e5 }, (_, i) => Array.from({ length: 10 }, (_, k) => (i * 10 + k) * 7919 % 1000003).join(' ')).join('\n')}\n`
 say('where the time of the C++ compiler goes (middle of three, ms on the clock)')
-for (const [name, change] of [['as it is', (x) => x], ['with -H: which headers it reads', (x) => [...x, '-H', '-Winvalid-pch']], ['does not link', (x) => [...x, '-c']], ['only reads it', (x) => [...x, '-fsyntax-only']], ['without the optimizer, nor the prepared header', (x) => x.map((w) => w === '-O2' ? '-O0' : w)], ['less optimizer, so without the prepared header', (x) => x.map((w) => w === '-O2' ? '-O1' : w)], ['not static, so less to link', (x) => x.filter((w) => w !== '-static')]]) {
-  const found = findVersion('cpp'), v = { ...found, compile: change(found.compile), base: there.base[`cpp/${found.id}`] }, all = []
-  for (let i = 0; i < 3; i++) { const room = await _openRaw({ socket: there.socket, v, files: { 'main.cpp': PROGRAMS.cpp }, flags: [] }); all.push(await room.compile()); await room.close() }
-  const a = all.map((m) => m.ms).sort((x, y) => x - y), said = all[0].text.split('\n').filter((l) => /^[!x] |gch/.test(l)).slice(0, 3).join(' | ')
-  console.log(`  ${name.padEnd(48)} ${a[1].toFixed(0)} ms, ${mb(all[0].memory)} MB ${all[0].end} ${all[0].code ?? ''} ${said}`)
+for (const [name, change] of [['as it is', (x) => x], ['with -H: which headers it reads', (x) => [...x, '-H', '-Winvalid-pch']], ['does not link', (x) => [...x, '-c']], ['only reads it', (x) => [...x, '-fsyntax-only']], ['without the optimizer, nor the prepared header', (x) => x.map((w) => w === '-O2' ? '-O0' : w)], ['less optimizer, so without the prepared header', (x) => x.map((w) => w === '-O2' ? '-O1' : w)], ['static, so more to link', (x) => [...x, '-static']]]) {
+  const found = findVersion('cpp'), v = { ...found, compile: change(found.compile), base: there.base[`cpp/${found.id}`] }, all = [], starts = [], counts = [], reads = []
+  for (let i = 0; i < 3; i++) { const room = await _openRaw({ socket: there.socket, v, files: { 'main.cpp': PROGRAMS.cpp }, flags: [] }); const made = await room.compile(); all.push(made)
+    // And what the program costs that came out of it: each start, a long count, a large input.
+    if (made.ok && ['as it is', 'static, so more to link'].includes(name)) { for (let k = 0; k < 7; k++) starts.push((await once(room, { input: 'hello\n' })).how.cpuMs); counts.push((await once(room, { input: `compute ${ROUNDS.cpp}\n`, cpuMs: 20000, wallMs: 40000 })).how.cpuMs); reads.push((await once(room, { input: thousands, cpuMs: 20000, wallMs: 40000 })).how.cpuMs) }
+    await room.close() }
+  const a = all.map((m) => m.ms).sort((x, y) => x - y), cost = starts.length ? `a start ${stat(starts)} ms, a count ${stat(counts)} ms, a large input ${stat(reads)} ms` : '', said = all[0].text.split('\n').filter((l) => /^[!x] |gch/.test(l)).slice(0, 3).join(' | ')
+  console.log(`  ${name.padEnd(48)} ${a[1].toFixed(0)} ms, ${mb(all[0].memory)} MB ${all[0].end} ${all[0].code ?? ''} ${cost} ${said}`)
 }
 
 say('memory: what the program takes, and what is measured (the kernel of the server / the program itself)')
