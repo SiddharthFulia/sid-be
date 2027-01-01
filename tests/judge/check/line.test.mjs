@@ -11,7 +11,8 @@ import { fileURLToPath } from 'node:url';
 import '../../ownFolder.mjs';
 import { KEEP } from '../../../services/judge/config.js';
 import * as code from '../code.mjs';
-import { sleep, startStack } from '../stack.mjs';
+import { kill, sleep, startStack } from '../stack.mjs';
+import { WANTS } from './wants.mjs';
 
 const KB = 1024, MB = 1024 * KB, REAL = process.env.JUDGE_CHECK_ROOM === 'real', LINUX = process.platform === 'linux';
 const here = path.dirname(fileURLToPath(import.meta.url)), beside = (name) => path.join(here, name);
@@ -252,5 +253,37 @@ test('one address with long programs and a full line, and others with short ones
     assert.ok(c.gives.six.turns <= 1 && c.gives.six.last < 2 * LONG + 8000, JSON.stringify(c.gives));
     assert.ok(c.gives.one.last < 2 * LONG + 2000, JSON.stringify(c.gives));
     for (const { me, id } of runs) await me.call('DELETE', `/runs/${id}`);
+  } finally { await finish(); }
+});
+
+// Without the real room nothing is built, and the same with a room of straw stands in live.test.mjs.
+test('what was built for a visitor starts again only for them, and as it was built', { skip: !REAL, timeout: 10 * 60_000 }, async (t) => {
+  await begin({ JUDGE_KEEP_BUILT: '1' });
+  try {
+    for (const [lang, text] of Object.entries(WANTS)) {
+      const me = stack.person(), other = stack.person();
+      let n = 0, id;
+      // Another input each time: the result of one before is not given again. → ms of the compiler, null when nothing was compiled
+      const ms = async (who, code = text) => {
+        ({ id } = await who.post({ lang, code, tests: [{ input: String(n++) }] }));
+        const events = await who.watch(id), end = events.find((e) => e.type === 'done');
+        assert.equal(events.find((e) => e.type === 'test')?.output, 'may 1, changed 0\n', JSON.stringify(end ?? events).slice(0, 800));
+        return end.compileMs;
+      };
+      const first = await ms(me);
+      assert.equal(typeof first, 'number');
+      for (let i = 0; i < 2; i++) assert.equal(await ms(me), null, 'the same visitor with the same text');
+      assert.equal(typeof await ms(other), 'number', 'somebody else with the same text');
+      assert.equal(await ms(other), null);
+      assert.equal(typeof await ms(me, `${lang === 'python' ? '#' : '//'} one line more\n${text}`), 'number', 'another text');
+      stack.api.send({ forget: id });
+      await stack.until('deleted', () => !stack.ask('SELECT id FROM runs WHERE id = ?', id).length);
+      assert.equal(typeof await ms(me), 'number', 'after everything of them was deleted');
+      assert.equal(await ms(other), null, 'and nothing of somebody else');
+      await kill(stack.judge);
+      await stack.startJudge();
+      assert.equal(typeof await ms(me), 'number', 'after the judge was ended by force');
+      say(t, `${lang}: compiled in ${first} ms, and started again without that`);
+    }
   } finally { await finish(); }
 });
