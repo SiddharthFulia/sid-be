@@ -25,13 +25,14 @@ import { spawn } from 'child_process';
 import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import fs from 'fs';
+import fs from 'fs/promises';
 
-import { listTables } from '../../admin/dbExplorer.js';
+import { tablesWithActivity } from '../../admin/dbExplorer.js';
+import { owning } from '../../database/threads.js';
 import { listAllQueues } from '../../rabbitmq/managementApi.js';
 import { getRegisteredCrons } from '../../../master_cron_server.js';
 import { API_CATALOG, countByCategory } from '../../apiCatalog/index.js';
-import { summarizeEndpoints, totalsForWindow } from '../../metrics/apiMetrics.js';
+import { flushMetrics } from '../../metrics/apiMetrics.js';
 
 // Groq model catalog — hardcoded because it's part of the Oracle's answers,
 // not a live discovery. Update alongside services/groq.js when Groq rotates
@@ -61,18 +62,21 @@ export async function buildSystemContext(opts = {}) {
   const startedAt = new Date().toISOString();
   const t0 = Date.now();
 
-  // Fire the async collectors in parallel — the DB / cron / uptime / env
-  // ones are sync and tiny, but pm2 + rabbit take a network hop each.
+  // Fire the async collectors in parallel — the cron / uptime / env ones
+  // are sync and tiny, pm2 + rabbit take a network hop each, and a thread
+  // asks the database.
   const [
     tablesRes,
     queuesRes,
     pm2Res,
     routesRes,
+    metricsRes,
   ] = await Promise.allSettled([
     collectTables(),
     collectQueues(),
     collectPm2Processes(),
     collectRoutes(),
+    collectApiMetrics(),
   ]);
 
   const bundle = {
@@ -91,7 +95,7 @@ export async function buildSystemContext(opts = {}) {
     envVarNames:   collectEnvVarNames(),
     groqModels:    GROQ_MODEL_CATALOG,
     apiCatalog:    collectApiCatalog(),
-    apiMetrics:    collectApiMetrics(),
+    apiMetrics:    settled(metricsRes, { totals: {}, endpoints: [], count: 0, error: 'collector crashed' }),
   };
 
   bundle.assembleMs = Date.now() - t0;
@@ -143,52 +147,11 @@ function collectHostInfo() {
 }
 
 // SQLite tables: name + column count + row count + last updated_at (if the
-// table has one). Reuses dbExplorer.listTables() which already caches the
-// schema for 30s and enforces the read-only connection.
+// table has one). services/admin/dbTables.js, in a thread, with its schema
+// cached for 30s and its read-only connection.
 async function collectTables() {
   try {
-    const raw = listTables();
-    // Best-effort "last activity" via updatedAt or createdAt column. We open
-    // no new DB connection — the readonly one inside dbExplorer already ran
-    // the COUNT(*) during listTables(). For the max(updatedAt) column we
-    // reach for the ro handle indirectly via dbExplorer's exports; simpler
-    // to just import the main db and prepare a MAX() per table here since
-    // we want to keep this collector self-contained.
-    const { db } = await import('../../aiVideo/db.js');
-    const tables = raw.map(t => {
-      let lastUpdatedAt = null;
-      let updatedCol    = null;
-      // Prefer updatedAt, fall back to createdAt. Some tables (e.g. games_scores)
-      // only ever grow, so createdAt is the meaningful "last activity".
-      for (const candidate of ['updatedAt', 'createdAt', 'completedAt']) {
-        if (t.columns.some(c => c.name === candidate)) {
-          updatedCol = candidate;
-          break;
-        }
-      }
-      // Without an index this reads the whole table, and nobody else is answered
-      // meanwhile, so the large ones go without. The progress of the players can be a
-      // gigabyte in a few thousand rows.
-      if (updatedCol && t.rowCount <= 100_000 && t.name !== 'player_saves') {
-        try {
-          const row = db.prepare(
-            `SELECT MAX(${quoteIdent(updatedCol)}) AS lastAt FROM ${quoteIdent(t.name)}`,
-          ).get();
-          lastUpdatedAt = row?.lastAt || null;
-        } catch {
-          // Column missing on this DB file, or table is a virtual/FTS
-          // shadow — skip.
-        }
-      }
-      return {
-        name:          t.name,
-        rowCount:      t.rowCount,
-        columnCount:   t.columns.length,
-        columns:       t.columns.map(c => c.name),        // names only, no sample data
-        lastActivity:  lastUpdatedAt,
-        lastActivityColumn: updatedCol,
-      };
-    });
+    const tables = await tablesWithActivity();
     return { tables, count: tables.length };
   } catch (err) {
     return { tables: [], count: 0, error: err.message };
@@ -269,13 +232,15 @@ function collectCrons() {
 //
 // Every path is prefixed with '/api' because routes/index.js mounts under
 // '/api' in app.js.
+let _routes = null;           // the files don't change while the server runs
 async function collectRoutes() {
+  if (_routes) return _routes;
   try {
     const routes = [];
-    const files = walkJsFiles(ROUTES_DIR);
+    const files = await walkJsFiles(ROUTES_DIR);
     for (const file of files) {
       try {
-        const content = fs.readFileSync(file, 'utf-8');
+        const content = await fs.readFile(file, 'utf-8');
         // Match `router.get('/path'` | `router.post('/path'` | etc.
         // Ignores middleware-only mounts (router.use).
         const re = /\brouter\.(get|post|put|patch|delete|head|options)\s*\(\s*['"`]([^'"`]+)['"`]/g;
@@ -301,7 +266,7 @@ async function collectRoutes() {
       unique.push(r);
     }
     unique.sort((a, b) => a.path.localeCompare(b.path) || a.method.localeCompare(b.method));
-    return { routes: unique, count: unique.length };
+    return (_routes = { routes: unique, count: unique.length });
   } catch (err) {
     return { routes: [], count: 0, error: err.message };
   }
@@ -354,15 +319,10 @@ function collectApiCatalog() {
 // in services/metrics/apiMetrics.js). Top-25 endpoints by call count so
 // the JSON fits inside Groq's free-tier context ceiling — the FE
 // dashboard uses `/api/admin/api-usage` directly for the full list.
-function collectApiMetrics() {
+async function collectApiMetrics() {
   try {
-    const endpoints = summarizeEndpoints({ hours24: 24, hours7d: 24 * 7 }).slice(0, 25);
-    return {
-      window_hours: 24,
-      totals:       totalsForWindow(24),
-      endpoints,
-      count:        endpoints.length,
-    };
+    await flushMetrics();
+    return await owning.run('usage', ['busiest']);
   } catch (err) {
     return { totals: {}, endpoints: [], count: 0, error: err.message };
   }
@@ -381,22 +341,18 @@ function collectEnvVarNames() {
 
 // ── Helpers ────────────────────────────────────────────────────
 
-function quoteIdent(name) {
-  return `"${String(name).replace(/"/g, '""')}"`;
-}
-
-function walkJsFiles(dir) {
+async function walkJsFiles(dir) {
   const out = [];
   let entries;
   try {
-    entries = fs.readdirSync(dir, { withFileTypes: true });
+    entries = await fs.readdir(dir, { withFileTypes: true });
   } catch {
     return out;
   }
   for (const ent of entries) {
     const full = path.join(dir, ent.name);
     if (ent.isDirectory()) {
-      out.push(...walkJsFiles(full));
+      out.push(...await walkJsFiles(full));
     } else if (ent.isFile() && ent.name.endsWith('.js')) {
       out.push(full);
     }

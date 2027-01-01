@@ -13,6 +13,7 @@ import { LIMITS as CHESS } from '../chess/gameInput.js';
 import { LIMITS as TRAINING } from '../ml/config.js';
 import { LIMITS as CHAT } from '../swarm/config.js';
 import { holdMemory } from './atOnce.js';
+import { readLarge } from './readLarge.js';
 
 const KB = 1024, MB = 1024 * KB;
 /** A file of so many bytes as a data address (base64), and the words that go with it. */
@@ -28,18 +29,19 @@ const camera = { limit: 3 * MB, says: 'That picture is too large. 2 MB is the mo
 const chatDocument = { limit: letters(CHAT.docChars), says: `That document is too long. ${CHAT.docChars.toLocaleString('en-US')} characters are the most.` };
 const chessGame = { limit: letters(CHESS.pgn, 200 * KB), says: `That game is too long. ${CHESS.pgn.toLocaleString('en-US')} characters are the most.` };
 
+// `files`: what is long in it is a file as a data address. The controller gets it unpacked (readLarge.js).
 export const LARGE = {
-  'POST /ai-video/upload-image': picture(25),
-  'POST /image-enhance': picture(8),
+  'POST /ai-video/upload-image': { ...picture(25), files: true },
+  'POST /image-enhance': { ...picture(8), files: true },
   'POST /image-edit': camera,
   'POST /face-analyze': camera,
   'POST /detect-objects': camera,
   'POST /gemini/vision': camera,
-  'POST /lipsync': { limit: MOST, says: 'The portrait and the recording are too large. 37 MB together is the most.', brings: 'files of 37 MB together at most' },
-  'POST /audio': { limit: MOST, says: 'That recording is too large. 37 MB is the most.', brings: 'recordings of 37 MB together at most' },
-  'POST /stt': { limit: asText(25 * MB), says: 'That recording is too large. 25 MB is the most.' },
-  'POST /deepfake/generate': { limit: MOST, says: 'Those files are too large. 37 MB together is the most.', brings: 'files of 37 MB together at most' },
-  'POST /swarm/messages': { limit: asText(CHAT.imageBytes, letters(CHAT.attachments * CHAT.docChars + CHAT.messageChars)), says: 'That message is too large. It can hold a picture of 8 MB and three documents.' },
+  'POST /lipsync': { limit: MOST, says: 'The portrait and the recording are too large. 37 MB together is the most.', brings: 'files of 37 MB together at most', files: true },
+  'POST /audio': { limit: MOST, says: 'That recording is too large. 37 MB is the most.', brings: 'recordings of 37 MB together at most', files: true },
+  'POST /stt': { limit: asText(25 * MB), says: 'That recording is too large. 25 MB is the most.', files: true },
+  'POST /deepfake/generate': { limit: MOST, says: 'Those files are too large. 37 MB together is the most.', brings: 'files of 37 MB together at most', files: true },
+  'POST /swarm/messages': { limit: asText(CHAT.imageBytes, letters(CHAT.attachments * CHAT.docChars + CHAT.messageChars)), says: 'That message is too large. It can hold a picture of 8 MB and three documents.', files: true },
   'POST /swarm/documents': chatDocument,
   'PUT /swarm/documents/:docId': chatDocument,
   'POST /chess/games': chessGame,
@@ -79,14 +81,16 @@ export const smallBodies = [(req, res, next) => (readsItself(req) ? next() : rea
 
 /** The steps of a route in LARGE. `at` is the route as it stands there. */
 export function largeBody(at) {
-  const { limit, says, trusted } = LARGE[at];
-  const [read, refuse] = jsonBody(limit, says, undefined, trusted ? undefined : fewBrackets);
+  const { limit, says, trusted, files } = LARGE[at];
+  const [small, refuse] = jsonBody(limit, says, undefined, trusted ? undefined : fewBrackets);
+  const read = readLarge(small, { limit, files, shape: trusted ? undefined : SHAPE });
   const own = Object.assign((req, res, next) => read(req, res, next), { body: at });
-  return trusted ? [own, refuse] : [holdMemory(limit), own, refuse];
+  return trusted ? [own, refuse] : [holdMemory(limit, { line: true }), own, refuse];
 }
 
 // The PC signs each request in its header, so that is known before the body is read.
-const [readWorkers, sayTooLarge] = jsonBody(MOST, LARGE['PATCH /sentinel/worker/sessions/:id'].says);
+const [readSmaller, sayTooLarge] = jsonBody(MOST, LARGE['PATCH /sentinel/worker/sessions/:id'].says);
+const readWorkers = readLarge(readSmaller, { limit: MOST });
 const fromWorker = (req) => (GPU_WORKER_TOKEN ? isWorker(req) : NODE_ENV !== 'production');
 // What is large of a training comes as bytes (controllers/gpuWorker/ml.js): JSON of that size would be read for half a second, and nobody answered.
 const [readTrainings, sayAsBytes] = jsonBody(TRAINING.workerJson, 'That is too much as JSON. The large part comes as bytes.');

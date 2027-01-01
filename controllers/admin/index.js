@@ -21,7 +21,7 @@ import path from 'path';
 import amqplib from 'amqplib';
 import { success, error } from '../../helpers/res_helper.js';
 import logger from '../../helpers/logger.js';
-import { db } from '../../services/aiVideo/db.js';
+import { ownerLook } from '../../services/database/threads.js';
 import { getAllWorkerStatuses, isWorkerOnline } from '../../services/aiVideo/jobStore.js';
 import { listTables } from '../../services/admin/dbExplorer.js';
 import { listAllQueues } from '../../services/rabbitmq/managementApi.js';
@@ -88,14 +88,13 @@ export const getDbStats = async (_req, res) => {
   try {
     let sizeBytes = 0;
     try {
-      const pageCount = db.pragma('page_count', { simple: true });
-      const pageSize = db.pragma('page_size', { simple: true });
-      sizeBytes = Number(pageCount) * Number(pageSize);
+      const [[{ bytes }]] = await ownerLook(['SELECT page_count * page_size AS bytes FROM pragma_page_count(), pragma_page_size()']);
+      sizeBytes = Number(bytes);
     } catch (e) {
       logger.warn('admin db page_count/page_size failed', e.message);
     }
 
-    const tables = listTables().map(({ name, rowCount }) => ({ name, rows: rowCount }));
+    const tables = (await listTables()).map(({ name, rowCount }) => ({ name, rows: rowCount }));
     return success(res, { sizeBytes, tables, copies: ownerFigures() });
   } catch (err) {
     logger.error('admin getDbStats failed', err.message);
@@ -185,9 +184,8 @@ export const getWorkers = async (_req, res) => {
 // ─── Activity timeseries (per-table daily counts) ───────────────
 // Powers the "Visualize" tab on the /settings dashboard. For each
 // known table that has a `createdAt` column, runs a GROUP BY date()
-// query for the last N days (default 14). Each per-table query is
-// wrapped in its own try/catch so a missing table or missing column
-// doesn't kill the whole response — we just skip it.
+// query for the last N days (default 14). A thread counts, and a missing
+// table or missing column doesn't kill the whole response.
 //
 //   GET /api/admin/activity?days=14
 //
@@ -216,25 +214,16 @@ export const getActivityTimeseries = async (req, res) => {
       'chat_messages',
     ];
 
-    const series = [];
-    for (const table of ACTIVITY_TABLES) {
-      try {
-        const rows = db.prepare(
-          `SELECT date(createdAt) AS day, COUNT(*) AS n
-           FROM ${table}
-           WHERE createdAt >= date('now', '-' || ? || ' days')
-           GROUP BY day
-           ORDER BY day ASC`,
-        ).all(days);
-        const points = (rows || []).map(r => ({
-          day: String(r.day || ''),
-          n:   Number(r.n || 0),
-        })).filter(p => p.day);
-        series.push({ table, points });
-      } catch {
-        // Table missing, or createdAt not present — skip silently.
-      }
-    }
+    // A table that is missing, or has no createdAt, is left out.
+    const counts = await ownerLook(...ACTIVITY_TABLES.map((table) => [
+      `SELECT date(createdAt) AS day, COUNT(*) AS n
+         FROM ${table}
+        WHERE createdAt >= date('now', '-' || ? || ' days')
+        GROUP BY day
+        ORDER BY day ASC`, [days], 'try']));
+    const series = ACTIVITY_TABLES.flatMap((table, i) => (counts[i] ? [{
+      table, points: counts[i].map((r) => ({ day: String(r.day || ''), n: Number(r.n || 0) })).filter((p) => p.day),
+    }] : []));
     return success(res, { days, series });
   } catch (err) {
     logger.error('admin getActivityTimeseries failed', err.message);
@@ -287,6 +276,11 @@ async function walkSize(dirPath) {
   } catch {}
   return { total, files };
 }
+
+const BLOBS = `SELECT COUNT(*) AS count,
+                COALESCE(SUM(LENGTH(glbBlob)), 0) AS total,
+                COALESCE(MAX(LENGTH(glbBlob)), 0) AS max
+           FROM mesh_jobs WHERE glbBlob IS NOT NULL`;
 
 export const getDiskStats = async (_req, res) => {
   try {
@@ -350,21 +344,16 @@ export const getDiskStats = async (_req, res) => {
     // not on disk). Surface their total + count separately so the user
     // sees the cost of the in-DB-storage choice without having to
     // mental-math from the raw sqlite file size.
-    try {
-      const meshAgg = db.prepare(
-        `SELECT COUNT(*) AS n, COALESCE(SUM(LENGTH(glbBlob)), 0) AS total
-           FROM mesh_jobs WHERE glbBlob IS NOT NULL`
-      ).get();
+    const [meshes] = await ownerLook([BLOBS, [], 'try']);
+    if (meshes) {
       buckets.push({
         id: 'mesh_blobs',
         label: 'Mesh GLB BLOBs',
         emoji: '🧊',
         path: 'mesh_jobs.glbBlob',
-        sizeBytes: Number(meshAgg?.total || 0),
-        fileCount: Number(meshAgg?.n || 0),
+        sizeBytes: Number(meshes[0].total),
+        fileCount: Number(meshes[0].count),
       });
-    } catch {
-      // Column doesn't exist yet on older DB files — skip silently.
     }
 
     // Per-domain row counts that the user mentally maps to "size".
@@ -380,15 +369,8 @@ export const getDiskStats = async (_req, res) => {
       { id: 'deepfake_jobs',   label: 'Deepfake jobs',      table: 'deepfake_jobs' },
       { id: 'chat_messages',   label: 'Chat messages',      table: 'chat_messages' },
     ];
-    const domains = [];
-    for (const d of domainTables) {
-      try {
-        const row = db.prepare(`SELECT COUNT(*) AS n FROM ${d.table}`).get();
-        domains.push({ ...d, rows: Number(row?.n || 0) });
-      } catch {
-        // Table missing on older DBs — skip.
-      }
-    }
+    const rows = await ownerLook(...domainTables.map((d) => [`SELECT COUNT(*) AS n FROM ${d.table}`, [], 'try']));
+    const domains = domainTables.flatMap((d, i) => (rows[i] ? [{ ...d, rows: Number(rows[i][0].n) }] : []));
 
     // The mesh files are part of the database file, which is counted already.
     const tracked = buckets.reduce((s, b) => s + (b.id === 'mesh_blobs' ? 0 : b.sizeBytes), 0);
@@ -412,46 +394,23 @@ export const postMeasureDisk = (req, res) => success(res, diskUsage.measure({ ag
 //   - recent   : last 10 rows (jobId / model / status / prompt / bytes
 //                / createdAt) — chunky cols stripped so the payload
 //                stays small even with 100 entries
-export const getMeshStats = (_req, res) => {
+export const getMeshStats = async (_req, res) => {
   try {
-    const statusRows = db.prepare(
-      `SELECT status, COUNT(*) AS n FROM mesh_jobs GROUP BY status`
-    ).all();
-    const byStatus = {};
-    for (const row of statusRows) byStatus[row.status || 'unknown'] = Number(row.n || 0);
-
-    const modelRows = db.prepare(
-      `SELECT model, COUNT(*) AS n FROM mesh_jobs GROUP BY model`
-    ).all();
-    const byModel = {};
-    for (const row of modelRows) byModel[row.model || 'unknown'] = Number(row.n || 0);
-
-    let blob = { count: 0, totalBytes: 0, avgBytes: 0, maxBytes: 0 };
-    try {
-      const blobAgg = db.prepare(
-        `SELECT COUNT(*) AS count,
-                COALESCE(SUM(LENGTH(glbBlob)), 0) AS total,
-                COALESCE(MAX(LENGTH(glbBlob)), 0) AS max
-           FROM mesh_jobs WHERE glbBlob IS NOT NULL`
-      ).get();
-      const count = Number(blobAgg?.count || 0);
-      const total = Number(blobAgg?.total || 0);
-      blob = {
-        count,
-        totalBytes: total,
-        avgBytes:   count ? Math.round(total / count) : 0,
-        maxBytes:   Number(blobAgg?.max || 0),
-      };
-    } catch {
-      // glbBlob column not present yet on older DBs — leave zeros.
-    }
-
-    const recent = db.prepare(
-      `SELECT jobId, model, status, prompt,
+    const [statuses, models, recent, blobs] = await ownerLook(
+      ['SELECT status, COUNT(*) AS n FROM mesh_jobs GROUP BY status'],
+      ['SELECT model, COUNT(*) AS n FROM mesh_jobs GROUP BY model'],
+      [`SELECT jobId, model, status, prompt,
               bytes, meshQuality, textureQuality, polygonTarget,
               createdAt, completedAt
-         FROM mesh_jobs ORDER BY createdAt DESC LIMIT 10`
-    ).all();
+         FROM mesh_jobs ORDER BY createdAt DESC LIMIT 10`],
+      [BLOBS, [], 'try'],
+    );
+    const byStatus = {};
+    for (const row of statuses) byStatus[row.status || 'unknown'] = Number(row.n || 0);
+    const byModel = {};
+    for (const row of models) byModel[row.model || 'unknown'] = Number(row.n || 0);
+    const { count = 0, total = 0, max = 0 } = blobs?.[0] ?? {};
+    const blob = { count, totalBytes: total, avgBytes: count ? Math.round(total / count) : 0, maxBytes: max };
 
     return success(res, { byStatus, byModel, blob, recent });
   } catch (err) {

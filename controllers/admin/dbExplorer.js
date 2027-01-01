@@ -13,9 +13,10 @@
 // services/admin/dbExplorer.js; this file is just the HTTP edge.
 
 import { success, error } from '../../helpers/res_helper.js';
+import { sendBytes } from '../../helpers/asBytes.js';
 import logger from '../../helpers/logger.js';
 import {
-  listTables, browseTable, vetSql, runSelect, askGroqForSql,
+  listTables, browseAnswer, vetSql, runSelect, selectAnswer, askGroqForSql,
 } from '../../services/admin/dbExplorer.js';
 
 // GET /api/admin/db/tables
@@ -25,7 +26,7 @@ import {
 export const getTables = async (req, res) => {
   try {
     const force = String(req.query?.refresh || '').trim() === '1';
-    const tables = listTables({ force });
+    const tables = await listTables({ force });
     return success(res, { tables });
   } catch (err) {
     logger.error('admin db getTables failed', err.message);
@@ -46,8 +47,7 @@ export const getTableRows = async (req, res) => {
     const offset  = parseInt(req.query?.offset, 10);
     const orderBy = String(req.query?.orderBy || '').trim();
     const order   = String(req.query?.order || 'desc').trim();
-    const result  = browseTable(name, { limit, offset, orderBy, order });
-    return success(res, result);
+    return sendBytes(res, await browseAnswer(name, { limit, offset, orderBy, order }));
   } catch (err) {
     const status = err.status || 500;
     if (status >= 500) logger.error('admin db getTableRows failed', err.message);
@@ -65,8 +65,7 @@ export const postQuery = async (req, res) => {
     if (!vet.ok) {
       return error(res, vet.reason, 400, { sql });
     }
-    const out = runSelect(vet.sql);
-    return success(res, out);
+    return sendBytes(res, await selectAnswer(vet.sql));
   } catch (err) {
     const status = err.status || 500;
     if (status >= 500) logger.error('admin db postQuery failed', err.message);
@@ -118,7 +117,7 @@ export const postAsk = async (req, res) => {
 
     let runResult;
     try {
-      runResult = runSelect(vet.sql);
+      runResult = await runSelect(vet.sql);
     } catch (e) {
       // SQL parsed past our vetting but SQLite rejected it (e.g. unknown
       // column). Surface the engine error to the user as a 400 alongside

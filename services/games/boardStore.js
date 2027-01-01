@@ -12,6 +12,7 @@
 import crypto from 'crypto';
 import { db } from '../aiVideo/db.js';
 import logger from '../../helpers/logger.js';
+import { ownerLook } from '../database/threads.js';
 import { assertRoom } from '../diskRoom.js';
 
 export class BoardError extends Error {
@@ -79,7 +80,7 @@ export const SQL = {
   ownerGameNew: `SELECT ${OWNER_COLUMNS} ${FROM} WHERE l.game = @game ORDER BY l.updatedAt DESC LIMIT @limit OFFSET @offset`,
   ownerListBest: `SELECT ${OWNER_COLUMNS} ${FROM} WHERE ${LIST} ORDER BY l.bestRank, l.bestAt LIMIT @limit OFFSET @offset`,
   ownerLists: `SELECT difficulty, level, kind, COUNT(*) AS lines, MIN(bestRank) AS top FROM scoreboard_lines l WHERE l.game = @game GROUP BY difficulty, level, kind`,
-  ownerWeek: `SELECT COUNT(*) FROM scoreboard_lines l WHERE ${SPANS.week.where}`,
+  ownerWeek: `SELECT COUNT(*) AS lines FROM scoreboard_lines l WHERE ${SPANS.week.where}`,
 };
 for (const [span, s] of Object.entries(SPANS)) {
   SQL[`top:${span}`] = `SELECT l.playerId, l.figure, p.number, l.${s.value} AS value, l.${s.seconds} AS seconds, l.${s.at} AS at ${FROM} WHERE ${s.where} ORDER BY l.${s.rank}, l.${s.at} LIMIT ${SHOWN}`;
@@ -92,7 +93,7 @@ let q = null;
 try {
   db.exec(SCHEMA);
   q = Object.fromEntries(Object.entries(SQL).map(([name, sql]) => [name, db.prepare(sql)]));
-  for (const name of Object.keys(q)) if (/^(count|before):|^ownerWeek$/.test(name)) q[name].pluck();
+  for (const name of Object.keys(q)) if (/^(count|before):/.test(name)) q[name].pluck();
   Object.assign(q, {
     // Neighbours get different numbers: 37 and 90 have no common divisor.
     addPlayer: db.prepare('INSERT INTO scoreboard_players (keyHash, number, createdAt) SELECT @keyHash, 10 + ((COALESCE(MAX(id), 0) + 1) * 37) % 90, @at FROM scoreboard_players'),
@@ -201,19 +202,20 @@ export const removeLine = (id) => {
   }).immediate();
 };
 
-export function listsOf(games, now = Date.now()) {
+// The questions to all lists at once take a while, so a thread reads them.
+export async function listsOf(games, now = Date.now()) {
   need();
   const week = weekOf(now);
-  return games.flatMap((game) => q.ownerLists.all({ game }).map(({ top, ...row }) => {
-    const list = { game, difficulty: row.difficulty, level: row.level, kind: row.kind };
-    return { ...list, lines: row.lines, thisWeek: q.ownerWeek.get({ ...list, week }), best: q.ownerListBest.get({ ...list, limit: 1, offset: 0 }) };
-  }));
+  const found = await ownerLook(...games.map((game) => [SQL.ownerLists, [{ game }]]));
+  const lists = games.flatMap((game, i) => found[i].map(({ difficulty, level, kind, lines }) => ({ list: { game, difficulty, level, kind }, lines })));
+  const more = await ownerLook(...lists.flatMap(({ list }) => [[SQL.ownerWeek, [{ ...list, week }], 'get'], [SQL.ownerListBest, [{ ...list, limit: 1, offset: 0 }], 'get']]));
+  return lists.map(({ list, lines }, i) => ({ ...list, lines, thisWeek: more[2 * i].lines, best: more[2 * i + 1] }));
 }
 
 /** The newest lines of all games or of one, or one list from the top. `more`: there are others after these. */
-export function ownerLines({ game, list, limit, offset }) {
+export async function ownerLines({ game, list, limit, offset }) {
   need();
   const page = { limit: limit + 1, offset };
-  const lines = list ? q.ownerListBest.all({ ...list, ...page }) : game ? q.ownerGameNew.all({ game, ...page }) : q.ownerNew.all({ ...page, now: new Date(Date.now()).toISOString() });
+  const [lines] = await ownerLook(list ? [SQL.ownerListBest, [{ ...list, ...page }]] : game ? [SQL.ownerGameNew, [{ game, ...page }]] : [SQL.ownerNew, [{ ...page, now: new Date(Date.now()).toISOString() }]]);
   return { more: lines.length > limit, lines: lines.slice(0, limit) };
 }

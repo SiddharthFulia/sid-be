@@ -6,6 +6,7 @@
 
 import { db } from '../aiVideo/db.js';
 import logger from '../../helpers/logger.js';
+import { ownerLook } from '../database/threads.js';
 import { assertRoom } from '../diskRoom.js';
 
 // The same names as LAB_KITS and KITS in the site's src/data/labKits.js.
@@ -32,6 +33,12 @@ export class CounterOff extends Error {
   }
 }
 
+const WEEKS = `
+  SELECT date(day, '-6 days', 'weekday 1') AS week, demo, framework, SUM(count) AS count
+    FROM lab_copies WHERE day >= ?
+   GROUP BY week, demo, framework
+   ORDER BY week, count DESC, demo, framework`;
+
 let q = null;
 try {
   db.exec(`
@@ -49,11 +56,6 @@ try {
       INSERT INTO lab_copies (day, demo, framework, count) VALUES (?, ?, ?, 1)
       ON CONFLICT(day, demo, framework) DO UPDATE SET count = count + 1`),
     drop: db.prepare(`DELETE FROM lab_copies WHERE rowid IN (SELECT rowid FROM lab_copies WHERE day < ? LIMIT ${BATCH})`),
-    weeks: db.prepare(`
-      SELECT date(day, '-6 days', 'weekday 1') AS week, demo, framework, SUM(count) AS count
-        FROM lab_copies WHERE day >= ?
-       GROUP BY week, demo, framework
-       ORDER BY week, count DESC, demo, framework`),
   };
 } catch (err) {
   q = null;
@@ -92,8 +94,9 @@ export function countCopy(demo, framework, now = Date.now()) {
 }
 
 /** The last weeks, oldest first, also those without a copy: { weeks: [Monday], rows: [{ week, demo, framework, count }] }. */
-export function copiesByWeek(weeks = 12, now = Date.now()) {
+export async function copiesByWeek(weeks = 12, now = Date.now()) {
   need();
   const list = Array.from({ length: weeks }, (_, i) => mondayOf(now - (weeks - 1 - i) * 7 * DAY));
-  return { weeks: list, rows: q.weeks.all(list[0]) };
+  const [rows] = await ownerLook([WEEKS, [list[0]]]);
+  return { weeks: list, rows };
 }

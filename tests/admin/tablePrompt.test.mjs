@@ -8,7 +8,9 @@ Object.assign(process.env, { GROQ_API_KEY: 'test', NODE_ENV: 'test', CRONS: 'off
 const { default: app } = await import('../../app.js');     // with it come the tables of every part of the server
 const { db } = await import('../../services/aiVideo/db.js');
 const { playTables } = await import('../../services/rooms/tables.js');
-const { askGroqForSql, browseTable, listTables, runSelect, vetSql } = await import('../../services/admin/dbExplorer.js');
+const { askGroqForSql, vetSql } = await import('../../services/admin/dbExplorer.js');
+const { readonly } = await import('../../services/database/readonly.js');
+const { browseTable, listTables, runSelect, tablesWithActivity } = await import('../../services/admin/dbTables.js');   // what the thread does
 const { signVaultToken } = await import('../../services/auth/vault.js');
 playTables(db);
 db.exec('CREATE TABLE a_new_one (word TEXT)');
@@ -84,16 +86,14 @@ test('a table of more than 100,000 rows is only sorted along an index, and only 
   const { sortable: all, reach: far } = browseTable('short_one', { orderBy: 'note' }); assert.deepEqual([all, far], [['a', 'note'], 1]);
 });
 
-test('the progress of the players can be a gigabyte in a few thousand rows, so nothing reads it from end to end', async (t) => {
+test('the progress of the players can be a gigabyte in a few thousand rows, so nothing reads it from end to end', (t) => {
   const { sortable, reach, total } = browseTable('player_saves', { orderBy: 'playerId' });
   assert.deepEqual([sortable, reach], [['playerId'], total]);
   for (const orderBy of ['updatedAt', 'rev', 'value']) assert.throws(() => browseTable('player_saves', { orderBy }), { status: 400 });
   // The overview for the owner's assistant asks each table for its last change.
-  const asked = [], prepare = db.prepare; db.prepare = function (sql) { asked.push(sql); return prepare.call(this, sql); }; 
-  const { PATH } = process.env; process.env.PATH = '';     // it would also look for the running programs of this computer
-  t.after(() => { delete db.prepare; process.env.PATH = PATH; });
-  const { buildSystemContext } = await import('../../services/agents/tools/systemContext.js');
-  const { tables: { tables } } = await buildSystemContext();
+  const ro = readonly(), asked = [], prepare = ro.prepare; ro.prepare = function (sql) { asked.push(sql); return prepare.call(this, sql); };
+  t.after(() => { delete ro.prepare; });
+  const tables = tablesWithActivity();
   assert.ok(asked.some((sql) => /MAX\(.*player_accounts/.test(sql)), 'others are asked');
   assert.deepEqual(asked.filter((sql) => sql.includes('player_saves')), []);
   const saves = tables.find((one) => one.name === 'player_saves'); assert.deepEqual([saves.rowCount, saves.lastActivity], [total, null]);
