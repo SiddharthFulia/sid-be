@@ -68,8 +68,8 @@ async function ofDataset(model, { row, body, columns, recipe }) {
 }
 async function ofFile(model, file, { params, way, passes }) {
   if (!model.stream) throw unfit('This model needs all rows at once, so it cannot learn from a file in pieces. A sample of the file works.');
-  const { planOf, problemOf } = await pieces(), { rows, parts, d, classes, target } = file, k = classes?.length ?? 0;
-  const problem = problemOf?.(model, { rows, d, k, y: target });
+  const { planOf, problemOf } = await pieces(), { rows, parts, d, classes, target, stats } = file, k = classes?.length ?? 0;
+  const problem = problemOf(model, { rows, d, k, y: target, stats });
   if (problem) throw unfit(problem);
   return { kind: 'file', rows, columns: d, classes: k, parts, passes: planOf(model, params, way, passes).passes };
 }

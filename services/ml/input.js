@@ -88,12 +88,14 @@ function fileIn(file, stats) {
   if (!whole(size, Math.ceil(rows / parts), PIECES.rows)) throw invalid('size', 'The size of the pieces does not fit the file.');
   const s = plain(stats);
   if (!s) throw invalid('stats', 'The first look at the file is missing.');
-  const classes = classesIn(file.classes);
-  const counts = classes && s.classes !== undefined && s.classes !== null ? list(s.classes, classes.length, 'classes') : null;
+  const classes = classesIn(file.classes), target = targetIn(file.target), y = plain(s.target);
+  const counts = !classes ? null : s.classes === undefined || s.classes === null ? classes.map(() => rows / classes.length) : list(s.classes, classes.length, 'classes');
+  // What the numbers to predict look like: a model begins with their mean and their width.
+  if (target && !classes && !(y && ['mean', 'scale', 'min', 'max'].every((k) => real(y[k])) && y.scale > 0)) throw invalid('stats', 'The first look at the column to predict is missing.');
   return {
-    kind: 'file', rows, parts, size, d, classes, columns: columnsIn(file.columns, d), target: targetIn(file.target), bytes: whole(file.bytes, 0, Number.MAX_SAFE_INTEGER) ? file.bytes : null,
+    kind: 'file', rows, parts, size, d, classes, columns: columnsIn(file.columns, d), target, bytes: whole(file.bytes, 0, Number.MAX_SAFE_INTEGER) ? file.bytes : null,
     print: { size: print.size, modified: print.modified, sum },
-    stats: { n: whole(s.n, 1, PIECES.fileRows) ? s.n : rows, ...Object.fromEntries(['mean', 'scale', 'min', 'max'].map((k) => [k, list(s[k], d, k)])), ...(counts && { classes: counts }) },
+    stats: { n: whole(s.n, 1, PIECES.fileRows) ? s.n : rows, ...Object.fromEntries(['mean', 'scale', 'min', 'max'].map((k) => [k, list(s[k], d, k)])), ...(counts && { classes: counts }), ...(target && !classes && { target: { mean: y.mean, scale: y.scale, min: y.min, max: y.max } }) },
   };
 }
 

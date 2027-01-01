@@ -163,8 +163,10 @@ The browser goes through the file once by itself, then orders the run. Nothing i
 ```
 data.file   { print: { size, modified, sum }, size, rows, parts, bytes, d, classes: [names] | null, columns: [Column], target }
               print: to know the file again. sum (or check): SHA-256 of its first 1 MB in hex. For rows made from a seed: { size: 0, modified: 0, sum: of the settings }
-              size: of the file in bytes. rows: that are used. parts: pieces in one pass. bytes: of all packs of one pass, about
-data.stats  { n, mean: [d], scale: [d], min: [d], max: [d], classes?: [rows of each class] }
+              size: rows of one piece, at most 65,536 (the last one can have fewer). rows: that are used. parts: pieces in one pass.
+              bytes: of all packs of one pass, about. How large the file itself is stands in print.size
+data.stats  { n, mean: [d], scale: [d], min: [d], max: [d], classes?: [rows of each class], target?: { mean, scale, min, max } }
+            classes when the column to predict has classes, target when it has numbers (then it is needed)
 ```
 
 **One piece**: `PUT /runs/:id/pieces/:pass/:part`, the body a pack, `gzip` if that helps. Both numbers count from 0. At most 65,536 rows and 4 MB of numbers, all of
