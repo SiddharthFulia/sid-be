@@ -24,7 +24,7 @@ const shows = (ticket, more = {}) => groupOf({ 'sec-websocket-protocol': `rooms,
 test('a ticket says one address, and nobody can write one', (t) => {
   const mine = ticketFor(asks('203.0.113.9')), group = shows(mine);
   assert.notEqual(group, STRANGERS);
-  assert.ok(!mine.includes('203'));
+  assert.ok(![mine, Buffer.from(mine, 'base64url').toString('latin1')].some((s) => s.includes('203.0') || s.includes('.113')));      // three digits alone can be there by chance
   assert.equal(shows(ticketFor(asks('203.0.113.9'))), group);
   assert.equal(shows(ticketFor(asks('2001:db8:1:200::1'))), shows(ticketFor(asks('2001:db8:1:2ff::9'))), 'one home');
   assert.notEqual(shows(ticketFor(asks('203.0.113.10'))), group);
