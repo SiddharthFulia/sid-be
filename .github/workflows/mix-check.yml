@@ -1,0 +1,156 @@
+name: The mix on Linux
+
+# Runs on the kind of computer the server has. It deploys nothing and asks nobody outside.
+on:
+  push:
+    branches: ['linux-mix*']
+
+permissions:
+  contents: read
+
+jobs:
+  # The same round twice on the same machine: with and without the measuring inside the server.
+  mix:
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - run: npm ci --no-audit --no-fund
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg && ffmpeg -version | head -1
+      - name: Does any job slow down the others
+        run: node tests/ml/stress/mix.mjs
+        env:
+          MIX_KEEP: ${{ runner.temp }}/mix/inside
+      - name: The same, measured only from outside
+        if: always()
+        run: node tests/ml/stress/mix.mjs
+        env:
+          MIX_INSIDE: 'off'
+          MIX_KEEP: ${{ runner.temp }}/mix/outside
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mix
+          path: ${{ runner.temp }}/mix
+  # Where the time goes, by name. The profile costs time itself, so its figures are not the ones that count.
+  names:
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - run: npm ci --no-audit --no-fund
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - run: node tests/ml/stress/mix.mjs files visitors all
+        env:
+          MIX_PROFILE: '1'
+          MIX_KEEP: ${{ runner.temp }}/mix/names
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: names
+          path: ${{ runner.temp }}/mix
+  # While memory is tidied up the API waits for helper threads of its own, and on full cores those get none. Is it quicker without them?
+  # Each way twice, there and back, with two hundred who listen.
+  tidying:
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - run: npm ci --no-audit --no-fund
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - name: 1 as it is
+        if: always()
+        run: node tests/ml/stress/mix.mjs all
+        env:
+          TABS: '2'
+          MIX_KEEP: ${{ runner.temp }}/mix/1
+      - name: 2 without helpers in the pause
+        if: always()
+        run: node tests/ml/stress/mix.mjs all
+        env:
+          TABS: '2'
+          MIX_API_ARGS: '--no-parallel-marking --no-parallel-compaction --no-parallel-scavenge --no-parallel-pointer-update --no-parallel-weak-ref-clearing'
+          MIX_KEEP: ${{ runner.temp }}/mix/2
+      - name: 3 without helpers at all
+        if: always()
+        run: node tests/ml/stress/mix.mjs all
+        env:
+          TABS: '2'
+          MIX_API_ARGS: '--single-threaded-gc'
+          MIX_KEEP: ${{ runner.temp }}/mix/3
+      - name: 4 without helpers at all
+        if: always()
+        run: node tests/ml/stress/mix.mjs all
+        env:
+          TABS: '2'
+          MIX_API_ARGS: '--single-threaded-gc'
+          MIX_KEEP: ${{ runner.temp }}/mix/4
+      - name: 5 without helpers in the pause
+        if: always()
+        run: node tests/ml/stress/mix.mjs all
+        env:
+          TABS: '2'
+          MIX_API_ARGS: '--no-parallel-marking --no-parallel-compaction --no-parallel-scavenge --no-parallel-pointer-update --no-parallel-weak-ref-clearing'
+          MIX_KEEP: ${{ runner.temp }}/mix/5
+      - name: 6 as it is
+        if: always()
+        run: node tests/ml/stress/mix.mjs all
+        env:
+          TABS: '2'
+          MIX_KEEP: ${{ runner.temp }}/mix/6
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tidying
+          path: ${{ runner.temp }}/mix
+  # The version that is live now and this one, there and back on the same machine.
+  versions:
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: f10f205cd87df235ece870957b87edf338d74e94
+          path: before
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - run: npm ci --no-audit --no-fund && cd before && npm ci --no-audit --no-fund
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - name: 1 before
+        if: always()
+        run: node tests/ml/stress/mix.mjs files all
+        env:
+          STRESS_ROOT: ${{ github.workspace }}/before
+          MIX_KEEP: ${{ runner.temp }}/mix/1-before
+      - name: 2 after
+        if: always()
+        run: node tests/ml/stress/mix.mjs files all
+        env:
+          MIX_KEEP: ${{ runner.temp }}/mix/2-after
+      - name: 3 after
+        if: always()
+        run: node tests/ml/stress/mix.mjs files all
+        env:
+          MIX_KEEP: ${{ runner.temp }}/mix/3-after
+      - name: 4 before
+        if: always()
+        run: node tests/ml/stress/mix.mjs files all
+        env:
+          STRESS_ROOT: ${{ github.workspace }}/before
+          MIX_KEEP: ${{ runner.temp }}/mix/4-before
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: versions
+          path: ${{ runner.temp }}/mix
