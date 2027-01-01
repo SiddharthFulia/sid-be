@@ -12,6 +12,7 @@
 import logger from '../../helpers/logger.js';
 import { closing, isAtWork, signIn } from '../care/work/atwork.js';
 import { addLine, allLines, dropLine } from '../care/work/lines.js';
+import { clearKeys } from './keys.js';
 import { LANES, laneOf } from './lanes.js';
 import { SEND_MS, adopt, allOut, clear, forget as drop, isSent, late, messageOf, parcel, put, stillWaits, toSend } from './messages.js';
 import { ask, table } from './table.js';
@@ -131,7 +132,7 @@ export async function sendAgain() {
   if (!timer || looking || closing() || !table()) return;
   looking = true;
   try {
-    if (rounds++ % 20 === 0) { takeOver(); adopt(); clear(); }
+    if (rounds++ % 20 === 0) { takeOver(); adopt(); clear(); clearKeys(); }
     for (const gone of late()) { logger.warn(`${LANES[gone.queue].label}: ${gone.key} was given up`); whenGivenUp(gone); }
     const now = Date.now();
     if (now - counted >= Math.min(LOOK_MS, 30_000)) { counted = now; await lost(now); }
