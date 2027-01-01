@@ -5,8 +5,9 @@
 // tree (level by level, null for a gap), list (a linked list, written as a list),
 // ring (a linked list whose last node leads back: { cells: [4, 7, 9], back: 1 }, null for an end).
 import { spell } from '../scene/words.js'
+import { typeOf } from './forms.js'
 
-export const typeOf = (type) => { const base = type.replace(/(\[\])+$/, ''); return { base, depth: (type.length - base.length) / 2 } }
+export { typeOf }
 const NUMBER = { int: 'whole number', long: 'whole number', double: 'number' }
 const NAMES = { int: 'whole number', long: 'whole number', double: 'number', bool: 'true or false', string: 'text', char: 'single letter', tree: 'tree', list: 'list of whole numbers', ring: 'linked list' }
 
@@ -133,7 +134,11 @@ const [exactly, nearly] = [alike((a, b) => a === b), alike(near)]
 /** The types of all that a solution gives back; a class has one for each of its calls. */
 export const givesOf = (call) => [call.gives, ...Object.values(call.does ?? {}).map((d) => d.gives)].filter(Boolean)
 export const hasPoint = (call) => givesOf(call).some((t) => t.startsWith('double'))
-const sorted = (v) => [...v].sort((a, b) => { const [x, y] = [JSON.stringify(a), JSON.stringify(b)]; return x < y ? -1 : x > y ? 1 : 0 })
+const before = (a, b) => (a < b ? -1 : a > b ? 1 : 0)
+// Every entry becomes text once, however often it is compared.
+const sorted = (v) => v.map((x) => [JSON.stringify(x), x]).sort((a, b) => before(a[0], b[0])).map(([, x]) => x)
+const within = (v) => v.map((x) => (Array.isArray(x) ? sorted(x) : x))
+const long = (v) => (Array.isArray(v) ? v.length : -1)
 /**
  * Is it the right answer? `same` of the problem says what counts:
  *   nothing        exactly the same, a `double` up to a millionth
@@ -145,14 +150,17 @@ const sorted = (v) => [...v].sort((a, b) => { const [x, y] = [JSON.stringify(a),
 export function sameAnswer(problem, got, want, input) {
   const { same, call } = problem, equal = hasPoint(call) ? nearly : exactly
   // No first node: an empty tree or list. Some languages say null for it, others []. In a class each call has an answer of its own.
-  const none = (v, type) => (/^(tree|list)$/.test(type) ? v ?? [] : v), calls = call.does && input?.[Object.keys(call.takes).find((k) => call.takes[k].type === 'calls')]
+  const none = (v, type) => (/^(tree|list)$/.test(type) ? v ?? [] : /^(tree|list)\[\]$/.test(type) && Array.isArray(v) ? v.map((x) => x ?? []) : v), calls = call.does && input?.[Object.keys(call.takes).find((k) => call.takes[k].type === 'calls')]
   const whole = (v) => (calls && Array.isArray(v) ? v.map((x, i) => none(x, call.does[calls[i]?.[0]]?.gives)) : none(v, call.gives))
   got = whole(got); want = whole(want)
   if (typeof same === 'function') { try { return !!same(got, want, input) } catch { return false } }
   if (!same || !Array.isArray(got) || !Array.isArray(want)) return equal(got, want)
-  if (same === 'any order inside') return equal(got.map((x) => (Array.isArray(x) ? sorted(x) : x)), want.map((x) => (Array.isArray(x) ? sorted(x) : x)))
-  if (same === 'any order inside too') return equal(sorted(got.map((x) => (Array.isArray(x) ? sorted(x) : x))), sorted(want.map((x) => (Array.isArray(x) ? sorted(x) : x))))
-  return equal(sorted(got), sorted(want))
+  // An answer of another length is wrong before anything is sorted: it may be millions of entries long.
+  if (got.length !== want.length) return false
+  if (same === 'any order') return equal(sorted(got), sorted(want))
+  const sizes = [got, want].map((v) => v.map(long))
+  if (same === 'any order inside') return equal(...sizes) && equal(within(got), within(want))
+  return equal(...sizes.map((v) => v.sort((a, b) => a - b))) && equal(sorted(within(got)), sorted(within(want)))
 }
 
 /** Numbers by a fixed rule, so that a test can be repeated. */
