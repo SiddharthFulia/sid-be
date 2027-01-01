@@ -20,19 +20,27 @@ test('needs a workspace key, never answers 401', async () => {
 
 test('a simple message goes through the queue and streams back', async () => {
   const p = stack.person();
-  const { chat, message, run } = await p.say('hello there');
-  assert.equal(message.role, 'user'); assert.equal(run.status, 'queued'); assert.equal(chat.title, 'hello there');
+  const { chat, message, run } = await p.say('hello there, live');
+  assert.equal(message.role, 'user'); assert.equal(run.status, 'queued'); assert.equal(chat.title, 'hello there, live');
   const { events, text } = await p.watch(run.runId);
   assert.deepEqual(types(events), ['run.queued', 'run.started', 'run.done']);
   assert.ok(events.some((e) => e.type === 'delta'), 'streams live over the reply queue');
   const done = events.at(-1);
-  assert.equal(done.message.content, 'You said: hello there');
+  assert.equal(done.message.content, 'You said: hello there, live');
   assert.ok(done.message.content.startsWith(text));
   assert.ok(stack.consumer.log.includes(run.runId), 'ran in the consumer, not in the API');
   const { data } = await p.call('GET', `/chats/${chat.chatId}`);
   assert.deepEqual(data.messages.map((m) => m.role), ['user', 'assistant']);
   assert.equal(data.runs.length, 0);
   assert.equal((await p.call('GET', '/status')).data.limits.remainingToday, 24);
+});
+
+test('an answer that is over before the page listens comes whole', async () => {
+  const p = stack.person(), { run } = await p.say('hello again');
+  await stack.until('it is over', () => stack.db.prepare('SELECT status FROM swarm_runs WHERE runId = ?').get(run.runId).status === 'done');
+  const { events } = await p.watch(run.runId);
+  assert.deepEqual(events.map((e) => e.type), ['run.queued', 'run.started', 'run.done']);
+  assert.equal(events.at(-1).message.content, 'You said: hello again');
 });
 
 test('a swarm runs in parallel, in waves, and survives a failing specialist', async () => {
