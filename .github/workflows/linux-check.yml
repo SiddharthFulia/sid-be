@@ -1,0 +1,37 @@
+name: Tests on Linux
+
+# Runs on the kind of computer the server has. It deploys nothing.
+on:
+  push:
+    branches: ['linux-check*']
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - run: npm ci --no-audit --no-fund
+      - run: node -e "const D=require('better-sqlite3');console.log('SQLite',new D(':memory:').prepare('select sqlite_version() v').get().v)"
+      - name: Machine learning
+        run: node --test --test-concurrency=2 "tests/ml/*.test.mjs"
+      - name: Accounts
+        if: always()
+        run: node --test --test-concurrency=2 "tests/player/*.test.mjs"
+  neighbours:
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - run: npm ci --no-audit --no-fund
+      - name: Does a training disturb the rest of the server
+        run: node tests/ml/stress/neighbours.mjs
