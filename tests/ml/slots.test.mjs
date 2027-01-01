@@ -57,6 +57,7 @@ test('a slow line: while its pieces come somebody else has the slot, and it lose
   for (const p of quick) others.push([p, (await p.slow({ ms: 20, steps: 20 })).id]);
   for (const [p, id] of others) same((await p.ends(id)).status, 'done');
   assert.ok(Date.now() - begun < 15_000, `${Date.now() - begun} ms for three short ones`);
+  const back = lanes.server.aheadOf(one)?.window; if (back) same(back.atWork, false, 'at the door it is no longer one of the first');
   same((await slow.run(one)).finishedAt, null);
   const run = await slow.ends(one, 90_000);
   same([run.status, run.code], ['done', null]);
