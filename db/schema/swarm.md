@@ -15,5 +15,5 @@ Times are milliseconds. `workspaceId` is a hash of the key in the browser.
 | `swarm_documents` | document | current text and `version` |
 | `swarm_document_versions` | saved version | newest 30 per document |
 | `swarm_lane_usage` | model lane per UTC day | requests, tokens, Cloudflare neurons, what the provider says is left |
-| `swarm_rate` | limit window | counters, removed when they expire. The API counts in memory and writes down once a second by how much each has grown (`services/swarm/rateLimit.js`), so a number read here can be a second old. What the chat or the video worker counts too is written at once |
+| `swarm_rate` | limit window | counters, removed when they expire. The API counts in memory and writes down once a second by how much each has grown (`services/swarm/rateLimit.js`), so a number read here can be a second old. What is over is found by `idx_swarm_rate_expires`. What the chat or the video worker counts too is written at once |
 | `swarm_memory_fts`, `swarm_doc_fts` | | FTS5 search, written in the same transaction as their table; `rowid` is the table's `id` |
