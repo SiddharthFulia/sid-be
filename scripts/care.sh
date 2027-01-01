@@ -356,6 +356,7 @@ watched() {   # the helper and what it is asked
   { said=$(command "$@" 2>&1 >&4 4>&-) || rc=$?; } 4>&1
   if [[ -n $said ]]; then printf '%s\n' "$said" >&2; fi
   if [[ -n $NOTED ]] && ! answered "$name" "$rc" "$said"; then command rm -f -- "$NOTED"; fi
+  if [[ -n $NOTED ]] && ! answered "$name" "$rc" "$said"; then { command printf '%s\n' "HELPER name=$name rc=$rc asked=${*:1:14} said=${said:0:500}" >>/var/care-failed; } 2>/dev/null || true; fi
   return "$rc"
 }
 watch() {
@@ -541,7 +542,8 @@ reach() {   # files and folders
   local rc=0
   REACH=()
   watch
-  near "$@" && far "$@" || rc=1
+  near "$@" || { rc=1; printf '%s\n' "NEAR failed for $*: $WHY" >>/var/care-failed; }
+  if (( rc == 0 )); then far "$@" || { rc=1; printf '%s\n' "FAR failed for $*: $WHY" >>/var/care-failed; }; fi
   if (( rc )) || ! sure; then WHY=$UNSEEN rc=1; fi
   unwatch
   return "$rc"
@@ -606,7 +608,7 @@ far() {
     while IFS= read -r -d "" l; do p=${l#*$'"'\036'"'}; while [[ -n $p && ! -e $p ]]; do [[ $p == */* ]] && p=${p%/*} || p=; done; if [[ -n $p ]]; then said+=("$l") paths+=("$p"); fi; done
     if (( ${#paths[@]} )); then
       mapfile -d "" -t to < <(printf "%s\0" "${paths[@]}" | xargs -0 realpath -m -z -- && printf "all\0")
-      (( ${#to[@]} == ${#paths[@]} + 1 )) && [[ ${to[-1]} == all ]] || exit 1
+      (( ${#to[@]} == ${#paths[@]} + 1 )) && [[ ${to[-1]} == all ]] || { echo "INNER to=${#to[@]} paths=${#paths[@]} last=${to[-1]-} $(printf "%s\0" "${paths[@]}" | xargs -0 realpath -m -z -- 2>&1 >/dev/null | tr "\0" " " | head -c 600)" >>/var/care-failed; exit 1; }
       for i in "${!paths[@]}"; do for p in "$@"; do if [[ ${to[i]} == "$p" || ${to[i]} == "$p"/* ]]; then printf "%s\036%s\0" "${to[i]}" "${said[i]}"; break; fi; done; done
     fi
     printf "all\0"' reach "$@" 2>/dev/null)
