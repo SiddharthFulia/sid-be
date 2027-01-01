@@ -26,6 +26,7 @@ import { spawn } from "child_process";
 import multer from "multer";
 import logger from "../../helpers/logger.js";
 import { success, error } from "../../helpers/res_helper.js";
+import { halfOf } from "../../helpers/half.js";
 import { refuse } from "../../helpers/refuse.js";
 import { roomStorage, withRoom } from "../../middlewares/uploads.js";
 import { NoRoom } from "../../services/diskRoom.js";
@@ -379,7 +380,7 @@ async function renderEdit(req, res) {
   if (clipsIn.length === 0) return error(res, "Upload at least one 'clips' (or 'video') file", 400);
 
   const id     = crypto.randomBytes(8).toString("hex");
-  const out    = path.join(LIB_DIR, `${id}.part.mp4`);      // until it is whole
+  const whole  = path.join(LIB_DIR, `${id}.mp4`), out = halfOf(whole);
 
   const aspect      = String(req.body?.aspectRatio || "source");
   const qualityKey  = String(req.body?.quality || "balanced");
@@ -482,8 +483,8 @@ async function renderEdit(req, res) {
     logger.info(`[edit/process] ${id} · ${title} · clips=${clipsIn.length} windows=${windows.length} aspect=${aspect} fps=${fpsKey} q=${qualityKey} music=${!!musicIn}`);
     await ffmpegRun(args, "edit-process", req.room);
 
-    fs.renameSync(out, path.join(LIB_DIR, `${id}.mp4`));
-    const stat = fs.statSync(path.join(LIB_DIR, `${id}.mp4`));
+    fs.renameSync(out, whole);
+    const stat = fs.statSync(whole);
     const totalSec = windows.reduce((acc, w) => acc + w.t, 0);
     const meta = {
       id,

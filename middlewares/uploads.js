@@ -3,11 +3,11 @@
 //   const upload = multer({ storage: roomStorage({ destination, filename }), limits });
 //   router.post('/x', withRoom(upload.single('file'), { maxBytes }), handler);
 
-import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { callbackify } from 'util';
 import logger from '../helpers/logger.js';
+import { halfOf } from '../helpers/half.js';
 import { drain, refuse } from '../helpers/refuse.js';
 import { NoRoom, assertRoom, holdRoom } from '../services/diskRoom.js';
 
@@ -15,7 +15,7 @@ const MB = 1024 * 1024;
 
 const save = callbackify(async (stream, target, room) => {
   // Under a name of its own until it is complete, so a file that is there already stays whole.
-  const draft = `${target}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  const draft = halfOf(target);
   const file = await fs.promises.open(draft, 'wx');
   try {
     let size = 0;
