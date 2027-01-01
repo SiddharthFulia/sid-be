@@ -215,6 +215,23 @@ test('the script is ended in order: it does that itself, and the job is done whe
   assert.deepEqual(await starter, [], 'the starter got nothing of it');
 });
 
+test('a script that ends right after it began: what the starter saw before it does not count', async () => {
+  const { pc, logs, press, say } = made();
+  say(A); say(S, { programs: [], window: 'open' });
+  say(A, { bye: true }); say(S, { programs: [], window: 'none' });
+  assert.equal(pc.view().script.state, 'stopped');
+  say(B);                                                            // opened by hand, and the starter looks once a second
+  const job = press('stop', 'script');
+  const [order] = await ordersOf(pc, { ...B, after: 0 });
+  say(B, { log: [{ n: order.n, step: 'closing', program: 'script' }] });
+  say(B, { bye: true });
+  assert.deepEqual([job.end, pc.view().script.state], [null, 'stopping'], 'its window may still be there');
+  say(S, { programs: [], window: 'open' });
+  assert.equal(job.end, null);
+  say(S, { programs: [], window: 'none' });
+  assert.deepEqual([job.end, logs.length, pc.view().script.state], ['done', 1, 'stopped']);
+});
+
 test('a restart is done when the new window speaks, not when the old one does', async () => {
   const { pc, logs, press, say } = made();
   say(A);

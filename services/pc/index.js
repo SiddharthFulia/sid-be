@@ -25,7 +25,7 @@ export function createPc({ open = openJob, times = {}, mono, wall } = {}) {
   let jobs = null, endedAt = null;                          // endedAt: when the script was last seen to end
   const line = createLine({ ...times, ...clocks,
     onGiven: (n) => jobs.given(n), onVoid: (n, given) => jobs.void(n, given), onSilent: () => tell(),
-    onHolder: (role) => { jobs.left(role); if (role === SCRIPT) { endedAt = null; jobs.opened(); } tell(); } });
+    onHolder: (role) => { jobs.left(role); if (role === SCRIPT) { endedAt = null; state.opened(); jobs.opened(); } tell(); } });
   const state = createState({ ...(wall && { wall }), onChange: () => { jobs.changed(); tell(); } });
   /** Its window is there, but it gives no sign of life on the PC itself. Only the starter can know that. */
   const hangs = () => line.on('starter') && state.window() === 'hangs';

@@ -93,6 +93,8 @@ export function createState({ wall = Date.now, onChange = () => {} } = {}) {
       return fresh;
     },
     window: () => window,
+    /** A script speaks, so there is a window, also when the starter has not seen it yet. */
+    opened() { if (window === 'none') window = 'open'; },
     /** Which script said it. */
     saidBy: () => lastLine.script.id,
     get: () => state,
