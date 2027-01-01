@@ -148,9 +148,7 @@ runtime() {
   done
   if [[ -z $RUN_PATH ]]; then
     PORT=''
-    pid=''
-    { read -r pid <"$PM2DIR/pm2.pid"; } 2>/dev/null || true
-    if [[ $pid =~ ^[0-9]+$ && $(said_by "$pid") == *PM2* ]]; then surroundings "$pid" || true; fi
+    if pm2_pid; then surroundings "$PM2_PID" || true; fi
     PORT=''
   fi
   [[ -n $RUN_PATH ]] || RUN_PATH=$GIVEN_PATH:$PATH
@@ -177,6 +175,24 @@ runtime() {
 
 # What a process was started with.
 said_by() { tr '\0' ' ' <"$R/proc/$1/cmdline"; } 2>/dev/null
+# The number of PM2's main process. It stands in pm2.pid, but not when PM2 started on a full disk.
+is_pm2() {
+  local name='' home
+  [[ $1 =~ ^[1-9][0-9]*$ && -O $R/proc/$1 ]] || return 1
+  { IFS= read -r -d '' name <"$R/proc/$1/cmdline"; } 2>/dev/null || true
+  [[ $name =~ ^PM2\ v[^\ ]+\ God\ Daemon\ \((.+)$ ]] || return 1
+  home=${BASH_REMATCH[1]%)}                            # the system cuts a long name off
+  [[ ${PM2DIR#"$R"} == "$home"* ]]
+}
+pm2_pid() {
+  local d
+  PM2_PID=''
+  { read -r PM2_PID <"$PM2DIR/pm2.pid"; } 2>/dev/null || true
+  if is_pm2 "$PM2_PID"; then return 0; fi
+  for d in "$R"/proc/[0-9]*; do PM2_PID=${d##*/}; if is_pm2 "$PM2_PID"; then return 0; fi; done
+  PM2_PID=''
+  return 1
+}
 
 # ── Words ───────────────────────────────────────────────────────
 
@@ -232,19 +248,22 @@ line() {   # step, words, bytes, true|false
 }
 
 first_line() {   # words of the order: kind and ids
-  local kind=$1 ids='' i
+  local kind=$1 ids='' i mode='' say
   shift
-  if [[ $kind == deploy ]]; then set --; fi
+  js "$(says "$kind" "$@")"; say=$J
+  case $kind in
+    deploy) set -- ;;
+    restart) mode=",\"mode\":\"${2-normal}\""; set -- "$1" ;;
+  esac
   for i in "$@"; do js "$i"; ids+=${ids:+,}$J; done
-  js "$(says "$kind" "$@")"
   now
-  write "{\"at\":\"$NOW\",\"step\":\"start\",\"say\":$J,\"kind\":\"$kind\",\"ids\":[$ids],\"by\":\"script\"}"
+  write "{\"at\":\"$NOW\",\"step\":\"start\",\"say\":$say,\"kind\":\"$kind\",\"ids\":[$ids]$mode,\"by\":\"script\"}"
 }
 
 says() {
   case $1 in
     clean) printf 'Cleaning begins.' ;;
-    restart) if [[ $2 == all ]]; then printf 'The server is restarted.'; else printf '%s is restarted.' "$2"; fi ;;
+    restart) if [[ $2 == all ]]; then printf 'The server is restarted'; else printf '%s is restarted' "$2"; fi; if [[ ${3-} == force ]]; then printf ' by force'; fi; printf '.' ;;
     deploy) printf 'Looking for the newest version.' ;;
     trash) printf 'Something from the home folder goes into the trash.' ;;
     untrash) printf 'Something from the trash is put back.' ;;
@@ -742,13 +761,7 @@ look_old_logs() {
   need || return 0
 }
 
-pm2_lives() {   # without its daemon every pm2 command would start an empty one
-  local pid=''
-  [[ -n $PM2 && -n $NODE && -r $PM2DIR/pm2.pid ]] || return 1
-  read -r pid <"$PM2DIR/pm2.pid" || true
-  [[ $pid =~ ^[0-9]+$ && -r $R/proc/$pid/cmdline ]] || return 1
-  [[ $(said_by "$pid") == *PM2* ]]
-}
+pm2_lives() { [[ -n $PM2 && -n $NODE ]] && pm2_pid; }      # without its daemon every pm2 command would start an empty one
 # pm2 with the surroundings of the API, and without the lock: what it starts lives on.
 pm2() { limit "$1"; shift; RC=0; OUT=$(timeout -k 10 "$LIMIT" "${RUN[@]}" "$PM2" "$@" </dev/null 2>&1 9>&-) || RC=$?; return "$RC"; }
 
@@ -950,10 +963,9 @@ clean_old_logs() {
 # once is closed until the next restart. So for the next lines of each log PM2 has open a megabyte of the
 # disk is always taken. It doesn't show in the size of the file, and emptying the file gives it away.
 pm2_room() {
-  local log size pid='' open
+  local log size open
   if ! has fallocate || ! pm2_lives; then return 0; fi
-  read -r pid <"$PM2DIR/pm2.pid" || true
-  open=$'\n'$(readlink -- "$R/proc/$pid/fd/"* 2>/dev/null || true)$'\n'
+  open=$'\n'$(readlink -- "$R/proc/$PM2_PID/fd/"* 2>/dev/null || true)$'\n'
   site_logs
   for log in "${LOGS[@]}"; do
     [[ $open == *$'\n'"$log"$'\n'* ]] || continue
@@ -1158,10 +1170,142 @@ seconds() { if (( $1 == 1 )); then J='1 second'; else J="$1 seconds"; fi; }
 # go on, and the page can still clean. That must not be given away for a restart.
 room_to_start() { ! free_room "$APP" || (( FREE >= START_NEEDS )); }
 
+# ── In order, or at once ────────────────────────────────────────
+
+# Three programs take part (services/care/restart.js). Each says in process-<name>.json who it is, and
+# only a process that stands there may get SIGUSR2: an older version would die of it. In order: they
+# hear of it, begin nothing long any more, finish what they can, and say in `left` how much still is
+# at work. Whoever presses "Force it now" leaves the file force.<job>, and then nobody is waited for.
+readonly PARTS=(sid-be sid-be-consumer sid-be-editor)
+declare -A WAS=() FROM=()      # of each program: its number before, and the second its restart began
+
+# The numbers of a made-up server belong to nobody, or to somebody else on that computer. So there no
+# signal goes out, only word of it to a stand-in.
+signal() { if [[ -z $R ]]; then kill "$@"; elif [[ -x $R/bin/kill ]]; then "$R/bin/kill" "$@"; fi; } 2>/dev/null
+
+part() {   # a program: P_PID, P_ENDING and P_LEFT out of its own file
+  local said=''
+  P_PID='' P_ENDING='' P_LEFT=0
+  { said=$(<"$CARE/process-$1.json"); } 2>/dev/null || return 1
+  [[ $said =~ \"pid\":([1-9][0-9]*) ]] || return 1
+  P_PID=${BASH_REMATCH[1]}
+  if [[ $said =~ \"ending\":true ]]; then P_ENDING=yes; fi
+  if [[ $said =~ \"left\":([0-9]+) ]]; then P_LEFT=${BASH_REMATCH[1]}; fi
+}
+
+in_order() {   # names; fails when somebody forces it meanwhile
+  local name until left from=$SECONDS rc=0
+  local -a asked=()
+  # PM2 is asked anew: in a deploy minutes have passed since the last time, and a number may be somebody else's by now.
+  processes || return 0
+  for name in "$@"; do
+    if [[ " ${PARTS[*]} " == *" $name "* ]] && part "$name" && row "$name" && [[ $STATUS == online && $PID == "$P_PID" ]]; then asked+=("$name"); fi
+  done
+  (( ${#asked[@]} )) || return 0
+  now
+  printf -v until '%(%Y-%m-%dT%H:%M:%S)T.000Z' "$(( EPOCHSECONDS + 120 ))"
+  { (umask 077; printf '{"job":"%s","mode":"normal","at":"%s","until":"%s"}\n' "$JOB" "$NOW" "$until" >"$CARE/.restart.$JOB") && mv -T -f -- "$CARE/.restart.$JOB" "$CARE/restart.json"; } 2>/dev/null || return 0
+  line wait 'What is at work may end first. That takes two minutes at most.'
+  # Never to a number that only a file names, and never to one of PM2 that doesn't stand in its own file.
+  for name in "${asked[@]}"; do if part "$name" && row "$name" && [[ $PID == "$P_PID" && -O $R/proc/$PID ]]; then signal -USR2 "$PID" || true; fi; done
+  while (( SECONDS < from + 121 )); do
+    sleep 0.5
+    if [[ -e $CARE/force.$JOB ]]; then rc=1; break; fi
+    left=0
+    for name in "${asked[@]}"; do
+      part "$name" || continue
+      # One that says nothing within ten seconds isn't waited for.
+      if [[ -n $P_ENDING ]]; then left=$(( left + P_LEFT )); elif (( SECONDS < from + 10 )); then left=$(( left + 1 )); fi
+    done
+    (( left )) || break
+  done
+  rm -f -- "$CARE/restart.json"                       # from here on nobody can force it any more
+  return "$rc"
+}
+
+below() {   # numbers of processes, into ALL: those and everything they have started
+  local d pid mother more=yes own=$$ said
+  local -A parent=() inside=() skip=()
+  for d in "$R"/proc/[0-9]*; do
+    { said=$(<"$d/stat"); } 2>/dev/null || continue
+    read -r _ mother _ <<<"${said##*) }"              # the name before it may have brackets and spaces
+    parent[${d##*/}]=$mother
+  done
+  while [[ -n ${parent[$own]-} ]]; do skip[$own]=yes own=${parent[$own]}; done      # never this job and what holds it
+  for pid in "$@"; do inside[$pid]=yes; done
+  while [[ -n $more ]]; do
+    more=''
+    for pid in "${!parent[@]}"; do
+      if [[ -z ${inside[$pid]-} && -z ${skip[$pid]-} && -n ${inside[${parent[$pid]}]-} ]]; then inside[$pid]=yes more=yes; fi
+    done
+  done
+  ALL=("${!inside[@]}")
+}
+
+# After a fall PM2 waits before it starts a program, up to 15 seconds, and refuses a restart meanwhile.
+# A stop ends that.
+start_again() {   # a program, when its row was just looked at
+  if [[ $STATUS == waiting_restart ]]; then pm2 60 stop "$1" || true; fi
+  pm2 120 restart "$1" || true
+}
+
+# At once: first they stand still, so that none of them sees a child die and writes down that its work
+# had failed, then they end, with everything they have started. PM2 starts them again by itself.
+by_force() {   # names
+  local name i
+  local -a main=()
+  # The API writes down what is at work before it, and says when it has. From the command line nobody does.
+  for (( i = 0; i < 25; i++ )); do if [[ -e $CARE/written.$JOB || -e $CARE/force.$JOB ]]; then break; fi; sleep 0.2; done
+  line force 'Everything that is at work is ended now.'
+  processes || true
+  for name in "$@"; do
+    row "$name" || true
+    WAS[$name]=$PID FROM[$name]=$SECONDS
+    # Its number comes from PM2 this very moment, and it has to be a process of ours.
+    if [[ $STATUS == online && $PID =~ ^[1-9][0-9]+$ && -O $R/proc/$PID ]]; then main+=("$PID"); fi
+  done
+  if (( ${#main[@]} )); then
+    trap '' TERM INT                                  # nobody may stand still for ever
+    signal -STOP "${main[@]}" || true
+    below "${main[@]}"
+    signal -KILL "${main[@]}" || true
+    signal -KILL "${ALL[@]}" || true
+    trap 'CODE=STOPPED; exit 1' TERM INT
+    sleep 1                                           # whoever isn't there by then doesn't wait for PM2, whose pause grows with each fall
+  fi
+  processes || true
+  for name in "$@"; do
+    if ! row "$name" || [[ $STATUS != online || $PID == "${WAS[$name]}" ]]; then start_again "$name"; fi
+  done
+}
+
+# The server is back, so others may work on it again. What was interrupted goes on by itself, and each
+# program writes into this log what becomes of it. It drops its list when nothing more comes.
+followed() { local f; for f in "$CARE"/affected-sid-be*.json; do if [[ $(<"$f") == *"\"job\":\"$JOB\""* ]]; then return 0; fi; done 2>/dev/null; return 1; }
+settle() {
+  local until=$(( SECONDS + 660 )) left=0 l
+  OPEN=''
+  if followed; then
+    line after 'What was interrupted goes on by itself.'
+    rm -f -- "$CARE/at-work.$JOB" 2>/dev/null || true
+    exec 9>&-
+    while followed && (( SECONDS < until )); do sleep 1; done
+    while IFS= read -r l; do if [[ $l == *'"step":"settled"'* && $l =~ \"left\":([0-9]+) ]]; then left=$(( left + BASH_REMATCH[1] )); fi; done <"$FILE"
+  fi
+  rm -f -- "$CARE/force.$JOB" "$CARE/written.$JOB" 2>/dev/null || true
+  if (( left == 1 )); then OPEN=' One thing that was at work is not over yet.'; elif (( left > 1 )); then OPEN=" $left things that were at work are not over yet."; fi
+}
+
+no_room() {
+  if room_to_start; then return 1; fi
+  human "$FREE"
+  stop NO_ROOM "Only $SIZE are free on the disk. Clean first: on a full disk a restart may not come back."
+}
+
 do_restart() {
-  local what=$1 name was from bad='' down=''
+  local what=$1 how=${2-} name bad='' down=''
   local -a names=()
-  if ! room_to_start; then human "$FREE"; stop NO_ROOM "Only $SIZE are free on the disk. Clean first: on a full disk a restart may not come back."; return; fi
+  if no_room; then return; fi
   if ! pm2_lives || ! processes; then stop NOT_READY 'PM2 is not running, so nothing could be restarted.'; return; fi
   for name in "${NAMES[@]}"; do
     [[ $what == all || $what == "$name" ]] || continue
@@ -1172,12 +1316,19 @@ do_restart() {
   done
   if (( ${#names[@]} == 0 )); then stop NOT_DONE 'There is nothing PM2 could restart.'; return; fi
   pm2_room
-  for name in "${names[@]}"; do
-    row "$name" || true
-    was=$PID from=$SECONDS
-    line "$name" 'It is being restarted.'
-    pm2 120 restart "$name" || true
-    if up "$name" "$was" "$from"; then
+  if [[ $how != force ]] && ! in_order "${names[@]}"; then how=force; fi
+  if no_room; then return; fi                         # two minutes are long enough for a disk to fill
+  if [[ $how == force ]]; then by_force "${names[@]}"; else
+    for name in "${names[@]}"; do
+      row "$name" || true
+      WAS[$name]=$PID FROM[$name]=$SECONDS
+      line "$name" 'It is being restarted.'
+      start_again "$name"
+    done
+  fi
+  # The API first: how long it was away is counted from its restart.
+  for name in $(printf '%s\n' "${names[@]}" | tac); do
+    if up "$name" "${WAS[$name]}" "${FROM[$name]}"; then
       if [[ $name == sid-be ]]; then seconds "$AFTER"; line "$name" "It answers again, after $J." '' true; else line "$name" 'It runs again.' '' true; fi
     elif [[ $name == sid-be ]] && ! ask_api /api/health; then down=yes; line "$name" 'It does not answer.' '' false
     else bad+="${bad:+, }$name"; line "$name" 'It does not stay up.' '' false; fi
@@ -1185,8 +1336,10 @@ do_restart() {
   done
   if [[ -n $down ]]; then stop DOWN 'The API does not answer. Over SSH, this shows why: pm2 logs sid-be --lines 50'
   elif [[ -n $bad ]]; then stop NOT_UP "Not everything came up again: $bad."
-  elif [[ $what == all ]]; then finish 'done' '' 'Everything runs again.'
-  else finish 'done' '' "$what runs again."; fi
+  else
+    settle
+    if [[ $what == all ]]; then finish 'done' '' "Everything runs again.$OPEN"; else finish 'done' '' "$what runs again.$OPEN"; fi
+  fi
 }
 
 # ── A new version ───────────────────────────────────────────────
@@ -1267,6 +1420,7 @@ do_deploy() {
     row "$name" || true
     before[$name]=$PID
   done
+  in_order "${!online[@]}" || true                     # forced: nobody is waited for, PM2 restarts them all the same
   if ! room_to_start; then go_back 'The disk is too full now to start the new version.'; return; fi
   line programs 'The programs are restarted.'
   RESTARTED=yes
@@ -1285,6 +1439,7 @@ do_deploy() {
   rm -f -- "$CARE/deploying"
   save_list
   delete packages "$CARE/before" me || true
+  settle
   finish 'done' '' "The newest version runs: $title"
 }
 
@@ -1663,7 +1818,7 @@ order() {
         [[ -n $known ]] || { WHY='That is not on the list of what can be cleaned.'; return 1; }
       done ;;
     restart)
-      (( $# == 1 )) || { WHY="Which one? ${NAMES[*]} all"; return 1; }
+      [[ $# == 1 || ( $# == 2 && $2 == force ) ]] || { WHY="Which one? ${NAMES[*]} all"; return 1; }
       if [[ $1 == all ]]; then return 0; fi
       for j in "${NAMES[@]}"; do if [[ $1 == "$j" ]]; then return 0; fi; done
       WHY='That is not one of the programs of this site.'; return 1 ;;
@@ -1885,6 +2040,8 @@ follow() {   # shows a job line by line until it has ended
     done
     sleep 0.5
     quiet=$(( quiet + 1 ))
+    # After a restart it lets go of the lock and only waits for what was interrupted.
+    if (( quiet % 20 == 0 && quiet < 1500 )) && [[ "${all[*]}" == *'"step":"after"'* ]]; then continue; fi
     if (( quiet % 20 == 0 )) && ! at_work; then printf 'It ended without a word about how.\n'; return 1; fi
   done
 }
@@ -1894,7 +2051,8 @@ help() {
 care.sh looks after this server.
   state                    what can be cleaned and what runs, as JSON. Changes nothing
   clean <id> [<id> ...]    pip-cache npm-cache apt-cache journal old-logs site-logs join-uploads ollama old-snaps
-  restart <name> | all     sid-be sid-be-consumer sid-be-editor face-service
+  restart <name> | all     sid-be sid-be-consumer sid-be-editor face-service. What is at work may end first, two
+                           minutes at most. With `force` behind it everything is ended at once
   runs                     waits until all programs run and the API answers, and says whether they do
   deploy [again]           the newest version of GitHub, and back to the one before if it doesn't answer
   home                     what lies in the home folder and in its trash, as JSON. Changes nothing

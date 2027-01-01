@@ -7,7 +7,8 @@
 //   POST /admin/care/open  { password }    the second key, good for 15 minutes
 //   GET  /admin/care/home                  the things in the home folder and in its trash
 //   GET  /admin/care/jobs                  the last 50 jobs
-//   POST /admin/care/jobs  { kind, ids, again }    starts one: 202 { job }, or 409 BUSY { job }
+//   POST /admin/care/jobs  { kind, ids, again, mode }    starts one: 202 { job }, or 409 BUSY { job }
+//   POST /admin/care/jobs/:id/force        a restart that waits for what is at work waits no longer
 //   GET  /admin/care/jobs/:id/events?after=        its lines as they come, then its end
 
 import { jsonBody } from '../../helpers/jsonBody.js';
@@ -15,7 +16,7 @@ import logger from '../../helpers/logger.js';
 import { patientAnswer } from '../../helpers/patientAnswer.js';
 import { refuse } from '../../helpers/refuse.js';
 import { success } from '../../helpers/res_helper.js';
-import { home, start, view } from '../../services/care/index.js';
+import { force, home, start, view } from '../../services/care/index.js';
 import { orderIn } from '../../services/care/input.js';
 import { ID, follow, listJobs } from '../../services/care/jobs.js';
 import { until } from '../../services/care/key.js';
@@ -46,6 +47,12 @@ export const postJob = answer(async (req, res) => {
   const { job, busy, refused } = await start(order);
   if (refused) return refuse(res, 400, 'REFUSED', refused);
   if (busy) return res.status(409).json({ status: false, message: 'Something else is at work on the server. Wait until it is done.', code: 'BUSY', data: { job: busy } });
+  return success(res, { job }, 'OK', 202);
+});
+export const postForce = answer(async (req, res) => {
+  const { job, late } = await force(req.params.id);
+  if (!job) return refuse(res, 404, 'NO_JOB', 'This job is not there any more.');
+  if (late) return refuse(res, 409, 'TOO_LATE', 'This one does not wait any more, so there is nothing to force.');
   return success(res, { job }, 'OK', 202);
 });
 export const getEvents = answer(async (req, res) => {

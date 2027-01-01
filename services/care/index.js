@@ -8,7 +8,7 @@ import logger from '../../helpers/logger.js';
 import { diskUsage } from '../admin/diskUsage.js';
 import { askRooms } from '../rooms/handover.js';
 import { ITEMS, PROGRAMS } from './items.js';
-import { atWork, jobOf, look, prepare } from './jobs.js';
+import { ID, atWork, jobOf, look, prepare, tellScript, waiting } from './jobs.js';
 import { WHY_NOT, ask, supported } from './script.js';
 
 if (supported()) prepare().catch((err) => logger.warn(`[care] the folder for the jobs: ${err.code}`));
@@ -82,8 +82,24 @@ async function busyJob(busy) {
   return job?.end ? null : job;                            // it has written its end and lets go of the lock any moment
 }
 
+/** The programs write down what is at work in them before all of it is ended. Whatever goes wrong here, the restart goes on. */
+async function writeDown(job, [name]) {
+  const names = PROGRAMS.filter((p) => p !== 'face-service' && (name === 'all' || name === p));
+  if (!names.length) return;
+  try { await (await import('./restart.js')).affected({ job, mode: 'force', names }); } catch (err) { logger.warn(`[care] what is at work could not be written down: ${err.message}`); }
+}
+
+/** Ends the waiting of a restart in order: { job }, or null when there is nothing to force any more. */
+export async function force(id) {
+  const job = ID.test(id) ? await jobOf(id) : null;
+  if (!job || job.end || await waiting() !== id) return { job, late: true };
+  if (job.kind === 'restart') await writeDown(id, job.ids);
+  await tellScript('force', id);
+  return { job };
+}
+
 /** Starts a job: { job }, { busy: Job } or { refused: words }. */
-export async function start({ args }) {
+export async function start({ args, ids = [], mode }) {
   const came = Date.now();
   let said;
   for (let i = 0; i < 4; i++) {
@@ -99,6 +115,7 @@ export async function start({ args }) {
   }
   if (!said.job) throw new Error('the lock is held, and nobody says by whom');
   forget();
+  if (mode === 'force') writeDown(said.job, ids).then(() => tellScript('written', said.job)).catch((err) => logger.warn(`[care] ${err.message}`));
   watch(said.job, args).catch((err) => logger.warn(`[care] ${err.message}`));
   logger.info(`[care] job ${said.job}`);
   return { job: await jobOf(said.job) };

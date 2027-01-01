@@ -3,7 +3,7 @@
 import { Router } from 'express';
 import { requireVault } from '../../services/auth/vault.js';
 import { postOpen, requireCareKey } from '../../services/care/key.js';
-import { fresh, getCare, getEvents, getHome, getJobs, postJob } from '../../controllers/care/index.js';
+import { fresh, getCare, getEvents, getHome, getJobs, postForce, postJob } from '../../controllers/care/index.js';
 
 const router = Router();
 
@@ -13,5 +13,6 @@ router.get( '/admin/care/home',            requireVault, fresh, requireCareKey, 
 router.get( '/admin/care/jobs',            requireVault, fresh, getJobs);
 router.post('/admin/care/jobs',            requireVault, fresh, requireCareKey, postJob);
 router.get( '/admin/care/jobs/:id/events', requireVault, fresh, getEvents);
+router.post('/admin/care/jobs/:id/force',  requireVault, fresh, requireCareKey, postForce);
 
 export default router;
