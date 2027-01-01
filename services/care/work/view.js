@@ -11,6 +11,8 @@ import { longRequests, requests } from './requests.js';
 // The PC tells what runs there by itself, in a version that has that part. Without it, or while it is silent, the tables know something.
 let pc = null;
 import('../../pc/index.js').then((m) => { pc = m.pc ?? null; }, () => {});
+/** The PC always has a request open here, which waits for an order. */
+export const closePc = () => pc?.close?.();
 
 const many = (n, one, more) => `${n} ${n === 1 ? one : more}`;
 function rooms() {
