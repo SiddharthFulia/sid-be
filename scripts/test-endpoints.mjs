@@ -9,6 +9,7 @@
 // Usage:
 //   npm run test:endpoints
 //   SMOKE_URL=http://localhost:4101 npm run test:endpoints
+//   SMOKE_ONLY=api/ml/ npm run test:endpoints          only the endpoints with this in their address
 //
 // Skip semantics (never a FAIL):
 //   • auth_required === 'vault'        → SKIP: vault-required
@@ -44,12 +45,16 @@ const GLOBAL_HEADERS = {
   'User-Agent':      'sid-be-smoke/1.0',
 };
 
+// Machine learning only answers pages of the website, like the accounts.
+const PAGE_HEADERS = { Origin: process.env.SMOKE_ORIGIN || 'http://localhost:3000', 'X-Player': '1', 'X-Client-Key': GLOBAL_HEADERS['X-Toolbox-Key'], 'Content-Type': 'application/json' };
+
 // Real slugs / IDs the BE has data for — used as path substitutions.
 const REAL_VALUES = {
   slug: 'bangalore',       // city-graphs
 };
 
 // ── Fixture library ───────────────────────────────────────────────
+const NO_RUN = 'smoke0000000';
 // Keyed by `${METHOD} ${endpoint}` (endpoint uses catalog literal, incl. :params).
 const FIXTURE_OVERRIDES = {
   // Physics — controller signature: { params: {L1,L2,m1,m2,g}, initial: {t1,t2,w1,w2}, duration, dt }
@@ -131,6 +136,12 @@ const FIXTURE_OVERRIDES = {
   'GET /api/toolbox/work/:id':           { pathValues: { id: 'smoke-work-0001' } },
   'DELETE /api/toolbox/work/:id':        { pathValues: { id: 'smoke-work-0001' } },
 
+  // Machine learning — one quick training; its number is not known here, so the others ask for one that doesn't exist
+  'POST /api/ml/runs':                   { body: { model: 'linear-regression', where: 'server', data: { set: 'line' } }, expect: [202, 429, 503] },
+  'GET /api/ml/runs/compare':            { query: { ids: `${NO_RUN},${NO_RUN}` }, expect: [400, 404] },
+  'POST /api/ml/runs/:id/move':          { body: { where: 'server' }, pathValues: { id: NO_RUN } },
+  'POST /api/ml/runs/:id/resume':        { body: {}, pathValues: { id: NO_RUN }, expect: [400, 404] },
+
   // yt-dl — quality is 128|192|320 for mp3
   'POST /api/yt-dl':                     { body: { url: 'https://youtube.com/watch?v=dQw4w9WgXcQ', format: 'mp3', quality: '192' } },
 };
@@ -143,6 +154,8 @@ const BINARY_ONLY_ENDPOINTS = new Set([
   'POST /api/stt',
   'POST /api/image-edit',
   'POST /api/toolbox/jobs',
+  'POST /api/ml/datasets',
+  'PUT /api/ml/runs/:id/pieces/:pass/:part',
 ]);
 
 // Endpoints whose "success" isn't a JSON 200 (streams, SSE, binary).
@@ -222,7 +235,7 @@ function buildRequest(entry) {
 
   // Body
   let body;
-  const headers = { ...GLOBAL_HEADERS };
+  const headers = { ...GLOBAL_HEADERS, ...(entry.endpoint.startsWith('/api/ml/') && PAGE_HEADERS) };
   if (['POST', 'PATCH', 'PUT'].includes(entry.method)) {
     const obj = { ...(override.body || {}) };
     for (const p of bodyParams) {
@@ -405,7 +418,7 @@ async function fireOne(entry, idx, total) {
   // 2) Load the catalog straight from the running BE.
   const catRes = await fetch(`${BASE}/api/api-catalog`, { signal: AbortSignal.timeout(10000) });
   const catJson = await catRes.json();
-  const entries = catJson.entries || catJson.data?.entries || [];
+  const entries = (catJson.entries || catJson.data?.entries || []).filter((e) => e.endpoint.includes(process.env.SMOKE_ONLY ?? ''));
   if (!entries.length) {
     console.error(`[smoke] api-catalog returned 0 entries — bail`);
     process.exit(2);
