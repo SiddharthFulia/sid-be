@@ -26,12 +26,13 @@ import tools from './tools.js';
 import lookups from './lookups.js';
 import world from './world.js';
 import lab from './lab.js';
+import algo from './algo.js';
 import ml from './ml.js';
 import worker from './worker.js';
 import site from './site.js';
 import owner from './owner.js';
 
-export const API_CATALOG = [people, games, players, chat, words, pictures, video, editor, space3d, vision, tools, lookups, world, lab, ml, worker, site, owner].flat();
+export const API_CATALOG = [people, games, players, chat, words, pictures, video, editor, space3d, vision, tools, lookups, world, lab, algo, ml, worker, site, owner].flat();
 
 /** For the owner: everything. */
 export const guide = () => ({ sections: SECTIONS, entries: API_CATALOG, flow: FLOW });
