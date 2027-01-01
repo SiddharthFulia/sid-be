@@ -49,7 +49,7 @@ export function markAnalyzed(jobId, { analysisJson, keyframeUrls }) {
   emitJobUpdate(jobId, { jobId, status: 'analyzed', analyzedAt: now });
 }
 
-// What stands in progressMessage from the order until the PC begins. services/aiVideo/orders.js goes by it.
+// What stands in progressMessage from the order until the PC begins. services/queues/lanes.js goes by it.
 export const WAITS_FOR_PC = 'Queued for the GPU worker';
 
 // Kick off the render phase. Stores the picked items + flips state

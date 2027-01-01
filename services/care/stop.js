@@ -10,11 +10,11 @@ import { closeLive } from '../../controllers/admin/ml.js';
 import { closeStreams as closeMlStreams } from '../../controllers/ml/index.js';
 import { closeStreams as closeChatStreams } from '../../controllers/swarm/index.js';
 import { disconnect as disconnectBroker } from '../aiVideo/messageQueue.js';
-import { startOrders } from '../aiVideo/orders.js';
 import { stopCopies } from '../dbCopies/index.js';
 import { stopEditor } from '../editor/devWorker.js';
 import * as metrics from '../metrics/apiMetrics.js';
 import * as ml from '../ml/index.js';
+import { startQueues } from '../queues/send.js';
 import { askRooms, roomsFigures, stopRooms } from '../rooms/handover.js';
 import { closeRelay } from '../sentinel/relay.js';
 import { stopSwarm } from '../swarm/queue.js';
@@ -45,7 +45,7 @@ export function beginAndEnd(server) {
   });
   part.follow();
   setTimeout(takeUp, RESUME_MS).unref();
-  startOrders();
+  startQueues();
   startCleaning();
 
   let stopping = false;
