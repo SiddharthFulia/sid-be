@@ -4,11 +4,13 @@
 import fs from 'fs';
 import { withoutPaths } from '../../helpers/withoutPaths.js';
 import logger from '../../helpers/logger.js';
+import { db } from '../aiVideo/db.js';
 import { appendLog } from '../aiVideo/logStore.js';
 import { begin, define } from '../care/work/long.js';
 import { combineVideos } from './combine.js';
 import { getCombine, updateCombine } from './combineStore.js';
 
+const OVER = new Set(['completed', 'failed', 'cancelled']);
 const mb = (bytes) => (bytes / 1024 / 1024).toFixed(1);
 
 /** Throws when it can't be joined, or when this process ends before it is. */
@@ -38,5 +40,8 @@ define('combine', {
     logger.info(`combine done jobId=${id} size=${sizeBytes} strategy=${strategy}`);
   },
   fail: (id, message, err) => failCombine(id, message ?? withoutPaths(err?.message || err)),
+  // Those of a film that still runs belong to the film (services/aiVideo/cinemaChain.js). Of one that is over nobody waits for it.
+  unfinished: () => db.prepare(`SELECT c.id AS ref, c.createdAt, r.status AS film FROM combined_videos c LEFT JOIN cinema_renders r ON r.combineJobId = c.id WHERE c.status IN ('queued', 'processing')`).all()
+    .filter((row) => !row.film || OVER.has(row.film)).map((row) => ({ ref: String(row.ref), args: row.film ? undefined : null, at: Date.parse(row.createdAt) })),
 });
 export const startCombine = (id) => begin('combine', id);
