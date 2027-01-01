@@ -3,7 +3,7 @@
 
 import fs from 'node:fs';
 import { APP, H, check, freeBytes, healthy, job, ledger, look, noSecrets, onlyThis, picture, pids, press, processes, ready, root, run, savedIsWhole, say, scene, sha, sleep, there, unproved, user, who } from './stand.mjs';
-import { release } from './versions.mjs';
+import { deployOfGithub, release } from './versions.mjs';
 
 /** Takes everything the user of the site may take. */
 const fill = () => { user("cat /dev/zero > ~/filler 2>/dev/null; for i in 1 2 3; do cat /dev/zero >> ~/filler 2>/dev/null; done; sync"); return freeBytes(); };
@@ -51,6 +51,10 @@ await run([
       const was = who(), r = await job('restart', [one], { wants: 'failed' }); check(r.code === 'NO_ROOM', `restart ${one}: it says that there is too little room for it`, r.last);
       if (!check(JSON.stringify(was) === JSON.stringify(who()) && await healthy(5000), `restart ${one}: nothing was ended, and the API answers`, [was, who()])) scene();
     }
+  }],
+  ['The deploy of GitHub stays away too', async () => {
+    fill(); const now = () => JSON.stringify([sha(), who()]), was = now(), r = await deployOfGithub().ends;
+    check(r.code !== 0 && /too little room/i.test(r.out) && now() === was, 'it ends in clear words, and changes nothing', [r.code, r.out.slice(-600)]);
   }],
   ['Not one entry more fits into the folder of the jobs', async () => {
     empty(); cache(30); await standsAgain(); await ready(); const folder = `${APP}/data/care`; root(`chmod 500 ${folder}; chattr +i ${folder} 2>/dev/null`);

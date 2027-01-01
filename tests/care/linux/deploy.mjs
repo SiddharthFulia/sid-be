@@ -39,10 +39,11 @@ const slower = (words) => edit('package.json', (s) => s.replace('"postinstall": 
 /** Waits until npm is at that point. */
 const installing = async () => { for (let i = 0; i < 400; i += 1) { if (!user("pgrep -f '[s]leep 21'").code) return; await sleep(300); } throw new Error('npm did not get that far'); };
 /** A broken version comes, and the one before has to be back. */
-async function broken(name, change, { quiet, ms, code, during } = {}) {
+async function broken(name, change, { quiet, ms, code, during, away } = {}) {
   const was = await before(), to = release(name, change);
   const watch = watchHealth(), [r] = await Promise.all([job('deploy', [], { wants: 'failed', ms }), during?.()]), seen = await watch.stop();
   say(`the API was away for ${seen.away.join(', ') || 'no'} ms, it said ${JSON.stringify(seen.said)}`);
+  if (away) check(seen.longest < away * 1000, `${name}: the site was away for less than ${away} s`, seen.away);
   if (code) check(r.code === code, `${name}: the code is ${code}`, r.last);
   check(to !== was.sha, 'there was another version');
   await wentBack(name, was, r, { quiet });
@@ -128,7 +129,7 @@ const parts = {
   start: [
     ['A version that does not start, and has one more process', async () => {
       await ready(); env = environments();
-      await broken('no-start', () => { edit('server.js', first("throw new Error('made to fail');")); edit('ecosystem.config.cjs', (s) => s.replace('  apps: [', "  apps: [\n    { name: 'sid-be-extra', script: 'consumers/index.js', cwd: '/home/ubuntu/sid-be' },")); }, { code: 'WENT_BACK' });
+      await broken('no-start', () => { edit('server.js', first("throw new Error('made to fail');")); edit('ecosystem.config.cjs', (s) => s.replace('  apps: [', "  apps: [\n    { name: 'sid-be-extra', script: 'consumers/index.js', cwd: '/home/ubuntu/sid-be' },")); }, { code: 'WENT_BACK', away: 60 });
       surroundings('went back');
     }],
     ['After that, a good one', () => good('B')],
