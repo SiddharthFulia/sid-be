@@ -17,16 +17,48 @@
 // Timeouts are generous — the deep lanes are CPU-only on an ARM box, so a
 // 4K image caption can take 6-8 seconds warm and > 5 minutes cold.
 
+import crypto from 'node:crypto';
 import { FACE_SERVICE_URL } from '../helpers/constants.js';
 
 const DEEP_TIMEOUT_MS = 300_000;   // 5 min — covers cold-load weight downloads
 const OMNIBUS_TIMEOUT_MS = 360_000; // 6 min — same, plus five lanes in one call
 
-async function _post(path, body, { timeoutMs = 30_000 } = {}) {
+const PIECE = 3 * 256 * 1024;       // a multiple of three, so that the pieces are one text in base64
+const pause = () => new Promise((done) => { setImmediate(done); });
+
+/**
+ * A picture that came as bytes. The service wants it as a data address inside its JSON. 8 MB as one text would keep
+ * everybody waiting for a twentieth of a second, so it is made a piece at a time, and once for several questions.
+ */
+export class Photo {
+  #made = null;
+  constructor(buffer, mimetype) { this.buffer = buffer; this.mimetype = mimetype; }
+  asText() { return this.#made ??= this.#make(); }
+  /** SHA-256, as hex. */
+  async hash() {
+    const sum = crypto.createHash('sha256');
+    for (let i = 0; i < this.buffer.length; i += PIECE) { sum.update(this.buffer.subarray(i, i + PIECE)); await pause(); }
+    return sum.digest('hex');
+  }
+  async #make() {
+    const parts = [`data:${this.mimetype};base64,`];
+    for (let i = 0; i < this.buffer.length; i += PIECE) { parts.push(new Blob([this.buffer.toString('base64', i, i + PIECE)])); await pause(); }
+    return new Blob(parts);
+  }
+}
+/** JSON.stringify({ image, ...rest }), whichever way the picture came. */
+async function inJson({ image, ...rest }) {
+  if (!(image instanceof Photo)) return JSON.stringify({ image, ...rest });
+  const more = JSON.stringify(rest);
+  return new Blob(['{"image":"', await image.asText(), '"', more === '{}' ? '}' : `,${more.slice(1)}`]);
+}
+
+async function _post(path, question, { timeoutMs = 30_000 } = {}) {
+  const body = await inJson(question);
   const res = await fetch(`${FACE_SERVICE_URL}${path}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
+    body,
     signal: AbortSignal.timeout(timeoutMs),
   });
   if (!res.ok) throw new Error(`${path} error: ${res.status}`);

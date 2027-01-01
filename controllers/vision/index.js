@@ -15,12 +15,12 @@
 // never sees the model names — those are exposed under `models_used[]` and
 // only surfaced to internal admin dashboards.
 
-import crypto from 'crypto';
 import multer from 'multer';
 import { success, error } from '../../helpers/res_helper.js';
 import logger from '../../helpers/logger.js';
 import { wrongKind } from '../../middlewares/uploads.js';
 import {
+  Photo,
   offlineVisionAnalyze,
   deepVisionAnalyze,
   analyzeFace,
@@ -138,12 +138,12 @@ function filterInternalWarnings(list) {
 }
 
 // ─── Fanout fallback (older Python service without /vision-analyze) ─
-async function fanoutParallel(imageDataUri) {
+async function fanoutParallel(photo) {
   const [facesR, objectsR, ocrR, colorsR] = await Promise.allSettled([
-    analyzeFace(imageDataUri),
-    detectObjects(imageDataUri, 0.5),
-    ocrImage(imageDataUri),
-    dominantColors(imageDataUri, 6),
+    analyzeFace(photo),
+    detectObjects(photo, 0.5),
+    ocrImage(photo),
+    dominantColors(photo, 6),
   ]);
   // Nothing answered: say so, an empty "ok" result would pass for a real reading.
   if ([facesR, objectsR, ocrR, colorsR].every((r) => r.status === 'rejected')) {
@@ -186,12 +186,12 @@ async function fanoutParallel(imageDataUri) {
 // Try the deep omnibus first; fall back to the light omnibus if the deep
 // route is missing on the Python service (older build). Returns a unified
 // payload plus a `backend` marker the caller can surface.
-async function analyzeUnified(imageDataUri, { preferDeep = true, options = {} } = {}) {
+async function analyzeUnified(photo, { preferDeep = true, options = {} } = {}) {
   const warnings = [];
 
   if (preferDeep) {
     try {
-      const raw = await deepVisionAnalyze(imageDataUri, options);
+      const raw = await deepVisionAnalyze(photo, options);
       if (raw && raw.ok !== false) {
         return {
           ok: true,
@@ -222,7 +222,7 @@ async function analyzeUnified(imageDataUri, { preferDeep = true, options = {} } 
 
   // Light omnibus
   try {
-    const raw = await offlineVisionAnalyze(imageDataUri, { threshold: 0.5, k: 6 });
+    const raw = await offlineVisionAnalyze(photo, { threshold: 0.5, k: 6 });
     return {
       ok: true,
       backend: 'light',
@@ -246,7 +246,7 @@ async function analyzeUnified(imageDataUri, { preferDeep = true, options = {} } 
   } catch (lightErr) {
     // Both omnibuses down — fan out four requests as a last resort.
     logger.warn(`vision light omnibus failed, fanning out: ${lightErr.message}`);
-    const fan = await fanoutParallel(imageDataUri);
+    const fan = await fanoutParallel(photo);
     return {
       ok: true,
       backend: 'light',
@@ -301,15 +301,13 @@ export const postVisionDeepAnalyze = async (req, res) => {
   if (!upload) return;
   const { buffer, mimetype, size, originalname } = upload;
 
-  const hash = crypto.createHash('sha256').update(buffer).digest('hex');
-
-  const imageDataUri = `data:${mimetype};base64,${buffer.toString('base64')}`;
+  const photo = new Photo(buffer, mimetype), hash = await photo.hash();
   const started = Date.now();
 
   try {
     // Deep-only — the caller explicitly asked for the deep pipeline. We still
     // return a payload if some lanes fail; the failures land in `warnings[]`.
-    const payload = await analyzeUnified(imageDataUri, { preferDeep: true });
+    const payload = await analyzeUnified(photo, { preferDeep: true });
     payload.elapsedMs = Date.now() - started;
     payload.imageHash = hash;
     payload.cached = false;
@@ -344,13 +342,11 @@ export const postExtractSubject = async (req, res) => {
   const rawMode = String(req.query?.mode || req.body?.mode || 'auto').toLowerCase();
   const mode = ['auto', 'dark', 'depth'].includes(rawMode) ? rawMode : 'auto';
 
-  const hash = crypto.createHash('sha256').update(buffer).digest('hex');
-
-  const imageDataUri = `data:${mimetype};base64,${buffer.toString('base64')}`;
+  const photo = new Photo(buffer, mimetype), hash = await photo.hash();
   const started = Date.now();
 
   try {
-    const raw = await extractSubjectService(imageDataUri, { mode });
+    const raw = await extractSubjectService(photo, { mode });
     if (!raw || raw.ok === false) {
       // filterInternalWarnings tidies OpenCV C++ traces before they hit the FE.
       const msg = filterInternalWarnings([raw?.error || 'extract failed'])[0] || 'Subject extraction failed';
@@ -407,12 +403,11 @@ export const getVisionHealth = async (req, res) => {
 };
 
 // ─── Internal helper — reused by tattoo deep pipeline ───────────
-// Runs the deep vision pipeline on an in-memory buffer. Skips multer / rate
+// Runs the deep vision pipeline on a Photo (services/face.js). Skips multer / rate
 // limit / cache — callers own those concerns. Returns the same normalised
 // shape as postVisionDeepAnalyze so the tattoo controller can extract style,
 // motifs, colours, etc. without a second HTTP hop through Node.
-export async function analyzeBufferDeep(buffer, mimetype, options = {}) {
-  if (!buffer || !buffer.length) throw new Error('Empty buffer');
-  const imageDataUri = `data:${mimetype || 'image/jpeg'};base64,${buffer.toString('base64')}`;
-  return analyzeUnified(imageDataUri, { preferDeep: true, options });
+export async function analyzePhotoDeep(photo, options = {}) {
+  if (!photo.buffer?.length) throw new Error('Empty buffer');
+  return analyzeUnified(photo, { preferDeep: true, options });
 }
