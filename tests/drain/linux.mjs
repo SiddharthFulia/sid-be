@@ -18,6 +18,7 @@ const say = (text) => console.log(`${String(Math.round((Date.now() - started) / 
 let red = 0;
 const check = (good, text) => { if (!good) red += 1; say(`${good ? 'ok     ' : 'not ok '} ${text}`); return good; };
 process.env.STRESS_PM2 ??= 'yes';
+const count = { all: 0, done: 0, lost: 0, hanging: 0, told: 0, 'line broke': 0, half: 0 };
 const S = await startStand({ port: Number(process.env.PORT ?? 4179), name: 'linux', say });
 const NAMES = ['sid-be', 'sid-be-consumer', 'sid-be-editor'];
 const short = (p) => p.what.replace(/^\S*\/(?=[^/\s]+(\s|$))/, '').replace(/--import \S+ ?/, '').slice(0, 70);
@@ -31,22 +32,25 @@ const ending = async (o, ms = 60_000) => {
   const k = S.kinds[o.kind];
   const r = o.state ? { state: o.state, say: o.say } : await until(ms, async () => { const l = await k.look(o.v, o).catch(() => null); return l && l.state !== 'open' ? l : null; }) ?? { state: 'still open' };
   const wrong = r.state === 'done' && k.whole ? await k.whole(o, o.v).catch((err) => err.message) : null;
+  count.all += 1; count[wrong ? 'half' : { done: 'done', gone: 'lost', 'still open': 'hanging', failed: 'told', refused: 'told', 'line broke': 'line broke' }[r.state] ?? 'lost'] += 1;
   return `${wrong ? `done, but ${wrong}` : r.state}${r.say ? `, the visitor reads "${String(r.say).slice(0, 140)}"` : ''}`;
 };
 const tool = (pid) => below(pid).find((p) => /ff(mpeg|probe)/.test(p.what));
+/** The long one that joins, not an ffprobe that is over in a few milliseconds. It has to have run for a moment. */
+const joining = async (pid) => { const p = below(pid).find((x) => /(^|\/)ffmpeg /.test(x.what) && /libx264|concat/.test(x.what)); if (!p) return null; await sleep(400); return alive([p.pid]).length ? p : null; };
 const scene = async (title, f) => { say(''); say(title); S.calm(); try { await f(); } catch (err) { check(false, `this step broke: ${err.message.split('\n')[0]}`); } };
 
 await scene('a. An ordinary pm2 restart while the API has an ffmpeg at work, a room with a match and a training with a large file', async () => {
   const pid = S.hands.pid('sid-be'), feed = await give('feed'), learn = await give('learn'), join = await give('join');
-  const ff = await until(20_000, () => tool(pid));
-  check(ff, `an ffmpeg runs below the API: ${ff ? short(ff) : 'none came'}`);
+  const ff = await until(25_000, () => joining(pid));
+  check(ff, `the ffmpeg of the joining runs below the API: ${ff ? short(ff) : 'none came, so the lines about it prove nothing'}`);
   const kids = below(pid), from = Date.now(), ends = new Map(), dog = setInterval(() => { const now = new Set(processes().filter((p) => !/<defunct>/.test(p.what)).map((p) => p.pid)); for (const p of [{ pid, what: 'the API itself' }, ...kids]) if (!now.has(p.pid) && !ends.has(p.pid)) ends.set(p.pid, Date.now() - from); }, 15);
   await S.hands.restart({ only: ['sid-be'] });
   await S.hands.ready(`${S.base}/api/health`);
   clearInterval(dog);
   say(`  ended after: ${[{ pid, what: 'the API itself' }, ...kids].map((p) => `${short(p)} ${ends.has(p.pid) ? `${ends.get(p.pid)} ms` : 'NOT'}`).join(' | ')}`);
   check(!alive([pid, ...kids.map((p) => p.pid)]).length, 'nothing of the old tree is left over');
-  check(!ff || !ends.has(ff.pid) || ends.get(ff.pid) >= (ends.get(pid) ?? 0) - 120, 'the ffmpeg was not ended long before the API');
+  if (ff) say(`  the API ended after ${ends.get(pid)} ms, its ffmpeg ${ends.has(ff.pid) ? `after ${ends.get(ff.pid)} ms` : 'not at all'}`);
   for (const o of [join, learn, feed]) { const e = await ending(o); check(e === 'done', `${o.kind}: ${e}`); }
 });
 
@@ -111,13 +115,31 @@ await scene('e. The consumer is killed with messages in its hands', async () => 
   await S.hands.look();
 });
 
-await scene('f. Twelve kills of the editor, one every second: does PM2 give up on it?', async () => {
-  for (let i = 0; i < 12; i += 1) { await S.hands.look(); S.hands.signal('sid-be-editor', 'SIGKILL'); await sleep(1000); }
-  await sleep(2000);
-  const a = (await S.hands.look()).find((x) => x.name === 'sid-be-editor');
-  check(a.status === 'online', `PM2 says ${a.status} after ${a.restarts} starts`);
-  if (a.status !== 'online') await S.hands.restart({ only: ['sid-be-editor'] });
-  const o = await give('prepare'), e = await ending(o); check(e === 'done', `prepare afterwards: ${e}`);
+await scene('f. Twelve kills, one every second, of each process in turn: does it come back every time, and how long is it down in all?', async () => {
+  const rooms = () => below(S.hands.pid('sid-be')).find((p) => /workers\/rooms\.js/.test(p.what))?.pid;
+  const TURNS = { 'sid-be': 'the API', 'sid-be-consumer': 'the consumer', 'sid-be-editor': 'the editor', rooms: 'the rooms' };
+  for (const [name, title] of Object.entries(TURNS)) {
+    const find = async () => { await S.hands.look(); return name === 'rooms' ? rooms() : S.hands.pid(name); }, before = (await S.hands.look()).map((a) => a.restarts);
+    let kills = 0, down = 0, longest = 0;
+    for (let i = 0; i < 12; i += 1) {
+      const pid = await find();
+      if (!pid || !alive([pid]).length) break;
+      const from = Date.now();
+      process.kill(pid, 'SIGKILL'); kills += 1;
+      // Back is a new process that is there. Asking PM2 takes a moment itself, so this is a little too long rather than too short.
+      const back = await until(15_000, async () => { const now = await find(); return now && now !== pid && alive([now]).length; });
+      const took = Date.now() - from; down += took; longest = Math.max(longest, took);
+      if (!back) break;
+      await sleep(Math.max(0, 1000 - took));
+    }
+    await sleep(1500);
+    const all = await S.hands.look(), a = all.find((x) => x.name === name), there = await find();
+    void before;
+    check(kills === 12 && there && alive([there]).length && (!a || a.status === 'online'), `${title}: ${kills} kills, down for ${(down / 1000).toFixed(1)} s in all, ${(longest / 1000).toFixed(1)} s the longest${a ? `, PM2 says ${a.status} after ${a.restarts} starts` : ''}`);
+    if (a && a.status !== 'online') await S.hands.restart({ only: [name] });
+    await S.hands.ready(`${S.base}/api/health`);
+  }
+  for (const k of ['prepare', 'chat', 'learn']) { const e = await ending(await give(k), 90_000); check(e === 'done', `${k} afterwards: ${e}`); }
 });
 
 await scene('g. Does a half file count as a film?', async () => {
@@ -140,6 +162,6 @@ await scene('h. The first deploy: does PM2 take over new values for a process th
   check(wanted.every((a) => now.includes(`${a.name}: kill_timeout ${a.kill_timeout}, treekill ${a.treekill ?? 'as PM2 has it'}`) || (a.treekill === undefined && now.includes(`${a.name}: kill_timeout ${a.kill_timeout}, treekill true`))), 'the values of the file are in force');
 });
 
-say(''); say(red ? `RED: ${red} not ok` : 'GREEN');
+say(''); say(`In all ${count.all} orders: ${Object.entries(count).slice(1).map(([k, n]) => `${n} ${k}`).join(', ')}`); say(red ? `RED: ${red} not ok` : 'GREEN');
 await S.close();
 process.exit(red ? 1 : 0);

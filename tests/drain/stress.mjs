@@ -50,7 +50,7 @@ export function bookOf(S, { rand = Math.random, tag = seed } = {}) {
         o.state = err instanceof Refused ? (err.http === 503 || plain(err.message) ? 'refused' : 'failed') : err instanceof Cut ? 'cut' : 'broken';
       }
     })();
-    orders.push(o);
+    orders.push(o); EVERY.push(o);
     return o;
   };
   let on = true;
@@ -118,6 +118,12 @@ function tableOf(orders, how) {
   for (const k of kinds) lines.push(`${k.padEnd(10)}${used.map((w) => String(sum(orders, (o) => o.kind === k && verdict(o) === w) || '·').padStart(w.length + 2)).join('')}`);
   for (const k of kinds) { const again = orders.filter((o) => o.kind === k && o.asked > 1); if (again.length) lines.push(`${k}: ${again.length} were asked for again elsewhere because the answer was cut off, ${Math.max(...again.map((o) => o.asked))} times at most`); }
   return lines.join('\n');
+}
+/** For the end of a run: what became of every order that was given in it. */
+const EVERY = [];
+function totals() {
+  const v = EVERY.map((o) => verdict(o)), n = (...w) => v.filter((x) => w.includes(x)).length;
+  return `In all ${v.length} orders: ${n('once')} done once, ${n('twice')} twice, ${n('lost', 'half a result')} lost, ${n('hangs for ever')} hanging, ${n('told')} told honestly that it did not work out, ${n('machine words')} told in words nobody understands, ${n('line broke', 'line broke in a normal restart')} whose line broke before the answer${n('broken test') ? `, ${n('broken test')} where the test itself failed` : ''}`;
 }
 const faults = (orders) => orders.filter((o) => RED.includes(verdict(o)) || verdict(o) === 'twice');
 const tellFault = (o) => `  ${o.kind} ${o.v.mark}: ${verdict(o)}${o.times > 1 ? ` (${o.times} times)` : o.asked > 3 ? ` (asked for ${o.asked} times)` : ''}${o.wrong ? `, ${o.wrong}` : ''}${o.say ? `, the visitor reads "${o.say.slice(0, 110).replace(/\s+/g, ' ')}"` : ''}, ordered at ${((o.from - born) / 1000).toFixed(1)} s`;
@@ -219,6 +225,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     S = await startStand({ port: PORT, name: `lane${lane}`, say });
     const all = Object.keys(S.kinds), names = args.only ? args.only.split(',').filter((k) => all.includes(k)) : all;
     const takes = await calm(S, names);
+    EVERY.length = 0;      // the round without a restart is not part of the count
     say(`Everything works without a restart. Seconds each kind takes: ${Object.entries(takes).map(([k, ms]) => `${k} ${(ms / 1000).toFixed(1)}`).join(', ')}`);
     if (args.table) { red += faults(await table(S, names, takes, Number(args.times ?? 4))).length; }
     else {
@@ -237,6 +244,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       }
     }
   } catch (err) { red += 1; console.log(`\nThe run broke: ${err.stack}`); } finally { await S?.close().catch(() => {}); }
+  if (EVERY.length) say(totals());
   say(red ? `RED: ${red} faults. Seed ${seed}${process.env.STRESS_HOME ? `, the log lies in ${path.join(HOME, `lane${lane}-…`)}` : ''}` : `GREEN. Seed ${seed}`);
   process.exit(red ? 1 : 0);
 }
