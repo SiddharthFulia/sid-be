@@ -28,7 +28,8 @@ test('a reader holds the log open: it is tried again until he is gone, and never
   for (let i = 0; i < 10; i++) { const a = await me.save(`Fox ${i}`); await me.del(`/datasets/${a.id}`); }
   reader.exec('COMMIT'); reader.close();
   await until('it is gone', () => !lieIn('Otter one').length && !own.owed && !own.work, 40_000);
-  assert.equal(fs.statSync(path.join(config.DATA_DIR, 'private.db-wal')).size, 0);
+  // Cut off, and begun anew by the thread with one page, so that the API doesn't wait for the disk with its next line.
+  const left = fs.statSync(path.join(config.DATA_DIR, 'private.db-wal')).size; assert.equal(left, 56 + tables().own.pragma('page_size', { simple: true }));
   assert.equal(most, 1, 'one round at a time');
   own.write = real;
   // The name stood in the big database, and its log is cleared as well.
