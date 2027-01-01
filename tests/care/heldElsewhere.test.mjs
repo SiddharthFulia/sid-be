@@ -4,7 +4,7 @@
 import '../ownFolder.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MB, box } from './box.mjs';
+import { KB, MB, box } from './box.mjs';
 import { furnish } from './furnished.mjs';
 
 const home = (b) => { const { out, err } = b.care(['home']); try { return JSON.parse(out); } catch { throw new Error(`${out}\n${err}`); } };
@@ -95,6 +95,75 @@ test('the trash: when nobody can say who uses it, nothing goes', async () => {
   assert.deepEqual(b.all(), before);
 });
 
+// Nobody is connected to it or has it open under its own name, and it is in use all the same. Putting away can be
+// undone, emptying can't, and both ask the same question.
+const second = (b, p) => own(b, `24 22 8:1 ${p} /mnt/thing rw - ext4 x rw\n`);
+const unit = (b, text) => b.put('/etc/systemd/system/reads-it.service', `[Service]\n${text}\n`);
+const QUIET = {
+  'a file in it is mounted as a disk': [(b, p) => b.put('/sys/block/loop3/loop/backing_file', `${p}/disk.img\n`), 'Something in it is mounted as a disk.'],
+  'it is mounted at a second place': [(b, p) => second(b, p), 'It is mounted at a second place too.'],
+  'what lies above it is mounted at a second place, and a program has a file open there': [(b, p) => { second(b, p.slice(0, p.lastIndexOf('/'))); b.put('/usr/bin/python3', ''); b.process(70, ['python3', '/opt/x.py'], { open: [`/mnt/thing${p.slice(p.lastIndexOf('/'))}/disk.img`] }); }, 'python3 uses it right now.'],
+  'a file of settings names it': [(b, p) => { b.put('/etc/default/reads-it', `DATA=${p}\n`); unit(b, 'EnvironmentFile=/etc/default/reads-it\nExecStart=/bin/sleep infinity'); }, '/etc/default/reads-it names it.'],
+  'a link leads to it, and a service names the link': [(b, p) => { b.link('/opt/data', b.R + p); unit(b, 'ExecStart=/usr/bin/serve /opt/data'); }, '/opt/data is a link that leads to it.'],
+  'a link further down than anybody searches': [(b, p) => { b.link('/opt/1/2/3/4/5/6/data', b.R + p); unit(b, 'ExecStart=/usr/bin/serve /opt/1/2/3/4/5/6/data'); }, '/etc/systemd/system/reads-it.service names it.'],
+  'a pattern behind such a link': [(b, p) => { b.link('/opt/1/2/3/4/5/6/data', b.R + p); b.put('/etc/cron.d/x', '5 3 1 * * root rm -f /opt/1/2/3/4/5/6/data/*.old\n'); }, '/etc/cron.d/x names it.'],
+};
+// By a short name only what is in the home folder itself can be called.
+const SET = 'The settings of the server name it, so something may need it.';
+const SHORT = {
+  'cron calls it from the home folder': [(b) => b.put('/etc/cron.d/x', '5 3 * * * ubuntu ./thing/run.sh\n'), SET],
+  'cron goes into it first': [(b) => b.tool('crontab', "echo '5 3 * * * cd thing && ./run.sh'"), SET],
+  'a service stands in the home folder and calls it': [(b) => unit(b, `WorkingDirectory=${b.home}\nExecStart=/bin/bash thing/run.sh`), SET],
+  'a service stands somewhere else and calls something of that name': [(b) => unit(b, 'WorkingDirectory=/opt\nExecStart=/bin/bash thing/run.sh'), null],
+  'a line of cron for root, which begins somewhere else, has the same word': [(b) => b.put('/etc/cron.d/x', '5 3 * * * root echo thing\n'), null],
+  'a script of the system that runs each day has the same word': [(b) => b.put('/etc/cron.daily/x', '#!/bin/sh\nfor thing in one two; do echo "$thing"; done\n'), null],
+  'a line of cron that is switched off': [(b) => b.put('/etc/cron.d/x', '# 5 3 * * * ubuntu ./thing/run.sh\n'), null],
+  'a link among the programs of the system': [(b) => b.link('/usr/bin/a-thing', `${b.home}/thing/run.sh`), '/usr/bin/a-thing is a link that leads to it.'],
+};
+for (const [name, [plant, why]] of Object.entries(SHORT)) test(`home folder, by a short name: ${name}`, () => {
+  const b = box();
+  b.pm2(); own(b);
+  for (const n of ['thing', 'nobody']) b.put(`${b.home}/${n}/run.sh`, '#!/bin/sh\n');
+  plant(b);
+  const { items } = home(b);
+  assert.deepEqual(['thing', 'nobody'].map((n) => at(items, n).why), [why, null]);
+});
+for (const [name, [plant, why]] of Object.entries(QUIET)) {
+  test(`home folder: ${name}`, async () => {
+    const b = box();
+    b.pm2(); own(b);
+    for (const n of ['my plan', 'thing', 'nobody']) b.put(`${b.home}/${n}/disk.img`, KB);
+    // what a thing says about itself doesn't hold it
+    b.link(`${b.home}/nobody/now`, `${b.home}/nobody/disk.img`); b.put(`${b.home}/nobody/settings.json`, `{"at":"${b.home}/nobody/disk.img"}`);
+    plant(b, '/home/ubuntu/thing');
+    const { items } = home(b);
+    assert.deepEqual(['thing', 'my plan', 'nobody'].map((n) => at(items, n).why), [why, null, null]);
+    assert.equal((await b.job('trash', at(items, 'thing').key)).code, 'REFUSED');
+    assert.ok(b.there(`${b.home}/thing/disk.img`));
+  });
+  test(`the trash: ${name}, and only that stays`, async () => {
+    const b = box(), T = '/home/ubuntu/.care-trash/20270101T000000000Z-';
+    b.pm2(); own(b);
+    for (const n of ['thing', 'nobody']) b.put(`${T}${n}/disk.img`, KB);
+    plant(b, `${T}thing`);
+    const job = await b.job('empty-trash');
+    assert.deepEqual([b.there(`${T}thing/disk.img`), b.there(`${T}nobody`), job.end, job.code], [true, false, 'failed', 'NOT_ALL']);
+    assert.ok(job.lines.some((l) => l.say === `One thing stays: ${why}`), JSON.stringify(job.lines));
+  });
+}
+test('the trash: somebody begins to use a thing while the one before it is deleted', async () => {
+  const b = box(), T = '/home/ubuntu/.care-trash/20270101T000000000Z-';
+  b.pm2(); own(b);
+  for (const n of ['a', 'b']) b.put(`${T}${n}/x`, KB);
+  // the one that goes first takes the other one with it into use
+  b.tool('rm', `if [[ "$*" == *care-trash* ]]; then for i in a b; do if [[ "$*" != *Z-$i* ]]; then mkdir -p "${b.R}/sys/block/loop1/loop"; echo "${T}$i/x" >"${b.R}/sys/block/loop1/loop/backing_file"; fi; done; fi\nexec /usr/bin/rm "$@"`);
+  const job = await b.job('empty-trash');
+  assert.deepEqual([['a', 'b'].filter((n) => b.there(`${T}${n}/x`)).length, job.code], [1, 'NOT_ALL']);
+});
+
+const MODELS = '/usr/share/ollama/.ollama/models';
+/** Its models can be reached at a second place, without a container. */
+const twice = (b) => b.put('/proc/self/mountinfo', `22 1 8:1 / / rw - ext4 x rw\n23 22 0:5 / /proc rw - proc proc rw\n24 22 8:1 ${MODELS} /mnt/models rw - ext4 x rw\n`);
 const NEEDS = {
   'another service needs it': [(b) => b.put('/etc/systemd/system/webui.service', '[Unit]\nRequires=ollama.service\nAfter=ollama.service\n[Service]\nExecStart=/opt/webui/run\n'), 'webui needs it, so it stays.'],
   'a drop-in of a service names its port': [(b) => b.put('/etc/systemd/system/webui.service.d/more.conf', '[Service]\nEnvironment=LLM=http://localhost:11434/v1\n'), 'webui needs it, so it stays.'],
@@ -116,14 +185,30 @@ const NEEDS = {
     b.put('/proc/net/tcp', '  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n   1: 0100007F:C350 0100007F:2EE0 01 00000000:00000000 00:00000000 00000000  1000        0 777 1 0 100 0 0 10 0\n');
     b.process(63, ['node', '/srv/other.js'], { open: ['socket:[777]'] });
   }, 'node is connected to it right now.'],
+  // Nothing that is started names it in its own lines, but something else does, or leads there.
+  'a service reads a file of settings with its folder': [(b) => { b.put('/etc/default/reads-it', `MODELS=${MODELS}\n`); b.put('/etc/systemd/system/reads-it.service', '[Service]\nEnvironmentFile=/etc/default/reads-it\nExecStart=/bin/sleep infinity\n'); }, '/etc/default/reads-it names it, so it stays.'],
+  'a service reads a file of settings with its address': [(b) => { b.put('/etc/chat/conf.yaml', 'llm:\n  base: http://127.0.0.1:11434/v1\n'); b.put('/etc/systemd/system/chat.service', '[Service]\nExecStart=/usr/bin/chat --config /etc/chat/conf.yaml\n'); }, '/etc/chat/conf.yaml names it, so it stays.'],
+  'settings of a program somebody installed by hand': [(b) => b.put('/usr/local/etc/chat.conf', 'url = http://127.0.0.1:11434\n'), '/usr/local/etc/chat.conf names it, so it stays.'],
+  'a service names a link that leads into it': [(b) => { b.link('/opt/ai-models', b.R + MODELS); b.put('/etc/systemd/system/reads-it.service', '[Service]\nExecStart=/bin/sh -c "ls /opt/ai-models; sleep infinity"\n'); }, '/opt/ai-models leads into its folder, so it stays.'],
+  'a line of cron names a link that leads into it': [(b) => { b.link('/srv/blobs', `${b.R}${MODELS}/blobs`); b.put('/etc/cron.d/x', '5 3 1 * * root tar cf /mnt/b.tar /srv/blobs/\n'); }, '/srv/blobs leads into its folder, so it stays.'],
+  'a link further down than anybody searches, named by cron': [(b) => { b.link('/opt/1/2/3/4/5/6/7/deep', b.R + MODELS); b.put('/etc/cron.d/x', '5 3 1 * * root du /opt/1/2/3/4/5/6/7/deep\n'); }, '/opt/1/2/3/4/5/6/7/deep leads into its folder, so it stays.'],
+  'a link in the home folder leads into it, and its name is not said': [(b) => b.link(`${b.home}/my-secret-plan`, b.R + MODELS), 'Something in the home folder leads into its folder, so it stays.'],
+  'one of its files is mounted as a disk': [(b) => { b.put('/usr/share/ollama/.ollama/disk.img', 'x'); b.put('/sys/block/loop3/loop/backing_file', '/usr/share/ollama/.ollama/disk.img\n'); }, 'A file in its folder is mounted as a disk, so it stays.'],
+  'its models are mounted at a second place, and a service names that': [(b) => { twice(b); b.put('/etc/systemd/system/reads-it.service', '[Service]\nExecStart=/usr/bin/serve /mnt/models\n'); }, 'Its files are mounted at a second place too, so it stays.'],
+  'its models are mounted at a second place, and a program has one open there': [(b) => { twice(b); b.process(70, ['python3', '/opt/x.py'], { open: ['/mnt/models/blobs/sha256-1'] }); }, /^(python3 uses its files right now\.|Its files are mounted at a second place too, so it stays\.)$/],
+  'a file of settings in the home folder': [(b) => b.put(`${b.home}/my-secret-plan/compose.yml`, 'environment:\n  - LLM=http://host:11434\n'), 'A file in the home folder that ends in .yml names it, so it stays.'],
+  'the name of a line in settings of another project': [(b) => b.put(`${b.home}/my-secret-plan/.env`, 'PORT=1\nexport OLLAMA_URL=x\n'), 'A line in a file called .env in the home folder names it, so it stays.'],
+  'a service is started with settings that are not read': [(b) => { b.put(`${b.home}/chat/.env`, 'LLM_URL=http://localhost:11434\n'); b.put('/etc/systemd/system/chat.service', `[Service]\nEnvironmentFile=${b.home}/chat/.env\nExecStart=/usr/bin/chat\n`); }, 'chat has settings in a file called .env, which is not read here, so it stays.'],
 };
 for (const [name, [plant, why]] of Object.entries(NEEDS)) test(`Ollama stays: ${name}`, async () => {
   const b = furnish();
   plant(b);
   const before = b.all(), item = b.item('ollama');
-  assert.deepEqual([item.can, item.why], [false, why]);
+  assert.equal(item.can, false);
+  if (why instanceof RegExp) assert.match(item.why, why); else assert.equal(item.why, why);
   const job = await b.job('clean', 'ollama');
   assert.equal(job.code, 'NOT_DONE');
+  assert.doesNotMatch(JSON.stringify([item, job.lines]), /my-secret-plan/);
   assert.deepEqual(b.all(), before);
   assert.ok(!b.calls().some((c) => c.startsWith('systemctl stop')));
 });
@@ -140,6 +225,13 @@ test('Ollama goes: what only stands beside it needs nothing of it', () => {
   b.put(`${b.home}/.pm2/dump.pm2`, JSON.stringify([{ name: 'sid-be', versioning: { comment: 'Ollama is gone' }, env: { PORT: '4001' } }]));
   b.process(84, ['du', '-s', '/usr/share/ollama']);
   b.put(`${b.app}/.env`, 'PORT=4001\nWORDS=ollama\n');
+  b.put(`${b.home}/other/.env`, 'PORT=4001\nWORDS=http://localhost:11434\n');
+  // its own files, a comment, and links that lead elsewhere or nowhere
+  b.put('/etc/default/ollama', 'OLLAMA_HOST=127.0.0.1\n');
+  b.put('/etc/default/other', '# was for ollama once\nA=1\n');
+  b.link('/opt/nowhere', `${b.R}/gone`);
+  b.link('/opt/share', `${b.R}/usr/share`);
+  b.link('/etc/systemd/system/default.target.wants/ollama.service', `${b.R}/etc/systemd/system/ollama.service`);
   assert.deepEqual([b.item('ollama').can, b.item('ollama').why], [true, null]);
   // a service that is switched off and that nobody starts
   b.put('/etc/systemd/system/old.service', '[Unit]\nRequires=ollama.service\n');
@@ -156,4 +248,27 @@ test('Ollama stays when the settings of the server could not be read', () => {
     b.tool('sudo', `[[ $1 == -n ]] && shift\nif [[ "$*" == ${what} ]]; then exit 2; fi\nexec "$@"`);
     assert.deepEqual([b.item('ollama').can, b.item('ollama').why], [false, 'Who uses it could not be looked at, so it stays.'], what);
   }
+});
+
+// Each helper has its own endings that count as an answer. What the last search for links or for settings says
+// is thrown away by the line that asks, so only the one place where all of them end can see it.
+const NOBODY = 'Who uses it could not be looked at, so it stays.';
+const ENDS = {
+  'the search for links is killed': ['*find*-type*link?036*', 'exit 137', NOBODY],
+  'the search for links runs out of time': ['*find*-type*link?036*', 'exit 124', NOBODY],
+  'the search for links is not let in somewhere': ['*find*-type*link?036*', 'echo "find: ‘/srv/x’: Permission denied" >&2; exit 1', NOBODY],
+  'a folder is gone before the search for links gets there': ['*find*-type*link?036*', 'echo "find: ‘/srv/x’: No such file or directory" >&2; exit 1', null],
+  'the search of the settings is killed': ['*grep*--exclude=.env**ollama*', 'exit 137', NOBODY],
+  'the search of the settings can\'t read a file': ['*grep*--exclude=.env**ollama*', 'echo "grep: /etc/x: Input/output error" >&2; exit 2', NOBODY],
+  'a file is gone before the search of the settings gets there': ['*grep*--exclude=.env**ollama*', 'echo "grep: /etc/x: No such file or directory" >&2; exit 2', null],
+  'where the links lead is not said': ['*bash*-c*realpath*', 'exit 137', NOBODY],
+};
+for (const [name, [what, how, why]] of Object.entries(ENDS)) test(`Ollama, when a helper ends badly: ${name}`, () => {
+  const b = furnish();
+  own(b);
+  b.put('/etc/default/other', 'A=1\n');
+  b.link('/opt/share', `${b.R}/usr/share`);
+  b.tool('sudo', `[[ $1 == -n ]] && shift\nif [[ "$*" == ${what} ]]; then ${how}; fi\nexec "$@"`);
+  const item = b.item('ollama');
+  assert.deepEqual([item.can, item.why], [why === null, why]);
 });

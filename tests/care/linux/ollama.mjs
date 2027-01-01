@@ -57,6 +57,24 @@ await run([
     root("pkill -f '[/]usr/share/ollama/helper'; rm -f /usr/share/ollama/helper");
     if (!FILES.every(there)) root(`bash ${PLANT}`);
   }],
+  // Each of them leads to its folder without anybody being connected to it or having a file of it open.
+  ['Something else reaches its folder', async () => {
+    const M = '/usr/share/ollama/.ollama/models';
+    const WAYS = {
+      'a file of settings': [`printf 'MODELS=${M}\\n' > /etc/default/reads-it`, 'rm -f /etc/default/reads-it', /^\/etc\/default\/reads-it /],
+      'a link in /opt': [`ln -s ${M} /opt/ai-models`, 'rm -f /opt/ai-models', /^\/opt\/ai-models /],
+      'a link far down that cron names': [`mkdir -p /opt/a/b/c/d/e/f && ln -s ${M} /opt/a/b/c/d/e/f/deep && echo '5 3 1 * * root du -s /opt/a/b/c/d/e/f/deep' > /etc/cron.d/reads-it`, 'rm -rf /opt/a /etc/cron.d/reads-it', /^\/opt\/a\/b\/c\/d\/e\/f\/deep /],
+      'a disk made of one of its files': ['head -c 1000000 /dev/zero > /usr/share/ollama/disk.img && losetup -f /usr/share/ollama/disk.img', 'losetup -j /usr/share/ollama/disk.img | cut -d: -f1 | xargs -r losetup -d; rm -f /usr/share/ollama/disk.img', /mounted as a disk/],
+      'a second mount': [`mkdir -p /mnt/models && mount --bind ${M} /mnt/models`, 'umount /mnt/models; rmdir /mnt/models', /second place/],
+      'a file in the home folder': [`printf 'environment:\\n  LLM: http://localhost:11434\\n' > ${H}/precious/compose.yml`, `rm -f ${H}/precious/compose.yml`, /\.yml names it/],
+    };
+    for (const [what, [plant, away, why]] of Object.entries(WAYS)) {
+      const r = root(plant); check(r.code === 0, `${what}: is there`, r.all);
+      try { const i = await item(); check(i?.can === false && why.test(i.why), `${what}: the page says where`, i); await refuses(what); check(active() === 'active', `${what}: it still runs`); } finally { root(away); }
+      if (!FILES.every(there)) root(`bash ${PLANT}`);
+    }
+    const i = await item(); check(i?.can === true, 'without them it can go again', i);
+  }],
   ['Nobody can say who uses it', async () => {
     root('cp /bin/sleep /usr/share/ollama/helper; (setsid /usr/share/ollama/helper 300 >/dev/null 2>&1 &)'); await sleep(500);
     await blind(async (how) => { await refuses(how); if (active() !== 'active') { check(false, `${how}: it still runs`); root('systemctl start ollama'); } if (!FILES.every(there)) root(`bash ${PLANT}`); });

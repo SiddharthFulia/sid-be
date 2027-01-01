@@ -79,6 +79,27 @@ await run([
     }
     onlyThis('after strange keys', before, picture(), { may: inTrash });
   }],
+  // Putting away can be undone, emptying can't, and both ask the same question.
+  ['Something else reaches a thing', async () => {
+    const LOOP = 'f=$(find "$T" -maxdepth 2 -type f -size +600k | head -n 1)';
+    const WAYS = {
+      'a file of settings': [`printf 'DATA=%s\\n' "$T" > /etc/default/reads-it`, 'rm -f /etc/default/reads-it'],
+      'a link in /opt': ['ln -s "$T" /opt/reads-it', 'rm -f /opt/reads-it'],
+      'a disk made of one of its files': [`${LOOP}; losetup -f "$f"`, `${LOOP}; losetup -j "$f" | cut -d: -f1 | xargs -r losetup -d`],
+      'a second mount': ['mkdir -p /mnt/reads-it && mount --bind "$T" /mnt/reads-it', 'umount /mnt/reads-it; rmdir /mnt/reads-it'],
+    };
+    const thing = `${H}/project-2024`;
+    for (const [what, [plant, away]] of Object.entries(WAYS)) {
+      let at = `T='${thing}'; `; const r = root(at + plant); check(r.code === 0, `${what}: is there`, r.all);
+      try { const i = called(await list(), 'project-2024'); check(i?.can === false && i.why, `${what}: it is not offered`, i); const no = await job('trash', [i.key], { wants: null }); check(no.end !== 'done' && there(thing), `${what}: it is not put away`, no.words); } finally { root(at + away); }
+      // The same when somebody begins after it was put away. Next to it lies something that nobody uses.
+      root(`mkdir ${H}/nobody && echo x > ${H}/nobody/x && chown -R ubuntu:ubuntu ${H}/nobody`);
+      const d = await list(); for (const n of ['project-2024', 'nobody']) await job('trash', [called(d, n).key]);
+      at = `T=$(ls -d ${trash}/*-project-2024); `; root(at + plant);
+      try { const e = await job('empty-trash', [], { wants: null }); check(e.code === 'NOT_ALL', `${what}: emptying says that something stays`, e.last); check(root(`${at} test -d "$T"`).code === 0 && !root(`ls ${trash}`).out.includes('-nobody'), `${what}: only that stays, the rest goes`, root(`ls ${trash}`).out); } finally { root(at + away); }
+      await job('untrash', [(await list()).trash.find((i) => i.name === 'project-2024').key]);
+    }
+  }],
   ['Emptying the trash', async () => {
     const d = await list();
     for (const n of ['project-2024', 'line\nbreak', '-rf']) await job('trash', [called(d, n).key]);

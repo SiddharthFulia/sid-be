@@ -45,8 +45,9 @@ test('what is there, with any name, and what the server needs out of it', () => 
   const why = Object.fromEntries(items.filter((i) => !i.can).map((i) => [i.name, i.why]));
   const SET = 'The settings of the server name it, so something may need it.';
   assert.deepEqual(why, {
-    engine: SET, tool: SET, swapfile: SET, web: SET, 'my job': SET, run: SET, site2: SET, 'old-site': SET,
-    stands: 'node uses it right now.', linked: 'A link from elsewhere leads to it.', old: 'A link from elsewhere leads to it.', hung: 'Another disk or folder is hung in there.',
+    engine: SET, tool: '/etc/systemd/system/tool.service names it.', swapfile: SET, web: '/etc/nginx/sites-available/site names it.', 'my job': SET, run: 'A program that runs names it.',
+    site2: 'A program of PM2 names it.', 'old-site': '/etc/nginx/sites-available/site names it.',
+    stands: 'node uses it right now.', linked: '/usr/local/bin/linked is a link that leads to it.', old: 'A link from elsewhere leads to it.', hung: 'Another disk or folder is hung in there.',
   });
   const film = at(items, 'film.mp4');
   assert.deepEqual([film.can, film.why, film.folder, film.sizeBytes, Math.round((Date.now() - Date.parse(film.changedAt)) / 86_400_000)], [true, null, false, 300 * KB, 9]);
