@@ -2,6 +2,7 @@
 const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + i)
 export default {
   level: 'medium',
+  sections: ['arrays'],
   call: {
     name: 'cableLength',
     takes: { places: { type: 'int[]', label: 'Places in metres', min: 0, max: 1000000, least: 1, upTo: 100000, most: 5 } },

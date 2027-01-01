@@ -2,6 +2,7 @@
 const LETTERS = { letters: 'a-z', lettersSay: 'only small letters from a to z' }
 export default {
   level: 'easy',
+  sections: ['strings'],
   call: {
     name: 'sameLetters',
     takes: {

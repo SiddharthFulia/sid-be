@@ -1,6 +1,7 @@
 // Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
 export default {
   level: 'easy',
+  sections: ['binary-search', 'offline-methods'],
   call: {
     name: 'labelStones',
     takes: { weights: { type: 'int[]', label: 'Weights', min: 1, max: 1000000000, least: 0, upTo: 100000, most: 8 } },

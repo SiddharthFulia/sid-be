@@ -1,6 +1,7 @@
 // Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
 export default {
   level: 'easy',
+  sections: ['advanced-strings'],
   call: {
     name: 'allReachable',
     takes: { numbers: { type: 'string[]', label: 'Telephone numbers', least: 1, upTo: 10000, most: 6 } },

@@ -3,6 +3,7 @@ const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a +
 const list = (xs) => (xs.length < 2 ? `${xs[0] ?? ''}` : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`)
 export default {
   level: 'medium',
+  sections: ['linked-lists'],
   call: {
     name: 'booksLifted',
     takes: {
@@ -29,6 +30,7 @@ export default {
     { name: 'More evenings than books', in: { n: 3, wanted: [3, 1, 3, 2, 2, 1, 3, 1, 2, 3, 3] } },
     { name: 'More books than evenings', in: { n: 40, wanted: [40, 1, 40, 17] } },
     { name: 'Some books are never read', in: { n: 9, wanted: [7, 2, 7, 5, 2, 9] } },
+    { name: 'The lowest book, once', in: { n: 5, wanted: [5] } },
   ],
   large: [1000, 50000],
   random(r, n) { const top = n ?? r.int(1, 5); return { n: top, wanted: r.list(n ?? r.int(2, 5), () => r.int(1, top)) } },

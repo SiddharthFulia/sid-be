@@ -1,6 +1,7 @@
 // Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
 export default {
   level: 'easy',
+  sections: ['bits'],
   call: {
     name: 'allRows',
     takes: { n: { type: 'int', label: 'Number of switches', min: 1, max: 10, most: 4 } },

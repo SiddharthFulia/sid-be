@@ -1,6 +1,7 @@
 // Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
 export default {
   level: 'medium',
+  sections: ['binary-trees', 'number-theory'],
   call: {
     name: 'countShapes',
     takes: { n: { type: 'int', label: 'How many numbers, n', min: 0, max: 1000, most: 5 } },

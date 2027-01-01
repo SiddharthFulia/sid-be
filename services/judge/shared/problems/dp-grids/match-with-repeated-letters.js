@@ -4,6 +4,7 @@ const takes = (part, bead) => bead !== undefined && (part[0] === '.' || part[0] 
 const large = (s) => `${s[0] === 't' ? 'T' : s[0]}${s.slice(1)}`
 export default {
   level: 'hard',
+  sections: ['strings'],
   call: {
     name: 'chainFits',
     takes: {
@@ -29,6 +30,7 @@ export default {
     { name: 'Two stars with the same colour', in: { chain: 'yy', plan: 'y*y*' } },
     { name: 'The end is wrong', in: { chain: 'wgw', plan: '.*g' } },
     { name: 'Every part may be left out', in: { chain: 'b', plan: 'r*g*b*y*' } },
+    { name: 'Only a point', in: { chain: 'r', plan: '.' } },
   ],
   large: [200, 1000],
   random: (r, n) => {

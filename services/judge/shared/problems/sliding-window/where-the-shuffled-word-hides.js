@@ -1,6 +1,7 @@
 // Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
 export default {
   level: 'medium',
+  sections: ['hashing'],
   call: {
     name: 'hidingPlaces',
     takes: {
@@ -25,6 +26,7 @@ export default {
     { name: 'A foreign letter in the middle', in: { belt: 'abcxcba', word: 'cab' } },
     { name: 'One letter short', in: { belt: 'tea', word: 'team' } },
     { name: 'All 26 letters', in: { belt: 'zyxwvutsrqponmlkjihgfedcbazy', word: 'abcdefghijklmnopqrstuvwxyz' } },
+    { name: 'The text is shorter than the word', in: { belt: 'a', word: 'ab' } },
   ],
   large: [1000, 100000],
   random: (r, n = r.int(1, 10)) => {

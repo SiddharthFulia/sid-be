@@ -2,6 +2,7 @@
 const zigzag = (n) => { const out = [0]; for (let i = 1; i < n; i++) out.push(...(i % 2 ? [i % 100, null] : [null, i % 100])); while (out.at(-1) === null) out.pop(); return out }
 export default {
   level: 'easy',
+  sections: ['tree-techniques', 'backtracking'],
   call: {
     name: 'depthOf',
     takes: { root: { type: 'tree', label: 'Tree, level by level', min: -1000, max: 1000, least: 0, upTo: 100000, most: 12 } },

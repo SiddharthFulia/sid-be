@@ -2,6 +2,7 @@
 const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + i)
 export default {
   level: 'hard',
+  sections: ['sorting', 'binary-search'],
   call: {
     name: 'bestPay',
     takes: { jobs: { type: 'int[][]', label: 'Jobs as [start, end, pay]', min: 0, max: 100000, least: 1, upTo: 5000, most: 6 } },
@@ -26,6 +27,7 @@ export default {
     { name: 'The first to end is badly paid', in: { jobs: [[0, 2, 1], [1, 5, 9], [5, 7, 3]] } },
     { name: 'A gap between the jobs', in: { jobs: [[8, 9, 5], [0, 3, 5], [2, 9, 9]] } },
     { name: 'A job without pay', in: { jobs: [[0, 4, 0], [2, 6, 1000]] } },
+    { name: 'One job fills the whole time', in: { jobs: [[0, 100000, 1000], [0, 1, 1]] } },
   ],
   large: [5000],
   random(r, n = null) {

@@ -2,6 +2,7 @@
 const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + i)
 export default {
   level: 'hard',
+  sections: ['stacks-and-queues', 'dp-grids'],
   call: {
     name: 'largestPanel',
     takes: { roof: { type: 'string[]', label: 'Rows of the roof', least: 1, upTo: 200, most: 6 } },

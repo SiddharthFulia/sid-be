@@ -11,7 +11,8 @@ function valley(n, count, int, many) {
   return { n, roads, important }
 }
 export default {
-  level: 'hard',
+  level: 'very hard',
+  sections: ['shortest-paths', 'dp-advanced'],
   call: {
     name: 'fewestHours',
     takes: {
@@ -36,16 +37,17 @@ export default {
     { in: { n: 5, roads: [[0, 1, 6], [1, 2, 7], [0, 2, 5], [0, 3, 3], [1, 3, 4], [2, 3, 3], [3, 4, 1]], important: [2, 0, 1] }, out: 10, why: 'All three roads to D take 3 + 4 + 3 hours. Two of the direct roads would take at least 5 + 6. The road to E stays blocked, because nobody has to go there.' },
     { in: { n: 4, roads: [[0, 1, 9], [0, 2, 2], [2, 3, 2], [3, 1, 3]], important: [1, 0] }, out: 7, why: 'With two important places it is the shortest way between them: B, D, C, A with 3 + 2 + 2 hours.' },
   ],
-  cases: [
-    { name: 'A single road', in: { n: 2, roads: [[1, 0, 20]], important: [0, 1] } },
-    { name: 'All places are important', in: { n: 4, roads: [[0, 1, 3], [1, 2, 8], [2, 3, 1], [3, 0, 6], [0, 2, 4]], important: [3, 1, 0, 2] } },
-    { name: 'A star, the middle is not important', in: { n: 5, roads: [[4, 0, 5], [4, 1, 6], [4, 2, 7], [4, 3, 8]], important: [0, 1, 2, 3] } },
-    { name: 'An important place on the way', in: { n: 5, roads: [[0, 1, 2], [1, 2, 3], [2, 3, 4], [3, 4, 5]], important: [0, 2, 4] } },
-    { name: 'A hub that costs too much', in: { n: 5, roads: [[0, 1, 5], [1, 2, 5], [2, 3, 5], [4, 0, 4], [4, 1, 4], [4, 2, 4], [4, 3, 4]], important: [0, 1, 2] } },
-    { name: 'One hour at a hub', in: { n: 4, roads: [[0, 1, 5], [1, 2, 5], [0, 2, 5], [3, 0, 3], [3, 1, 3], [3, 2, 3]], important: [0, 1, 2] } },
-    { name: 'Five important places', in: { n: 8, roads: [[0, 5, 2], [1, 5, 2], [5, 6, 2], [2, 6, 3], [6, 7, 2], [3, 7, 2], [4, 7, 2], [0, 1, 3], [3, 4, 3], [1, 2, 6], [2, 3, 6]], important: [0, 1, 2, 3, 4] } },
+  hidden: [
+    { name: 'A single road', in: { n: 2, roads: [[1, 0, 20]], important: [0, 1] }, breaks: 'Code that takes it for granted that there is more than one. Here there is just one.' },
+    { name: 'All places are important', in: { n: 4, roads: [[0, 1, 3], [1, 2, 8], [2, 3, 1], [3, 0, 6], [0, 2, 4]], important: [3, 1, 0, 2] }, breaks: 'Code that lets all ways meet at one single place.', catches: ['Lets all ways meet at one single place'] },
+    { name: 'A star, the middle is not important', in: { n: 5, roads: [[4, 0, 5], [4, 1, 6], [4, 2, 7], [4, 3, 8]], important: [0, 1, 2, 3] }, breaks: 'Code that connects the important places by shortest ways only.', catches: ['Connects the important places by shortest ways only'] },
+    { name: 'An important place on the way', in: { n: 5, roads: [[0, 1, 2], [1, 2, 3], [2, 3, 4], [3, 4, 5]], important: [0, 2, 4] }, breaks: 'The smaller of two values where the larger one is meant, or the other way round.' },
+    { name: 'A hub that costs too much', in: { n: 5, roads: [[0, 1, 5], [1, 2, 5], [2, 3, 5], [4, 0, 4], [4, 1, 4], [4, 2, 4], [4, 3, 4]], important: [0, 1, 2] }, breaks: 'Code that takes the cheapest network of all places and then cuts off what is not needed.', catches: ['Cheapest network of all places, then cuts off what is not needed'] },
+    { name: 'One hour at a hub', in: { n: 4, roads: [[0, 1, 5], [1, 2, 5], [0, 2, 5], [3, 0, 3], [3, 1, 3], [3, 2, 3]], important: [0, 1, 2] }, breaks: 'Code that always joins the nearest important place to what is cleared so far.', catches: ['Connects the important places by shortest ways only', 'Always joins the nearest important place to what is cleared so far'] },
+    { name: 'Five important places', in: { n: 8, roads: [[0, 5, 2], [1, 5, 2], [5, 6, 2], [2, 6, 3], [6, 7, 2], [3, 7, 2], [4, 7, 2], [0, 1, 3], [3, 4, 3], [1, 2, 6], [2, 3, 6]], important: [0, 1, 2, 3, 4] }, breaks: 'Code that always joins the nearest important place to what is cleared so far, or that lets all ways meet at one single place.', catches: ['Connects the important places by shortest ways only', 'Always joins the nearest important place to what is cleared so far', 'Lets all ways meet at one single place'] },
+    { name: 'Random, size 50', size: 50, make: 'random', breaks: 'Ways that are right but too slow. “Try which other places to use” runs out of time here.', catches: ['try-the-other-places', 'Connects the important places by shortest ways only', 'Always joins the nearest important place to what is cleared so far', 'Lets all ways meet at one single place', 'Cheapest network of all places, then cuts off what is not needed'] },
+    { name: 'Hardest, size 50', size: 50, make: 'worst', breaks: 'Work that grows too fast, on the input that makes the most of it. “Try which other places to use” runs out of time here.', catches: ['try-the-other-places', 'Connects the important places by shortest ways only', 'Always joins the nearest important place to what is cleared so far', 'Lets all ways meet at one single place', 'Cheapest network of all places, then cuts off what is not needed'] },
   ],
-  large: [30, 50],
   random(r, n) {
     if (n === undefined) { const size = r.int(4, 7); return valley(size, r.int(2, Math.min(4, size - 1)), (a, b) => r.int(a, b), size - 1 + r.int(1, 4)) }
     return valley(Math.max(6, n), 5, (a, b) => r.int(a, b), 2 * n)

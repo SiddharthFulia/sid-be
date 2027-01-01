@@ -4,6 +4,7 @@ const list = (letters) => [...letters].join(', ')
 const LETTERS = 'abcdefghijklmnopqrstuvwxyz'
 export default {
   level: 'easy',
+  sections: ['advanced-strings'],
   call: {
     name: 'countBeginnings',
     takes: {
@@ -30,6 +31,7 @@ export default {
     { name: 'Between two words', in: { words: ['ant', 'cat'], beginnings: ['b', 'c', 'an'] } },
     { name: 'Long words', in: { words: ['sunlight', 'sun', 'sunlight'], beginnings: ['sunlight', 'sunligh', 's'] } },
     { name: 'Words that end in z', in: { words: ['az', 'azz', 'b', 'ba'], beginnings: ['az', 'a', 'b'] } },
+    { name: 'A single question', in: { words: ['oak', 'oat'], beginnings: ['oa'] } },
   ],
   large: [1000, 50000],
   random(r, n) {

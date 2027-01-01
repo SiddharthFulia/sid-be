@@ -3,6 +3,7 @@ const range = (n, from = 0) => Array.from({ length: n }, (_, i) => from + i)
 const list = (words) => words.join(', ').replace(/, (?=[^,]*$)/, ' and ')
 export default {
   level: 'easy',
+  sections: ['geometry'],
   call: {
     name: 'coastLength',
     takes: { map: { type: 'string[]', label: 'Rows of the map', least: 1, upTo: 300, most: 6 } },

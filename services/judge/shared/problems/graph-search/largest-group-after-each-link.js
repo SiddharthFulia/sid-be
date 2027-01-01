@@ -3,6 +3,7 @@ const list = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs.at
 const islands = (k) => (k === 1 ? '1 island' : `${k} islands`)
 export default {
   level: 'easy',
+  sections: ['offline-methods'],
   call: {
     name: 'largestGroups',
     takes: {

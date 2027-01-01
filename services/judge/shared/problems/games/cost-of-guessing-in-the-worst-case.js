@@ -1,6 +1,7 @@
 // Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
 export default {
   level: 'medium',
+  sections: ['dp-advanced'],
   call: {
     name: 'coinsNeeded',
     takes: { n: { type: 'int', label: 'Largest number', min: 1, max: 300, most: 10 } },

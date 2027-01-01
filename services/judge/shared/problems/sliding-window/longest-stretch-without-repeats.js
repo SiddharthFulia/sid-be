@@ -1,6 +1,7 @@
 // Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
 export default {
   level: 'medium',
+  sections: ['hashing', 'strings'],
   call: {
     name: 'longestStretch',
     takes: { text: { type: 'string', label: 'Text', least: 0, upTo: 100000, most: 14 } },

@@ -2,10 +2,11 @@
 const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + i)
 export default {
   level: 'hard',
+  sections: ['offline-methods'],
   call: {
     name: 'coloursInFamilies',
     takes: {
-      mother: { type: 'int[]', label: 'Mother of each plant', min: -1, max: 19999, least: 1, upTo: 20000, most: 9 },
+      mother: { type: 'int[]', label: 'Mother of each plant', min: -1, max: 19998, least: 1, upTo: 20000, most: 9 },
       colour: { type: 'int[]', label: 'Colour of each plant', min: 1, max: 99999, least: 1, upTo: 20000, most: 9 },
     },
     gives: 'int[]',

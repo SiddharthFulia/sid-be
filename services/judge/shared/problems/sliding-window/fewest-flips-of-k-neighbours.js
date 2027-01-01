@@ -9,6 +9,7 @@ const turned = (n, k, starts) => {
 }
 export default {
   level: 'hard',
+  sections: ['arrays', 'greedy'],
   call: {
     name: 'fewestTurns',
     takes: {

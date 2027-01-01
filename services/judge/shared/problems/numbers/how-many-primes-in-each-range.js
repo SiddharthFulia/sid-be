@@ -2,6 +2,7 @@
 const some = (list) => (list.length > 6 ? `${list.slice(0, 5).join(', ')} and ${list.length - 5} more` : list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list.at(-1)}` : `${list[0]}`)
 export default {
   level: 'easy',
+  sections: ['binary-search', 'range-queries'],
   call: {
     name: 'countLamps',
     takes: { ranges: { type: 'int[][]', label: 'First and last houses', min: 1, max: 1000000, least: 1, upTo: 50000, wide: 2, most: 5 } },

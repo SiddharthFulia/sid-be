@@ -1,6 +1,7 @@
 // Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
 export default {
   level: 'easy',
+  sections: ['two-pointers'],
   call: {
     name: 'shortenRuns',
     takes: { text: { type: 'string', label: 'Text', least: 0, upTo: 100000, most: 12, letters: 'a-zA-Z', lettersSay: 'only letters, so that a digit in the answer always is a number' } },

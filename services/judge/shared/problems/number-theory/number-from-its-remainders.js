@@ -5,6 +5,7 @@ const roundOf = (sizes) => sizes.reduce((all, s) => (all / common(all, s)) * s, 
 const MOST = 999999999999999
 export default {
   level: 'hard',
+  sections: ['numbers'],
   call: {
     name: 'ticksOnPhoto',
     takes: {

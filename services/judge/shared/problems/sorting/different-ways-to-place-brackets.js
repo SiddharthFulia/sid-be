@@ -3,6 +3,7 @@ const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a +
 const tokens = (line) => line.match(/\d+|[-+*]/g)
 export default {
   level: 'medium',
+  sections: ['backtracking'],
   call: {
     name: 'allResults',
     takes: { line: { type: 'string', label: 'Line', least: 1, upTo: 29, most: 9, letters: '0-9+*\\-', lettersSay: 'only digits and the signs + - *' } },
@@ -30,6 +31,7 @@ export default {
     { name: 'All signs are the same', in: { line: '1+1+1+1+1+1' } },
     { name: 'Ten numbers', in: { line: '20-19*18+17-16*15+14-13*12+11' } },
     { name: 'Ten times the largest number', in: { line: '20*20*20*20*20*20*20*20*20*20' } },
+    { name: 'Only a number', in: { line: '7' } },
   ],
   random(r, n = r.int(1, 5)) {
     const top = r.pick([5, 9, 20])

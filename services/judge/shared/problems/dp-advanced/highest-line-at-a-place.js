@@ -4,6 +4,7 @@ const over = (beam, place) => beam.start + beam.climb * place
 const level = (beam, place) => (over(beam, place) < 0 ? 'under the floor' : `at ${over(beam, place)}`)
 export default {
   level: 'hard',
+  sections: ['geometry'],
   call: {
     kind: 'class',
     name: 'LightShow',
@@ -36,6 +37,7 @@ export default {
     { name: 'Side by side', in: { last: 6, calls: [['beam', 1, 1], ['beam', 3, 1], ['beam', 2, 1], ['beam', 3, 1], ['highest', 1], ['highest', 3], ['highest', 6]] } },
     { name: 'Six beams, asked everywhere', in: { last: 8, calls: [['beam', 9, -2], ['beam', 1, 1], ['beam', 5, 0], ['beam', 0, 2], ['beam', 7, -1], ['beam', 3, 1], ...range(1, 8).map((p) => ['highest', p])] } },
     { name: 'The largest numbers', in: { last: 100000, calls: [['beam', 1000000, -1000], ['beam', 0, 1000], ['highest', 1], ['highest', 500], ['highest', 501], ['highest', 100000], ['beam', 1000000, 1000], ['highest', 100000]] } },
+    { name: 'No beam is switched on', in: { last: 1, calls: [['highest', 1]] } },
   ],
   large: [1000, 20000],
   random(r, n) {

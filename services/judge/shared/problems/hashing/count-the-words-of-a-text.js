@@ -2,6 +2,7 @@
 const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + i)
 export default {
   level: 'easy',
+  sections: ['strings'],
   call: {
     name: 'favouriteWord',
     takes: { text: { type: 'string', label: 'Text', least: 0, upTo: 100000, most: 36, letters: 'A-Za-z .,;', lettersSay: 'only letters from a to z, spaces, commas, semicolons and full stops' } },

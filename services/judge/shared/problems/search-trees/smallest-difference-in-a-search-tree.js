@@ -28,6 +28,7 @@ const misplaced = (cells) => {
 }
 export default {
   level: 'easy',
+  sections: ['binary-trees'],
   call: {
     name: 'smallestGap',
     takes: { root: { type: 'tree', label: 'Search tree, level by level', min: 0, max: 1000000000, least: 2, upTo: 100000, most: 11 } },

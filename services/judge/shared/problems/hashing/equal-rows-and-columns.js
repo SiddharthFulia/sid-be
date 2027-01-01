@@ -2,6 +2,7 @@
 const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + i)
 export default {
   level: 'medium',
+  sections: ['matrices'],
   call: {
     name: 'twinLines',
     takes: { quilt: { type: 'int[][]', label: 'Colours of the patches', min: 1, max: 1000000, least: 1, upTo: 300, most: 5 } },

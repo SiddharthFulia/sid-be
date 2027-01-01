@@ -1,6 +1,7 @@
 // Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
 export default {
   level: 'medium',
+  sections: ['stacks-and-queues'],
   call: {
     kind: 'class',
     name: 'MinStack',
@@ -25,6 +26,7 @@ export default {
     { name: 'The smallest twice', in: { calls: [['push', 5], ['push', 1], ['push', 1], ['pop'], ['min'], ['pop'], ['min']] } },
     { name: 'Emptied and filled again', in: { calls: [['push', 1], ['pop'], ['push', 9], ['min']] } },
     { name: 'Smallest and largest', in: { calls: [['push', 1000000000], ['min'], ['push', -1000000000], ['min'], ['pop'], ['min']] } },
+    { name: 'A single 0', in: { calls: [['push', 0]] } },
   ],
   large: [1000, 100000],
   random(r, n = r.int(1, 14)) {

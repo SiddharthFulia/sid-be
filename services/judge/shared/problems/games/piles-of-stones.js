@@ -3,6 +3,7 @@ const upTo = (n) => Array.from({ length: n }, (_, i) => i)
 const xorOf = (piles) => piles.reduce((x, p) => x ^ p, 0)
 export default {
   level: 'medium',
+  sections: ['bits'],
   call: {
     name: 'beginnerWins',
     takes: { baskets: { type: 'int[]', label: 'Chestnuts in the baskets', min: 0, max: 1000000000, least: 1, upTo: 100000, most: 4 } },

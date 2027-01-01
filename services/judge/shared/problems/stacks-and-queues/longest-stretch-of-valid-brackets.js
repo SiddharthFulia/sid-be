@@ -8,6 +8,7 @@ function inOrder(r, n) {
 }
 export default {
   level: 'hard',
+  sections: ['strings', 'dp-sequences'],
   call: {
     name: 'longestValid',
     takes: { text: { type: 'string', label: 'Brackets', least: 0, upTo: 100000, most: 12, letters: '()', lettersSay: 'only the round brackets ( and )' } },

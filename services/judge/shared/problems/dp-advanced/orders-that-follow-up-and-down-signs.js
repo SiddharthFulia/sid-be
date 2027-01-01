@@ -1,6 +1,7 @@
 // Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
 export default {
   level: 'hard',
+  sections: ['dp-sequences'],
   call: {
     name: 'countTunes',
     takes: { signs: { type: 'string', label: 'Signs, U or D', letters: 'DU', lettersSay: 'only the letters U and D', least: 1, upTo: 1000, most: 5 } },

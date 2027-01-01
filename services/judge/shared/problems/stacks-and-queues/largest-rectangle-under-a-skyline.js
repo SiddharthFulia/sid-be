@@ -1,6 +1,7 @@
 // Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
 export default {
   level: 'hard',
+  sections: ['arrays', 'geometry'],
   call: {
     name: 'largestRectangle',
     takes: { heights: { type: 'int[]', label: 'Heights of the houses', min: 0, max: 10000, least: 0, upTo: 100000, most: 10 } },

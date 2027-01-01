@@ -2,6 +2,7 @@
 const letters = (n) => (n === 1 ? '1 letter' : `${n} letters`)
 export default {
   level: 'medium',
+  sections: ['advanced-strings'],
   call: {
     name: 'countBeginnings',
     takes: { text: { type: 'string', label: 'Text', least: 1, upTo: 20000, most: 8, letters: 'a-z', lettersSay: 'only small letters from a to z' } },

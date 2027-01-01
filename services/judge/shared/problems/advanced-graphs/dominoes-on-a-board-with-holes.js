@@ -3,6 +3,7 @@ const list = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs.at
 const upTo = (k) => Array.from({ length: k }, (_, i) => i)
 export default {
   level: 'hard',
+  sections: ['dp-grids', 'dp-advanced'],
   call: {
     name: 'mostLoungers',
     takes: { roof: { type: 'string[]', label: 'Rows of the roof', least: 1, upTo: 300, most: 5 } },
@@ -18,19 +19,21 @@ export default {
     { in: { roof: ['..#.', '.#..'] }, out: 2, why: 'Three squares on the left and three on the right: one lounger each. The two that are left over only touch at a corner or not at all.' },
     { in: { roof: ['....', '.##.', '....'] }, out: 5, why: 'One after the other all the way round the chimneys. Every square is used.' },
   ],
-  cases: [
-    { name: 'A single square', in: { roof: ['.'] } },
-    { name: 'Nothing but chimneys', in: { roof: ['##', '##'] } },
-    { name: 'One row', in: { roof: ['.....'] } },
-    { name: 'One square wide', in: { roof: ['.', '.', '#', '.', '.', '.'] } },
-    { name: 'No chimney at all', in: { roof: ['.....', '.....', '.....', '.....'] } },
-    { name: 'Two opposite corners are missing', in: { roof: ['#...', '....', '....', '...#'] } },
-    { name: 'A comb', in: { roof: ['.....', '.#.#.', '.#.#.'] } },
-    { name: 'Everybody has to move', in: { roof: ['......', '.####.', '.#....', '.#.###'] } },
-    { name: 'Down first is not better', in: { roof: ['.#..', '....', '.#.#'] } },
-    { name: 'Two moves, one after the other', in: { roof: ['#..', '##.', '...', '..#'] } },
+  hidden: [
+    { name: 'A single square', in: { roof: ['.'] }, breaks: 'Code that takes it for granted that there is more than one. Here there is just one.' },
+    { name: 'Nothing but chimneys', in: { roof: ['##', '##'] }, breaks: 'Code that fails when there is not a single free square to begin with.' },
+    { name: 'One row', in: { roof: ['.....'] }, breaks: 'Code that takes it for granted that there is more than one. Here there is just one.' },
+    { name: 'One square wide', in: { roof: ['.', '.', '#', '.', '.', '.'] }, breaks: 'A start value that is not quite right, such as 1 where nothing has been counted yet.' },
+    { name: 'No chimney at all', in: { roof: ['.....', '.....', '.....', '.....'] }, breaks: '“And” where “or” is meant, or the other way round, in the one condition that matters here.' },
+    { name: 'Two opposite corners are missing', in: { roof: ['#...', '....', '....', '...#'] }, breaks: 'Code that divides the number of free squares by two.', catches: ['Divides the number of free squares by two'] },
+    { name: 'A comb', in: { roof: ['.....', '.#.#.', '.#.#.'] }, breaks: 'Bounds that are off by one: a walk that stops a step too early or goes one too far.' },
+    { name: 'Everybody has to move', in: { roof: ['......', '.####.', '.#....', '.#.###'] }, breaks: 'Code that puts a lounger wherever one fits, to the right first.', catches: ['Puts a lounger wherever one fits, to the right first', 'Fills all rows first and then the columns'] },
+    { name: 'Down first is not better', in: { roof: ['.#..', '....', '.#.#'] }, breaks: 'Code that divides the number of free squares by two.', catches: ['Divides the number of free squares by two'] },
+    { name: 'Two moves, one after the other', in: { roof: ['#..', '##.', '...', '..#'] }, breaks: '“And” where “or” is meant, or the other way round, in the one condition that matters here.' },
+    { name: 'One square cut off at the end', in: { roof: ['...##.'] }, breaks: 'Code that counts both colours and takes the smaller number.', catches: ['Counts both colours and takes the smaller number', 'Divides the number of free squares by two'] },
+    { name: 'Random, size 300', size: 300, make: 'random', breaks: 'Ways that are right but too slow. “Try all three possibilities for each square” runs out of time here.', catches: ['try-every-place', 'Puts a lounger wherever one fits, to the right first', 'Counts both colours and takes the smaller number', 'Divides the number of free squares by two', 'Fills all rows first and then the columns'] },
+    { name: 'Hardest, size 300', size: 300, make: 'worst', breaks: 'Code that fills all rows first and then the columns.', catches: ['Fills all rows first and then the columns'] },
   ],
-  large: [120, 300],
   random(r, n) {
     const rows = n ?? r.int(1, 4), cols = n ? 8 : r.int(1, 6), room = r.pick([0.6, 0.72, 0.85])
     return { roof: r.list(rows, () => r.list(cols, () => (r.chance(room) ? '.' : '#')).join('')) }

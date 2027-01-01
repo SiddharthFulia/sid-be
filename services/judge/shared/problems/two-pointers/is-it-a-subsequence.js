@@ -3,6 +3,7 @@ const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a +
 const letters = (n) => `${n} ${n === 1 ? 'letter' : 'letters'}`
 export default {
   level: 'easy',
+  sections: ['strings'],
   call: {
     name: 'canSpell',
     takes: {

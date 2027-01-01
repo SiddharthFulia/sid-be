@@ -3,6 +3,7 @@ const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a +
 const name = (p) => `(${p[0]}, ${p[1]})`
 export default {
   level: 'hard',
+  sections: ['sorting'],
   call: {
     name: 'closestStars',
     takes: { stars: { type: 'int[][]', label: 'Places of the stars', min: -30000000, max: 30000000, least: 2, upTo: 50000, wide: 2, most: 8 } },

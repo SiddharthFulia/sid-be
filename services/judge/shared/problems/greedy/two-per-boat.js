@@ -2,6 +2,7 @@
 const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + i)
 export default {
   level: 'medium',
+  sections: ['two-pointers'],
   call: {
     name: 'fewestBoats',
     takes: {
@@ -28,6 +29,7 @@ export default {
     { name: 'The middle one is left over', in: { people: [2, 5, 8], limit: 10 } },
     { name: 'One, two and three digits', in: { people: [9, 100, 101, 10], limit: 110 } },
     { name: 'As heavy as possible', in: { people: [1000000, 1, 999999], limit: 1000000 } },
+    { name: 'Everybody fills a boat alone', in: { people: [1, 1, 1], limit: 1 } },
   ],
   large: [1000, 20000],
   random(r, n = null) {
