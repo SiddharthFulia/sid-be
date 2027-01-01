@@ -1,0 +1,49 @@
+// Every word that may pass between this server and the PC with the graphics card. Both sides have the
+// same lists (remote.py on the PC), and what is not on them goes no further: an order is a number, one
+// of three verbs, one of six names and how. There is no place in it for a path, an option, an address
+// or a command. The other way it is the same: the PC says kinds of work and steps, never a prompt, a
+// file or a folder, and every sentence the owner reads is made here.
+
+export const DO = ['start', 'stop', 'restart'];
+export const MODES = ['normal', 'force'];
+/** In the order they are shown. */
+export const LABELS = {
+  comfyui: 'ComfyUI',
+  pictures: 'Pictures and videos',
+  sound: 'Sound',
+  downloads: 'Downloads',
+  sentinel: 'Live video',
+  learning: 'Machine learning',
+};
+export const PROGRAMS = Object.keys(LABELS);
+export const ALL = 'all';
+/** Orders in a minute, at most. The PC has a limit of its own. */
+export const LIMITS = { perMinute: 20 };
+
+/** waiting: started, but it waits for something. failed: it fell over and comes back after a while. off: switched off in the settings of the PC. */
+export const STATES = ['running', 'starting', 'stopping', 'stopped', 'waiting', 'failed', 'off'];
+export const KINDS = {
+  video: 'A video', picture: 'A picture', sound: 'A piece of sound', lipsync: 'A lip sync', model3d: 'A 3D model', face: 'A swapped face',
+  room: 'The video of a room', download: 'A download', live: 'Live video', training: 'A training',
+};
+export const WAITS = ['card', 'memory', 'heat', 'comfyui', 'server', 'broker'];
+
+// What the PC says about an order, in its own words on the left. The last ones end it.
+const STEP = {
+  asked: (p) => `${p}: the PC has begun.`,
+  finishing: (p) => `${p}: no new work begins. What is at work has up to two minutes to finish.`,
+  'gave-back': (p) => `${p}: what could not finish went back to its queue and comes again later.`,
+  kept: (p) => `${p}: what it has learned so far is kept.`,
+  cut: (p) => `${p}: ended in the middle of its work. The work comes again from its queue.`,
+  stopped: (p) => `${p}: stopped.`,
+  started: (p) => `${p}: started.`,
+  'handed-over': () => 'No window of the programs was open on the PC. One is being opened now.',
+  done: (p) => `${p}: done.`,
+  failed: (p) => `${p}: that did not work on the PC.`,
+  refused: (p) => `${p}: the PC is still carrying out another order for this.`,
+  void: (p) => `${p}: the order reached the PC too late, so it was not carried out.`,
+};
+export const STEPS = Object.keys(STEP);
+export const ENDS = ['done', 'failed', 'refused', 'void'];
+export const labelOf = (program) => LABELS[program] ?? 'All programs';
+export const sentence = (step, program) => STEP[step](labelOf(program));
