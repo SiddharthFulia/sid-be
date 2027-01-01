@@ -1,0 +1,79 @@
+// The slot of the server: one child process (workers/mlRun.js) for one run, and for a run with a file for one
+// turn. It is made when somebody's turn comes and ended after it, so nothing of it is there while nobody trains.
+// What it does to itself can't hurt the API: its memory is watched from inside and ends it, its time is
+// watched from here.
+
+import { pathToFileURL } from 'url';
+import logger from '../../helpers/logger.js';
+import { startChild } from './child.js';
+import { LIMITS, PIECES, SERVER } from './config.js';
+import { Lane, addLane } from './line.js';
+import { fileOf } from './models.js';
+import { tables } from './schema.js';
+
+/** The numbers of a run, for its child. */
+function dataFor(run) {
+  const { p } = tables(), input = p.input.get({ id: run.id });
+  if (run.kind === 'none') return { kind: 'none' };
+  if (run.kind === 'set') return { kind: 'set', set: { id: run.setId, ...JSON.parse(run.options) } };
+  if (run.kind === 'own') return { kind: 'own', pack: input.body };
+  if (run.kind === 'dataset') { const { head, recipe, body } = p.rows.get({ id: run.datasetId }); return { kind: 'dataset', pack: body, columns: JSON.parse(head), recipe: JSON.parse((input?.head || recipe) ?? 'null') }; }
+  const keep = p.keep.get({ id: run.id });
+  return { kind: 'file', info: { ...JSON.parse(input.head), rows: run.rows, parts: run.parts, d: run.columns }, passes: run.passes, resume: keep ? { at: [keep.pass, keep.part], body: keep.body } : null };
+}
+
+const server = new Lane('server', SERVER);
+let closing = false;
+server.work = { free: () => (closing ? 'off' : null), start: (run) => work(server.begin(run)) };
+addLane(server);
+
+function work(job) {
+  const { run } = job, left = job.left(), child = startChild();
+  let said = '', out = null, kept = false;
+  const send = (message) => { if (child.connected) child.send(message, () => {}); };
+  const kill = () => { clearTimeout(out); child.kill('SIGKILL'); };
+  /** After so long it is ended the hard way, and `then` says what that means. */
+  const within = (ms, then) => { clearTimeout(out); out = setTimeout(() => { child.kill('SIGKILL'); then(); }, ms); };
+
+  job.hand = {
+    stop() { send({ type: 'stop' }); within(SERVER.stopMs, () => job.stopped()); },
+    // What was learned since it was last kept is lost when it doesn't answer, and only that.
+    pause() { if (kept) return; kept = true; send({ type: 'pause' }); within(PIECES.stillMs, () => job.letGo()); },
+    kill,
+  };
+  child.stderr.on('data', (text) => { if (said.length < 20_000) said += text; });
+  child.on('error', (err) => { logger.error('Machine learning: the child process', err.code ?? err.message); job.failed('FAILED'); });
+  child.on('exit', (code, signal) => {
+    clearTimeout(out);
+    if (job.ended) return;
+    const memory = /ML:MEMORY|heap out of memory|allocation failed/i.test(said);
+    // Only how it ended: what a model says could hold numbers of the data.
+    if (!job.stopping) logger.warn(`Machine learning: the training of ${run.model} ended with ${signal ?? code}${memory ? ', too much memory' : ''}`);
+    job.failed(memory ? 'MEMORY' : 'FAILED');
+  });
+  child.on('message', (message) => {
+    if (job.ended) return;
+    if (message.type === 'ready') { if (!job.stopping && !kept) within(left + 5000, () => job.failed('TIMEOUT')); job.started(message); } else if (message.type === 'progress') job.progress(message);
+    else if (message.type === 'ask') job.next(message.pass, message.part).then((pack) => { if (!job.ended) send({ type: 'piece', pack: pack ?? null }); });
+    else if (message.type === 'kept') { job.kept(message.at, Buffer.from(message.body)); if (message.final) job.letGo(); } else if (message.type === 'done') job.done(message);
+    else if (message.type === 'failed') { if (message.why && process.env.NODE_ENV === 'test') logger.warn(`Machine learning: ${message.why}`); job.failed(message.code, message.words); }
+  });
+  within(SERVER.startMs, () => job.failed('TIMEOUT'));
+  // What is left for the training itself. A run in pieces counts from its first turn on, so it gets the whole.
+  const train = Math.max(left * 0.5, left - SERVER.scoreMs) + (job.file ? job.before : 0);
+  try {
+    send({ type: 'start', job: { file: pathToFileURL(fileOf(run.model)).href, params: JSON.parse(run.params), way: run.way, seed: run.seed, look: !!run.look, lookCells: LIMITS.lookCells, stateBytes: LIMITS.stateBytes, keepBytes: LIMITS.keepBytes, memoryBytes: SERVER.memoryBytes, lifeMs: left + SERVER.startMs + 15_000, keepMs: PIECES.keepMs, budget: { ms: train, bytes: SERVER.planBytes }, data: dataFor(run), test: process.env.NODE_ENV === 'test' } });
+  } catch (err) { logger.error('Machine learning: a run could not be started', err.code ?? err.message); job.failed('FAILED'); }
+}
+
+/** The API ends: a run with a file keeps what it has learned, any other begins anew with the next start. */
+export async function closeServer(ms = 4000) {
+  closing = true;
+  const job = server.working;
+  if (!job) return;
+  if (job.file && !job.leaving) {
+    job.leave('restart');
+    for (const until = Date.now() + ms; !job.ended && Date.now() < until;) await new Promise((r) => { setTimeout(r, 20); });
+  }
+  if (!job.ended) { job.ended = true; job.window?.close(); job.hand.kill(); }
+}

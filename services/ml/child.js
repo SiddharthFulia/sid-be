@@ -1,0 +1,29 @@
+// The process in which visitors' numbers are worked on (workers/mlRun.js): lowest priority, a heap of its own size, no
+// secret in its environment, nothing to read but the files of this section, and no code out of texts.
+
+import { fork } from 'child_process';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { SERVER, TEST_MODELS } from './config.js';
+
+const RUN = fileURLToPath(new URL('../../workers/mlRun.js', import.meta.url)), HOME = path.resolve(path.dirname(RUN), '..');
+const NICE = os.platform() === 'linux' ? ['/usr/bin/nice', '/bin/nice'].find((f) => fs.existsSync(f)) : null;
+
+/** What the child may read: this section, and nothing that holds a secret. Only where this Node knows how to forbid the rest. */
+const may = () => {
+  const flag = ['--permission', '--experimental-permission'].find((f) => process.allowedNodeEnvironmentFlags.has(f));
+  if (!flag) return [];
+  const read = ['services/ml', 'services/editor/config.js', 'helpers/refuse.js', 'workers/mlRun.js', 'workers/mlWatch.js', 'package.json'].map((f) => path.join(HOME, f));
+  return [flag, '--allow-worker', ...[...read, ...(TEST_MODELS ? [TEST_MODELS] : [])].map((f) => `--allow-fs-read=${fs.existsSync(f) && fs.statSync(f).isDirectory() ? path.join(f, '*') : f}`)];
+};
+const FLAGS = [`--max-old-space-size=${SERVER.heapMb}`, '--max-semi-space-size=8', '--disallow-code-generation-from-strings', '--no-warnings', ...may()];
+/** A fresh process that waits for its order. */
+export function startChild() {
+  const env = { NODE_ENV: process.env.NODE_ENV ?? '', ...(process.env.SystemRoot && { SystemRoot: process.env.SystemRoot }), ...(TEST_MODELS && { ML_TEST_MODELS: TEST_MODELS }) };
+  // Through `nice`, so that every thread of it has the lowest priority from its first moment.
+  const child = fork(RUN, [], { execPath: NICE ?? process.execPath, execArgv: NICE ? ['-n', '19', process.execPath, ...FLAGS] : FLAGS, env, serialization: 'advanced', stdio: ['ignore', 'ignore', 'pipe', 'ipc'], cwd: HOME, windowsHide: true });
+  if (!NICE) try { os.setPriority(child.pid, os.constants.priority.PRIORITY_LOW); } catch { /* then as it is */ }
+  return child;
+}
