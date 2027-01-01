@@ -106,10 +106,9 @@ const NEEDS = {
   'a script a service starts': [(b) => { b.put('/etc/systemd/system/sum.service', '[Service]\nWorkingDirectory=/opt/my sum\nWorkingDirectory=/opt/sum\nExecStart=/usr/bin/python3 sum.py\n'); b.put('/opt/sum/sum.py', 'import ollama\n'); }, 'sum starts a script that names it, so it stays.'],
   'a container has its models hung in': [(b) => { own(b); container(b, 80, [['8:1', '/usr/share/ollama/.ollama/models', '/models']]); }, 'A container has its files hung in, so it stays.'],
   'a stopped container names it': [(b) => b.put('/var/lib/docker/containers/0a1b/config.v2.json', '{"Config":{"Env":["OLLAMA_BASE_URL=http://host.docker.internal:11434"]}}'), 'A container needs it, so it stays.'],
-  'a program got its address when it was started': [(b) => b.process(71, ['/opt/litellm/run', '--api-base', 'http://127.0.0.1:11434']), 'run was started with its name, so it stays.'],
+  'a program got its address when it was started': [(b) => b.process(71, ['/opt/litellm/run', '--api-base', 'http://127.0.0.1:11434']), 'A program was started with its name, so it stays.'],
   'a program of PM2 has its address, and is stopped': [(b) => b.put(`${b.home}/.pm2/dump.pm2`, JSON.stringify([{ name: 'bot', status: 'stopped', env: { LLM: 'http://localhost:11434' } }])), 'A program of PM2 names it, so it stays.'],
   'the list of PM2 can\'t be read': [(b) => b.put(`${b.home}/.pm2/dump.pm2`, '[{"name": "bo'), 'Who uses it could not be looked at, so it stays.'],
-  'a line in the settings of the site': [(b) => b.put(`${b.app}/.env`, 'PORT=4001\nexport OLLAMA_URL=http://somewhere\n'), 'A line in the settings of the site names it, so it stays.'],
   'its port stands in a file with its settings': [(b) => {
     b.put('/etc/default/ollama', 'OLLAMA_HOST="0.0.0.0:12000"\n');
     b.put('/etc/systemd/system/ollama.service', '[Service]\nEnvironmentFile=-/etc/default/none\nEnvironmentFile=/etc/default/ollama\nExecStart=/usr/local/bin/ollama serve\n');

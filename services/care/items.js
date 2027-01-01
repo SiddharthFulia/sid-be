@@ -15,5 +15,10 @@ export const ITEMS = [
   { id: 'join-uploads', label: 'Videos uploaded for joining, older than a day' },
   { id: 'ollama', label: 'Ollama and its models', command: 'sudo systemctl disable --now ollama && sudo rm -rf /usr/share/ollama /usr/local/lib/ollama /usr/local/bin/ollama /etc/systemd/system/ollama.service && rm -rf ~/.ollama && sudo systemctl daemon-reload && sudo userdel ollama' },
   { id: 'old-snaps', label: 'Old versions of snap packages', command: "snap list --all | awk '/disabled/ {print $1, $3}' | while read -r name rev; do sudo snap remove \"$name\" --revision=\"$rev\"; done" },
+  { id: 'docker-unused', label: 'Docker images that no container uses' },
+  { id: 'old-node', label: 'Old versions of Node.js' },
+  { id: 'old-packages', label: 'Packages and kernels Ubuntu no longer needs' },
+  { id: 'crash-dumps', label: 'Reports of crashed programs' },
+  { id: 'old-models', label: 'Downloaded models the site does not name' },
 ];
 export const PROGRAMS = ['sid-be', 'sid-be-consumer', 'sid-be-editor', 'face-service'];
