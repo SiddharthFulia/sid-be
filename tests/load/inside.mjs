@@ -107,12 +107,17 @@ async function stop() {
   }).filter((t) => t.ms * 1000 > over);
 }
 
+// The most memory between two questions for it, looked at every 20 ms.
+let most = 0, looks = null;
+const look = () => { most = Math.max(most, process.memoryUsage.rss()); };
+
 if (process.send) process.on('message', async (m) => {
   if (m.do === 'start') { await start(m); process.send({ did: 'start' }); }
   if (m.do === 'stop') process.send({ did: 'stop', turns: await stop(), memory: process.memoryUsage.rss() });
   if (m.do === 'memory') {
+    look(); const peak = most; most = 0; looks ??= setInterval(look, 20).unref();
     const { sides } = await import(new URL('../../helpers/side.js', import.meta.url).href).then((x) => x, () => ({ sides: () => [] }));
-    process.send({ did: 'memory', ...process.memoryUsage(), sides: await Promise.all(sides().map(async ({ module, heap }) => ({ module, heap: await heap?.() }))) });
+    process.send({ did: 'memory', peak, ...process.memoryUsage(), sides: await Promise.all(sides().map(async ({ module, heap }) => ({ module, heap: await heap?.() }))) });
   }
   if (m.do === 'end') { process.emit('SIGTERM'); }
 });
