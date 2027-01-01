@@ -30,7 +30,7 @@ const same = (s) => s
 const more = (...lines) => [lines.join(' '), unit.trimEnd() + '\n' + lines.join('\n') + '\n', same]
 const tries = first.ok ? [
   more('RestrictAddressFamilies=AF_UNIX AF_NETLINK'), more('RestrictAddressFamilies=AF_UNIX'), more('RestrictSUIDSGID=yes'), more('ProtectHostname=yes'), more('ProtectKernelLogs=yes'),
-  more('ProtectProc=invisible'), more('ProtectKernelTunables=yes'), more('CapabilityBoundingSet='), more('PrivateDevices=yes'), more('UMask=0077'),
+  more('ProtectProc=invisible'), more('ProtectKernelTunables=yes'), more('CapabilityBoundingSet='), more('PrivateDevices=yes'), more('UMask=0077'), more('IPAddressDeny=any'), more('LimitMSGQUEUE=0'), more('KeyringMode=private'),
 ] : [
   ['the service without its list of refused system calls', without('SystemCall'), same],
   ['the service without LockPersonality and RestrictRealtime', without('LockPersonality', 'RestrictRealtime'), same],
