@@ -1,7 +1,7 @@
 // What rooms leave for everything else on the server: its logs, its memory, its door. Needs a user who may read the journal.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { open } from '../../../services/judge/room.js'
 import { empty, left, once, run, skip, wait } from '../room/help.mjs'
@@ -34,6 +34,35 @@ test('the whole server runs out of memory: the kernel takes a room first, not th
     console.log(`  this process ${own}, the room ${JSON.stringify(rows)}`); assert.ok(rows.length)
     for (const [name, n] of rows) assert.ok(n >= own + 400, `${name} ${n}`)
   } finally { await room.close() }
+})
+
+// What the server itself has left, looked at every few milliseconds while the rooms do their worst.
+const free = () => Number(readFileSync('/proc/meminfo', 'utf8').match(/^MemAvailable:\s+(\d+) kB$/m)[1]) / 1024
+const groups = (name) => spawnSync('find', ['/sys/fs/cgroup', '-path', '*sidjudge.slice*', '-name', name], { encoding: 'utf8' }).stdout.split('\n').filter(Boolean)
+async function watched(work) {
+  const before = free(); let least = before, late = 0, at = performance.now()
+  const timer = setInterval(() => { const now = performance.now(); late = Math.max(late, now - at - 5); at = now; least = Math.min(least, free()) }, 5)
+  try { return { got: await work(), took: before - least, late } } finally { clearInterval(timer) }
+}
+const JUMPS = '#include <stdlib.h>\n#include <string.h>\nint main(void) { for (;;) { char *p = malloc(200 << 20); if (p) memset(p, 1, 200 << 20); } }'
+const MANY = '#include <stdlib.h>\n#include <string.h>\n#include <unistd.h>\nint main(void) { for (int i = 0; i < 29; i++) if (!fork()) break; for (;;) { char *p = malloc(20 << 20); if (p) memset(p, 1, 20 << 20); } }'
+
+for (const [name, code] of [['in jumps of 200 MB', JUMPS], ['in thirty processes at once', MANY]]) test(`takes memory ${name}, in two rooms at the same time: the server keeps nearly all of its own`, { skip }, async () => {
+  assert.deepEqual(await empty(), []); const since = now(), MEMORY = 256
+  const rooms = await Promise.all([1, 2].map(() => open({ lang: 'c', files: { 'main.c': code } })))
+  try {
+    for (const r of rooms) assert.ok((await r.compile()).ok)
+    const { got, took, late } = await watched(() => Promise.all(rooms.map(async (r) => { const ends = []; for (let i = 0; i < 6; i++) ends.push((await once(r, { memory: MEMORY })).how); return ends })))
+    const peaks = groups('memory.peak').filter((f) => f.endsWith('/room/memory.peak')).map((f) => Number(readFileSync(f, 'utf8')) / 1048576), ends = got.flat()
+    console.log(`  ends: ${ends.map((x) => x.end).join(' ')} · ${Math.round(Math.max(...ends.map((x) => x.wallMs)))} ms at most · the server had ${Math.round(took)} MB less for a moment · a timer outside came ${Math.round(late)} ms late at most · peaks of the rooms: ${peaks.map(Math.round).join(', ')} MB`)
+    assert.ok(ends.every((x) => x.end === 'memory'), ends.map((x) => x.end).join(' '))
+    // The limit, 128 MB behind it, and what gVisor and the compiler hold themselves.
+    assert.equal(peaks.length, 2); for (const p of peaks) assert.ok(p < MEMORY + 128 + 300, `${p} MB in one room`)
+    assert.ok(took < 2 * (MEMORY + 128 + 300) + 200, `${took} MB`); assert.ok(late < 1000, `${late} ms`)
+  } finally { for (const r of rooms) await r.close() }
+  await wait(1500)
+  // The kernel never had to choose among all processes of the server, only inside the group of a room.
+  assert.deepEqual(journal(since, '-k').filter((x) => /Out of memory: Killed|constraint=CONSTRAINT_NONE/.test(x)), [])
 })
 
 test('room after room in two lanes, each with a full memory: every one opens, and nobody pays for another', { skip }, async () => {

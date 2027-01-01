@@ -15,7 +15,7 @@ jobs:
   sudo:
     name: With sudo, second look
     runs-on: ubuntu-22.04-arm
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -25,6 +25,9 @@ jobs:
       - name: Root, compilers, namespaces, and a room right after another one
         if: always()
         run: JUDGE_TEST_BREAK=1 timeout 400 node --test --test-concurrency=1 tests/judge/check/again.test.mjs
+      - name: Rights, names of files, measuring
+        if: always()
+        run: JUDGE_TEST_BREAK=1 timeout 300 node --test --test-concurrency=1 tests/judge/check/edges.test.mjs
       - name: With the eyes of a visitor
         if: always()
         run: timeout 300 node --test --test-concurrency=1 tests/judge/check/visitor.test.mjs
@@ -44,7 +47,7 @@ jobs:
   plain:
     name: Without sudo, second look
     runs-on: ubuntu-22.04-arm
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -60,6 +63,9 @@ jobs:
       - name: Root, compilers, namespaces, and a room right after another one
         if: always()
         run: '"$HOME/as" env JUDGE_TEST_BREAK=1 timeout 400 node --test --test-concurrency=1 tests/judge/check/again.test.mjs'
+      - name: Rights, names of files, measuring
+        if: always()
+        run: '"$HOME/as" env JUDGE_TEST_BREAK=1 timeout 300 node --test --test-concurrency=1 tests/judge/check/edges.test.mjs'
       - name: With the eyes of a visitor
         if: always()
         run: '"$HOME/as" timeout 300 node --test --test-concurrency=1 tests/judge/check/visitor.test.mjs'
