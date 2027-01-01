@@ -112,15 +112,18 @@ function cutSoon(after = CUT) {
     try { if (!await side.run('cut')) cutSoon(Math.min(after * 4, 30_000)); } catch (err) { say('the log could not be emptied', err); }
   }, after).unref();
 }
+let tight = false;
+/** Is the file so full that new runs come without their code? */
+export const isTight = () => tight;
 /** See write.js. */
 export async function tidy(now = Date.now()) {
   await ready();
-  const sum = { guests: 0, histories: 0, lines: 0 };
+  const sum = { guests: 0, histories: 0, codes: 0, lines: 0 };
   for (let round = 0, more = true; more && round < 5000; round++) {
     const done = await side.run('tidy', [now]);
     hear(done);
     for (const k of Object.keys(sum)) sum[k] += done[k];
-    ({ more } = done);
+    ({ more, tight } = done);
     if (more) await new Promise((r) => { setTimeout(r, 30); });
   }
   return sum;
