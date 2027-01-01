@@ -2,7 +2,7 @@
 // data/care/<id>.jsonl while it works, and a job the API does itself writes the same with openJob().
 //
 //   first line    { at, step: 'start', say, kind, ids, by: 'script' | 'api' }
-//   others        { at, step, say, bytes?, ok?, … }
+//   others        { at, step, say, bytes?, ok?, died?, … }      died: the words for a job that breaks off after this line
 //   last line     { at, end: 'done' | 'failed', freedBytes, code, say }
 //
 // The number of a line is its place in the file, from 1. Lines that are no JSON (cut off on a full
@@ -48,8 +48,8 @@ export async function look(id) {
   if (!lines || ended(lines)) return { lines, last: lines && ended(lines) };
   if (await isAlive(id, lines)) return { lines, last: null };
   lines = await linesOf(id);                               // it may have ended between the two looks
-  if (!lines) return { lines: null, last: null };
-  return { lines, last: ended(lines) ?? { at: lines.at(-1)?.at ?? timeOf(id), end: 'failed', freedBytes: null, code: 'DIED', say: DIED, missing: true } };
+  if (!lines) return { lines, last: null };
+  return { lines, last: ended(lines) ?? { at: lines.at(-1)?.at ?? timeOf(id), end: 'failed', freedBytes: null, code: 'DIED', say: lines.findLast((l) => typeof l.died === 'string')?.died ?? DIED, missing: true } };
 }
 
 const shown = (id, lines, last) => {
@@ -134,7 +134,7 @@ export async function follow(id, after, res) {
   res.write(': hello\n\n');
   beat = setInterval(() => res.write(': still here\n\n'), BEAT_MS);
   beat.unref();
-  const frame = (n, { missing: _, ...line }) => res.write(`id: ${n}\ndata: ${JSON.stringify({ n, ...line })}\n\n`);
+  const frame = (n, { missing: _, died: __, ...line }) => res.write(`id: ${n}\ndata: ${JSON.stringify({ n, ...line })}\n\n`);
   const send = ({ lines, last }) => {
     for (let n = sent + 1; n <= lines.length; n++) { frame(n, lines[n - 1]); sent = n; quietSince = Date.now(); }
     if (last?.missing) frame(lines.length + 1, last);
