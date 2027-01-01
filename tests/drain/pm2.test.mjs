@@ -2,8 +2,11 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
 import { createRequire } from 'node:module';
 
+const of = (file) => new URL(`../../${file}`, import.meta.url);
 const { apps } = createRequire(import.meta.url)('../../ecosystem.config.cjs');
 
 test('no process is given up because it fell a few times in a row, each waits a little longer before it starts again', () => {
@@ -30,4 +33,15 @@ test('PM2 waits longer than a process takes to end in order, and the signal is f
     assert.equal(app.treekill, false, app.name);
     assert.ok(app.kill_timeout > (limit[app.name] ?? 0), app.name);
   }
+});
+
+test('the settings of glibc are for the API alone: no other program has them, and nothing that the API starts inherits them', () => {
+  const names = (env) => Object.keys(env).filter((n) => n.startsWith('MALLOC_')).sort(), mine = ['MALLOC_ARENA_MAX', 'MALLOC_MMAP_THRESHOLD_', 'MALLOC_TRIM_THRESHOLD_'];
+  for (const app of apps) assert.deepEqual(names(app.env), app.name === 'sid-be' ? mine : [], app.name);
+  const { env } = apps.find((a) => a.name === 'sid-be'), child = 'console.log(JSON.stringify(Object.keys(process.env)))';
+  const started = (first) => JSON.parse(execFileSync(process.execPath, [...first, '-e', `process.stdout.write(require('node:child_process').execFileSync(process.execPath, ['-e', ${JSON.stringify(child)}]))`], { env: { ...process.env, ...env }, encoding: 'utf8' }));
+  const only = (all) => all.filter((n) => n.startsWith('MALLOC_')).sort();
+  assert.deepEqual(only(started([])), mine, 'without it they would');
+  assert.deepEqual(only(started(['--import', of('helpers/mallocHere.js').href])), []);
+  assert.match(fs.readFileSync(of('server.js'), 'utf8'), /^import '\.\/helpers\/mallocHere\.js';/, 'before anything else in server.js can start a program');
 });
