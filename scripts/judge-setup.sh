@@ -294,7 +294,7 @@ room() {
   say 'The room: its first process, its warden and the service'
   rm -rf "$J/work"; mkdir -p "$J/work" "$J/room" "$J/bin"
   cp "$HERE/services/judge/room/inner.c" "$J/work/"; inside /usr/bin/aarch64-linux-gnu-gcc-15 -O2 -Wall -static -s -o inner inner.c; mv "$J/work/inner" "$J/room/inner"
-  cp "$HERE/services/judge/room/warden.py" "$J/bin/warden.py"; cp "$HERE/scripts/judge-setup.sh" "$J/bin/"
+  local f; for f in services/judge/room/warden.py services/judge/room/inner.c scripts/judge-setup.sh; do cp "$HERE/$f" "$J/bin/.new"; mv "$J/bin/.new" "$J/bin/${f##*/}"; done
   local own set='' as=()
   if [ "$MODE" = system ]; then as=(sudo -n); set="SocketUser=$ME"
     own='DynamicUser=yes
@@ -358,6 +358,7 @@ MemorySwapMax=0
 TasksMax=800
 LimitCORE=0
 LimitNOFILE=4096
+OOMScoreAdjust=1000
 Nice=10
 NoNewPrivileges=yes
 RestrictRealtime=yes
@@ -371,6 +372,12 @@ U
   ctl daemon-reload; ctl enable --quiet sid-judge.socket; ctl restart sid-judge.socket
 }
 
+alone() { exec 9> "$J/lock"; flock -n 9 || CODE=5 stop 'The setup is running already.'; }
+# Is the room older than the code beside this setup? A new release of the server doesn't touch what is installed.
+behind() {
+  local f; for f in services/judge/room/warden.py services/judge/room/inner.c; do cmp -s "$HERE/$f" "$J/bin/${f##*/}" || { echo true; return; }; done
+  cmp -s <(sed -n '/^room() {/,/^}/p' "$HERE/scripts/judge-setup.sh") <(sed -n '/^room() {/,/^}/p' "$J/bin/judge-setup.sh") && echo false || echo true
+}
 not_measuring() { # a file for the measurements on GitHub: with it the room takes other ways to read files
   [ ! -e "$J/measure" ] || stop 'The room is set to measuring. That is for tests only, so the setup does not finish. Take the file "measure" out of its folder.'
 }
@@ -385,12 +392,14 @@ install() {
     if [ "$MODE" = system ]; then sudo -n mkdir -p "$J"; sudo -n chown "$ME:" "$J"; else mkdir -p "$J"; fi
   fi
   mkdir -p "$J"/{done,load,lang,bin,work}; echo "$MODE" > "$J/mode"
-  exec 9> "$J/lock"; flock -n 9 || CODE=5 stop 'The setup is running already.'
+  alone
   not_measuring; lasting; half_renewed
-  printf '{"version":1,"ready":false,"why":"The compilers are being put in place. That takes some minutes."}\n' > "$J/installed.new"; [ -e "$J/installed.json" ] || mv "$J/installed.new" "$J/installed.json"
+  [ -e "$J/installed.json" ] || not_ready 'The compilers are being put in place. That takes some minutes.'
   local t list n=0 all at; list=$(in_set "$@"); all=$(wc -w <<< "$list"); tr '\n' ' ' <<< "$list" > "$J/want"
   for t in $list; do
     n=$((n + 1)); done_with "$t" && { say "[$n/$all] $(field "$t" 3): there already"; continue; }
+    # A language more is only added. What every room stands on is exchanged: no program runs until all of it is tried again.
+    case $t in base | gcc* | gvisor) not_ready 'The room is being renewed. If that takes longer than some minutes, the setup has to run once more.' ;; esac
     say "[$n/$all] $(field "$t" 3): $(field "$t" 7) MB to load"; at=$SECONDS; rm -rf "$J/work"; mkdir -p "$J/work"
     "make_$t"; mark "$t" > "$J/done/$t"; rm -rf "${J:?}"/load/*
     say "        in place after $((SECONDS - at)) s, $(du -sm "$([[ $t =~ ^(base|gcc|gvisor) ]] && echo "$J/$([ "$t" = gvisor ] && echo gvisor || echo base)" || echo "$J/lang/$t")" | cut -f1) MB"
@@ -401,16 +410,19 @@ install() {
   say "Done. $(du -sm "$J" | cut -f1) MB in all, $(room_mb "$J") MB stay free."
 }
 
-half_renewed() { # a renewal that was cut off: the old one comes back
+not_ready() { printf '{"version":1,"ready":false,"why":"%s"}\n' "$1" > "$J/installed.new"; mv "$J/installed.new" "$J/installed.json"; }
+half_renewed() { # a renewal that was cut off, or one that did not hold: the old one comes back, with what was known about it
+  rm -rf "$J/gvisor.gone"
   [ ! -d "$J/gvisor.old" ] || { rm -rf "$J/gvisor"; mv "$J/gvisor.old" "$J/gvisor"; }
+  [ ! -e "$J/installed.was" ] || mv "$J/installed.was" "$J/installed.json"
 }
 # One line for each renewal. end: renewed · back (not every wall held, the old one is in use again) · failed (not loaded, or not as its makers signed it)
 renewed() { printf '{"at":"%s","from":"%s","to":"%s","end":"%s"}\n' "$(date -u +%FT%TZ)" "$FROM" "$TO" "$1" >> "$J/renewals.jsonl"; trap - EXIT; }
 
 renew() {
   [ -e "$J/done/gvisor" ] || stop 'The room is not set up yet.'
-  exec 9> "$J/lock"; flock -n 9 || CODE=5 stop 'The setup is running already.'
-  not_measuring; half_renewed; FROM=$(cat "$J/gvisor/version"); TO=; trap 'renewed failed' EXIT
+  alone
+  not_measuring; half_renewed; FROM=$(cat "$J/gvisor/version"); TO=; trap 'half_renewed; renewed failed' EXIT
   local at=https://storage.googleapis.com/gvisor/releases d=$J/load/renew v have sum; have=$(cat "$J/gvisor/version"); rm -rf "$d"; mkdir -p "$d"; cd "$d"
   get_bwrap
   local key; key=$(fetch "${GVISOR_KEY%%|*}" "${GVISOR_KEY#*|}"); awk '/^-----END/ {p=0} p && !/^=/ {print} /^$/ {p=1}' "$key" | base64 -d > key.gpg
@@ -423,13 +435,16 @@ renew() {
   TO=$v; say "gVisor $v is there, $have is in use."; curl -fsSL -o runsc.deb "$at/$(awk '/^Filename:/ {print $2}' Packages)"
   printf '%s  runsc.deb\n' "$(awk '/^SHA256:/ {print $2}' Packages)" | sha256sum -c --status || stop 'The file differs from the signed list.'
   rm -rf x "$J/gvisor.new"; dpkg-deb -x runsc.deb x; mkdir "$J/gvisor.new"; cp -r "$(dirname "$(find x -name runsc -type f | head -1)")"/. "$J/gvisor.new/"; slim_gvisor; echo "$v" > "$J/gvisor.new/version"
-  rm -rf "$J/gvisor.old"; mv "$J/gvisor" "$J/gvisor.old"; mv "$J/gvisor.new" "$J/gvisor"; cd /; rm -rf "$d"
-  if prove quick; then rm -rf "$J/gvisor.old"; touch "$J/looked"; renewed renewed; say "gVisor $v is in use."
+  # Until the new one is proven nothing runs in it, also when this ends in the middle: the next start of the setup brings the old one back.
+  cp "$J/installed.json" "$J/installed.was"; not_ready 'The room is being renewed. That takes a minute. If it takes longer, the setup has to run once more.'
+  mv "$J/gvisor" "$J/gvisor.old"; mv "$J/gvisor.new" "$J/gvisor"; cd /; rm -rf "$d"
+  if prove quick; then mv "$J/gvisor.old" "$J/gvisor.gone"; rm -rf "$J/gvisor.gone" "$J/installed.was"; touch "$J/looked"; renewed renewed; say "gVisor $v is in use."
   else half_renewed; renewed back; prove quick || true; stop "With gVisor $v not every wall held. $have stays."; fi
 }
 
 undo() {
   [[ $J == /opt/sid-judge || $J == "$HOME/.sid-judge" ]] && [ -n "$HOME" ] || stop 'This is not the folder of the room.'
+  if [ -d "$J" ]; then alone; fi
   [ ! -e "$J/lingers" ] || loginctl disable-linger "$ME" 2>/dev/null || true
   # First the door, then every room that is still open, then the files.
   ctl disable --now --quiet sid-judge.socket 2>/dev/null || true; ctl stop 'sid-judge@*' sidjudge.slice 2>/dev/null || true
@@ -453,16 +468,16 @@ for word in "$@"; do [[ " small all $(names | tr '\n' ' ')" == *" $word "* ]] ||
 case $verb in
   plan) m=$(missing_here); [ -z "$m" ] || printf 'Missing: %s\n' "$m"; plan "${@:-small}" ;;
   install) install "${@:-small}" ;;
-  check) not_measuring; prove ;;
+  check) [ -e "$J/done/gvisor" ] || stop 'The room is not set up yet.'; alone; not_measuring; half_renewed; prove ;;
   look) prove look ;;
   renew) renew ;;
   clock) if [ -e "$J/daily" ]; then renew; else say 'Renewing by the clock is switched off.'; fi ;;
   state) if [ -e "$J/installed.json" ]; then
       days() { echo $((($(date +%s) - $1) / 86400)); }
-      printf '%s,"gvisorDays":%s,"looked":%s,"lookedDays":%s,"daily":%s,"renewals":[%s]}\n' "$(sed 's/}$//' "$J/installed.json")" \
+      printf '%s,"gvisorDays":%s,"looked":%s,"lookedDays":%s,"daily":%s,"behind":%s,"renewals":[%s]}\n' "$(sed 's/}$//' "$J/installed.json")" \
         "$([ -e "$J/gvisor/version" ] && days "$(date -d "$(cut -c1-8 "$J/gvisor/version")" +%s)" || echo null)" \
         "$([ -e "$J/looked" ] && date -u -r "$J/looked" +'"%FT%TZ"' || echo null)" "$([ -e "$J/looked" ] && days "$(stat -c %Y "$J/looked")" || echo null)" \
-        "$([ -e "$J/daily" ] && echo true || echo false)" "$(tail -n 20 "$J/renewals.jsonl" 2>/dev/null | paste -sd, || true)"
+        "$([ -e "$J/daily" ] && echo true || echo false)" "$(behind)" "$(tail -n 20 "$J/renewals.jsonl" 2>/dev/null | paste -sd, || true)"
     else echo '{"ready":false,"why":"The room is not set up yet."}'; fi ;;
   undo) undo ;;
   *) sed -n '2,17p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
