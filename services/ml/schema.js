@@ -226,7 +226,7 @@ function openPrivate() {
   return own;
 }
 
-let open = null, questions = null, failed = null;
+let open = null, questions = null, failed = null, waiting = null;
 /** The questions to sid.db, or null. They work even when the file with the numbers can't be opened: an account has to be deletable then too. */
 export const lines = () => { available(); return questions; };
 /** Is everything there? Makes what is missing as soon as that is allowed. */
@@ -252,8 +252,11 @@ export function available() {
     if (failed?.message !== err.message) logger.error('The tables of the machine learning section could not be made or opened, it stays off', err.message);
     failed = { at: Date.now(), message: err.message };
   }
+  if (open && waiting) { const what = waiting; waiting = null; what(); }
   return open !== null;
 }
+/** what() as soon as everything is there: now, or when the tables could be made later. Then before anybody else gets anything. */
+export function onceOpen(what) { if (available()) what(); else waiting = what; }
 /** { q: the questions to sid.db, p: those to private.db, own: that file, log: its log }, or a refusal. */
 export function tables() {
   if (!available()) throw notYet();

@@ -2,6 +2,9 @@
 // and deleting. What was promised goes on, and nothing half done can be reached or stays.
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import Database from 'better-sqlite3';
 
 const { browser, bytes, close, second, sleep, until } = await import('./stand.mjs');
 after(close);
@@ -44,7 +47,7 @@ test('killed again and again while people save and delete: whatever is answered 
   let server = await second(); const { folder } = server, X = Float64Array.from({ length: 30_000 }, (_, i) => i + 0.5), columns = [{ name: 'a', kind: 'number' }, { name: 'b', kind: 'number' }, { name: 'c', kind: 'number' }];
   const body = bytes({ columns, name: 'x' }, X), saved = new Set(), deleted = new Set(), people = Array.from({ length: 6 }, () => ({ me: browser(), ids: [] }));
   for (let round = 0; round < 4; round++) {
-    let dead = false;
+    let dead = false; const before = deleted.size;
     const work = people.map(async (p) => {
       p.me.base = server.base;
       while (!dead) {
@@ -55,7 +58,7 @@ test('killed again and again while people save and delete: whatever is answered 
         } catch { /* the server is gone */ }
       }
     });
-    await sleep(150 + round * 90);
+    await until('people save and delete', () => deleted.size >= before + 2, 30_000); await sleep(round * 25);   // on a full computer too, and each time in another moment
     await server.kill(); dead = true; await Promise.all(work);
     server = await second({ folder });
     // What is in the lists has its numbers, and what was answered is there or gone as it was said.
@@ -73,6 +76,23 @@ test('killed again and again while people save and delete: whatever is answered 
   await server.stop(); server = await second({ folder });
   const left = await until('both files agree', async () => { const n = await server.in(`${count} return { lines: n(db, 'SELECT COUNT(*) FROM ml_datasets'), numbers: n(own, 'SELECT COUNT(*) FROM rows'), gone: n(db, 'SELECT COUNT(*) FROM ml_gone'), both: [n(db, 'PRAGMA integrity_check'), n(own, 'PRAGMA integrity_check')] }`); return n.gone === 0 && n; });
   assert.deepEqual([left.numbers, left.both], [left.lines, ['ok', 'ok']]);
+  await server.stop();
+});
+
+test('a new version without a good copy of the database is off, and as soon as there is one it takes up what was at work', async () => {
+  let server = await second(); const { folder } = server, me = browser({ base: server.base }), you = browser({ base: server.base });
+  const long = await me.slow({ steps: 40, ms: 30 }), next = await you.slow({ steps: 2 });
+  await me.runs(long.id); await server.kill();
+  // The table as it was before this version.
+  const db = new Database(path.join(folder, 'data/sid.db')); db.exec('ALTER TABLE ml_runs DROP COLUMN auto; ALTER TABLE ml_runs DROP COLUMN moves'); db.close();
+  server = await second({ folder, env: { COPIES: 'on' } }); me.base = server.base; you.base = server.base;
+  assert.deepEqual([(await me.get('/status')).data.server.on, (await me.get(`/runs/${long.id}`)).code], [false, 'NOT_AVAILABLE']);
+  // The copy that is made a minute after the start.
+  const copies = path.join(folder, 'data/copies'), name = `sid-${new Date().toISOString().replace(/[:.]/g, '-')}-start`;
+  fs.mkdirSync(copies); fs.writeFileSync(path.join(copies, `${name}.db`), 'x'); fs.writeFileSync(path.join(copies, 'notes'), JSON.stringify({ name, bytes: 1, writeMs: 1, checkMs: 1 }));
+  const [a, b] = [await me.ends(long.id), await you.ends(next.id)], ears = me.listen(long.id); await ears.done;
+  assert.deepEqual([a.status, b.status, ears.of('queued').map((e) => e.why), ears.of('started').length], ['done', 'done', ['new', 'restart'], 2]);
+  assert.ok(a.finishedAt <= b.startedAt, 'the order changed');
   await server.stop();
 });
 

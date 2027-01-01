@@ -11,7 +11,7 @@ import { closeLanes, lanes, look } from './line.js';
 import { restorePlaces } from './ownerActs.js';
 import { makeOwnerTables } from './ownerTables.js';
 import { stepsOf } from './plan.js';
-import { available, tables } from './schema.js';
+import { onceOpen, tables } from './schema.js';
 import { Diary, clear } from './store.js';
 import { note } from './stream.js';
 
@@ -39,14 +39,13 @@ export async function learnPace() {
   for (const run of runs) steps.push(await stepsOf(run).catch(() => 0));
   runs.forEach(({ lane, model, ms }, i) => lanes[lane].pace.learn(model, steps[i], ms));
 }
-/** Before the port opens: new columns, tables and indexes. That can hold up everything for a moment, and here nobody waits yet. */
-export const prepareMl = () => makeOwnerTables();
-/** Once the server listens. */
-export function startMl() {
-  if (SETTINGS.length) logger.info(`Machine learning: the environment sets ${SETTINGS.map((s) => `${s.name} to ${s.value} (standard ${s.standard})`).join(', ')}`);
+/**
+ * Without a good copy of the database the section stays off at the start, and comes with one of the next requests. What the
+ * process before left at work must not stand there as running for ever.
+ */
+function takeUp() {
   try {
     restorePlaces();
-    if (!available()) return;
     learnPace().catch((err) => logger.error('Machine learning: how long the last runs took could not be read', err.code ?? err.message));
     recover();
     clear();
@@ -54,6 +53,13 @@ export function startMl() {
     tables().log.empty(); emptyLog();
     look();
   } catch (err) { logger.error('Machine learning: the line could not be taken up again', err.code ?? err.message); }
+}
+/** Before the port opens: new columns, tables and indexes. That can hold up everything for a moment, and here nobody waits yet. */
+export const prepareMl = () => makeOwnerTables();
+/** Once the server listens. */
+export function startMl() {
+  if (SETTINGS.length) logger.info(`Machine learning: the environment sets ${SETTINGS.map((s) => `${s.name} to ${s.value} (standard ${s.standard})`).join(', ')}`);
+  onceOpen(takeUp);
 }
 /** In the minutes before a restart: the server begins no new run, and nothing is ended for it. false takes it back. */
 export const restMl = (on = true) => restServer(on);
