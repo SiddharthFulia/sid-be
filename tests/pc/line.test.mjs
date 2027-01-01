@@ -122,6 +122,15 @@ test('the small starter has a place of its own: both listen, and each gets only 
   assert.deepEqual([line.on('script'), line.on('starter')], [true, false]);
 });
 
+test('an order for the starter stays there, also when only the script asks', async () => {
+  const line = made();
+  line.claim(A, 'script');
+  line.claim(S, 'starter');
+  const n = line.give({ do: 'restart', program: 'script', mode: 'force', to: 'starter' });
+  assert.equal(await now(line.ask(A, 'script', 0)), 'waits', 'the script would end itself in the middle of it');
+  assert.equal((await line.ask(S, 'starter', 0))[0].n, n);
+});
+
 test('something else to tell ends the long request at once, and only for whom it is', async () => {
   const line = made();
   let news = false;

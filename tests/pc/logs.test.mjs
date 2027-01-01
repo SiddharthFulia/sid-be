@@ -70,6 +70,20 @@ test('one program: its lines and what the script says about it', async () => {
   assert.deepEqual([whole.lines().map((l) => l.n), whole.skipped()], [[3, 4], 0]);
 });
 
+test('lines that were on their way when a second page opened belong to the look before, and take no place of the new ones', async () => {
+  const { pc, says, page, sender, knows } = made();
+  says(A);
+  const me = page(), it = sender(A);
+  await knows(A, it);
+  const before = it.watch.id;
+  const beside = page();
+  await knows(A, it);
+  assert.deepEqual(pc.lines(A, { watch: before, i: 9, more: false, lines: [row(50)] }).watch.id, it.watch.id, 'the answer says which look counts now');
+  assert.deepEqual([me.lines(), beside.lines()], [[], []]);
+  it.send([row(50), row(51)]);
+  assert.deepEqual([me, beside].map((p) => p.lines().map((l) => l.n)), [[50, 51], [50, 51]]);
+});
+
 test('the script and the starter send into one row, in the order in which it happened', async () => {
   const { says, page, sender, knows } = made();
   says(A);
