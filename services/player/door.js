@@ -1,4 +1,4 @@
-// The door of /api/player and of /api/ml, the parts of the site with a cookie. So they have
+// The door of /api/player, /api/ml and /api/judge, the parts of the site with a cookie. So they have
 // rules of their own about which pages may come in:
 //
 //   - Only our own page may read an answer with the cookie. The general list of the
