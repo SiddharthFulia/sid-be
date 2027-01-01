@@ -89,16 +89,19 @@ test('a new name, a deleted run and a deleted data set are told at once', async 
 });
 
 test('nobody hears of the runs of others, and without a key there is only what everybody may know', async () => {
-  const me = browser(), other = browser(), mine = tab(me), none = tab(browser(), { key: false });
-  await Promise.all([mine.opens(), none.opens()]);
+  // The one who trains listens as well: what is said to them is said to nobody else.
+  const me = browser(), other = browser(), mine = tab(me), none = tab(browser(), { key: false }), theirs = tab(other);
+  await Promise.all([mine.opens(), none.opens(), theirs.opens()]);
   const run = await other.slow({ ms: 20, steps: 150 });
   await until('the place is taken', () => mine.state.server.running === 1 && none.state.server.running === 1);
   await other.ends(run.id);
   await until('and free', () => mine.state.server.running === 0 && none.state.server.running === 0);
+  await until('the owner hears of the end', () => theirs.runs.get(run.id)?.status === 'done');
+  await other.del(`/runs/${run.id}`); await until('and that it is deleted', () => !theirs.runs.size); await sleep(200);
   same([mine.runs.size, none.runs.size, none.state.you], [0, 0, null]);
   const said = JSON.stringify([mine.events, none.events]);
   assert.ok(!said.includes(run.id));
-  mine.close(); none.close();
+  mine.close(); none.close(); theirs.close();
 });
 
 test('who opens it while something is going on gets each run that is not over', async () => {
