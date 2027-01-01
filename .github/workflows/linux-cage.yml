@@ -1,0 +1,39 @@
+name: The room for programs on Linux
+
+# Runs on the kind of computer the server has. It deploys nothing.
+on:
+  push:
+    branches: ['linux-cage*']
+
+permissions:
+  contents: read
+
+jobs:
+  facts:
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - name: What this system allows
+        run: bash tests/judge/probe/facts.sh
+  rooms:
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - name: The rooms to compare
+        run: bash tests/judge/probe/get.sh "$HOME/rooms" "$PWD/tests/judge/probe"
+      - name: nsjail from its source, isolate from Ubuntu
+        continue-on-error: true
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq isolate autoconf bison flex libprotobuf-dev libnl-route-3-dev libtool pkg-config protobuf-compiler > /dev/null 2>&1 || echo 'not everything is to be had'
+          command -v isolate || true
+          git clone -q --depth 1 --recurse-submodules https://github.com/google/nsjail "$HOME/nsjail-src"
+          git -C "$HOME/nsjail-src" log -1 --format='nsjail %h %cs'
+          make -C "$HOME/nsjail-src" -j4 > "$HOME/nsjail.log" 2>&1 && cp "$HOME/nsjail-src/nsjail" "$HOME/rooms/nsjail" || tail -5 "$HOME/nsjail.log"
+      - name: The same programs in each room
+        run: node tests/judge/probe/rooms.mjs "$HOME/rooms"
