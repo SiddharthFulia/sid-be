@@ -1,4 +1,4 @@
-// Transform the payload of analyzeBufferDeep (controllers/vision) into the shape the
+// Transform the payload of analyzePhotoDeep (controllers/vision) into the shape the
 // Tattoo Studio FE already expects from /api/tattoo/analyze.
 //
 // Two shape variants land in here now:
@@ -109,7 +109,7 @@ function pickEnumFromClipTags(clipTags, prompts, enumValues, fallback) {
 /**
  * Map the vision-analyze payload (deep OR light) to the tattoo-analyze contract.
  *
- * @param {object} raw — output of controllers/vision/index.js#analyzeBufferDeep
+ * @param {object} raw — output of controllers/vision/index.js#analyzePhotoDeep
  * @returns {object} — same shape as services/tattoo/gemini.js#normalise
  */
 export function offlineToTattooShape(raw = {}) {

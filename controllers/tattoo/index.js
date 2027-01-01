@@ -18,13 +18,12 @@
 //
 // Rate limit + cache: same 24h SHA-256 cache from before, still shared per-controller.
 
-import crypto from 'crypto';
 import multer from 'multer';
 import { success, error } from '../../helpers/res_helper.js';
 import logger from '../../helpers/logger.js';
 import { wrongKind } from '../../middlewares/uploads.js';
 import { analyzeTattooWithGemini } from '../../services/tattoo/gemini.js';
-import { analyzeBufferDeep } from '../vision/index.js';
+import { analyzePhotoDeep } from '../vision/index.js';
 import {
   offlineToTattooShape,
   STYLE_CLIP_PROMPTS,
@@ -34,7 +33,7 @@ import {
   LINE_WEIGHT_CLIP_PROMPTS,
   LINE_WEIGHT_VALUES,
 } from '../../services/tattoo/offlineFallback.js';
-import { clipTags as clipTagsService, checkHealth } from '../../services/face.js';
+import { Photo, clipTags as clipTagsService, checkHealth } from '../../services/face.js';
 
 const MAX_BYTES = 8 * 1024 * 1024;
 const ALLOWED_MIME = new Set(['image/jpeg', 'image/png', 'image/webp']);
@@ -98,18 +97,17 @@ function extractEnum(clipTags, enumValues) {
  * Returns { analysis, modelIds } where modelIds is an array of the models
  * that actually contributed to the response (for logging).
  */
-async function analyzeTattooDeep(buffer, mimetype) {
-  const imageDataUri = `data:${mimetype};base64,${buffer.toString('base64')}`;
+async function analyzeTattooDeep(photo) {
 
   // Kick off the omnibus and the tattoo-specific CLIP calls in parallel.
   // Both share the Python service, which serialises internally — but issuing
   // them concurrently still saves round-trip latency because the omnibus
   // dominates (BLIP + InsightFace + Depth), and the tiny CLIP calls piggyback.
   const [omniR, styleR, energyR, lineR] = await Promise.allSettled([
-    analyzeBufferDeep(buffer, mimetype),
-    clipTagsService(imageDataUri, STYLE_CLIP_PROMPTS, { top_k: 5 }),
-    clipTagsService(imageDataUri, ENERGY_CLIP_PROMPTS, { top_k: 3 }),
-    clipTagsService(imageDataUri, LINE_WEIGHT_CLIP_PROMPTS, { top_k: 3 }),
+    analyzePhotoDeep(photo),
+    clipTagsService(photo, STYLE_CLIP_PROMPTS, { top_k: 5 }),
+    clipTagsService(photo, ENERGY_CLIP_PROMPTS, { top_k: 3 }),
+    clipTagsService(photo, LINE_WEIGHT_CLIP_PROMPTS, { top_k: 3 }),
   ]);
 
   if (omniR.status !== 'fulfilled') {
@@ -186,7 +184,7 @@ export const postAnalyzeTattoo = async (req, res) => {
     return error(res, `Image too large (${(size / 1024 / 1024).toFixed(1)} MB, max 8 MB)`, 400);
   }
 
-  const hash = crypto.createHash('sha256').update(buffer).digest('hex');
+  const photo = new Photo(buffer, mimetype), hash = await photo.hash();
   const hit = cacheGet(hash);
   if (hit) {
     return success(res, { analysis: hit, cached: true, imageHash: hash }, 'Cached');
@@ -195,7 +193,7 @@ export const postAnalyzeTattoo = async (req, res) => {
   // ─── STEP 1: DEEP PIPELINE (primary) ────────────────────────
   const started = Date.now();
   try {
-    const { analysis, modelIds } = await analyzeTattooDeep(buffer, mimetype);
+    const { analysis, modelIds } = await analyzeTattooDeep(photo);
     // Guard: if the omnibus came back with backend='light' (deep unavailable),
     // treat as a partial success and downgrade the badge — but only if we
     // still got real motifs. If everything is empty, fall through to Gemini.
@@ -247,7 +245,7 @@ export const postAnalyzeTattoo = async (req, res) => {
     logger.warn(`tattoo/analyze Gemini failed (${gErr.code || 'error'}: ${gErr.message}) — falling back to light offline`);
     try {
       const offlineStart = Date.now();
-      const raw = await analyzeBufferDeep(buffer, mimetype); // may still be light
+      const raw = await analyzePhotoDeep(photo); // may still be light
       const analysis = offlineToTattooShape(raw);
       const elapsedMs = Date.now() - offlineStart;
       // Not cached: the same photo deserves a full reading once the service is back.
