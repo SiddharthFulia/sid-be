@@ -12,13 +12,14 @@ import { tables } from './schema.js';
 
 const json = (text) => (text ? JSON.parse(text) : null);
 
-export async function add({ owner, ip }, body) {
+export async function add(who, body) {
+  const { owner } = who;
   const pack = unpack(body);
   if (pack.type === 'u8' && pack.head.columns?.some?.((c) => c?.missing)) throw invalid('type', 'Small whole numbers have no sign for a missing value.');
   checkNumbers(pack.X, { missing: true });
   const data = datasetIn(pack);
   assertRoom(owner, 'datasets', body.length);
-  takeBytes(ip, body.length);
+  takeBytes(who, body.length);
   return withLarge('rows', body, (id) => { assertRoom(owner, 'datasets', body.length); return showDataset(addDataset(id, owner, data, body.length)); });
 }
 export function list({ owner }, query) {

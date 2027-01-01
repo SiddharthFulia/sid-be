@@ -5,7 +5,7 @@ import { emptyLog } from '../overwriting.js';
 import { adoptRunning } from './card.js';
 import { DAY, PIECES, SERVER } from './config.js';
 import { close } from './job.js';
-import { closeServer } from './lane.js';
+import { closeServer, restServer } from './lane.js';
 import { closeLanes, lanes, look } from './line.js';
 import { stepsOf } from './plan.js';
 import { available, tables } from './schema.js';
@@ -45,6 +45,8 @@ export function startMl() {
     look();
   } catch (err) { logger.error('Machine learning: the line could not be taken up again', err.code ?? err.message); }
 }
+/** In the minutes before a restart: the server begins no new run, and nothing is ended for it. false takes it back. */
+export const restMl = (on = true) => restServer(on);
 /** Before the process ends. Streams are closed by the controller. */
 export async function stopMl() {
   try { await closeServer(); } catch (err) { logger.error('Machine learning: the end was not orderly', err.code ?? err.message); }

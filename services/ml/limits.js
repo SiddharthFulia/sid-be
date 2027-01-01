@@ -9,10 +9,11 @@ import { MlError } from './errors.js';
 import { paces } from './pace.js';
 import { tables } from './schema.js';
 import { ease } from './pictures.js';
-import { kindOf, roomOf, totalCap } from './store.js';
+import { keptBytes, kindOf, roomOf, totalCap, waitingBytes, waitingCap } from './store.js';
 
 const MINUTE = 60_000, MANY = Number.MAX_SAFE_INTEGER;
 const words = (ms) => { const n = Math.ceil(ms / MINUTE); return n < 2 ? 'in a minute' : n < 90 ? `in ${n} minutes` : `in ${Math.ceil(n / 60)} hours`; };
+const times = (limit) => ({ ms: MINUTE, limit });
 const tonight = 'It starts again at midnight UTC.';
 const HERE = 'Training in the browser works as always.';
 
@@ -20,18 +21,26 @@ function count(rules) {
   const { ok, rule, retryAfterMs } = take(rules.map((r) => ({ ...r, name: `ml:${r.name}` })));
   if (!ok) throw new MlError(429, rule.code ?? 'RATE_MINUTE', `${rule.say} ${rule.code && rule.code !== 'RATE_MINUTE' ? tonight : `Try again ${words(retryAfterMs)}.`}`, { retryAfterMs });
 }
-export const takeCall = (ip) => count([{ name: `call:${ip}`, ms: MINUTE, limit: LIMITS.callsPerMinute, say: 'Too many requests.' }]);
+/** So often in a minute, for a person and for all behind the same address. */
+const often = (name, limit, say) => ({ owner, ip }) => count([
+  { name: `${name}:${owner}`, ...times(LIMITS[limit][kindOf(owner)]), say },
+  { name: `${name}:ip:${ip}`, ...times(LIMITS.ip[limit]), say: 'Very many people behind your internet connection are here right now.' },
+]);
+export const takeCall = often('call', 'callsPerMinute', 'Too many requests.');
 /** An order is looked at closely before it counts as a run, and that is work too. */
-export const takeTry = (ip) => count([{ name: `try:${ip}`, ms: MINUTE, limit: LIMITS.triesPerMinute, say: 'That was a lot of runs at once.' }]);
-export const takePieceCall = (ip) => count([{ name: `piece:${ip}`, ms: MINUTE, limit: LIMITS.piecesPerMinute, say: 'Too many pieces at once.' }]);
-/** New bytes from one address, so that nobody fills the disk by deleting and sending again. */
-export const takeBytes = (ip, bytes) => count([{ name: `bytes:${ip}`, ms: DAY, limit: LIMITS.ipBytesPerDay, cost: bytes, code: 'RATE_DAY', say: 'A lot of new data came from here today.' }]);
+export const takeTry = often('try', 'triesPerMinute', 'That was a lot of runs at once.');
+export const takePieceCall = often('piece', 'piecesPerMinute', 'Too many pieces at once.');
+/** New bytes, so that nobody fills the disk by deleting and sending again. */
+export const takeBytes = ({ owner, ip }, bytes) => count([
+  { name: `bytes:${owner}`, ms: DAY, limit: LIMITS.newBytes[kindOf(owner)], cost: bytes, code: 'RATE_DAY', say: 'You have sent a lot of new data today.' },
+  { name: `bytes:ip:${ip}`, ms: DAY, limit: LIMITS.ip.newBytes, cost: bytes, code: 'RATE_DAY', say: 'A lot of new data came from your internet connection today.' },
+]);
 
 export const takePieceBytes = (owner, ip, bytes) => {
   const code = 'PIECES_USED', say = `The data of large files that can be sent in a day are used up. A sample of the file still trains, and the whole file trains in the browser.`;
   count([
     { name: `pieces:${owner}`, ms: DAY, limit: LIMITS.pieceBytes[kindOf(owner)], cost: bytes, code, say },
-    { name: `pieces:ip:${ip}`, ms: DAY, limit: LIMITS.pieceBytes.account, cost: bytes, code, say },
+    { name: `pieces:ip:${ip}`, ms: DAY, limit: LIMITS.ip.pieceBytes, cost: bytes, code, say },
     { name: 'pieces:all', ms: DAY, limit: LIMITS.allPieceBytes, cost: bytes, code, say: 'The server took as much data of large files today as it can. The whole file trains in the browser.' },
   ]);
 };
@@ -42,7 +51,7 @@ const secondsOf = (lane) => (lane === 'server' ? [LIMITS.serverSeconds, LIMITS.a
 const used = (name, ms = DAY) => usedNow(`ml:${name}`, ms);
 export function timeLeft(owner, lane, ip = null) {
   const [mine, all] = secondsOf(lane);
-  return Math.max(0, Math.min(mine[kindOf(owner)] - used(`time:${lane}:${owner}`), all - used(`time:${lane}:all`), ip ? mine.guest * 2 - used(`time:${lane}:ip:${ip}`) : Infinity));
+  return Math.max(0, Math.min(mine[kindOf(owner)] - used(`time:${lane}:${owner}`), all - used(`time:${lane}:all`), ip ? all * LIMITS.ip.time - used(`time:${lane}:ip:${ip}`) : Infinity));
 }
 export function addTime(owner, ip, lane, seconds) {
   const cost = Math.max(1, Math.ceil(seconds));
@@ -56,14 +65,15 @@ const tooMany = (mine, what, kind) => what !== null && mine[what] >= LIMITS[what
 export function roomLeft(owner, what, bytes) {
   const mine = roomOf(owner), kind = kindOf(owner);
   if (tooMany(mine, what, kind) || mine.bytes + bytes > LIMITS.bytes[kind]) return 'FULL';
-  return roomOf('').bytes + bytes > totalCap() ? 'DISK_FULL' : null;
+  // The numbers of a run that waits are gone when it is over, so they have a room of their own. What it leaves behind has to have some too.
+  return (what === 'runs' ? waitingBytes() + bytes > waitingCap() || keptBytes() > totalCap() : keptBytes() + bytes > totalCap()) ? 'DISK_FULL' : null;
 }
 const NAMES = { datasets: 'data sets', runs: 'runs', models: 'models' };
 export function assertRoom(owner, what, bytes) {
   const code = roomLeft(owner, what, bytes), kind = kindOf(owner);
   // It can be deleted while 8 MB come in and are written. Nothing of it may begin after that.
   if (kind === 'account' && !byNumber(owner.slice(2))) throw new MlError(404, 'NOT_FOUND', 'This account is gone.');
-  if (code === 'DISK_FULL') { ease(); throw new MlError(507, 'DISK_FULL', `The server has no room for anything new right now. ${HERE}`); }
+  if (code === 'DISK_FULL') { ease(); throw new MlError(507, 'DISK_FULL', `The server has no room for ${what === 'runs' ? 'the numbers of another run' : 'anything new'} right now. ${HERE}`); }
   if (code) throw new MlError(507, 'FULL', tooMany(roomOf(owner), what, kind) ? `You have ${LIMITS[what][kind]} ${NAMES[what]}, and that is the most. Delete some to make room.` : `Your ${Math.round(LIMITS.bytes[kind] / MB)} MB are full. Delete data sets, runs or models to make room.`);
 }
 
@@ -75,7 +85,7 @@ export function assertMayRun({ owner, ip }, lane, soonMs = 120_000) {
   const { q } = tables(), kind = kindOf(owner), numbers = lane === 'server' ? SERVER : CARD;
   const active = q.countActive.pluck().get({ owner }), from = q.activeFrom.pluck().get({ ipHash: ip });
   if (active >= LIMITS.atOnce[kind]) throw new MlError(429, 'TOO_MANY', `${active === 1 ? 'One run of yours is' : `${active} runs of yours are`} waiting or training already. Wait until one is done, or stop it.`, { retryAfterMs: 30_000 });
-  if (from >= LIMITS.atOnce.guest * 2) throw new MlError(429, 'TOO_MANY', `${from} runs from this internet connection are waiting or training already. Try again when one of them is done. ${HERE}`, { retryAfterMs: 30_000 });
+  if (from >= LIMITS.ip.atOnce) throw new MlError(429, 'TOO_MANY', `${from} runs from this internet connection are waiting or training already. Try again when one of them is done. ${HERE}`, { retryAfterMs: 30_000 });
   if (q.countWaiting.pluck().get({ lane }) >= numbers.queue) throw new MlError(503, 'QUEUE_FULL', `The line ${WHERE[lane]} is full right now. Try again ${words(soonMs)}. ${HERE}`, { retryAfterMs: soonMs });
   if (q.countPaused.pluck().get({ owner }) >= LIMITS.paused[kind]) throw new MlError(429, 'TOO_MANY', 'Runs of yours are paused. Go on with them or stop them first.', { retryAfterMs: 30_000 });
   if (timeLeft(owner, lane, ip) <= 0) throw new MlError(429, 'TIME_USED', `The training time ${WHERE[lane]} for today is used up. ${tonight} ${HERE}`, { retryAfterMs: DAY - (Date.now() % DAY) });
@@ -84,10 +94,10 @@ export function takeRun({ owner, ip }) {
   const kind = kindOf(owner), day = 'RATE_DAY', often = 'That was a lot of runs at once.', all = 'Very many people are training right now.';
   count([
     { name: `run:${owner}`, ms: MINUTE, limit: LIMITS.runsPerMinute[kind], say: often },
-    { name: `run:ip:${ip}`, ms: MINUTE, limit: LIMITS.runsPerMinute.guest * 2, say: often },
+    { name: `run:ip:${ip}`, ms: MINUTE, limit: LIMITS.ip.runsPerMinute, say: often },
     { name: 'run:all', ms: MINUTE, limit: LIMITS.allPerMinute, say: all },
     { name: `run:${owner}`, ms: DAY, limit: LIMITS.runsPerDay[kind], code: day, say: 'You have used the runs of today.' },
-    { name: `run:ip:${ip}`, ms: DAY, limit: LIMITS.runsPerDay.guest * 2, code: day, say: 'The runs of today are used up here.' },
+    { name: `run:ip:${ip}`, ms: DAY, limit: LIMITS.ip.runsPerDay, code: day, say: 'The runs of today are used up here.' },
     { name: 'run:all', ms: DAY, limit: LIMITS.allPerDay, code: day, say: 'The server has trained as many models as it can today.' },
   ]);
 }
@@ -96,9 +106,9 @@ export function takeRun({ owner, ip }) {
 export function allowance({ owner, ip }) {
   const kind = kindOf(owner), mine = roomOf(owner);
   return {
-    runsLeft: Math.max(0, Math.min(LIMITS.runsPerDay[kind] - used(`run:${owner}`), LIMITS.runsPerDay.guest * 2 - used(`run:ip:${ip}`), LIMITS.allPerDay - used('run:all'))),
+    runsLeft: Math.max(0, Math.min(LIMITS.runsPerDay[kind] - used(`run:${owner}`), LIMITS.ip.runsPerDay - used(`run:ip:${ip}`), LIMITS.allPerDay - used('run:all'))),
     secondsLeft: { server: Math.floor(timeLeft(owner, 'server', ip)), gpu: Math.floor(timeLeft(owner, 'gpu', ip)) },
-    bytesLeft: Math.max(0, LIMITS.ipBytesPerDay - used(`bytes:${ip}`)), pieceBytesLeft: Math.max(0, Math.min(LIMITS.pieceBytes[kind] - used(`pieces:${owner}`), LIMITS.pieceBytes.account - used(`pieces:ip:${ip}`), LIMITS.allPieceBytes - used('pieces:all'))),
+    bytesLeft: Math.max(0, Math.min(LIMITS.newBytes[kind] - used(`bytes:${owner}`), LIMITS.ip.newBytes - used(`bytes:ip:${ip}`))), pieceBytesLeft: Math.max(0, Math.min(LIMITS.pieceBytes[kind] - used(`pieces:${owner}`), LIMITS.ip.pieceBytes - used(`pieces:ip:${ip}`), LIMITS.allPieceBytes - used('pieces:all'))),
     waiting: tables().q.countActive.pluck().get({ owner }), bytes: mine.bytes, maxBytes: LIMITS.bytes[kind], datasets: mine.datasets, runs: mine.runs, models: mine.models,
   };
 }

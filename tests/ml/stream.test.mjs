@@ -61,7 +61,7 @@ test('200 readers who never read cost little memory, the server answers, and the
 test('live: somebody who stops reading is cut off after a while and the run goes on, for the others as well', async () => {
   const me = browser(), { id } = await me.slow({ steps: 1800, ms: 5 }), dead = await silent(me, id), ears = me.listen(id);
   await me.runs(id);
-  const { diary } = lanes.server.working, { note, openNow, say } = await import('../../services/ml/stream.js');
+  const { diary } = lanes.server.jobs[0], { note, openNow, say } = await import('../../services/ml/stream.js');
   for (let i = 0; i < 38; i++) { note(diary, 'run.progress', { step: 0, views: { m: { rows: 'x'.repeat(100_000) } } }); if (i % 8 === 7) await sleep(20); }
   // What is only told is not kept for him, so it fills nothing but the connection.
   for (let i = 0; i < MUCH; i++) { say(id, 'run.feed', { want: [], x: 'x'.repeat(100_000) }); await sleep(2); }
