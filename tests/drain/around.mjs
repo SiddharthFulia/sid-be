@@ -13,12 +13,14 @@ import https from 'node:https';
 import { registerHooks, syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { endWhenAsked } from '../endItself.mjs';
 import { fakeFetch } from '../swarm/fake-models.mjs';
 
 const swap = { amqplib: '../swarm/fake-amqplib.mjs', cloudinary: './store.mjs' };
 registerHooks({ resolve: (name, context, next) => (swap[name] ? { url: new URL(swap[name], import.meta.url).href, shortCircuit: true } : next(name, context)) });
 
 const home = process.env.DRAIN_HOME;
+endWhenAsked(home);
 const held = async (what) => { while (fs.existsSync(path.join(home, 'hold', what))) await new Promise((r) => { setTimeout(r, 30); }); };
 globalThis.held = held;
 /** What went out of the house, one line each. */

@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
+import { askToEnd, taken } from '../endItself.mjs';
 import { startBroker } from '../swarm/broker.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url)), around = new URL('./around.mjs', import.meta.url).href;
@@ -19,7 +20,6 @@ const PASS = 'a password of the tests', TOKEN = 'a token of the tests';
 // The tests of this folder run side by side on a PC where others need ports too: 4170 to 4174 are ours, one for each file.
 const over = (child) => !child || child.exitCode !== null || child.signalCode !== null;
 export const ended = (child) => (over(child) ? Promise.resolve(child?.exitCode ?? null) : new Promise((r) => { child.once('exit', (code) => r(code)); }));
-const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
 export async function startSmall({ port, env: more = {}, broker: withBroker = true } = {}) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'drain-test-')), hold = path.join(home, 'hold');
@@ -68,9 +68,12 @@ export async function startSmall({ port, env: more = {}, broker: withBroker = tr
   /** As a restart by force: nobody gets a word in. The programs of these tests are ended too. */
   S.kill = async (name = 'sid-be') => {
     const child = S.children[name]; child.kill('SIGKILL'); await ended(child);
-    for (const { pid } of S.out('ffmpeg')) if (alive(pid)) process.kill(pid, 'SIGKILL');
+    const left = S.out('ffmpeg').map((f) => f.pid).filter(taken);
+    for (const pid of left) askToEnd(home, pid);
+    // A number that is somebody else's by now stays taken, and nobody hears us there.
+    for (const last = Date.now() + 3000; left.some(taken) && Date.now() < last;) await sleep(20);
   };
-  S.programs = () => S.out('ffmpeg').filter((f) => alive(f.pid)).length;
+  S.programs = () => S.out('ffmpeg').filter((f) => taken(f.pid)).length;
 
   let people = 0;
   S.call = async (method, url, body, { headers = {}, signal } = {}) => {
