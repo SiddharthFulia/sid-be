@@ -6,7 +6,7 @@ import logger from '../../helpers/logger.js';
 import { FLOOR, diskLeft } from '../diskRoom.js';
 import { emptyLog, overwriting } from '../overwriting.js';
 import { DAY, LIMITS } from './config.js';
-import { ENDS, MlError, notFound } from './errors.js';
+import { MlError, endOf, notFound } from './errors.js';
 import { wipe, write } from './large.js';
 import { TABLES } from './private.js';
 import { db, tables } from './schema.js';
@@ -148,7 +148,7 @@ export const dataOf = (r) => ({ kind: r.kind, id: r.kind === 'set' ? r.setId : r
 export const showRun = (r, now = {}) => ({
   id: r.id, name: r.name, model: r.model, way: r.way, params: json(r.params) ?? {}, seed: r.seed, where: r.lane, auto: !!r.auto, look: !!r.look, status: r.status,
   position: 0, inLine: 0, estimateMs: null, data: dataOf(r), phase: r.phase, step: r.step, of: r.steps, scores: json(r.scores),
-  code: r.code, error: r.code ? ENDS[r.code] ?? ENDS.FAILED : null, modelId: now.modelId ?? null, createdAt: r.createdAt, startedAt: r.startedAt, finishedAt: r.finishedAt,
+  code: r.code, error: r.code ? endOf(r.code, r.lane) : null, modelId: now.modelId ?? null, createdAt: r.createdAt, startedAt: r.startedAt, finishedAt: r.finishedAt,
   ms: r.ms, memory: r.memory, temperature: r.temperature, feed: null, passes: r.kind === 'file' ? r.passes : null, pauses: r.pauses, why: r.why === 'stop' || r.finishedAt ? null : r.why, early: r.status === 'done' ? r.why : null, until: r.until, stopping: r.status === 'running' && r.why === 'stop', ...now,
 });
 export const showModel = (m) => ({ id: m.id, runId: m.runId, name: m.name, model: m.model, way: m.way, params: json(m.params) ?? {}, data: dataOf(m), scores: json(m.scores), bytes: m.bytes, createdAt: m.createdAt });
