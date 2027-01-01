@@ -133,11 +133,13 @@ async function jobPack(job) {
 export async function pieceFor(id, pass, part, workerId) {
   const job = mine(id, workerId);
   if (!job.window || !(pass >= 0 && pass < job.run.passes && part >= 0 && part < job.run.parts)) throw over();
-  const body = await job.next(pass, part, CARD.pollMs);
+  const body = job.stopping ? null : await job.next(pass, part, CARD.pollMs);
   job.heard = Date.now();
+  // No 410 for one that was told to stop: that would mean nobody wants its scores. It hears of the stop with its next /ml-progress.
+  if (!body && job.stopping && !job.ended) { await new Promise((r) => { setTimeout(r, 200); }); return { wait: true }; }
   if (body === undefined) return { wait: true };
   if (body) return { pack: body };
-  throw job.ended || job.stopping ? over() : new MlError(409, 'GIVE_BACK', 'Somebody else waits. Send what was learned.');
+  throw job.ended ? over() : new MlError(409, 'GIVE_BACK', 'Somebody else waits. Send what was learned.');
 }
 const words = (v) => (typeof v === 'string' ? v.slice(0, 2000) : v && typeof v === 'object' ? plain(v) : undefined);
 const object = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);

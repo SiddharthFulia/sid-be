@@ -54,6 +54,14 @@ test('paused, stopped and deleted by the visitor', async () => {
   assert.equal((await me.get(`/runs/${two.id}`)).http, 404);
 });
 
+test('stopped while it is pausing: it is stopped, and not paused', async () => {
+  const me = browser(), file = madeFile({ rows: 50_000, size: 2500 }), { id } = await me.order(order(file, { ms: 20 })), f = feeder(me, id, file);
+  await until('it has learned a few', async () => (await me.run(id)).step > 3);
+  await Promise.all([me.post(`/runs/${id}/pause`), me.post(`/runs/${id}/stop`)]);
+  assert.equal((await me.ends(id)).status, 'stopped');
+  f.stop();
+});
+
 test('what a run has learned gets too large for a pause: it goes on without, and only a pause ends it', async () => {
   const me = browser(), file = madeFile({ rows: 20_000, size: 2500 }), { id } = await me.order(order(file, { ms: 5, kb: 26_000 })), f = feeder(me, id, file), run = await me.ends(id);
   assert.equal(run.status, 'done', run.code);

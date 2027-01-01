@@ -16,6 +16,8 @@ const on = async (more = {}) => { clearInterval(beating); await pc.beat(more); b
 const off = async () => { clearInterval(beating); await pc.beat({ off: true }); };
 after(() => clearInterval(beating));
 const fetchNext = async () => { const runId = await until('a run is called', async () => (await pc.get('/ml-next')).data?.runId); const a = await pc.get(`/ml-job/${runId}`); assert.equal(a.http, 200, a.buf.toString().slice(0, 200)); return { runId, ...unpack(a.buf, { rows: 2e6 }) }; };
+/** The job of a file has no numbers in it, only its head. */
+const fetchFile = async (id) => { await until('the run is called', async () => (await pc.get('/ml-next')).data?.runId === id); assert.equal((await pc.get(`/ml-job/${id}`)).http, 200); };
 const finish = (runId, more = {}) => pc.post('/ml-complete', { runId, result: { slug: 'linear-regression', scores: { test: { r2: 0.9 }, train: { r2: 0.95 } }, values: { loss: 0.1 }, steps: 3 }, state: { w: [1, 2] }, ms: 30, temperature: 61, memory: 5e8, ...more });
 
 test('nobody without the secret of the PC', async () => {
@@ -81,6 +83,34 @@ test('stop: the PC hears it with its next word', async () => {
   assert.equal((await me.ends(two.id, 8000)).status, 'stopped');
 });
 
+test('stop of a run with a file: a piece that was asked for is no end, so what was learned still comes', async () => {
+  const me = browser(), file = madeFile({ rows: 200_000, size: 2500 }); await on();
+  const { id } = await me.order(order(file, { ms: 5 }, { where: 'gpu' })), f = feeder(me, id, file); await fetchFile(id);
+  f.stop();
+  assert.equal((await pc.get(`/ml-piece/${id}/0/0`)).http, 200);
+  // One that is open when the stop comes, as far as the pieces that are there already let it wait, and one asked for after it.
+  let part = 1, open = null;
+  for (; part < file.parts && !lanes.gpu.working.asking; part++) { open = pc.get(`/ml-piece/${id}/0/${part}`); await sleep(60); }
+  assert.ok(lanes.gpu.working.asking, 'one is open');
+  await me.post(`/runs/${id}/stop`);
+  assert.equal((await open).http, 204);
+  assert.equal((await pc.get(`/ml-piece/${id}/0/${part - 1}`)).http, 204);
+  assert.equal((await pc.post('/ml-progress', { runId: id, step: 1, of: 9, points: [] })).data.stop, true);
+  assert.equal((await finish(id, { result: { slug: 'test-stream', stopped: 'user', scores: { test: { r2: 0.9 }, train: null }, steps: 1 } })).http, 200);
+  const run = await me.ends(id);
+  assert.deepEqual([run.status, !!run.modelId, run.scores.test.r2], ['stopped', true, 0.9]);
+  assert.equal((await pc.get(`/ml-piece/${id}/0/0`)).http, 410);
+});
+test('the PC gives a run back that was stopped in the same moment: it is stopped, and does not go on later', async () => {
+  const me = browser(), file = madeFile({ rows: 20_000, size: 2500, modified: 7 }); await on();
+  const { id } = await me.order(order(file, { ms: 5 }, { where: 'gpu' })), f = feeder(me, id, file); await fetchFile(id);
+  assert.equal((await pc.get(`/ml-piece/${id}/0/0`)).http, 200);
+  await me.post(`/runs/${id}/pause`); await me.post(`/runs/${id}/stop`);
+  const back = await pc.post('/ml-keep', { runId: id, at: [0, 0], keep: { w: [1] }, release: true }); assert.equal(back.http, 200, back.buf.toString());
+  assert.equal((await me.run(id)).status, 'stopped');
+  f.stop();
+});
+
 test('off: nobody is let in and the server is offered; a run that waits can be moved there', async () => {
   const me = browser(); await off();
   const no = await me.post('/runs', set);
@@ -118,10 +148,10 @@ test('the PC goes away in the middle, and says itself that it was too hot or out
   assert.equal((await me.ends(a.id, 5000)).code, 'GPU_LOST');
   for (const [code, seen] of [['HOT', 'HOT'], ['MEMORY', 'MEMORY'], ['C:\\secret\\path', 'FAILED'], [{ a: 1 }, 'FAILED'], ['UNFIT', 'UNFIT']]) {
     const { id } = await me.order(set); await fetchNext();
-    await pc.post('/ml-failed', { runId: id, code, message: 'File "C:\\x\\run.py", line 4: 4711' });
+    await pc.post('/ml-failed', { runId: id, code, message: 'File "C:\\x\\run.py", line 4: grey heron 4711' });
     const run = await me.ends(id);
     assert.equal(run.code, seen);
-    if (seen !== 'UNFIT') assert.ok(!/4711|run\.py/.test(JSON.stringify(run)), JSON.stringify(run));
+    if (seen !== 'UNFIT') assert.ok(!/grey heron|run\.py/.test(JSON.stringify(run)), JSON.stringify(run));
     tables().q.dropRunsOf.run({ owner: 'nobody' });
     await sleep(0);
   }

@@ -47,7 +47,7 @@ async function work(runId) {
     for (;;) {
       if (stop || back) return null;
       const r = await ask('GET', `/ml-piece/${runId}/${pass}/${part}?workerId=${workerId}`);
-      if (r.status === 204) continue;
+      if (r.status === 204) { const a = await post('/ml-progress', { runId, points: [] }); if (a.http === 410 || a.stop) { stop = true; run.stop('user'); } continue; }
       if (r.status !== 200) { if (r.status === 409) back = true; else stop = true; return null; }
       const p = unpack(Buffer.from(await r.arrayBuffer()));
       return { X: p.X, y: p.y, n: p.n, ...(p.head.spans ? { spans: p.head.spans } : { from: p.head.from }) };

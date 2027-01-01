@@ -195,6 +195,7 @@ export class Job {
   }
   /** Back into the line, or a pause. What was kept last is what it goes on with. */
   letGo(why = this.leaving ?? 'slice') {
+    if (this.stopping) { this.stopped(); return; }                       // told to stop while it was already giving back: it doesn't go on later
     if (!this.over()) return;
     const { q } = tables(), { id } = this.run, at = Date.now();
     q.progress.run({ id, phase: null, step: this.step, steps: this.run.steps, ms: Math.round(this.before), memory: Math.round(this.memory ?? 0), temperature: this.temperature ?? null });
