@@ -6,9 +6,8 @@ import path from 'path';
 import { card } from './card.js';
 import { DATA_DIR, DAY, LIMITS } from './config.js';
 import { lanes } from './line.js';
-import { totalCap } from './limits.js';
 import { available, tables } from './schema.js';
-import { roomOf } from './store.js';
+import { roomOf, totalCap } from './store.js';
 import { openNow } from './stream.js';
 import { comingNow, heldNow } from './window.js';
 

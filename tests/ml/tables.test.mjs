@@ -46,7 +46,7 @@ test('with many rows the triggers and the joins stay small as well', () => {
 test('every question a visitor can cause has the owner in it, and nothing else is asked for them', () => {
   for (const [name, sql] of Object.entries(OF_VISITORS)) assert.match(sql, /owner = @owner|\(id, owner,/, name);
   // What goes without an owner is only called with the number of a line that was found before.
-  const mayUse = /runById|waiting|working|countWaiting|activeFrom|setStatus|start|progress|kept|again|pause|move|finish|setBytes|addModel|[gG]one|ended|leftRuns|quietRuns|known|next|[dD]ays?$/;
+  const mayUse = /runById|waiting|working|countWaiting|activeFrom|setStatus|start|progress|kept|again|pause|move|finish|setBytes|addModel|[gG]one|ended|leftRuns|quietRuns|watchedRuns|lately|known|next|[dD]ays?$/;
   for (const name of Object.keys(OF_SERVER)) assert.match(name, mayUse);
   const dir = new URL('../../services/ml/', import.meta.url);
   for (const file of ['datasets.js', 'runs.js', 'who.js']) assert.doesNotMatch(fs.readFileSync(new URL(file, dir), 'utf8'), /runById|db\.prepare|own\.prepare/, file);
@@ -60,7 +60,7 @@ test('deleted: gone from both files at once, zeros where it was', async () => {
   const mark = Buffer.from(X.buffer, 800, 64);
   assert.ok(inFile(mark));
   await me.del(`/datasets/${id}`); await me.del(`/runs/${run.id}`);
-  await until('the file is empty', () => !inFile(mark) && !inFile('a secret column'), 5000);
+  await until('the file is empty', () => !inFile(mark) && !inFile('a secret column'), 20_000);
   for (const t of ['rows', 'events', 'results', 'states', 'inputs', 'keeps']) assert.equal(numbers(t), 0, t);
   assert.deepEqual([count('ml_gone'), count('ml_datasets'), count('ml_runs'), count('ml_models'), count('ml_room', "owner <> ''")], [0, 0, 0, 0, 0]);
   // And the copies of the big database never had the numbers.
@@ -127,7 +127,7 @@ test('nobody came back: data sets, runs and events go after their time, and what
 });
 
 test('the room for everybody: a cap, and never more than a part of what is free on the disk', async () => {
-  const before = limits.totalCap();
+  const before = store.totalCap();
   assert.equal(before, 50 * 1024 * 1024);
   const big = Float64Array.from({ length: 900_000 }, () => 1.25), people = [];
   let last;

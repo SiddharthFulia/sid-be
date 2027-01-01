@@ -4,8 +4,9 @@
 import { DAY, LIMITS } from './config.js';
 import { close } from './job.js';
 import { letGoOfDeleted, lookSoon } from './line.js';
+import { dropEnded, ease } from './pictures.js';
 import { available, tables } from './schema.js';
-import { clear, inOne, sizeOf } from './store.js';
+import { clear, inOne } from './store.js';
 
 const breathe = () => new Promise(setImmediate);
 
@@ -33,16 +34,12 @@ async function compareFiles() {
 
 export async function sweep(now = Date.now()) {
   if (!available()) return {};
-  const { q, p } = tables(), done = { datasets: 0, runs: 0, left: 0, quiet: 0 };
+  const { q } = tables(), done = { datasets: 0, runs: 0, left: 0, quiet: 0 };
   for (let rows; (rows = q.endedDatasets.all({ now })).length;) { for (const r of rows) inOne(() => q.dropDataset.run(r)); done.datasets += rows.length; await breathe(); }
   for (let rows; (rows = q.endedRuns.all({ now })).length;) { for (const r of rows) inOne(() => q.dropRun.run(r)); done.runs += rows.length; await breathe(); }
   for (let rows; (rows = q.leftRuns.all({ now })).length;) { for (const run of rows) close(run, { status: 'failed', code: 'LEFT' }); done.left += rows.length; await breathe(); }
-  // The last three days are looked at each time, so an hour without this server leaves nothing behind.
-  const until = now - LIMITS.eventHours * 3_600_000;
-  for (let from = until - 3 * DAY, rows; (rows = q.quietRuns.all({ from, now: until })).length; from = rows.at(-1).finishedAt) {
-    for (const { id } of rows) if (p.drop_events.run({ id }).changes) { q.setBytes.run({ id, bytes: sizeOf(id) }); done.quiet += 1; }
-    await breathe();
-  }
+  done.quiet = await dropEnded(now - LIMITS.eventHours * 3_600_000);
+  await ease();
   q.dropDays.run({ before: new Date(now - 400 * DAY).toISOString().slice(0, 10) });
   done.odd = await compareFiles();
   done.cleared = await clear();

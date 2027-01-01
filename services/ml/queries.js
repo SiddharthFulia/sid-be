@@ -82,7 +82,8 @@ export const OF_SERVER = {
   leftRuns: `SELECT * FROM ml_runs WHERE ${PAUSED} AND until < @now ORDER BY until LIMIT 50`,
   // For pace.js, after a start: the latest first.
   lately: "SELECT lane, model, ops, ms FROM ml_runs WHERE finishedAt IS NOT NULL AND finishedAt > @from AND status = 'done' AND kind <> 'file' ORDER BY finishedAt DESC LIMIT 200",
-  quietRuns: 'SELECT id FROM ml_runs WHERE finishedAt IS NOT NULL AND finishedAt > @from AND finishedAt < @now ORDER BY finishedAt LIMIT 200',
+  watchedRuns: 'SELECT id, bytes, finishedAt FROM ml_runs WHERE owner = @owner ORDER BY createdAt DESC, id DESC LIMIT 30 OFFSET @from',
+  quietRuns: 'SELECT id, bytes, finishedAt FROM ml_runs WHERE finishedAt IS NOT NULL AND finishedAt > @from AND finishedAt < @now ORDER BY finishedAt LIMIT 200',
   knownDatasets: 'SELECT id FROM ml_datasets WHERE id IN (SELECT value FROM json_each(@ids))',
   knownRuns: 'SELECT id FROM ml_runs WHERE id IN (SELECT value FROM json_each(@ids))',
   knownModels: 'SELECT id FROM ml_models WHERE id IN (SELECT value FROM json_each(@ids))',

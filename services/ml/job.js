@@ -7,6 +7,7 @@ import { LIMITS, PIECES } from './config.js';
 import { Curves } from './curves.js';
 import { ENDS } from './errors.js';
 import { addTime, roomLeft, timeLeft } from './limits.js';
+import { afterRun } from './pictures.js';
 import { tables } from './schema.js';
 import { Diary, addModel, endsAt, eventsAfter, inOne, modelIdOf, showRun, sizeOf } from './store.js';
 import { note, quietFor, say } from './stream.js';
@@ -35,6 +36,8 @@ export function close(run, { status, code = null, note: why = null, result = nul
   const shown = showRun(line, { modelId: modelIdOf(line) });
   if (status === 'failed') note(diary, 'run.failed', { run: shown, code, message: why ?? ENDS[code] ?? ENDS.FAILED });
   else note(diary, `run.${status}`, { run: shown, result: result ? JSON.parse(result) : null, ...(notKept && { notKept }) });
+  q.setBytes.run({ id: run.id, bytes: sizeOf(run.id) });               // the last event has the result once more
+  afterRun(run.owner);
 }
 
 export class Job {

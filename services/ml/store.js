@@ -3,6 +3,7 @@
 
 import crypto from 'crypto';
 import logger from '../../helpers/logger.js';
+import { FLOOR, diskLeft } from '../diskRoom.js';
 import { overwriting } from '../overwriting.js';
 import { DAY, LIMITS } from './config.js';
 import { ENDS, MlError, notFound } from './errors.js';
@@ -147,3 +148,5 @@ export const runOf = (owner, id) => found(tables().q.run.get({ owner, id }), 'Th
 export const datasetOf = (owner, id) => found(tables().q.dataset.get({ owner, id }), 'This data set');
 export const modelRowOf = (owner, id) => found(tables().q.model.get({ owner, id }), 'This model');
 export const roomOf = (owner) => tables().q.room.get({ owner }) ?? { owner, bytes: 0, datasets: 0, runs: 0, models: 0 };
+/** What everybody together may have: 768 MB, and never more than a quarter of what is free on the disk above its floor. */
+export const totalCap = () => Math.min(LIMITS.totalBytes, roomOf('').bytes + LIMITS.ofFreeDisk * Math.max(0, diskLeft() - FLOOR));

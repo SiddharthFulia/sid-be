@@ -2,12 +2,12 @@
 // server (services/swarm/rateLimit.js), so a restart doesn't empty them. Time at work is counted when a run
 // gives its place back, by the seconds it really had it.
 
-import { FLOOR, diskLeft } from '../diskRoom.js';
 import { take, usedNow } from '../swarm/rateLimit.js';
 import { CARD, DAY, LIMITS, MB, SERVER } from './config.js';
 import { MlError } from './errors.js';
 import { tables } from './schema.js';
-import { kindOf, roomOf } from './store.js';
+import { ease } from './pictures.js';
+import { kindOf, roomOf, totalCap } from './store.js';
 
 const MINUTE = 60_000, MANY = Number.MAX_SAFE_INTEGER;
 const words = (ms) => { const n = Math.ceil(ms / MINUTE); return n < 2 ? 'in a minute' : n < 90 ? `in ${n} minutes` : `in ${Math.ceil(n / 60)} hours`; };
@@ -49,8 +49,6 @@ export function addTime(owner, ip, lane, seconds) {
 
 // ── Room ────────────────────────────────────────────────────────
 
-/** What everybody together may have: 768 MB, and never more than a quarter of what is free on the disk above its floor. */
-export const totalCap = () => Math.min(LIMITS.totalBytes, roomOf('').bytes + LIMITS.ofFreeDisk * Math.max(0, diskLeft() - FLOOR));
 const tooMany = (mine, what, kind) => what !== null && mine[what] >= LIMITS[what][kind];
 /** null when `bytes` more fit, else the code of what is full. what: 'datasets', 'runs' or 'models', or null when something that is there already grows. */
 export function roomLeft(owner, what, bytes) {
@@ -61,7 +59,7 @@ export function roomLeft(owner, what, bytes) {
 const NAMES = { datasets: 'data sets', runs: 'runs', models: 'models' };
 export function assertRoom(owner, what, bytes) {
   const code = roomLeft(owner, what, bytes), kind = kindOf(owner);
-  if (code === 'DISK_FULL') throw new MlError(507, 'DISK_FULL', `The server has no room for anything new right now. ${HERE}`);
+  if (code === 'DISK_FULL') { ease(); throw new MlError(507, 'DISK_FULL', `The server has no room for anything new right now. ${HERE}`); }
   if (code) throw new MlError(507, 'FULL', tooMany(roomOf(owner), what, kind) ? `You have ${LIMITS[what][kind]} ${NAMES[what]}, and that is the most. Delete some to make room.` : `Your ${Math.round(LIMITS.bytes[kind] / MB)} MB are full. Delete data sets, runs or models to make room.`);
 }
 

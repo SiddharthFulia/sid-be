@@ -240,7 +240,7 @@ their span, all other numbers to 6 digits.
 A stream that is read slowly misses nothing: what it has no room for now comes from what is written down, one event after the other. Of `run.place` and `run.feed` only the newest waits.
 Whoever reads nothing for 30 seconds is cut off and goes on with `?after=`.
 
-After 24 hours a finished run has only its `result` and `curves`, its stream is empty and ends at once.
+The last 3 runs of a visitor can be watched again for 24 hours. After that a finished run has only its `result` and `curves`, its stream is empty and ends at once.
 
 ## Limits
 
@@ -360,7 +360,7 @@ only. The view of the database in the settings doesn't open the tables of this s
 | `who.js`, `account.js` | account or browser; taking a guest's work along, deleting and copying an account's |
 | `schema.js`, `queries.js`, `private.js`, `store.js` | the tables and every question to them. Those of visitors have the owner in them |
 | `pack.js`, `body.js`, `input.js`, `limits.js` | the bytes, reading them, every check of what was sent, counters |
-| `thin.js`, `frames.js`, `curves.js`, `stream.js` | large results, what an event holds, the curves, the event stream |
+| `thin.js`, `frames.js`, `curves.js`, `stream.js`, `pictures.js` | large results, what an event holds, the curves, the event stream, how long events stay |
 | `models.js`, `plan.js`, `helper.js` | which models there are; what an order will cost, asked of the model in a short child process |
 | `line.js`, `pace.js`, `job.js` | the two lines: who is next, how long it takes, and one run at work |
 | `window.js`, `feed.js` | the pieces in memory, taking one in |
