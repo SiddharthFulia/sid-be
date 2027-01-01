@@ -1,0 +1,25 @@
+name: What holds up the other calls
+
+# A hundred people train at once, and the API writes down what it does in each millisecond. On the kind of computer
+# the server has. It deploys nothing and asks nobody outside.
+on:
+  push:
+    branches: ['linux-hundred-causes*']
+
+permissions:
+  contents: read
+
+jobs:
+  causes:
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - run: npm ci --no-audit --no-fund
+      - name: The slowest calls and what was going on
+        env:
+          STRESS_TRACE: 1
+        run: taskset -c 2,3 node tests/ml/stress/hundred.mjs
