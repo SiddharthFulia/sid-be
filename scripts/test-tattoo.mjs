@@ -18,6 +18,8 @@
 //   node scripts/test-tattoo.mjs
 //   BE_URL=https://api.siddharthfulia.com node scripts/test-tattoo.mjs
 
+import './byHand.mjs';
+
 const BE_URL = process.env.BE_URL || 'http://localhost:4101';
 
 // ─── Tiny assertion helpers ─────────────────────────────────────
