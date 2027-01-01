@@ -10,6 +10,7 @@
 
 import fs from 'fs';
 import path from 'path';
+import { halfOf } from '../../helpers/half.js';
 import logger from '../../helpers/logger.js';
 import { begin, define } from '../care/work/long.js';
 import { enhanceImageGemini } from '../gemini.js';
@@ -27,8 +28,9 @@ const forget = (id) => fs.promises.rm(fileOf(id), { force: true }).catch(() => {
 async function keep(id, { mimeType, base64 }) {
   try {
     await fs.promises.mkdir(MADE, { recursive: true });
-    await fs.promises.writeFile(`${fileOf(id)}.tmp`, JSON.stringify({ mimeType, base64 }), { mode: 0o600 });
-    await fs.promises.rename(`${fileOf(id)}.tmp`, fileOf(id));
+    const half = halfOf(fileOf(id));
+    await fs.promises.writeFile(half, JSON.stringify({ mimeType, base64 }), { mode: 0o600 });
+    await fs.promises.rename(half, fileOf(id));
   } catch (err) { logger.warn(`A picture could not be kept until it is uploaded: ${err.message}`); }
 }
 
