@@ -64,7 +64,7 @@ for (const [at, { limit, says }] of Object.entries(LARGE)) test(`${at}: ${(limit
 });
 
 test('every other route that takes something in: 200 KB', async () => {
-  const OWN = /^\/(gpu-worker|editor|toolbox|player|ml)\b|^\/(code\/run|games\/(board|like|played))$/;                    // limits of their own, all of them tested there
+  const OWN = /^\/(gpu-worker|editor|toolbox|player|ml)\b|^\/(code\/run|games\/(board|like|played)|admin\/care(\/\w+)?)$/;                    // limits of their own, all of them tested there
   const EDITOR_AND_TOOLS = /^\/(media|projects|renders|jobs|work|help|overlays)\b/;
   const others = steps.filter((r) => /POST|PUT|PATCH/.test(r.method) && !OWN.test(r.path) && !EDITOR_AND_TOOLS.test(r.path) && !r.steps.some((s) => s.body));
   assert.ok(others.length > 60, String(others.length));
