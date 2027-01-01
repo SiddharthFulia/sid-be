@@ -59,6 +59,7 @@ for (const [name, code] of [['in jumps of 200 MB', JUMPS], ['in thirty processes
     console.log(`  ends: ${ends.map((x) => x.end).join(' ')} · ${Math.round(Math.max(...ends.map((x) => x.wallMs)))} ms at most · the server had ${Math.round(took)} MB less for a moment · a timer outside came ${Math.round(late)} ms late at most · peaks of the rooms: ${peaks.map(Math.round).join(', ')} MB`)
     assert.ok(ends.every((x) => x.end === 'memory'), ends.map((x) => x.end).join(' '))
     // The limit, 128 MB behind it, and what gVisor and the compiler hold themselves.
+    if (peaks.length !== 2) for (const file of ['cgroup.events', 'cgroup.procs']) for (const [f, line] of inGroups(file)) console.log(`    ${f}: ${line}`)
     assert.equal(peaks.length, 2); for (const p of peaks) assert.ok(p < MEMORY + 128 + 300, `${p} MB in one room`)
     assert.ok(took < 2 * (MEMORY + 128 + 300) + 200, `${took} MB`); assert.ok(late < 1000, `${late} ms`)
   } finally { for (const r of rooms) await r.close() }
