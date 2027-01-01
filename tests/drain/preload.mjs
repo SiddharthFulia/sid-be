@@ -31,12 +31,15 @@ const realFetch = globalThis.fetch, door = `http://127.0.0.1:${outside}/`;
 const { fakeFetch } = await import('../swarm/fake-models.mjs');
 // Work that takes its process down with it, every time: whoever touches one of these words dies.
 const poison = path.join(run, 'poison');
+let dying = false;
 const taste = (...things) => {
   let words; try { words = fs.readFileSync(poison, 'utf8').split('\n').filter(Boolean); } catch { return; }
   const text = things.map(String).join(' '), word = words.find((w) => text.includes(w));
   if (!word) return;
-  fs.appendFileSync(path.join(run, 'died'), `${word} ${app}\n`);
-  process.kill(process.pid, 'SIGKILL');
+  if (dying) return;
+  dying = true;
+  // A moment later, so that the order itself still gets its answer and only the work dies.
+  setTimeout(() => { fs.appendFileSync(path.join(run, 'died'), `${word} ${app}\n`); process.kill(process.pid, 'SIGKILL'); }, 300);
 };
 const headersOf = (init, url) => { const h = new Headers(init.headers); h.set('x-outside', url); h.set('x-app', app); return h; };
 globalThis.fetch = async (to, init = {}) => {
@@ -83,6 +86,15 @@ if (isMainThread) {
   const { spawn, fork } = childProcess;
   childProcess.spawn = (...args) => { taste(args[0], args[1]); return note(spawn(...args), /ff(mpeg|probe)/.test(String(args[0])) ? 'tool' : 'other'); };
   childProcess.fork = (file, ...rest) => note(fork(file, ...rest), /mlRun/.test(String(file)) ? 'deaf' : 'node');
+  // What the button for a restart by force does in the API before the script kills everything: writing down what is at work.
+  if (app === 'sid-be') {
+    const wish = path.join(run, 'before-force.json');
+    setInterval(async () => {
+      let job; try { job = JSON.parse(fs.readFileSync(wish, 'utf8')); fs.rmSync(wish, { force: true }); } catch { return; }
+      try { await (await import('../../services/care/restart.js')).affected({ ...job, mode: 'force' }); } catch { /* the version before has none */ }
+      fs.writeFileSync(path.join(run, 'before-force.done'), job.job);
+    }, 25).unref();
+  }
   // Signals by file: <run>/signals/<pid> holds the name of one.
   const mine = path.join(run, 'signals', String(process.pid));
   if (process.platform === 'win32') {

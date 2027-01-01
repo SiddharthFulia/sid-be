@@ -125,10 +125,14 @@ export const scenes = {
     const words = [], file = path.join(S.run, 'poison'), died = path.join(S.run, 'died'), wrong = [];
     const b = t.book('po');
     fs.rmSync(died, { force: true }); S.calm();
-    const bad = ['drawing', 'room', 'chat'].map((k) => b.give(k, { poison: true }));
-    for (const o of bad) words.push(o.kind === 'room' ? `room_${o.v.mark.replace(/-/g, '_')}` : o.v.mark);
-    fs.writeFileSync(file, words.join('\n'));
-    await sleep(6000);
+    // One after the other: each takes the process with it, and the next order has to find one.
+    const bad = [], wordOf = (o) => (o.kind === 'room' ? `room_${o.v.mark.replace(/-/g, '_')}` : o.v.mark);
+    for (const k of ['drawing', 'room', 'chat']) {
+      const o = b.give(k, { poison: true });
+      bad.push(o); words.push(wordOf(o));
+      fs.writeFileSync(file, words.join('\n'));
+      await sleep(5000);
+    }
     for (const k of ['join', 'audio', 'chat', 'tool', 'learn']) b.give(k);
     await b.settle(90_000, t.say);
     fs.rmSync(file, { force: true });
@@ -224,7 +228,7 @@ export const scenes = {
   /** 24 people in three arenas of eight, and 24 in one: eight play, sixteen watch. */
   async match(S, t) {
     const wrong = [];
-    for (const how of ['normal', 'crash']) {
+    for (const how of ['normal', 'force']) {
       const v = S.visitor(), rooms = [];
       try {
         for (let i = 0; i < 2; i += 1) rooms.push(await openMatch(S, v, { game: 'tin-tanks', seats: 6 }));

@@ -103,7 +103,7 @@ export async function startStand({ port, name = `run-${process.pid}`, say = () =
   let jobs = 0;
   /**
    * 'normal' the restart of the owner's page where the version has it, else what `pm2 restart` does
-   * 'plain'  only PM2           'force'  everything killed at once           'crash'  the main processes killed, nobody asked for it
+   * 'plain'  only PM2           'force'  written down by the API, then everything killed at once           'crash'  the main processes killed, nobody asked for it
    */
   S.restart = async (how, { hold = 120_000, only, force } = {}) => {
     const from = Date.now(), drained = how === 'normal' && S.drains(), entry = { how, drained, from, waited: 0 };
@@ -116,6 +116,14 @@ export async function startStand({ port, name = `run-${process.pid}`, say = () =
       await sleep(300);
       while (Date.now() < until && !force?.now && !names.every((n) => { const c = card(n); return c?.ending && c.left === 0; })) await sleep(100);
       entry.waited = Date.now() - from;
+    }
+    // By force: the API writes down what is at work, then nobody is asked any more.
+    if ((how === 'force' || force?.now) && S.drains()) {
+      const job = entry.job ?? `stress${jobs += 1}${Date.now().toString(36)}`, done = path.join(run, 'before-force.done');
+      fs.rmSync(done, { force: true });
+      fs.writeFileSync(path.join(run, 'before-force.part'), JSON.stringify({ job, names: only ?? NAMES })); fs.renameSync(path.join(run, 'before-force.part'), path.join(run, 'before-force.json'));
+      for (const end = Date.now() + 3000; !fs.existsSync(done) && Date.now() < end;) await sleep(20);
+      entry.saved = Date.now() - from - entry.waited;
     }
     if (how === 'crash') S.hands.crash(only);
     else if (how === 'deploy' && S.hands.deploy) await S.hands.deploy();

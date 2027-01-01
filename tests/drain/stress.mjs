@@ -101,7 +101,8 @@ export function verdict(o, { force = false } = {}) {
   if (o.state === 'failed') return plain(o.say) ? 'told' : 'machine words';
   if (o.state === 'cut') return force || !o.cutByNormal ? 'line broke' : 'line broke in a normal restart';
   if (o.state === 'half') return 'half a result';
-  if (o.state === 'gone') return 'lost';
+  // A match ends with a server that is killed without notice, and its page says so. In every other restart it goes on.
+  if (o.state === 'gone') return o.unannounced && plain(o.say) ? 'told' : 'lost';
   if (o.state === 'hangs') return 'hangs for ever';
   return 'broken test';
 }
@@ -184,6 +185,7 @@ async function table(S, names, takes, times = 4) {
       const open = book.orders.filter((o) => o.state === 'ordering');
       S.pulse();
       const r = await S.restart(how === 'short' ? 'normal' : how, how === 'short' ? { hold: 1000 } : {});
+      if (how === 'crash') for (const o of book.orders) if (o.state === 'open') o.unannounced = true;
       await Promise.all(open.map((o) => o.turn));
       if (inOrder) for (const o of open) if (o.state === 'cut') o.cutByNormal = true;
       const p = S.pulse(); say(`${how} ${i + 1} of ${times}: away for ${(p.gap / 1000).toFixed(1)} s, ${p.refused} calls refused${r.waited ? `, ${(r.waited / 1000).toFixed(1)} s were given to open work before` : ''}`);
