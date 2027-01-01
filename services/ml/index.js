@@ -8,6 +8,8 @@ import { logLine } from './facts.js';
 import { close } from './job.js';
 import { closeServer, restServer } from './lane.js';
 import { closeLanes, lanes, look } from './line.js';
+import { restorePlaces } from './ownerActs.js';
+import { makeOwnerTables } from './ownerTables.js';
 import { stepsOf } from './plan.js';
 import { available, tables } from './schema.js';
 import { Diary, clear } from './store.js';
@@ -40,7 +42,9 @@ export async function learnPace() {
 export function startMl() {
   if (SETTINGS.length) logger.info(`Machine learning: the environment sets ${SETTINGS.map((s) => `${s.name} to ${s.value} (standard ${s.standard})`).join(', ')}`);
   try {
+    restorePlaces();
     if (!available()) return;
+    setTimeout(makeOwnerTables, 1000).unref();
     learnPace().catch((err) => logger.error('Machine learning: how long the last runs took could not be read', err.code ?? err.message));
     recover();
     clear();
