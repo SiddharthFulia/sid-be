@@ -50,7 +50,7 @@ const offer = (LANGUAGES, { languages: here = {} }) => LANGUAGES.map(({ id, name
  */
 export function startJudge({ rooms, languages, slots: many = PRESS.slots, exitMs = 8000 }) {
   const name = `${process.pid}-${store.newId().slice(0, 8)}`, slots = Array.from({ length: Math.max(2, many) }, () => ({ maker: new Maker(), at: null }));
-  let fit = false, why = 'The judge has just started.', list = [], second = false, roomy = isRoomy(), lag = 0, working = 0, nth = 0, gaveWay = 0, broke = 0, stopping = false, looking = false;
+  let fit = false, why = 'The judge has just started.', list = [], second = false, roomy = isRoomy(), lag = 0, working = 0, nth = 0, gaveWay = 0, broke = 0, stopping = false, resting = false, looking = false;
   const used = meter(), timers = [], atTheGate = new Map();                  // at → enter
   const refused = new Map();                           // id → how often its room didn't open
   const built = PRESS.keepBuilt ? new Built({ alive: (id) => Boolean(store.runOf(id)) }) : null;
@@ -146,7 +146,12 @@ export function startJudge({ rooms, languages, slots: many = PRESS.slots, exitMs
   // ── Who is next ──
 
   /** The second one only while nobody else on this machine notices. To prepare one needs nothing but memory. */
-  const mayBegin = () => { const busy = slots.filter((s) => s.at).length; return fit && !checking && !stopping && busy < slots.length && (busy === 0 || (many > 1 ? second : roomy)); };
+  const mayBegin = () => { const busy = slots.filter((s) => s.at).length; return fit && !checking && !stopping && !resting && busy < slots.length && (busy === 0 || (many > 1 ? second : roomy)); };
+  /** What was only prepared behind another one goes back into the line at once. */
+  function sendBack() {
+    const behind = slots.filter((s) => s.at && !s.at.working).map((s) => s.at).sort((a, b) => a.nth - b.nth).slice(Math.max(0, many - working));
+    for (const at of behind) { at.why = 'ending'; at.stop.abort(); }
+  }
   /** The next one was chosen while the one before still runs. When somebody else stands before it by now, it goes back. */
   function giveWay() {
     const at = slots.map((s) => s.at).find((one) => one && !one.working && !one.why);
@@ -245,13 +250,13 @@ export function startJudge({ rooms, languages, slots: many = PRESS.slots, exitMs
   return {
     name, ready, look,
     busy: () => slots.filter((s) => s.at).length,
+    /** A restart is coming: nothing new begins, and what is at work may end. rest(false): nobody came, it goes on. */
+    rest(on) { resting = on; if (on) sendBack(); else look(); },
     /** Nothing new, a moment for what is at work, and the rest goes back into the line. */
     async stop() {
       if (stopping) return;
       stopping = true;
-      // What was only prepared behind another one goes back at once.
-      const behind = slots.filter((s) => s.at && !s.at.working).map((s) => s.at).sort((a, b) => a.nth - b.nth).slice(Math.max(0, many - working));
-      for (const at of behind) { at.why = 'ending'; at.stop.abort(); }
+      sendBack();
       const until = Date.now() + exitMs;
       while (slots.some((s) => s.at) && Date.now() < until) await new Promise((ok) => setTimeout(ok, 20));
       for (const { at } of slots) if (at && !at.why) { at.why = 'ending'; at.stop.abort(); }

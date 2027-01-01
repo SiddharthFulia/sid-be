@@ -28,6 +28,7 @@ if (HELD) {
 // Windows can't deliver SIGTERM to a child, so tests ask for a clean shutdown over IPC.
 process.on('message', async (m) => {
   if (m === 'shutdown') process.emit('SIGTERM');
+  if (m === 'restart') process.emit('SIGUSR2');         // scripts/care.sh: a restart that waits is coming
   // What a browser asks for that wants to be rid of everything, for the owner of this run. And an account the site's owner deletes.
   if (m?.forget) {
     const { runOf } = await import('../../services/judge/store.js'), { forgetVisitor } = await import('../../services/judge/index.js');

@@ -5,6 +5,7 @@ import 'dotenv/config';
 import logger from '../helpers/logger.js';
 import { up } from '../helpers/start.js';
 import { TEST_ROOM } from '../services/judge/config.js';
+import { takePart } from '../services/judge/part.js';
 import { startJudge, stepBack } from '../services/judge/work.js';
 
 stepBack();
@@ -13,6 +14,8 @@ const rooms = await import(TEST_ROOM ? pathToFileURL(TEST_ROOM).href : '../servi
 const { LANGUAGES } = TEST_ROOM ? rooms : await import('../services/judge/languages.js');
 
 const judge = startJudge({ rooms, languages: LANGUAGES });
+// Before the room is looked at: a deploy asks whether this process is there, not whether programs can run.
+takePart(judge);
 await rooms.sweep();
 await judge.ready;
 logger.info(`[judge] at work, process ${process.pid}`);
