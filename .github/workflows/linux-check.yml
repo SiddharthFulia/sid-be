@@ -35,6 +35,7 @@ jobs:
           - { part: PM2 by hand on a full disk, run: falls.mjs hand, sudo: sudo, size: small }
           - { part: PM2 by systemd on a full disk, run: falls.mjs systemd, sudo: sudo, size: small }
           - { part: PM2 with its log elsewhere, run: falls.mjs elsewhere, sudo: sudo, size: small }
+          - { part: PM2 with room set aside for its logs, run: falls.mjs kept, sudo: sudo, size: small }
           - { part: deploy, run: deploy.mjs good, sudo: sudo }
           - { part: deploy beside GitHub, run: deploy.mjs github, sudo: sudo }
           - { part: a version that does not start, run: deploy.mjs start, sudo: sudo }
