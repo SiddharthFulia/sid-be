@@ -1,0 +1,68 @@
+name: A second look at the room for programs
+
+# By somebody who did not build it. Runs on the kind of computer the server has. It deploys nothing.
+on:
+  push:
+    branches: ['linux-cage-check*']
+
+permissions:
+  contents: read
+
+env:
+  JUDGE_TEST_MUST: 1
+
+jobs:
+  sudo:
+    name: With sudo, second look
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - run: bash scripts/judge-setup.sh install small
+      - name: With the eyes of a visitor
+        if: always()
+        run: timeout 300 node --test --test-concurrency=1 tests/judge/check/visitor.test.mjs
+      - name: What is left for the rest of the server
+        if: always()
+        run: timeout 300 node --test --test-concurrency=1 tests/judge/check/load.test.mjs
+      - name: The second wall alone
+        if: always()
+        run: JUDGE_TEST_BREAK=1 timeout 300 node --test --test-concurrency=1 tests/judge/check/outer.test.mjs
+      - name: What the system makes of the service
+        if: always()
+        run: |
+          systemctl cat 'sid-judge@.service' | tail -40
+          systemd-analyze verify /etc/systemd/system/sid-judge@.service 2>&1 | grep -i judge || true
+          sudo journalctl --no-pager -o cat -u 'sid-judge@*' | sed -E 's/@[0-9][^ ]*//; s/[0-9]+/N/g' | sort | uniq -c | sort -rn | head -30
+
+  plain:
+    name: Without sudo, second look
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - name: A user without any right
+        run: |
+          sudo useradd -m -s /bin/bash -G systemd-journal,adm plain
+          sudo loginctl enable-linger plain
+          sudo cp -r "$PWD" /home/plain/repo && sudo chown -R plain: /home/plain/repo
+          printf '#!/bin/bash\ncd /home/plain/repo && exec sudo -u plain env HOME=/home/plain JUDGE_TEST_MUST=1 PATH="%s" "$@"\n' "$PATH" > "$HOME/as" && chmod +x "$HOME/as"
+      - run: '"$HOME/as" bash scripts/judge-setup.sh install small'
+      - name: With the eyes of a visitor
+        if: always()
+        run: '"$HOME/as" timeout 300 node --test --test-concurrency=1 tests/judge/check/visitor.test.mjs'
+      - name: What is left for the rest of the server
+        if: always()
+        run: '"$HOME/as" timeout 300 node --test --test-concurrency=1 tests/judge/check/load.test.mjs'
+      - name: The second wall alone
+        if: always()
+        run: '"$HOME/as" env JUDGE_TEST_BREAK=1 timeout 300 node --test --test-concurrency=1 tests/judge/check/outer.test.mjs'
+      - name: What the services said
+        if: always()
+        run: sudo journalctl --no-pager -o cat _UID="$(id -u plain)" | sed -E 's/[0-9]+/N/g' | sort | uniq -c | sort -rn | head -30
