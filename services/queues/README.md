@@ -37,6 +37,9 @@ as nobody has begun anew. What comes too late or twice gets a 200 with `taken: f
 again after a broker that was away, after a process that ended in between, when its time is over, and when it waits for two
 minutes while the broker's queue is empty at two looks. One message too many does no harm.
 
+Some tables hold jobs of the API beside those for the PC (pictures of a hosted model, downloads from a service). Those get no
+message and can't be claimed. What the PC sends for a job that is there and not ready is taken in any case.
+
 Without these tables (`services/dbCopies` makes them only when there is a good copy) everything runs as before: orders are
 sent, nobody claims, results are taken unless the job is finished.
 
@@ -80,10 +83,17 @@ shares its name with another program, makes that video twice, and one result cou
 opened. What goes wrong is tried again after 1, 2, 4 ... 60 seconds, its place stays taken meanwhile; after eight tries, when
 nobody understands it, or when it finds no end (`mostMs`) it goes into the queue of its failures with the reason.
 
-| queue | places | |
+## Several at a time
+
+| work | at once | why |
 |---|---|---|
-| `agent_runs` | 3, `SWARM_CONCURRENCY` | answers wait for other services, nearly nothing is for the processor |
-| `keep_alive` | 2, `QUEUE_PLACES_KEEPALIVE` | the same message twice is one check |
+| answers of the agents | 3, `SWARM_CONCURRENCY` | they wait for other services. The server would carry more, the free allowance of the models would not |
+| checks of the queue | 2, `QUEUE_PLACES_KEEPALIVE` | they wait for the API |
+| films computed anew, videos that are cut | 2, `FILMS_AT_ONCE` | work for the processor, and the server has two cores (`services/ffmpeg/turn.js`) |
+| jobs for the PC | the PC decides | it knows what its card can hold |
+
+A free place goes to whoever has the fewest at work, then to who waits longest. So nobody gets a second place while somebody
+else waits for a first. `node tests/queues/measure.mjs` shows how quick the API stays with any of these numbers.
 
 ## The log of an order
 
