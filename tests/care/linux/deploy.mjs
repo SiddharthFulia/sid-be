@@ -119,7 +119,7 @@ const parts = {
       release('E'); const script = github(), soon = script.replace(/\b360\b/g, '4').replace(/-w ?\d+/g, '-w 4');
       check(soon !== script, 'the time it waits is found in the steps');
       const a = await deployOfGithub(soon).ends; check(a.code !== 0 && await answers() === 'D', 'a young lock: it gives up in clear words, and changes nothing', [a.code, a.took, a.out.slice(-600)]); say(a.out.slice(-400));
-      root(`touch -d '50 minutes ago' ${file}`);
+      root(`touch -d '70 minutes ago' ${file}`);
       const b = await deployOfGithub(soon).ends; check(b.code === 0 && await healthy() && await answers() === 'E', 'a lock that hangs: it goes on', [b.code, b.took, b.out.slice(-600)]);
       hangs.kill(); root('pkill -f "sleep 900"');
     }],
@@ -139,6 +139,7 @@ const parts = {
   ],
   answer: [
     ['A version that says it is not well', async () => { await ready(); env = environments(); await broken('not-well', () => edit('controllers/health/index.js', (s) => s.replace("}, 'not-well')", "}, 'not-well', 500)")), { code: 'WENT_BACK' }); }],
+    ['A version that is well and can not read its database', async () => { await broken('no-database', () => edit('controllers/chess/index.js', (s) => s.replace(/(export const listLiveMatches = \(req, res\) => \{\n\s*try \{)/, "$1 throw new Error('made to fail');")), { code: 'WENT_BACK' }); }],
     ['A version whose consumer does not run', async () => { await broken('no-consumer', () => edit('consumers/index.js', first("throw new Error('made to fail');"))); }],
   ],
   install: [
