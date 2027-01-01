@@ -13,7 +13,10 @@ export const WRITES = {
   setPerson: 'UPDATE algo_people SET seen = @seen, day = @day, today = @today, runs = @runs, texts = @texts, bytes = @bytes WHERE id = @id',
   dropPerson: 'DELETE FROM algo_people WHERE id = ?',
   oldHistory: 'SELECT * FROM algo_people INDEXED BY algo_people_history WHERE guest = 1 AND runs > 0 AND seen < ? ORDER BY seen LIMIT 20',
-  oldGuests: 'SELECT * FROM algo_people INDEXED BY algo_people_guests WHERE guest = 1 AND seen < ? ORDER BY seen LIMIT 20',
+  // Who has a star or a solved question stays, so only those whose time ended in the last days are looked at.
+  oldGuests: `SELECT * FROM algo_people p INDEXED BY algo_people_guests WHERE guest = 1 AND seen < @day AND seen >= @day - 14
+    AND NOT EXISTS (SELECT 1 FROM algo_marks m WHERE m.person = p.id AND (m.star IS NOT NULL OR m.solved IS NOT NULL)) ORDER BY seen LIMIT 20`,
+  oldTexts: 'SELECT * FROM algo_people INDEXED BY algo_people_texts WHERE texts > 0 AND guest = ? AND seen < ? ORDER BY seen LIMIT 20',
 
   addQuestion: 'INSERT INTO algo_questions (slug) VALUES (?) ON CONFLICT (slug) DO NOTHING',
   questions: 'SELECT id, slug, stars, solved FROM algo_questions',           // all of it: as many lines as there are questions
@@ -35,6 +38,7 @@ export const WRITES = {
   moveRun: `UPDATE algo_runs SET at = @to WHERE ${P} AND at = @at`,
   moveRuns: `UPDATE algo_runs SET person = @to WHERE ${P}`,
   loseTexts: `UPDATE algo_runs SET code = @code, error = @error WHERE ${P} AND at = @at`,
+  loseAllTexts: `UPDATE algo_runs SET code = NULL, error = NULL WHERE ${P} AND (code IS NOT NULL OR error IS NOT NULL)`,
   dropRun: `DELETE FROM algo_runs WHERE ${P} AND at = @at`,
   dropRuns: `DELETE FROM algo_runs WHERE ${P}`,
 
