@@ -231,20 +231,21 @@ test('a download begins again, and one that the PC has stays with the PC', async
 test('a download that is deleted while it runs ends, and whoever has the number in its row lives on', async () => {
   S.hold('cobalt');
   const headers = { 'x-client-key': 'd'.repeat(32) }, stranger = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 120_000)'], { stdio: 'ignore' });
+  // What others left behind may lie there. Noted before the order: its own half can be there before the answer is.
+  const folder = path.join(S.home, 'data', 'yt-downloads'), halves = () => fs.readdirSync(folder).filter((f) => f.startsWith('.half-')), old = new Set(halves()), mine = () => halves().filter((f) => !old.has(f));
   let over = null;
   stranger.once('exit', (code, signal) => { over = signal ?? code; });
   try {
     const r = await S.call('POST', '/yt-dl', { url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', format: 'mp3', quality: '192', worker: 'cobalt' }, { headers });
-    const id = r.data.jobId, folder = path.join(S.home, 'data', 'yt-downloads'), halves = () => fs.readdirSync(folder).filter((f) => f.startsWith('.half-')).length;
-    const before = halves();
+    const id = r.data.jobId;
     await S.until('half of it', () => one('SELECT progress FROM yt_jobs WHERE id = ?', id).progress >= 50);
-    assert.equal(halves(), before + 1);
+    await S.until('its half', () => mine().length === 1);
     S.db.prepare('UPDATE yt_jobs SET pid = ? WHERE id = ?').run(stranger.pid, id);       // as in rows from the time when the server ran yt-dlp itself
     assert.equal((await S.call('DELETE', `/yt-dl/${id}`, undefined, { headers })).http, 200);
     await sleep(300);
     assert.equal(over, null, 'the stranger lives');
     await quiet();
-    await S.until('its half is gone', () => halves() === before);
+    await S.until('its half is gone', () => mine().length === 0);
     S.free('cobalt');
     await sleep(500);
     assert.ok(!fs.readdirSync(folder).some((f) => f.startsWith(`${id}-`)), 'no file without a row');
