@@ -12,20 +12,11 @@ import { Worker } from 'node:worker_threads';
 import logger from './logger.js';
 
 const all = new Set();
-const LOOK = 200, MB = 1024 * 1024;      // ms between two looks at the memory of a thread that works
-/** What the process holds outside of the API itself: the threads, and what was given to them. */
-const others = () => { const m = process.memoryUsage(); return m.rss - m.heapTotal - m.external; };
-const tooMuch = () => Object.assign(new Error('it took too much memory'), { code: 'TOO_MUCH' });
 
 export class Side {
-  /**
-   * `heap`: MB of objects and texts the thread may hold; Node ends it there. Buffers lie outside of that and nobody counts
-   * them, so `most` is for everything together: over it the thread is ended too. Either way the job fails with the code
-   * TOO_MUCH, nobody does it again, and the API goes on.
-   * `nice`: 1 to 19, behind everything else when the processor is busy (Linux).
-   */
-  constructor(module, { idle = 60_000, heap = 128, most = heap + 256, nice = 0 } = {}) {
-    Object.assign(this, { module, idle, heap, most, nice, line: [], now: null, thread: null, timer: null, no: 0 });
+  /** `heap`: MB the thread may fill. `nice`: 1 to 19, behind everything else when the processor is busy (Linux). */
+  constructor(module, { idle = 60_000, heap = 128, nice = 0 } = {}) {
+    Object.assign(this, { module, idle, heap, nice, line: [], now: null, thread: null, timer: null, no: 0 });
     all.add(this);
   }
 
@@ -48,9 +39,8 @@ export class Side {
       this.thread ??= this.start();
       this.thread.ref();
       this.now = job;
-      this.watch(job);
       if (job.longest) job.stop = setTimeout(() => { this.lost?.(Object.assign(new Error('it took too long'), { code: 'TOO_LONG' })); }, job.longest).unref();
-      try { this.thread.postMessage({ id: job.id, what: job.what, args: job.args }, job.give); } catch (err) { this.over(job); job.fail(err); }
+      try { this.thread.postMessage({ id: job.id, what: job.what, args: job.args }, job.give); } catch (err) { clearTimeout(job.stop); this.now = null; job.fail(err); }
     }
     if (this.now || !this.thread) return;
     this.thread.unref();
@@ -58,32 +48,15 @@ export class Side {
     if (this.idle !== Infinity) this.timer = setTimeout(() => this.end(), this.idle).unref();
   }
 
-  /**
-   * Asks the thread how much it holds. It answers in the middle of its work, but not inside one long call, a question to the
-   * database: then the whole process is looked at, by how much it has grown since the job began, without what the API took.
-   */
-  watch(job) {
-    const from = others(), { thread } = this;
-    let asked = false;
-    const look = (bytes) => { if (this.now === job && bytes > this.most * MB) this.lost?.(tooMuch()); };
-    job.eye = setInterval(() => {
-      if (asked || !thread.getHeapStatistics) { look(others() - from); return; }
-      asked = true;
-      thread.getHeapStatistics().then((m) => { asked = false; look(m.total_heap_size + m.external_memory); }, () => {});
-    }, LOOK).unref();
-  }
-
-  /** The job is done, or lost. */
-  over(job) { this.now = null; clearTimeout(job?.stop); clearInterval(job?.eye); }
-
   start() {
-    const thread = new Worker(new URL('../workers/side.js', import.meta.url), { execArgv: [], workerData: { module: this.module, nice: this.nice }, resourceLimits: { maxOldGenerationSizeMb: this.heap, maxYoungGenerationSizeMb: 24 } });
+    const thread = new Worker(new URL('../workers/side.js', import.meta.url), { workerData: { module: this.module, nice: this.nice }, resourceLimits: { maxOldGenerationSizeMb: this.heap } });
     const lost = (err) => {
       if (this.thread !== thread) return;
       this.thread = null;
       thread.terminate();
       const job = this.now;
-      this.over(job);
+      this.now = null;
+      clearTimeout(job?.stop);
       job?.fail(err);
       if (job) logger.error(`The thread of ${this.module} ended during ${job.what}: ${err.code ?? err.message}`);
       this.next();
@@ -91,12 +64,13 @@ export class Side {
     thread.on('message', ({ id, value, error }) => {
       const job = this.now;
       if (job?.id !== id) return;
-      this.over(job);
+      this.now = null;
+      clearTimeout(job.stop);
       if (error) job.fail(Object.assign(new Error(error.message), error)); else job.done(value);
       this.next();
     });
     this.lost = lost;
-    thread.on('error', (err) => lost(err.code === 'ERR_WORKER_OUT_OF_MEMORY' ? tooMuch() : err));
+    thread.on('error', lost);
     thread.on('exit', () => lost(new Error('the thread ended')));
     return thread;
   }
@@ -112,7 +86,7 @@ export class Side {
 }
 
 /** For the memory of the server: the threads that run now. */
-export const sides = () => [...all].filter((s) => s.thread).map((s) => ({ module: s.module, waiting: s.line.length + (s.now ? 1 : 0), heap: () => s.thread?.getHeapStatistics?.() }));
+export const sides = () => [...all].filter((s) => s.thread).map((s) => ({ module: s.module, waiting: s.line.length + (s.now ? 1 : 0) }));
 
 /** A signal for run() that fires when the visitor leaves before his answer. */
 export function gone(res) {
