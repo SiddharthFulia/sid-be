@@ -41,8 +41,9 @@ const STATUS = {
   picture: one('SELECT status FROM enhanced_images WHERE imageId = @ref'),
   download: one('SELECT status FROM yt_jobs WHERE id = @ref'),
   chat: one('SELECT status FROM swarm_runs WHERE runId = @ref'),
-  // Only its result is written down. Until then its message lies in the queue.
-  check: (ref) => ask("SELECT 'done' AS status FROM keep_alive_history WHERE requestId = @ref LIMIT 1", { ref })[0] ?? { status: 'queued' },
+  // Its result stands in its history. One that was given up has none, only its message says so. Until then it lies in the queue.
+  check: (ref) => ask("SELECT 'done' AS status FROM keep_alive_history WHERE requestId = @ref LIMIT 1", { ref })[0]
+    ?? ask("SELECT 'failed' AS status FROM messages WHERE queue = 'keepalive' AND key = @ref AND state IN ('failed', 'stopped')", { ref })[0] ?? { status: 'queued' },
   learning: one('SELECT status FROM ml_runs WHERE id = @ref'),
   file: one('SELECT status FROM ml_runs WHERE id = @ref'),
 };
