@@ -43,7 +43,7 @@ async function bringUp() {
   if (mode === 'systemd') root('timeout 20 systemctl stop pm2-ubuntu; systemctl kill -s KILL pm2-ubuntu; sleep 1; systemctl reset-failed pm2-ubuntu');
   const w = who(), left = [...w.pm2, ...Object.values(w.site).flat()]; if (left.length) root(`kill -9 ${left.join(' ')}`);
   root(`pkill -9 -f '[/]talk.py'; rm -f ${H}/.pm2/*.sock; cp ${W}/dump.pm2 ${H}/.pm2/dump.pm2; cp ${W}/dump.pm2 ${H}/.pm2/dump.pm2.bak; chown ubuntu:ubuntu ${H}/.pm2/dump.pm2*`);
-  if (mode === 'systemd') root('systemctl start pm2-ubuntu'); else user(`PM2_NODE_OPTIONS='${NODE}'${mode === 'elsewhere' ? ` PM2_LOG_FILE_PATH=${LOG}` : ''} pm2 resurrect >/dev/null`);
+  if (mode === 'systemd') root('systemctl start pm2-ubuntu'); else user(`NODE_OPTIONS='${NODE}'${mode === 'elsewhere' ? ` PM2_LOG_FILE_PATH=${LOG}` : ''} pm2 resurrect >/dev/null`);
   for (let i = 0; i < 40 && !(whole() && await healthy(1000)); i += 1) await sleep(500);
   await sleep(1500);
   return whole();
@@ -64,8 +64,9 @@ async function after(seconds) {
 await run([
   ['The stand', async () => {
     root(`mkdir -p ${W}/reports && cp ${H}/.pm2/dump.pm2 ${W}/dump.pm2`);
-    // Only PM2's own process gets this (PM2_NODE_OPTIONS). It changes nothing, it writes down.
+    // Only PM2's own process does this. It changes nothing, it writes down. (PM2_NODE_OPTIONS would go to the Python programs as well.)
     fs.writeFileSync(`${W}/first.cjs`, `
+if (!(process.argv[1] ?? '').endsWith('/pm2/lib/Daemon.js')) return;
 const fs = require('node:fs'), { Domain } = require('node:domain'), exit = process.exit, emit = Domain.prototype.emit;
 const note = (what, err) => { try { fs.appendFileSync('${WORDS}', new Date().toISOString().slice(11, 23) + ' ' + process.pid + ' ' + what + (err ? ': ' + (err.code ?? '') + ' ' + (err.stack ?? err) : '') + '\\n'); } catch { /* nothing to be done */ } };
 Domain.prototype.emit = function (name, err) { if (name === 'error') note('PM2 global error', err); return emit.apply(this, arguments); };
@@ -77,11 +78,12 @@ note('begins');
     root(`chown -R ubuntu:ubuntu ${W}`);
     fs.writeFileSync(`${H}/other-tool/talk.py`, "import sys, time\nn = 0\nwhile True:\n    n += 1\n    print(n, 'a line as a program writes it, with about a hundred letters, so that it is like those of the site', flush=True)\n    if n % 10 == 0: print(n, 'and one about a fault', file=sys.stderr, flush=True)\n    time.sleep(0.1)\n");
     root(`chown ubuntu:ubuntu ${H}/other-tool/talk.py`);
-    if (mode === 'systemd') root(`mkdir -p /etc/systemd/system/pm2-ubuntu.service.d && printf '[Service]\\nEnvironment="PM2_NODE_OPTIONS=${NODE}"\\n' > /etc/systemd/system/pm2-ubuntu.service.d/words.conf && systemctl daemon-reload`);
+    if (mode === 'systemd') root(`mkdir -p /etc/systemd/system/pm2-ubuntu.service.d && printf '[Service]\\nEnvironment="NODE_OPTIONS=${NODE}"\\n' > /etc/systemd/system/pm2-ubuntu.service.d/words.conf && systemctl daemon-reload`);
     else { root('systemctl stop pm2-ubuntu; systemctl disable pm2-ubuntu'); user('pm2 kill >/dev/null'); }
-    check(await bringUp(), 'everybody runs', names());
+    if (!check(await bringUp(), 'everybody runs', names())) { console.log(root(`tail -n 30 ${LOG}`).out); process.exit(1); }
     user('cd ~/other-tool && pm2 start talk.py --interpreter python3 --name talker >/dev/null && pm2 save >/dev/null'); root(`cp ${H}/.pm2/dump.pm2 ${W}/dump.pm2`);
-    check(await bringUp(), 'and once more, with one that talks', names()); check(/ begins\n/.test(since(0)), 'PM2 writes down its last words elsewhere', since(0)); check(size(LOG) > 0, `its log is ${LOG}`);
+    if (!check(await bringUp(), 'and once more, with one that talks', names())) { console.log(root(`tail -n 30 ${LOG}`).out); process.exit(1); }
+    check(/ begins\n/.test(since(0)), 'PM2 writes down its last words elsewhere', since(0)); check(size(LOG) > 0, `its log is ${LOG}`);
     user(`cat /dev/zero > ~/filler 2>/dev/null; truncate -s -${mode === 'ours' ? 200 : 30}M ~/filler`); say(freeBytes(), 'bytes free between two rounds');
   }],
   ['Node alone: a process whose log lies on a full disk', async () => {

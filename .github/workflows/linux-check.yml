@@ -32,8 +32,6 @@ jobs:
           - { part: full disk, run: full.mjs, sudo: sudo, size: small }
           - { part: full disk and PM2 by hand, run: alone.mjs hand, sudo: sudo, size: small }
           - { part: full disk again and again, run: alone.mjs systemd, sudo: sudo, size: small }
-          - { part: PM2 by hand on a full disk, run: falls.mjs hand 10, sudo: sudo, size: small }
-          - { part: PM2 by systemd on a full disk, run: falls.mjs systemd 10, sudo: sudo, size: small }
           - { part: PM2 on a full disk after our cleaning, run: falls.mjs ours, sudo: sudo, size: small }
           - { part: deploy, run: deploy.mjs good, sudo: sudo }
           - { part: deploy beside GitHub, run: deploy.mjs github, sudo: sudo }

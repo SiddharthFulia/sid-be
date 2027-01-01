@@ -1,0 +1,39 @@
+name: PM2 on a full disk, on Linux
+
+# Why the site can go away when the disk is full, and what keeps it there: tests/care/linux/falls.mjs.
+# For branches of this name only. It deploys nothing and knows no secret, as linux-check.yml.
+on:
+  push:
+    branches: ['linux-check-pm2*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pm2:
+    name: ${{ matrix.part }}
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 28
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { part: PM2 by hand, run: hand 30 }
+          - { part: PM2 by systemd, run: systemd 30 }
+          - { part: the last block of its log, run: exact 16 }
+          - { part: with room set aside for its logs, run: kept 30 }
+          - { part: after our cleaning, run: ours 30 }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Make it look like the server
+        timeout-minutes: 7
+        run: sudo --preserve-env=GITHUB_ACTIONS bash tests/care/linux/machine.sh sudo small
+      - name: ${{ matrix.part }}
+        run: sudo /home/ubuntu/.nvm/versions/node/v22.22.2/bin/node tests/care/linux/falls.mjs ${{ matrix.run }}
+      - name: What PM2 said last
+        if: failure()
+        run: sudo tail -n 40 /home/ubuntu/.pm2/pm2.log || true
