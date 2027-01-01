@@ -5,7 +5,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
-import { cpus, homedir } from 'node:os'
+import { availableParallelism, homedir } from 'node:os'
 import { join } from 'node:path'
 import { open } from '../../../services/judge/room.js'
 import { once, skip, there, wait } from '../room/help.mjs'
@@ -68,7 +68,10 @@ const TIED = "'--ro-bind', HOME + '", LOOSE = "'--bind', HOME + '"
 const SERVICE = system ? [unit, 'ProtectSystem=strict\n', `ProtectSystem=strict\nReadWritePaths=${home}\n`] : [unit, `BindReadOnlyPaths=${home}`, `BindPaths=${home}`]
 
 test('the folders of the server in a room: the kernel lets nobody write there', { skip: no }, () => opensFixed('as it is'))
-test('only bubblewrap makes them read only: still nobody can write there', { skip: no }, () => changed([SERVICE], () => opensFixed('without the service')))
+test('only bubblewrap makes them read only: no room opens, the service has to do it as well', { skip: no }, () => changed([SERVICE], async () => {
+  const e = await tried(); if (e.close) { await e.close(); assert.fail('a room opened') }
+  console.log(`  ${String(e.detail).slice(0, 200)}`); assert.equal(e.code, 'NO_ROOM'); assert.match(String(e.detail), /a wall is missing: service \(.*around it: files,/); assert.deepEqual(await gone(), [])
+}))
 test('only the service makes them read only: still nobody can write there', { skip: no }, () => changed([[warden, TIED, LOOSE]], () => opensFixed('without bubblewrap')))
 for (const place of PLACES) test(`nobody makes ${place} read only: no room opens, and that is the reason`, { skip: no }, () => changed([SERVICE, [warden, `${TIED}${place}'`, `${LOOSE}${place}'`]], async () => {
   const e = await tried(); if (e.close) { const seen = folders(); await e.close(); assert.fail(`a room opened: ${seen.join(', ')}`) }
@@ -93,7 +96,7 @@ for (const [why, from, to] of REFUSED) test(`a room is refused ${why}: nothing o
   assert.ok(Math.max(...took) < 10000, took.join(', '))
 }))
 
-test('the page is closed while the room opens, sooner and later: nothing goes on, and its core is free again', { skip: no }, async () => {
+test('the page is closed while the room opens, sooner and later: nothing goes on, and its cores are free again', { skip: no }, async () => {
   const ends = []
   for (let ms = 0; ms <= 220; ms += 20) {
     const stop = new AbortController(), at = setTimeout(() => stop.abort(), ms)
@@ -101,7 +104,9 @@ test('the page is closed while the room opens, sooner and later: nothing goes on
     assert.deepEqual(await gone(), [], `closed after ${ms} ms`)
   }
   console.log(`  ${ends.join(' ')}`); assert.equal(ends[0], 'closed')
-  const both = []; try { for (let i = 0; i < Math.min(2, cpus().length); i++) both.push(await open({ lang: 'python', files })); assert.deepEqual(both.map((r) => r.ready.core), both.map((_, i) => cpus().length - 1 - i)) } finally { for (const r of both) await r.close() }
+  // Two rooms side by side have two cores each, the last ones first. A core that an ended room still held would be missing here.
+  const n = availableParallelism(), both = []
+  try { for (let i = 0; i < 2; i++) both.push(await open({ lang: 'python', files })); assert.deepEqual(both.map((r) => r.ready.cores), n < 4 ? [[], []] : [[n - 2, n - 1], [n - 4, n - 3]]) } finally { for (const r of both) await r.close() }
 })
 
 test('everything back in its place: a room opens and runs', { skip: no }, async () => {

@@ -3,6 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
+import { availableParallelism } from 'node:os'
 import { open } from '../../../services/judge/room.js'
 import { empty, left, once, run, skip, wait } from '../room/help.mjs'
 
@@ -71,4 +72,14 @@ test('room after room in two lanes, each with a full memory: every one opens, an
   const t = Date.now(); await Promise.all([lane(), lane()]); const last = Date.now(); const rest = await empty()
   console.log(`  24 rooms in ${last - t} ms, the last one was gone ${Date.now() - last} ms after close()`)
   assert.deepEqual(bad, []); assert.deepEqual(rest, [])
+})
+
+// What counts for a program is the smaller one of processor time and clock time. So a limit must not last longer for whoever is busy in many places,
+// and the judge has to hear of all the time that was used: that is what a visitor has each day.
+test('busy in eight processes at once: ended when the clock says so, on two cores and no more, and all of its time is told to the judge', { skip }, async () => {
+  const LIMIT = 1500, cores = availableParallelism() < 4 ? availableParallelism() : 2
+  const { how } = await run({ lang: 'c', code: '#include <unistd.h>\nint main(void) { for (int i = 0; i < 7; i++) if (!fork()) break; for (volatile long n = 0;; n++) ; }', cpuMs: LIMIT, wallMs: 20000 })
+  console.log(`  ${how.end}: ${how.cpuMs} ms count, ${how.wallMs} ms by the clock, ${how.totalCpuMs} ms of the processor`)
+  assert.equal(how.end, 'time'); assert.ok(how.cpuMs <= how.wallMs + 1); assert.ok(how.wallMs < LIMIT + 500, `${how.wallMs} ms`)
+  assert.ok(how.totalCpuMs > (cores > 1 ? 1.5 : 0.8) * how.wallMs, `only ${how.totalCpuMs} ms are told`); assert.ok(how.totalCpuMs < (cores + 0.3) * how.wallMs + 100, `${how.totalCpuMs} ms: on more than ${cores} cores`)
 })
