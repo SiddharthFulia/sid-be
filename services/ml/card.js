@@ -1,6 +1,6 @@
-// The slot of the graphics card. The PC asks for work, nobody here can reach it: the run whose turn it is gets a
+// The slots of the graphics card: the PC says how many runs it can take at the same time. It asks for work, nobody here can reach it: the run whose turn it is gets a
 // message in ml_queue (or is told when the PC asks over HTTP), the PC fetches it, and from then on everything it
-// says has the run's number and its own. A PC that is silent for 45 seconds has lost its run.
+// says has the run's number and its own. A PC that is silent for 45 seconds has lost its runs.
 //
 // The endpoints are in README.md under "The worker of the graphics card".
 
@@ -24,7 +24,7 @@ const CALL_MS = 60_000;
 const PLACE = '<what was kept>';                          // where it goes into a head, see jobPack
 const gpu = new Lane('gpu', CARD);
 gpu.resends = true;
-const pc = { at: 0, workerId: null, temperature: null, memoryFree: null, memoryTotal: null, busy: null, warm: false, models: null, sets: [] };
+const pc = { at: 0, workerId: null, temperature: null, memoryFree: null, memoryTotal: null, busy: null, warm: false, models: null, sets: [], slots: 1 };
 const isOn = () => pc.at > 0 && Date.now() - pc.at < CARD.onMs;
 /** What a visitor and the owner see of the PC. */
 export const card = () => (isOn() ? { on: true, busy: gpu.jobs.length ? 'ml' : pc.busy, temperature: pc.temperature, warm: pc.warm, memoryFree: pc.memoryFree, memoryTotal: pc.memoryTotal, models: pc.models, seenAt: pc.at }
@@ -32,7 +32,8 @@ export const card = () => (isOn() ? { on: true, busy: gpu.jobs.length ? 'ml' : p
 
 gpu.work = {
   free: () => (!isOn() ? 'off' : pc.busy === 'other' ? 'busy' : pc.warm ? 'warm' : null),
-  /** Called once, and again after a minute if nobody came. */
+  slots: () => pc.slots,
+  /** Called once, and again after a minute if nobody came. One at a time: the next one when the PC has fetched it. */
   start(run) {
     if (gpu.called && Date.now() - gpu.called.at < CALL_MS && (gpu.called.id === run.id || gpu.rows().some((r) => r.id === gpu.called.id && gpu.ready(r)))) return;
     gpu.called = { id: run.id, at: Date.now() };
@@ -48,10 +49,14 @@ const names = (v) => (Array.isArray(v) ? v.filter((s) => typeof s === 'string').
 const who = (v) => { const id = text(v, 80); if (!id) throw new MlError(400, 'VALIDATION', 'workerId is missing'); return id; };
 
 export function beat(body) {
-  const workerId = who(body.workerId), before = gpu.work.free();
+  const workerId = who(body.workerId), before = gpu.work.free(), { slots } = pc, now = Date.now();
   if (body.off === true) { if (pc.workerId === workerId) pc.at = 0; lookSoon(); return { ok: true }; }
-  Object.assign(pc, { at: Date.now(), workerId, temperature: number(body.temperature), memoryFree: number(body.memoryFree), memoryTotal: number(body.memoryTotal), busy: ['ml', 'other'].includes(body.busy) ? body.busy : null, warm: body.warm === true, models: names(body.models), sets: names(body.sets) ?? [] });
-  if (before !== gpu.work.free()) lookSoon();
+  Object.assign(pc, { at: Date.now(), workerId, temperature: number(body.temperature), memoryFree: number(body.memoryFree), memoryTotal: number(body.memoryTotal), busy: ['ml', 'other'].includes(body.busy) ? body.busy : null, warm: body.warm === true, models: names(body.models), sets: names(body.sets) ?? [],
+    slots: body.slots === undefined || body.slots === null ? 1 : Math.min(CARD.slots, Math.max(0, Math.floor(number(body.slots) ?? 1))) });
+  // A worker that was started anew knows nothing of the runs of before. One it names is alive, however long its step takes.
+  const running = names(body.running);
+  if (running) for (const job of [...gpu.jobs]) if (job.workerId === workerId) { if (running.includes(job.run.id)) job.heard = Math.max(job.heard, now); else if (now - job.heard > CARD.lostMs) lost(job); }
+  if (before !== gpu.work.free() || slots !== pc.slots) lookSoon();
   return { ok: true };
 }
 /** The one whose turn it is, for a PC without the broker. */
@@ -63,7 +68,7 @@ export function nextRun() {
 
 // ── The PC takes a run ──────────────────────────────────────────
 
-/** The run this PC works on, or "over". Every word about it is a sign of life. */
+/** One of the runs this PC works on, or "over". Every word about it is a sign of life. */
 function mine(id, workerId) {
   const job = gpu.jobOf(id), me = who(workerId);
   if (job?.workerId !== me) throw over();
@@ -103,6 +108,7 @@ export async function takeJob(id, workerId) {
   const job = adopt(gpu.begin(run, { workerId: me }), me);
   // Its numbers are made or read now, by a helper that may have to wait. Until they are here the PC has nothing to say.
   job.heard = Infinity;
+  lookSoon();                                                            // perhaps there is a slot for one more
   try { const body = await jobPack(job); if (job.ended) throw over(); job.heard = Date.now(); job.started(); return body; } catch (err) { job.failed(err.code === 'UNFIT' ? 'UNFIT' : err.code === 'TOO_BIG' ? 'MEMORY' : 'FAILED', err.message); throw over(); }
 }
 /** The order for the PC: a pack, or a function that sends it. */

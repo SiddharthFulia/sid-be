@@ -45,7 +45,7 @@ export function close(run, { status, code = null, note: why = null, early = null
 export class Job {
   /** lane: line.js. window: of a run with a file. adopted: the PC goes on with it while this server was restarted. numbers: SERVER or CARD. hand: { stop(), pause(), kill() } of whoever does the work. */
   constructor(lane, run, numbers, window = null, { adopted = false } = {}) {
-    Object.assign(this, { lane, run, numbers, window, hand: null, ended: false, leaving: null, stopping: false, asking: null, waitingSince: null, learned: [], given: null });
+    Object.assign(this, { lane, run, numbers, window, hand: null, ended: false, leaving: null, stopping: false, asking: null, waitingSince: null, waited: 0, learned: [], given: null });
     Object.assign(this, { before: run.ms, since: Date.now(), diary: new Diary(run.id), curves: new Curves(), written: 0, feedAt: 0, fresh: 0, took: 0, lates: run.late });
     Object.assign(this, { memory: run.memory, temperature: run.temperature, step: run.step, goesOn: run.kind === 'file' && run.pass + run.part > 0 });
     this.log = new Log(this.diary);
@@ -98,7 +98,7 @@ export class Job {
     if (!this.leaving && this.sliceIsOver()) this.leaving = 'slice';
     if (this.leaving) return Promise.resolve(null);
     const now = this.window.next === k ? this.window.take() : null;
-    if (now) { this.waitingSince = null; return Promise.resolve(this.hold(k, now.pack)); }
+    if (now) { this.came(); return Promise.resolve(this.hold(k, now.pack)); }
     this.waitingSince ??= Date.now();
     return new Promise((resolve) => {
       const timer = Number.isFinite(ms) ? setTimeout(() => answer(undefined), ms) : null;
@@ -118,6 +118,16 @@ export class Job {
     if (this.fresh >= PIECES.forgiven) this.lates = 0;
     this.last = undefined;
   }
+  came() { if (this.waitingSince) this.waited += Date.now() - this.waitingSince; this.waitingSince = null; }
+  /**
+   * A line that is slower than the training: the slot waits more than it works. Then somebody else has it while the next pieces
+   * come, and this run goes on as soon as its window is full. What it has sent stays, and it keeps its turn. The next times it
+   * is known already: then the slot is given back as soon as the window is empty.
+   */
+  isSlow(now) {
+    const waits = now - this.waitingSince, waited = this.waited + waits, known = this.lane.slow.has(this.run.id);
+    return (known ? waits > PIECES.slowMs / 10 : waited > PIECES.slowMs && waited > (now - this.since) / 2) && this.lane.rest(this.run) > PIECES.slowMs && this.lane.othersReady();
+  }
   /** Something came into the window or went out of it. */
   moved() {
     if (this.ended) return;
@@ -125,7 +135,7 @@ export class Job {
     if (answer && this.window.here.has(this.window.next)) {
       this.asking = null;                                                // first: taking a piece calls this again
       const { pass, part, pack } = this.window.take();
-      this.waitingSince = null;
+      this.came();
       answer(this.hold(this.window.number(pass, part), pack));
     }
     clearImmediate(this.soon);
@@ -152,8 +162,9 @@ export class Job {
       if (this.waitingSince && !this.leaving) {
         const waits = now - this.waitingSince, comes = this.window.arriving();
         // While a piece is visibly arriving and nobody else could go, there is nothing to win by letting go.
-        if (waits > PIECES.lateMs && (!comes || this.lane.othersReady())) this.leave(comes ? 'slow' : 'late');
+        if (waits > PIECES.lateMs && !comes) this.leave('late');
         else if (waits > PIECES.awayMs && !comes && quietFor(this.run.id, this.since) > PIECES.awayMs) this.leave('away');
+        else if (waits > PIECES.lateMs ? this.lane.othersReady() : this.isSlow(now)) this.leave('slow');
       }
       if (!this.leaving && timeLeft(this.run.owner, this.lane.name) <= (now - this.since) / 1000) this.leave('time');
     }
@@ -211,19 +222,26 @@ export class Job {
     if (!this.over(this.file)) return;
     const { q } = tables(), { id } = this.run, at = Date.now(), [step, ms] = this.file ? [this.step, Math.round(this.before)] : [0, 0];
     q.progress.run({ id, phase: null, step, steps: this.run.steps, ms, memory: Math.round(this.memory ?? 0), temperature: this.temperature ?? null });
-    const late = why === 'late' ? this.lates + 1 : this.lates, said = why === 'slow' ? 'late' : why;
+    const late = why === 'late' ? this.lates + 1 : this.lates, said = why === 'slow' ? 'late' : why, { slow } = this.lane;
+    // Somebody with a slow line makes room again and again. All of that together is one turn.
+    if (why === 'slow' && !slow.has(id)) slow.set(id, this.since);
+    const aside = why === 'slow' && at - slow.get(id) < this.numbers.sliceMs;
+    if (!aside) slow.delete(id);
     this.log.gave(said);
     if (PAUSES.has(why) && (why !== 'late' || late >= PIECES.lates)) { this.lane.pause(this.run, why, this.diary); if (this.window) this.lane.close(id, this.window); } else {
       // After a restart of the server, or when that was too busy to begin, it has the place it had. Everybody else goes to the end.
       const back = why === 'restart' || why === 'busy';
-      q.again.run({ id, at: back ? this.run.queuedAt : at, late, attempt: back ? this.run.attempt : 0, pauses: back ? 0 : 1 });
+      q.again.run({ id, at: back || aside ? this.run.queuedAt : at, late, attempt: back ? this.run.attempt : 0, pauses: back ? 0 : 1 });
+      this.lane.free(this, null, { turn: back || aside });               // before it is asked where it stands now: what is at work counts
       note(this.diary, 'run.queued', { ...this.lane.placeOf(id), where: this.lane.name, why: said });
-      if (this.window) { this.window.changed = null; this.window.resize(PIECES.aheadBytes); this.window.back([this.run.pass, this.run.part]); this.lane.hand(id, this.window); }
+      if (this.window) { this.window.changed = null; if (!aside) this.window.resize(PIECES.aheadBytes); this.window.back([this.run.pass, this.run.part]); this.lane.hand(id, this.window); }
+      return;
     }
     this.lane.free(this);
   }
   async end({ model = null, ...how }) {
     if (!this.over()) return;
+    this.lane.slow.delete(this.run.id);
     this.window?.close();
     let written = false;
     const last = (more) => { written = true; close(this.run, { curves: this.curves.shown(), step: this.step, ms: this.before, memory: this.memory, temperature: this.temperature, diary: this.diary, log: this.log, ...how, ...more }); };
@@ -247,5 +265,5 @@ export class Job {
   failed(code, words = null) { if (this.stopping) this.end({ status: 'stopped' }); else this.end({ status: 'failed', code: ENDS[code] ? code : 'FAILED', note: code === 'UNFIT' && words ? String(words).slice(0, 300) : null }); }
   stopped() { this.end({ status: 'stopped' }); }
   /** The run was deleted: nothing of it is written down any more. */
-  gone() { if (this.over()) { this.log.take(); this.window?.close(); this.lane.free(this); } }
+  gone() { if (this.over()) { this.lane.slow.delete(this.run.id); this.log.take(); this.window?.close(); this.lane.free(this); } }
 }

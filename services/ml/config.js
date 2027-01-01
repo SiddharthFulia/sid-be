@@ -105,6 +105,9 @@ const place = (name, { runMs, streamMs, sliceMs, ops, cells, queue, waitMs }) =>
 // The server: one child process at a time (lane.js).
 export const SERVER = {
   ...place('SERVER', { runMs: 5 * MINUTE, streamMs: 15 * MINUTE, sliceMs: 2 * MINUTE, ops: 1_000_000_000_000, cells: 20_000_000, queue: 150, waitMs: 8 * HOUR }),
+  slots:          int('ML_SERVER_SLOTS', 2),                             // trainings at the same time. The second one only while (slots.js):
+  slotFreeBytes:  int('ML_SLOT_FREE_MB', 2048) * MB,                     //   so much memory is free
+  slotLateMs:     int('ML_SLOT_LATE_MS', 50),                            //   and the API was not so late in the last seconds
   planBytes:      int('ML_SERVER_PLAN_MB', 200) * MB,                    // what model.cost() and the data may need
   memoryBytes:    int('ML_SERVER_MEMORY_MB', 300) * MB,                  // the whole process is ended above this
   heapMb:         int('ML_SERVER_HEAP_MB', 220),
@@ -132,6 +135,8 @@ export const HELPER = {
 // The graphics card of the PC (card.js).
 export const CARD = {
   ...place('GPU', { runMs: 10 * MINUTE, streamMs: 30 * MINUTE, sliceMs: 3 * MINUTE, ops: 100_000_000_000_000, cells: 200_000_000, queue: 150, waitMs: 8 * HOUR }),
+  slots:          int('ML_GPU_SLOTS', 2),                                // the most. How many it is the PC says with each beat
+  lostMs:         int('ML_GPU_LOST_MS', 12 * SECOND),                    // a run the PC doesn't name among those at work, and of which it said nothing for so long
   busyMs:         int('ML_GPU_BUSY_MS', 10 * MINUTE),                    // waiting for a card that does something else, or is off
   attempts:       3,                                                     // a PC that is closed or goes away in the middle of it is one
   rows:           { 't-sne': 50_000 },                                   // it compares all rows with each other. Every other model takes what a set has and `cells` allow
@@ -154,8 +159,10 @@ export const PIECES = {
   rows:           65_536,
   bytes:          4 * MB,                                                // the numbers of X in one piece
   headBytes:      64 * 1024,
-  windowBytes:    int('ML_WINDOW_MB', 32) * MB,                          // of a run at work, here or on the way
-  aheadBytes:     int('ML_AHEAD_MB', 16) * MB,                           // of the next one in line
+  windowBytes:    int('ML_WINDOW_MB', 16) * MB,                          // of a run at work, here or on the way
+  aheadBytes:     int('ML_AHEAD_MB', 8) * MB,                           // of each of the next ones in line
+  aheads:         int('ML_AHEADS', 3),                                   // so many of them
+  slowMs:         int('ML_PIECE_SLOW_MS', 5 * SECOND),                   // a slot that waited so long for pieces, and more than it worked, goes to somebody else meanwhile
   most:           16,                                                    // pieces in one window
   atOnce:         int('ML_PIECES_AT_ONCE', 4),                           // on their way for one run
   lateMs:         int('ML_PIECE_LATE_MS', 20 * SECOND),                  // the next piece has to be here by then

@@ -156,7 +156,8 @@ export async function resume(who, id, { print }) {
 function line({ owner, ip }, run, lane) {
   const { q } = tables(), kind = kindOf(owner);
   if (run.status === 'paused' && q.countActive.pluck().get({ owner }) >= LIMITS.atOnce[kind]) throw new MlError(429, 'TOO_MANY', 'Other runs of yours are waiting or training. Wait until one is done, or stop it.', { retryAfterMs: 30_000 });
-  if (q.countWaiting.pluck().get({ lane }) >= lanes[lane].numbers.queue) throw new MlError(503, 'QUEUE_FULL', 'The line is full right now. Try again in a moment.', { retryAfterMs: lanes[lane].nextFreeMs() });
+  // Whoever paused was in this line already. It may not say "full" to somebody who comes back.
+  if (!(run.status === 'paused' && run.lane === lane) && q.countWaiting.pluck().get({ lane }) >= lanes[lane].numbers.queue) throw new MlError(503, 'QUEUE_FULL', 'The line is full right now. Try again in a moment.', { retryAfterMs: lanes[lane].nextFreeMs() });
   if (timeLeft(owner, lane, ip) <= 0) throw new MlError(429, 'TIME_USED', 'The training time for today is used up. It starts again at midnight UTC.', { retryAfterMs: 3_600_000 });
 }
 /** The same order in the other line. What was learned there is of no use here, so it begins anew. */
