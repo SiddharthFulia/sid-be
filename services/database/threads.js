@@ -20,7 +20,12 @@ export const writing = new Side('../services/database/write.js', { idle: Infinit
 export const look = (...questions) => looking.run('many', [questions]);
 export const ownerLook = (...questions) => owning.run('many', [questions]);
 
-const LOOK = 2000;            // ms between two looks at the log
+/** Somebody is being answered now (services/metrics/apiMetrics.js says so), or nobody has been for a moment. */
+let last = -Infinity;
+export const answering = () => { last = performance.now(); };
+export const quiet = () => performance.now() - last > 200;
+
+const LOOK = 1000;            // ms between two looks at the log
 const HANGS = 30_000;         // a look takes milliseconds. After this the thread is given up
 const LONG = 50_000;          // pages, 200 MB: somebody reads without an end, or the disk is in trouble
 
@@ -44,11 +49,11 @@ export function keepLog({ look: ask, alone, every = LOOK, hangs = HANGS }) {
 }
 
 let timer = null;
-/** From now on the log is the thread's. Called when the server listens (server.js). */
+/** From now on the log is the thread's. Called when the server listens (api.js). */
 export function startLog() {
   if (timer) return;
   const alone = (yes) => db.pragma(`wal_autocheckpoint = ${yes ? 1000 : 0}`);
   alone(false);
   // A thread that hangs is ended by `longest`, and the next look starts a new one.
-  timer = keepLog({ look: () => writing.run('log', [], { longest: HANGS }), alone });
+  timer = keepLog({ look: () => writing.run('log', [{ quiet: quiet() }], { longest: HANGS }), alone });
 }

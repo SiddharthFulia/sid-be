@@ -12,6 +12,7 @@ try {
   toWal(db);
   db.pragma('synchronous = NORMAL');
   db.pragma('foreign_keys = ON');
+  db.pragma('wal_autocheckpoint = 60000');       // the API does it: services/aiVideo/db.js
   tables = playTables(db);
 } catch (err) { throw new Error(`${err.code} ${err.message}`); }       // errors of SQLite lose their words on the way out of a thread
 

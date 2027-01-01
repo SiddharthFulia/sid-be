@@ -49,6 +49,9 @@ function connectSomehow() {
 export const db = connectSomehow();
 db.pragma('synchronous = NORMAL');     // WAL + NORMAL is the recommended fast+safe combo
 db.pragma('foreign_keys = ON');
+// The API has a thread that puts the log into the file (services/database/write.js). Nobody else does, in no process, as long
+// as it lives: whoever did would leave it to the next one to wait for the disk. This is for the time when it doesn't, 240 MB.
+db.pragma('wal_autocheckpoint = 60000');
 
 // ── Schema ──────────────────────────────────────────────────────
 // Use TEXT for ISO timestamps (sortable lexicographically + portable to PG).
