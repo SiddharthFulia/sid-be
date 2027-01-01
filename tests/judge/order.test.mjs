@@ -119,7 +119,9 @@ test('what a compiler made is for the visitor it was made for, for a while, and 
   of('a').keep(files, bytes, 0); of('b').keep(files, bytes, 0); of('c').keep(files, bytes, 0);
   assert.deepEqual([of('a').get(files, 1), built.size], [null, 80], 'the oldest goes');
   gone.add('b');
-  built.tidy(1);
+  built.tidy('a', 1);
+  assert.equal(built.size, 80, 'only what one run made');
+  built.tidy('b', 1);
   assert.deepEqual([of('b').get(files, 1), of('c').get(files, 1), built.size], [null, bytes, 40]);
   of('c').drop(files);
   of('d').keep(files, Buffer.alloc(101), 1);
