@@ -16,6 +16,7 @@ const gvisor = (() => { try { return readFileSync(join(home, 'gvisor', 'version'
 const say = (line) => console.log(line.replaceAll(home, '(room)').replaceAll(process.env.HOME || home, '(home)'))      // the lines go into a log of the server
 const keep = (o) => { writeFileSync(join(home, 'installed.new'), JSON.stringify(o) + '\n'); renameSync(join(home, 'installed.new'), join(home, 'installed.json')) }
 const there = (v) => toolsOf(v).every((t) => existsSync(join(home, 'done', t)))
+const mb = (n) => (n / 1048576).toFixed(1)
 const middle = (a) => [...a].sort((x, y) => x - y)[a.length >> 1]
 
 if (process.argv[2] === 'look') {
@@ -32,7 +33,8 @@ async function settled(proc) {
 }
 
 async function tryOut(v) {
-  const room = await _openRaw({ socket, v, files: { [v.lang.file]: HELLO[v.lang.id] } })
+  const files = { [v.lang.file]: HELLO[v.lang.id] }, same = Buffer.alloc(32), room = await _openRaw({ socket, v, files, same })
+  let got, kept = null
   try {
     const made = await room.compile()
     if (!made.ok) return { why: `does not compile (${made.end}): ${made.text || made.detail || ''}`.slice(0, 1500) }
@@ -47,8 +49,26 @@ async function tryOut(v) {
       if (i < 3) costs.push(how.cpuMs); all.push(how); said = out
       if (how.end !== 'exit' || how.code !== 0 || out !== '42\n-8\n') return { why: `ends with ${how.end} ${how.code ?? how.signal ?? ''}, says ${JSON.stringify(said.slice(0, 100))} ${how.stderr.slice(0, 800)} ${how.detail || ''}` }
     }
-    return { startMs: Math.round(middle(costs)), compileMs: Math.round(made.ms), compileMemory: made.memory, base: { held: Math.max(...all.map((h) => h.whole)), rss: Math.max(...all.map((h) => h.rss)) }, walls: room.ready.walls }
+    got = { startMs: Math.round(middle(costs)), compileMs: Math.round(made.ms), compileMemory: made.memory, walls: room.ready.walls, all }
+    kept = (await room.built())?.subarray(32)
   } finally { await room.close() }
+  // One room may count some megabytes too few or too many, for all of its programs. So three rooms are asked, and the middle one is taken: one that is
+  // wrong, to either side, doesn't matter then. Once more where the program comes out of what was built before, because no compiler ran in that room.
+  const one = async (built) => {
+    const r = await _openRaw({ socket, v, files, same, built })
+    try {
+      const made = await r.compile(); if (!made.ok) throw new Error(`does not compile again (${made.end}) ${made.text || made.detail || ''}`.slice(0, 500))
+      const proc = r.start({ memory: 256, outputBytes: 1000, cpuMs: 10000, wallMs: 20000 }); await settled(proc); proc.write('21\n-4\n'); proc.end()
+      const how = await proc.done; if (how.end !== 'exit' || how.code !== 0) throw new Error(`ends with ${how.end} ${how.code ?? how.signal ?? ''} in another room`)
+      return how
+    } finally { await r.close() }
+  }
+  const rooms = [Math.max(...got.all.map((h) => h.whole))], rss = got.all.map((h) => h.rss), later = []
+  for (let i = 0; i < 2; i++) { const how = await one(); rooms.push(how.whole); rss.push(how.rss) }
+  if (kept) for (let i = 0; i < 3; i++) { later.push(await one(kept)); if (!i && Math.abs(later[0].whole - middle(rooms)) < 1 << 20) break }
+  const { all, ...rest } = got, base = { held: middle(rooms), rss: Math.max(...rss) }
+  if (later.length > 1) base.again = { held: middle(later.map((h) => h.whole)), rss: Math.max(...later.map((h) => h.rss)) }
+  return { ...rest, base, rooms, later: later.map((h) => h.whole) }
 }
 
 // The lowest of five, in ms. The judge makes its limits by these: a slower server gives a program more time, not a worse verdict.
@@ -73,7 +93,7 @@ all: for (const l of LANGUAGES) for (const v of quick ? l.versions.filter(there)
   const got = await tryOut({ ...v, lang: l }).catch((e) => ({ why: `${e.message} ${e.detail || ''}`, wall: e.code === 'NO_ROOM' }))
   if (got.why) { bad++; say(`  ${name}: DOES NOT WORK. ${got.why}`); if (got.wall) { open = true; break all } continue }
   walls ||= got.walls; works.push(name); startMs[name] = got.startMs; compileMs[name] = got.compileMs; base[name] = got.base
-  say(`  ${name}: works, a start ${got.startMs} ms, compiled in ${got.compileMs} ms with ${Math.round(got.compileMemory / 1048576)} MB, needs ${Math.round(got.base.held / 1048576)} MB for itself (gVisor counts ${Math.round(got.base.rss / 1048576)})`)
+  say(`  ${name}: works, a start ${got.startMs} ms, compiled in ${got.compileMs} ms with ${Math.round(got.compileMemory / 1048576)} MB, needs ${Math.round(got.base.held / 1048576)} MB for itself (gVisor counts ${Math.round(got.base.rss / 1048576)}); in three rooms ${got.rooms.map(mb).join(', ')}, built before ${got.later.map(mb).join(', ') || 'none'}`)
 }
 if (!walls || open) {
   keep({ version: 1, ready: false, why: 'The room could not be locked on this server, so no program runs.', mode, gvisor, at: new Date().toISOString() })
