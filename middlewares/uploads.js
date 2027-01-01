@@ -2,6 +2,7 @@
 //
 //   const upload = multer({ storage: roomStorage({ destination, filename }), limits });
 //   router.post('/x', withRoom(upload.single('file'), { maxBytes }), handler);
+//   filename: (req, file, cb) => cb(null, `${randomUUID()}${endingOf(file.originalname, '.mp4')}`)
 
 import fs from 'fs';
 import path from 'path';
@@ -12,6 +13,9 @@ import { drain, refuse } from '../helpers/refuse.js';
 import { NoRoom, assertRoom, holdRoom } from '../services/diskRoom.js';
 
 const MB = 1024 * 1024;
+
+/** The ending of a visitor's file, for the name that it gets here. Anything can stand in a name, so only a plain ending is taken over. */
+export const endingOf = (name, or = '') => { const ending = path.extname(String(name ?? '')).toLowerCase(); return /^\.[a-z0-9]{1,8}$/.test(ending) ? ending : or; };
 
 const save = callbackify(async (stream, target, room) => {
   // Under a name of its own until it is complete, so a file that is there already stays whole.
