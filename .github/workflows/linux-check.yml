@@ -1,0 +1,68 @@
+name: Every test of the server on Linux
+
+# Runs on the kind of computer the server has. It deploys nothing and knows no secret.
+on:
+  push:
+    branches: ['linux-check*']
+
+permissions:
+  contents: read
+
+jobs:
+  folders:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: algorithms, folders: algo load metrics, part: 0, of: 1 }
+          - { name: players and owner, folders: player admin limits routes dbCopies auth, part: 0, of: 1 }
+          - { name: rooms 0, folders: rooms, part: 0, of: 3 }
+          - { name: rooms 1, folders: rooms, part: 1, of: 3 }
+          - { name: rooms 2, folders: rooms, part: 2, of: 3 }
+          - { name: games and code, folders: games chess codeRun lab judge code, part: 0, of: 1 }
+          - { name: films and files, folders: editor uploads toolbox studio, part: 0, of: 1 }
+          - { name: helpers, folders: swarm sentinel nasa imageGen aiVideo ai3d care pc drain, part: 0, of: 1 }
+          - { name: learning 0, folders: ml, part: 0, of: 2 }
+          - { name: learning 1, folders: ml, part: 1, of: 2 }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - run: npm ci --no-audit --no-fund
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null
+      - name: The tests
+        run: |
+          files=$(for d in ${{ matrix.folders }}; do ls tests/$d/*.test.mjs 2>/dev/null; done | awk 'NR % ${{ matrix.of }} == ${{ matrix.part }}')
+          echo "$files"
+          timeout 1500 node --test --test-force-exit --test-reporter=tap --test-concurrency=2 $files > out.txt 2>&1 || c=$?
+          grep -vE '^\s*(duration_ms|type|\.\.\.|---)' out.txt
+          echo "ended with ${c:-0}"
+          grep -qE '^# tests [1-9]' out.txt || { echo 'RED no test ran'; exit 1; }
+          exit ${c:-0}
+
+  again:
+    name: threads thirty times in a row
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - run: npm ci --no-audit --no-fund
+      - name: What works with threads, again and again
+        run: |
+          wrong=0
+          for i in $(seq 30); do
+            for f in tests/load/side.test.mjs tests/algo/strength.test.mjs; do
+              [ -f $f ] || continue
+              timeout 240 node --test --test-reporter=tap $f > out.txt 2>&1; c=$?
+              echo "$i $f: ended with $c, $(grep -E '^# (pass|fail)' out.txt | tr '\n' ' ')"
+              if [ $c != 0 ]; then wrong=1; tail -80 out.txt; fi
+            done
+          done
+          exit $wrong
