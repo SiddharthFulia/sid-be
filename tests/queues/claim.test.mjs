@@ -1,0 +1,174 @@
+// Who works on a job for the PC, and whose result counts (services/queues/README.md).
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { after, before, test } from 'node:test';
+import { TOKEN, person, sleep, stand } from './stand.mjs';
+
+let s, people = 0;
+const HOUR = 3_600_000;
+before(async () => { s = await stand('claim', { consumer: false }); await s.until('the queues', () => s.broker.queues.has('ml_queue')); }, { timeout: 90_000 });
+after(() => s?.close());
+
+const mesh = async () => { people += 1; const r = await s.call('POST', '/api/mesh/generate', { prompt: 'a boat', model: 'shap-e' }, { 'x-real-ip': `203.0.113.${people}`, 'x-client-key': person(people) }); assert.equal(r.code, 200, r.text); return r.data.jobId; };
+const claim = (jobId, worker, queue = 'mesh_queue') => s.pc('POST', '/claim', { queue, jobId, worker }).then((r) => ({ ...r.data, code: r.code, text: r.text }));
+const job = (id) => s.db.prepare('SELECT status, glbUrl, error FROM mesh_jobs WHERE jobId = ?').get(id);
+const line = (id) => s.db.prepare('SELECT * FROM messages WHERE key = ?').get(String(id));
+const done = (jobId, attempt, glbUrl = `https://x.test/${attempt}.glb`) => s.pc('POST', '/mesh-complete', { jobId, glbUrl, ...(attempt && { attempt }) });
+const failed = (jobId, attempt) => s.pc('POST', '/mesh-failed', { jobId, error: 'it broke', ...(attempt && { attempt }) });
+/** Its time is over, and the server has looked. */
+async function late(id) {
+  s.db.prepare('UPDATE messages SET until = ? WHERE key = ?').run(Date.now() - 1000, String(id));
+  await s.until('the look at what is over', () => line(id).state !== 'processing', 40_000);
+}
+/** Both tables say the same. */
+function agree(id, state, status) { assert.equal(line(id).state, state); assert.equal(job(id).status, status); }
+
+test('A1 thirty ask for one job at the same moment: one has it', async () => {
+  const id = await mesh(), all = await Promise.all(Array.from({ length: 30 }, (_, i) => claim(id, `w${i}`)));
+  assert.deepEqual(all.map((r) => r.claim).sort(), [...Array(29).fill('drop'), 'taken']);
+  assert.ok(all.filter((r) => r.claim === 'drop').every((r) => r.why === 'other'));
+  agree(id, 'processing', 'processing');
+  assert.equal(line(id).attempt, 1);
+});
+test('M3 the answer was lost and it asks again: yours, the same attempt', async () => {
+  const id = await mesh(), a = await claim(id, 'pc.pictures'), b = await claim(id, 'pc.pictures');
+  assert.equal(b.claim, 'yours'); assert.equal(b.attempt, a.attempt); assert.equal(line(id).attempt, 1);
+});
+test('A3 A4 what is over stays over: a message that comes again is dropped', async () => {
+  const good = await mesh(), bad = await mesh();
+  const a = await claim(good, 'w'), b = await claim(bad, 'w');
+  await done(good, a.attempt); await failed(bad, b.attempt);
+  agree(good, 'finished', 'completed'); agree(bad, 'failed', 'failed');
+  for (const [id, why] of [[good, 'finished'], [bad, 'failed']]) for (const w of ['w', 'other']) { const r = await claim(id, w); assert.equal(r.claim, 'drop'); assert.equal(r.why, why); }
+});
+test('B1 B2 B3 an attempt that is over writes nothing any more, whatever it sends', async () => {
+  const id = await mesh(), one = await claim(id, 'first');
+  await late(id); agree(id, 'queued', 'queued');
+  const two = await claim(id, 'second');
+  assert.equal(two.claim, 'taken'); assert.equal(two.attempt, one.attempt + 1);
+  for (const send of [done, failed]) { const r = await send(id, one.attempt); assert.equal(r.code, 200, r.text); assert.equal(r.data.taken, false); agree(id, 'processing', 'processing'); }
+  const p = await s.pc('POST', '/mesh-progress', { jobId: id, message: 'words of the first one', attempt: one.attempt });
+  assert.equal(p.data.over, true);
+  assert.equal(s.db.prepare('SELECT progressMessage FROM mesh_jobs WHERE jobId = ?').get(id).progressMessage, null, 'B4 not even its progress');
+  const r = await done(id, two.attempt, 'https://x.test/good.glb');
+  assert.equal(r.data.taken, true); agree(id, 'finished', 'completed');
+  for (const [send, n] of [[done, one.attempt], [failed, one.attempt], [failed, two.attempt], [done, two.attempt], [failed, 0], [done, 0]]) { const x = await send(id, n); assert.equal(x.code, 200); assert.equal(x.data.taken, false); }
+  assert.equal(job(id).glbUrl, 'https://x.test/good.glb'); assert.equal(job(id).error, null); agree(id, 'finished', 'completed');
+});
+test('B1 its time was over, but nobody else has begun: the late result is taken', async () => {
+  const id = await mesh(), one = await claim(id, 'slow');
+  await late(id);
+  const r = await done(id, one.attempt);
+  assert.equal(r.data.taken, true); agree(id, 'finished', 'completed');
+  assert.equal((await claim(id, 'another')).why, 'finished', 'the message that was sent again meanwhile does nothing');
+});
+test('V9 it is only slow: a sign of life after its time was over puts it back to work', async () => {
+  const id = await mesh(), one = await claim(id, 'slow');
+  await late(id);
+  const p = await s.pc('POST', '/mesh-progress', { jobId: id, message: 'half done', attempt: one.attempt });
+  assert.notEqual(p.data.over, true); agree(id, 'processing', 'processing');
+});
+test('A7 a sign of life moves its time on', async () => {
+  const id = await mesh(), one = await claim(id, 'w');
+  s.db.prepare('UPDATE messages SET until = ? WHERE key = ?').run(Date.now() + 60_000, id);
+  await s.pc('POST', '/mesh-progress', { jobId: id, message: 'on', attempt: one.attempt });
+  assert.ok(line(id).until > Date.now() + 5 * HOUR);
+});
+test('V2 an older program had begun, without a name: whoever asks next gets it', async () => {
+  const id = await mesh();
+  await s.pc('POST', '/mesh-progress', { jobId: id, message: 'begun by an older one' });
+  assert.equal(job(id).status, 'processing');
+  const r = await claim(id, 'the.new.one');
+  assert.equal(r.claim, 'taken', JSON.stringify(r));
+});
+test('M2 an older program without an attempt: its result is taken, and a finished job stays finished', async () => {
+  const id = await mesh();
+  await s.pc('POST', '/mesh-progress', { jobId: id, message: 'begun' });
+  await done(id); agree(id, 'finished', 'completed');
+  await failed(id); await done(id, 0, 'https://x.test/second.glb');
+  agree(id, 'finished', 'completed'); assert.equal(job(id).glbUrl, 'https://x.test/undefined.glb');
+});
+test('V10 a result without an attempt ends nothing that somebody has claimed', async () => {
+  const id = await mesh(), one = await claim(id, 'w');
+  await failed(id);
+  const r = await done(id, one.attempt);
+  assert.equal(r.data.taken, true); agree(id, 'finished', 'completed');
+});
+test('give back: the next one begins at once, once, and it costs no attempt', async () => {
+  const id = await mesh(); let most = 0;
+  for (let i = 0; i < 6; i++) {
+    const r = await claim(id, `w${i}`);
+    assert.equal(r.claim, 'taken', `after ${i} times given back: ${JSON.stringify(r)}`);
+    assert.equal((await s.pc('POST', '/give-back', { queue: 'mesh_queue', jobId: id, worker: `w${i}`, attempt: r.attempt })).data.back, true);
+    assert.equal((await s.pc('POST', '/give-back', { queue: 'mesh_queue', jobId: id, worker: `w${i}`, attempt: r.attempt })).data.back, false);
+    agree(id, 'queued', 'queued');
+    assert.ok(r.attempt > most, 'an attempt has a number of its own'); most = r.attempt;
+  }
+  const r = await claim(id, 'last');
+  assert.equal((await s.pc('POST', '/give-back', { queue: 'mesh_queue', jobId: id, worker: 'w0', attempt: 1 })).data.back, false, 'B6 nobody gives back what another one has');
+  agree(id, 'processing', 'processing'); await done(id, r.attempt); agree(id, 'finished', 'completed');
+});
+test('M8 a visitor can claim nothing and end nothing', async () => {
+  const id = await mesh();
+  for (const url of ['/claim', '/give-back']) for (const head of [{}, { authorization: 'Bearer wrong' }, { 'x-client-key': person(people) }]) {
+    assert.equal((await s.call('POST', `/api/gpu-worker${url}`, { queue: 'mesh_queue', jobId: id, worker: 'w', attempt: 1 }, head)).code, 401);
+  }
+  agree(id, 'queued', 'queued');
+});
+test('questions that are none: 400 or NO_JOB, never 500', async () => {
+  const id = await mesh();
+  for (const body of [{}, null, [], { queue: 'mesh_queue' }, { queue: 'nope', jobId: id, worker: 'w' }, { queue: 'mesh_queue', jobId: id }, { queue: 'mesh_queue', jobId: id, worker: 'a b' }, { queue: 'mesh_queue', jobId: { a: 1 }, worker: 'w' }, { queue: 'mesh_queue', jobId: id, worker: 'w'.repeat(81) }, { queue: '__proto__', jobId: id, worker: 'w' }, { queue: 'constructor', jobId: id, worker: 'w' }]) {
+    const r = await s.pc('POST', '/claim', body); assert.ok([400, 401].includes(r.code), `${JSON.stringify(body)} gave ${r.code} ${r.text.slice(0, 100)}`);
+  }
+  const r = await claim('mesh_gone', 'w'); assert.equal(r.code, 404); assert.match(r.text, /NO_JOB/);
+  agree(id, 'queued', 'queued');
+});
+test('V7 a job from the version before has no row: it is claimed once all the same', async () => {
+  const id = await mesh();
+  s.db.prepare('DELETE FROM messages WHERE key = ?').run(id);
+  const two = await Promise.all([claim(id, 'a'), claim(id, 'b')]);
+  assert.deepEqual(two.map((r) => r.claim).sort(), ['drop', 'taken']); agree(id, 'processing', 'processing');
+});
+const video = (n) => { s.db.prepare("INSERT INTO jobs (videoId, provider, originalProvider, status, prompt, model, attemptCount, createdAt) VALUES (?, 'local', 'local', 'queued', 'p', 'wan-2.2', 0, ?)").run(n, new Date().toISOString()); return n; };
+const next = (w) => s.pc('GET', `/next-job?role=local&workerId=${w}`).then((r) => r.data);
+const state = (id) => s.db.prepare('SELECT status FROM jobs WHERE videoId = ?').get(id)?.status;
+test('M1 videos: asked for and sent over the broker as well, each goes to one', async () => {
+  const ids = Array.from({ length: 6 }, (_, i) => video(`vid_${Date.now()}_${i}`));
+  const got = (await Promise.all([...Array.from({ length: 12 }, (_, i) => next(`n${i}`)), ...ids.map((id) => claim(id, 'over.the.broker', 'video_quality_queue').then((r) => r.claim === 'taken' && { jobId: id }))])).filter(Boolean).map((r) => r.jobId);
+  assert.equal(got.length, 6); assert.equal(new Set(got).size, 6);
+  for (const id of ids) await s.pc('POST', '/job-failed', { jobId: id, error: 'x', requeue: false, attempt: 1 });
+});
+test('V1 "failed" of a video twice: it goes back into the line once and has its second try', async () => {
+  const id = video(`vid_${Date.now()}_f`), one = await next('w');
+  assert.equal(one.jobId, id); assert.equal(one.attempt, 1);
+  const say = () => s.pc('POST', '/job-failed', { jobId: id, error: 'it broke', requeue: true, attempt: 1 });
+  await say(); assert.equal(state(id), 'queued');
+  await say(); await say(); assert.equal(state(id), 'queued', 'the same word again changes nothing');
+  const two = await next('w'); assert.equal(two?.jobId, id); assert.equal(two.attempt, 2);
+  await say(); assert.equal(state(id), 'processing', 'nor does it end the second try');
+  await s.pc('POST', '/job-failed', { jobId: id, error: 'x', requeue: false, attempt: 2 }); assert.equal(state(id), 'failed');
+});
+test('V4 a finished download whose result comes twice keeps its file', async () => {
+  people += 1;
+  const head = { 'x-real-ip': `203.0.113.${people}`, 'x-client-key': person(people) };
+  const r = await s.call('POST', '/api/yt-dl', { url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', format: 'mp3', quality: '192' }, head);
+  assert.equal(r.code, 200, r.text);
+  const id = r.data.jobId, c = await claim(id, 'pc.downloads', 'yt_queue');
+  assert.equal(c.claim, 'taken', JSON.stringify(c));
+  const send = (text, attempt) => { const f = new FormData(); f.set('title', 'A song'); f.set('file', new Blob([text]), 'A song.mp3'); return fetch(`${s.base}/api/gpu-worker/yt-complete/${id}?attempt=${attempt}`, { method: 'POST', headers: { authorization: `Bearer ${TOKEN}` }, body: f }).then(async (x) => ({ code: x.status, ...(await x.json()) })); };
+  const first = await send('the good file', c.attempt); assert.equal(first.code, 200, JSON.stringify(first));
+  for (const attempt of [c.attempt, c.attempt, 7]) { const again = await send('a second one', attempt); assert.equal(again.code, 200); assert.equal(again.data.taken, false); }
+  const file = s.db.prepare('SELECT filePath FROM yt_jobs WHERE id = ?').get(id).filePath;
+  assert.equal(fs.readFileSync(path.resolve(s.home, file), 'utf8'), 'the good file');
+  assert.equal(fs.readdirSync(path.dirname(path.resolve(s.home, file))).filter((f) => f.startsWith(`${id}-`)).length, 1, 'and nothing else lies about');
+});
+test('V11 a job that is deleted takes its message with it, and its late result brings nothing back', async () => {
+  const id = await mesh(), c = await claim(id, 'w');
+  const r = await s.call('DELETE', `/api/mesh/${id}`, undefined, (await import('./stand.mjs')).vault());
+  if (r.code === 404) s.db.prepare('DELETE FROM mesh_jobs WHERE jobId = ?').run(id);
+  assert.ok((await done(id, c.attempt)).code < 500);
+  assert.equal(job(id), undefined);
+  await sleep(17_000);
+  assert.ok(!line(id) || ['stopped', 'failed'].includes(line(id).state), `the message says ${line(id)?.state}`);
+});
