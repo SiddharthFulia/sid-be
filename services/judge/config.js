@@ -79,6 +79,7 @@ export const ROOM = {
   othersBusy:     int('JUDGE_OTHERS_BUSY', 60) / 100,                    // of one core: what everything else on this machine may need
   lagMs:          int('JUDGE_API_LAG_MS', 40),                           // the API says how late it is. Above this it needs the processor itself
   lookMs:         2 * SECOND,
+  againMs:        int('JUDGE_AGAIN_MS', 30 * SECOND),                     // one that isn't right is looked at again after this
 };
 
 // What is kept
