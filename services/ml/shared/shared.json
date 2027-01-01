@@ -198,7 +198,7 @@
   "models/kalman-filter/model.js": "6a08db0a8e1edd3c",
   "models/kernel-pca/model.js": "507a110bad7036f3",
   "models/kernel-ridge/model.js": "383279e9f9199e32",
-  "models/kernel-svm/model.js": "b044901b5824dab6",
+  "models/kernel-svm/model.js": "957ab0f1ff57dbd4",
   "models/lasso/model.js": "f74b5f16d866643c",
   "models/learning-rate-schedules/model.js": "63660e008367c86a",
   "models/linear-discriminant-analysis/model.js": "a6bff9a25a3052b7",
