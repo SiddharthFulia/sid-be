@@ -8,7 +8,7 @@ import { job, sleep, startSmall } from './small.mjs';
 const CONSUMER = 'sid-be-consumer', EDITOR = 'sid-be-editor';
 let S;
 before(async () => {
-  S = await startSmall({ port: 4174, env: { CARE_WAIT_MS: '6000' } });
+  S = await startSmall({ port: 4174, env: { CARE_WAIT_MS: '6000', ORDERS_AGAIN_MS: '300' } });
   await S.start(); await S.start(CONSUMER); await S.start(EDITOR);
   await S.until('the consumer', () => S.broker.consumers('agent_runs') === 1);
 });
@@ -85,4 +85,83 @@ test('a worker that still lives keeps its jobs', async () => {
   await sleep(600);
   assert.equal(S.db.prepare("SELECT owner FROM editor_jobs WHERE refId = 'mine'").get().owner, 'somebody');
   S.db.exec('DELETE FROM editor_jobs');
+});
+
+// What is ordered from the PC. Videos are not among them: the PC asks for those over HTTP as well.
+const face = 'https://res.cloudinary.com/clips/face.png';
+const PC = {
+  image: { queue: 'image_enhance_queue', order: () => S.call('POST', '/image-enhance', { prompt: 'a red chair', type: 't2i', workflow: 'sdxl-t2i', engine: 'atelier' }) },
+  lipsync: { queue: 'lipsync_queue', order: () => S.call('POST', '/lipsync', { audioUrl: 'https://res.cloudinary.com/clips/shot.mp4', portraitUrl: face }) },
+  audio: { queue: 'audio_queue', order: () => S.call('POST', '/audio', { kind: 'music', prompt: 'calm piano', duration: 5 }) },
+  mesh: { queue: 'mesh_queue', order: () => S.call('POST', '/mesh/generate', { prompt: 'a red chair', model: 'shap-e' }) },
+};
+const lines = () => S.db.prepare("SELECT ref FROM open_work WHERE kind = 'order' ORDER BY ref").all().map((l) => l.ref);
+const orderAll = async (names = Object.keys(PC)) => Object.fromEntries(await Promise.all(names.map(async (name) => {
+  const r = await PC[name].order(); assert.equal(r.http, 200, JSON.stringify(r));
+  return [name, r.data.imageId ?? r.data.jobId];
+})));
+const sent = (name, id) => S.broker.messages(PC[name].queue).filter((m) => (m.imageId ?? m.jobId) === id).length;
+
+test('an order for the PC has a line until the broker has it', async () => {
+  const ids = await orderAll();
+  for (const [name, id] of Object.entries(ids)) await S.until(name, () => sent(name, id) === 1);
+  await S.until('no line is left', () => !lines().length);
+});
+
+test('ordered while the broker is away: the owner sees it, and the PC gets each one when the broker is back', async () => {
+  const back = await S.broker.away();
+  const ids = await orderAll();
+  await S.until('written down', () => lines().length === 4);
+  const seen = await S.until('on the list', async () => { const o = (await S.work()).items.filter((i) => i.kind === 'order'); return o.length === 4 && o; });
+  assert.deepEqual([...new Set(seen.map((i) => `${i.where} ${i.normal} ${i.force}`))], ['api goes-on goes-on']);
+  assert.ok(!JSON.stringify(seen).includes(ids.image), 'no number of a job goes out');
+  await back();
+  for (const [name, id] of Object.entries(ids)) await S.until(name, () => sent(name, id) === 1);
+  await S.until('no line is left', () => !lines().length);
+  await S.until('off the list', async () => !(await S.work()).items.some((i) => i.kind === 'order'));
+  await sleep(700);
+  for (const [name, id] of Object.entries(ids)) assert.equal(sent(name, id), 1, `${name} once`);
+});
+
+test('ordered while the broker is away, and the server is ended before it comes back: sent by the next one', async () => {
+  for (const end of ['stop', 'kill']) {
+    const back = await S.broker.away();
+    const ids = await orderAll(['image', 'mesh']);
+    await S.until('written down', () => lines().length === 2);
+    await S[end]();
+    await S.start();
+    await back();
+    for (const [name, id] of Object.entries(ids)) await S.until(`${name} after ${end}`, () => sent(name, id) === 1);
+    await S.until('no line is left', () => !lines().length);
+  }
+});
+
+test('what its visitor has deleted or the PC has begun meanwhile is not sent any more', async () => {
+  const back = await S.broker.away(), ids = await orderAll(['image', 'mesh']);
+  await S.until('written down', () => lines().length === 2);
+  S.db.prepare('DELETE FROM enhanced_images WHERE imageId = ?').run(ids.image);
+  S.db.prepare("UPDATE mesh_jobs SET status = 'processing' WHERE jobId = ?").run(ids.mesh);
+  await S.until('no line is left', () => !lines().length);
+  await back();
+  await S.until('connected', () => S.broker.consumers('agent_runs') >= 1);
+  await sleep(1500);
+  assert.deepEqual([sent('image', ids.image), sent('mesh', ids.mesh)], [0, 0]);
+});
+
+test('a download for the PC that can not be sent says so at once, and is not sent later', async () => {
+  const back = await S.broker.away();
+  const r = await S.call('POST', '/yt-dl', { url: 'https://www.youtube.com/watch?v=aaaaaaaaaaa', format: 'mp3', quality: '192', worker: 'home' });
+  assert.notEqual(r.http, 200, JSON.stringify(r));
+  assert.deepEqual(lines(), []);
+  await back();
+});
+
+test('a chat that came without a broker is not forgotten by the restart', async () => {
+  const back = await S.broker.away();
+  const id = await say('slow please');
+  await S.until('written by the API itself', () => run(id).status === 'running', 15_000);
+  await S.stop();
+  await back();
+  await S.start();
+  await S.until('answered', () => run(id).status === 'done', 30_000);
 });
