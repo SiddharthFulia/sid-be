@@ -1,12 +1,13 @@
 # Schema: machine learning (`/api/ml`)
 
 Source: `services/ml/schema.js`, every question in `services/ml/queries.js` and `private.js`.
-Two files, because what belongs to a visitor has to be really gone when they delete it:
+In two places, because what belongs to a visitor has to be really gone when they delete it:
 
 | File | What | In the nightly copies |
 |---|---|---|
 | `data/sid.db` | whose it is, names, settings, scores, sizes | yes, for up to three days |
-| `data/ml/private.db` | the numbers: rows, events, results, trained models | no |
+| `data/ml/private.db` | recipes, names of columns, events, results | no |
+| `data/ml/rows`, `inputs`, `keeps`, `states` | the numbers: one file each (`services/ml/large.js`) | no |
 
 The tables are made with the first request after a good copy of the database
 (`mayAddTables()` in `services/dbCopies`). Until then `/api/ml` says 503 and the rest runs.
@@ -33,21 +34,22 @@ over the few runs that wait, work or pause (partial, `WHERE status IN …`).
 
 | Table | |
 |---|---|
-| `rows` | the pack of a data set as it was sent, its recipe |
-| `inputs` | what a run was given when the numbers came with the order, or what is known of its file. Dropped when the run is over |
+| `rows` | names and kinds of the columns of a data set, its recipe. Its pack as it was sent: the file `rows/<id>` |
+| `inputs` | what a run was given besides its line: the head of numbers that came with the order (these are the file `inputs/<id>`), or what is known of its file. Dropped when the run is over |
 | `events` | the events of a run, for streams that come back. Dropped 24 hours after its end, or when the visitor has three newer runs |
-| `results`, `states` | result with curves, trained model |
-| `keeps` | what a run with a file goes on with after a pause. Dropped at its end |
+| `results` | result with curves. The trained model is the file `states/<id of the model>` |
+| `keeps` | with which piece a run with a file goes on after a pause, and the name of the file in `keeps/` with what it has learned. Dropped at its end |
 
 An id from here is never taken from a visitor: it comes from a line of `sid.db` that was found with its owner.
 
 **If the process dies between the two files**, nothing is left that somebody can reach: for a delete the line goes first, for
 something new it comes last. What is left without a line stands in `ml_gone` and is cleared by the next start or the
-next sweep (every hour), which also looks for numbers without a line and lines without numbers.
+next sweep (every hour), which also looks for files and numbers without a line and lines without their file.
 
 **Why `secure_delete` and not `VACUUM`.** A `VACUUM` writes the whole file anew, up to 768 MB, and nobody is answered
-while it runs. `secure_delete` overwrites the pages with zeros in the moment of the delete, then the write-ahead log is
-written into the file and cut off, and the empty pages go back to the disk a few at a time (`auto_vacuum = INCREMENTAL`).
+while it runs. `secure_delete` overwrites the pages with zeros in the moment of the delete, then a thread (`workers/mlDisk.js`)
+writes the write-ahead log into the file and cuts it off, and gives the empty pages back to the disk a few at a time
+(`auto_vacuum = INCREMENTAL`). A file is filled with zeros before it goes.
 In a trial with 300 people of whom 150 deleted everything, none of their names, column names or numbers was found in the
 file or the log afterwards. That is a trial and not a proof: as `player.md` explains, SQLite can leave a piece of a row in the
 unused part of a page. Names of data sets and runs also stand in `sid.db`, where that and the nightly copies count.

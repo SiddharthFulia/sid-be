@@ -91,7 +91,7 @@ Run      { id, name, model, way, params, seed, where, look,
            data: { kind: 'set' | 'dataset' | 'own' | 'file' | 'none', id, rows, features, classes, from },     id is null for 'own' and 'file'
            phase, step, of, scores: { test: {…}, train: {…} } | null, code, error, modelId, createdAt, startedAt, finishedAt,
            ms, memory, temperature,                              ms: time at work. memory: the most it took. temperature: the highest, card only
-           feed: Feed | null, passes, pauses, why, until }       only with a file. why, until: of the last pause
+           feed: Feed | null, passes, pauses, why, until }       only with a file. feed: as long as it is not over. why, until: of the last pause
 result   what core/worker.js gives to the page for these data (without what is in `thinned` below), the same from all three places. Null until it is done
 curves   { step: [0, 1, …], loss: [12.4, …], … }   every value of the frames over the steps, at most 1,000 points each. null where a frame had none
 Model    { id, runId, name, model, way, params, data, scores, bytes, createdAt }     state: what model.save() gave; model.load(state) brings it back
@@ -189,6 +189,10 @@ Feed     { want: [[pass, part], …], pass, passes, part, parts, window: { bytes
            pass, part: the piece the run learns next. window: of this run, here now. until: when the first of `want` has to be here, null when there is time
 ```
 
+- **A run with a file always has a wish that is true**, until it is over. Without a window (queued, behind another one, paused) it is `want: []`, `window: { bytes: 0, max: 0 }`, `until: null`, and `pass`, `part`
+  say with which piece it goes on. It is sent when a run loses its window and when a stream opens, it stands in `GET /runs/:id`, and a 409 `NOT_WANTED` has the one of that moment in `data.feed`.
+  In the line that refusal has `retryAfterMs` too when the wait is known, 5 s to 60 s: a hint for a page whose stream is silent. The next `run.feed` that wants something always counts first.
+
 - **Pull, never push.** `want` is what should be sent now, in this order; the newest `run.feed` replaces the one before, and a piece stays in it until it is here. After a lost
   connection `GET /runs/:id` has the same. Send at most 4 at the same time.
 - **The window.** For a run that works at most 64 MB are kept or on their way, for the next in line 16 MB (status `feeding`), for nobody else anything. They are in memory, never on the disk.
@@ -219,10 +223,10 @@ event. Come back with `?after=<last seq>` (or `Last-Event-ID`); nothing is misse
 
 | type | fields | |
 |---|---|---|
-| `run.queued` | `position`, `inLine`, `estimateMs`, `where`, `why: 'new' \| 'slice' \| 'late' \| 'restart' \| 'busy' \| 'resumed' \| 'moved'` | it stands in the line. `busy`: the server was too busy to begin, once more |
+| `run.queued` | `position`, `inLine`, `estimateMs`, `where`, `why: 'new' \| 'slice' \| 'late' \| 'restart' \| 'busy' \| 'resumed' \| 'moved'` | it stands in the line. `busy`: the server was too busy to begin, once more. `estimateMs` is null while nobody can say: the card is off, or a file stands before it and none came here yet, so the speed of the lines isn't known |
 | `run.place` | `position`, `inLine`, `estimateMs` | **without `seq`**, only the newest counts: each time the place changes, and when the stream opens |
 | `run.started` | `attempt`, `goesOn`, `rows`, `features` | `goesOn: false` with `attempt` > 1: it begins anew, clear what was drawn. `true`: it goes on after a pause |
-| `run.feed` | the fields of `Feed` | **without `seq`**, only the newest counts. It comes when the stream opens, when `want` changes, and every 5 s while something is missing |
+| `run.feed` | the fields of `Feed` | **without `seq`**, only the newest counts. It comes when the stream opens, when `want` changes (also to nothing), and every 5 s while something is missing |
 | `run.progress` | `phase`, `step`, `of`, `frames?` or `say?`, `eq?`, `put?`, `views?`, `points: [{ step, loss, … }]`, `pieces?: [[pass, part], …]`, `ms`, `memory`, `temperature?` | at most four a second, fewer later; a quick run that is watched can send up to 16 at once. The frame is the newest one, `points` has the values of all since the last event (thinned out when there are thousands), `views` everything that changed since then, `pieces` what was learned and let go since then. `frames`: see below |
 | `run.paused` | `why: 'late' \| 'away' \| 'visitor' \| 'time' \| 'card'`, `until` | it needs `resume` |
 | `run.done` | `run`, `result`, `notKept?: 'FULL' \| 'TOO_LARGE' \| 'DISK_FULL'` | terminal. Then `GET /runs/:id/model`, unless `notKept` says why there is none |
@@ -272,6 +276,13 @@ A piece counts as a piece only. Runs that pause count for what may be paused, an
 | waits for its first start at most | 90 min | 120 min, and 10 min while the card does something else or is off |
 | rows × features | 20,000,000 from sample sets | 200,000,000 |
 
+**Memory, all together at the worst.** The training 300 MB, above that it is ended. Short work on somebody's table (what a recipe makes of it, the pack for the card) is one more process, one at a
+time, ended at 200 MB: the largest table, 200,000 rows × 40 columns, needs 180. Up to six wait for it at most 20 s, then `BUSY`. The API itself had 372 MB at the most, measured with the windows of both
+lines full (129 MB), twelve people sending 8 MB at once and a table in preparation; quiet it has 117. So about 870 MB, and some 420 MB while one run trains and nobody sends a file.
+
+**Nobody waits for somebody else's numbers.** The longest standstill of the API, at the largest sizes that are allowed, on a full PC: 17 to 53 ms (a data set of 8 MB saved, a pack of 15 MB made, 24 MB
+kept and given out again, a model of 8 MB, a deletion). It was 573 and 753 ms when what is kept went through objects and the database.
+
 One pack or data set: 8 MB, 200,000 rows, 1,000 columns, 200 classes. JSON bodies: 1 MB and 50,000 parts. Names 80 characters. Numbers between −10¹⁵ and 10¹⁵.
 A trained model: 8 MB as JSON. What a pause keeps, the model and the rows for its scores: 24 MB. A run whose data don't have what `needs` in model.js asks for is refused before it waits.
 
@@ -308,9 +319,9 @@ when the message itself can't be read.
 | GET | `/ml-next` | without the broker: → `{ runId }` of the one whose turn it is, or `{ runId: null }` |
 | GET | `/ml-job/:runId?workerId=` | takes the run and → its pack. 410 `OVER` when it was stopped, deleted, or isn't waiting: ack and forget it |
 | GET | `/ml-piece/:runId/:pass/:part?workerId=` | a piece of a file. 200 with the pack and `X-Piece-Sum`, 204 after 10 s without one (ask again), 409 `GIVE_BACK` (send `ml-keep` with `release`), 410 `OVER`. Asking for a piece says that all before it were learned |
-| POST | `/ml-keep` | `{ runId, workerId, at: [pass, part], keep, release? }` → `{ ok: true, stop }`. Every 30 s without `release`, so that a crash costs little. With `release: true` the slot is given back. `at`: the next piece to learn, `keep` 24 MB at most |
+| POST | `/ml-keep` | `{ runId, workerId, at: [pass, part], keep, release? }` → `{ ok: true, stop }`. Every 30 s without `release`, so that a crash costs little. With `release: true` the slot is given back. `at`: the next piece to learn, `keep` 24 MB at most. Above 2 MB in the binary form, see below |
 | POST | `/ml-progress` | `{ runId, workerId, phase, step, of, frames? or say?, eq?, put?, views?, points: [{ step, … }], temperature, memory }` → `{ ok: true, stop: false, giveBack: false }`. At least every 10 s, at most four a second |
-| POST | `/ml-complete` | `{ runId, workerId, result, state, ms, temperature, memory }` → `{ ok: true }`, also when it comes twice. 410 when the run is gone |
+| POST | `/ml-complete` | `{ runId, workerId, result, state, ms, temperature, memory }` → `{ ok: true }`, also when it comes twice. 410 when the run is gone. Above 2 MB in the binary form |
 | POST | `/ml-failed` | `{ runId, workerId, code: 'MEMORY' \| 'HOT' \| 'TIMEOUT' \| 'BAD_NUMBERS' \| 'UNFIT' \| 'FAILED', message? }`. The visitor reads our sentence for the code; only with `UNFIT` they read `message`, which names no value of the data |
 | POST | `/ml-stopped` | `{ runId, workerId }`, after `stop: true` |
 
@@ -321,7 +332,9 @@ when the message itself can't be read.
 - `stop: true` is also the answer when the run was deleted meanwhile, or taken from this worker because it was silent for 45 s (the run ends as `GPU_LOST` then; one with a file goes back into the line).
 - `result`, `state`, `points` and `views` have the shapes of the browser: what core/worker.js posts and what `model.save()` of the same model gives, so that `model.load(state)` predicts in the page.
 - `frames` in a progress, when `head.look` is true: all frames since the last one, as in the event stream. This server chooses which pictures have room and makes events of them, so leave none of the words out; of the pictures 1 MB in one progress is plenty.
-- No NaN and no Infinity in JSON: null. `memory` and `memoryFree` in bytes, `temperature` in °C. A body can have 50 MB; `state` 8 MB, `result` 1 MB after thinning, one progress 256 KB, with `frames` 1 MB.
+- No NaN and no Infinity in JSON: null. `memory` and `memoryFree` in bytes, `temperature` in °C. `state` 8 MB, `result` 1 MB after thinning, one progress 256 KB, with `frames` 1 MB.
+- **Binary form** of `/ml-keep` and `/ml-complete`, `application/octet-stream`: the bytes `MLP1`, the length of the head as uint32 LE, the head (the same JSON without `keep` or `state`, UTF-8), zeros up to a multiple of
+  8 bytes, and then one gzip of the JSON of `keep` or `state`, or nothing. It goes to the disk as it is, nobody here reads it. As JSON a body of these routes can have 2 MB: reading 24 MB of it would hold up everybody for half a second.
 - When a run is over, whatever its end, the PC keeps nothing of its data.
 
 ## Where it is kept
@@ -329,11 +342,15 @@ when the message itself can't be read.
 | file | | copied every night? |
 |---|---|---|
 | `data/sid.db`, `ml_*` | whose it is, names, settings, scores, sizes | yes, so a deleted name stays in the copies for up to three days |
-| `data/ml/private.db` | rows, what a run was given, events, results, what a pause keeps, trained models | no: what is deleted is gone at once, and its room is counted once |
+| `data/ml/private.db` | recipes, names of columns, events, results | no: what is deleted is gone at once, and its room is counted once |
+| `data/ml/rows`, `inputs`, `keeps`, `states` | one file each: the rows of a data set, the numbers that came with an order, what a pause keeps, a trained model | no, as above |
 | memory | the pieces of files | |
 
-Nothing in the second file is reached except through its line in the first, where the owner stands. What happens when the process dies between the two
+What is large is a file of its own because files can be read and written beside the event loop: in a database 24 MB held up everybody for half a second. Before a file goes it is filled with zeros.
+Nothing in `data/ml` is reached except through its line in `sid.db`, where the owner stands. What happens when the process dies between the two
 is at the top of `schema.js`: afterwards nobody can open what was being deleted, and the next start or the sweep clears the rest.
+
+A deleted name of a data set or a run can also be read in `data/sid.db-wal` for a while, until SQLite writes over that place: like in the copies, it is the name only, never a column, a row or a result.
 
 ## For the owner
 
@@ -359,6 +376,7 @@ only. The view of the database in the settings doesn't open the tables of this s
 | `config.js`, `errors.js`, `index.js` | every number, the refusals, start and end |
 | `who.js`, `account.js` | account or browser; taking a guest's work along, deleting and copying an account's |
 | `schema.js`, `queries.js`, `private.js`, `store.js` | the tables and every question to them. Those of visitors have the owner in them |
+| `large.js`, `disk.js`, `../../workers/mlDisk.js` | the large files; the log of `private.db`, emptied by a thread |
 | `pack.js`, `body.js`, `input.js`, `limits.js` | the bytes, reading them, every check of what was sent, counters |
 | `thin.js`, `frames.js`, `curves.js`, `stream.js`, `pictures.js` | large results, what an event holds, the curves, the event stream, how long events stay |
 | `models.js`, `plan.js`, `helper.js` | which models there are; what an order will cost, asked of the model in a short child process |
