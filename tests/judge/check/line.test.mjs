@@ -312,6 +312,7 @@ test('the disk is full for some seconds: everybody else is answered, and afterwa
       await sleep(4000);
       const no = await stack.person().call('POST', '/runs', lasting(300));
       say(t, `a press meanwhile: ${no.http} ${no.code ?? ''}`);
+      assert.ok(no.http === 202 || (no.http === 503 && no.code === 'NOT_READY'), `${no.http} ${JSON.stringify(no)}`);     // the page knows how to go on with that
       await sleep(4000);
       fs.rmSync(full);
     });
