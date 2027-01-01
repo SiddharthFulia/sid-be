@@ -35,7 +35,7 @@ async function settled(proc) {
 /** What it goes on holding then: the highest of a twentieth of a second in which it only waits. */
 async function level(proc) {
   await settled(proc); await proc.lap({ cpuMs: 10000, wallMs: 20000 }); await new Promise((yes) => setTimeout(yes, 50))
-  const { memory, bare = 0 } = await proc.usage(); return { held: memory, bare }
+  return (await proc.usage()).memory
 }
 
 async function tryOut(v) {
@@ -55,7 +55,7 @@ async function tryOut(v) {
       if (i < 3) costs.push(how.cpuMs); all.push(how); said = out
       if (how.end !== 'exit' || how.code !== 0 || out !== '42\n-8\n') return { why: `ends with ${how.end} ${how.code ?? how.signal ?? ''}, says ${JSON.stringify(said.slice(0, 100))} ${how.stderr.slice(0, 800)} ${how.detail || ''}` }
     }
-    got = { startMs: Math.round(middle(costs)), compileMs: Math.round(made.ms), compileMemory: made.memory, walls: room.ready.walls, all, level: { held: Math.max(...levels.map((x) => x.held)), bare: Math.max(...levels.map((x) => x.bare)) } }
+    got = { startMs: Math.round(middle(costs)), compileMs: Math.round(made.ms), compileMemory: made.memory, walls: room.ready.walls, all, level: Math.max(...levels) }
     kept = (await room.built())?.subarray(32)
   } finally { await room.close() }
   // One room may count some megabytes too few or too many, for all of its programs. So three rooms are asked, and the middle one is taken: one that is
@@ -69,14 +69,14 @@ async function tryOut(v) {
       return how
     } finally { await r.close() }
   }
-  const rooms = [Math.max(...got.all.map((h) => h.whole))], bares = [Math.max(...got.all.map((h) => h.bare ?? 0))], rss = got.all.map((h) => h.rss), levels = [got.level], later = []
-  for (let i = 0; i < 2; i++) { const how = await one(); rooms.push(how.whole); bares.push(how.bare ?? 0); rss.push(how.rss); levels.push(how.level) }
+  const rooms = [Math.max(...got.all.map((h) => h.whole))], rss = got.all.map((h) => h.rss), levels = [got.level], later = []
+  for (let i = 0; i < 2; i++) { const how = await one(); rooms.push(how.whole); rss.push(how.rss); levels.push(how.level) }
   if (kept) for (let i = 0; i < 3; i++) { later.push(await one(kept)); if (!i && Math.abs(later[0].whole - middle(rooms)) < 1 << 20) break }
-  const { all, level: _, ...rest } = got, base = { held: middle(rooms), level: middle(levels.map((x) => x.held)), most: Math.max(...rooms, ...later.map((h) => h.whole)), rss: Math.max(...rss), bare: { held: middle(bares), level: middle(levels.map((x) => x.bare)) } }
-  if (later.length > 1) base.again = { held: middle(later.map((h) => h.whole)), level: middle(later.map((h) => h.level.held)), most: base.most, rss: Math.max(...later.map((h) => h.rss)), bare: { held: middle(later.map((h) => h.bare ?? 0)), level: middle(later.map((h) => h.level.bare)) } }
+  const { all, level: _, ...rest } = got, base = { held: middle(rooms), level: middle(levels), rss: Math.max(...rss) }
+  if (later.length > 1) base.again = { held: middle(later.map((h) => h.whole)), level: middle(later.map((h) => h.level)), rss: Math.max(...later.map((h) => h.rss)) }
   // These numbers move the limit of a program as well. Two that are so far apart are no measurement, and nobody should go by them.
   const far = Math.max(...rooms, ...later.map((h) => h.whole)) - Math.min(...rooms, ...later.map((h) => h.whole)); if (far > 32 << 20) return { why: `what the empty program holds differs by ${mb(far)} MB from room to room: ${rooms.map(mb).join(', ')}, built before ${later.map((h) => mb(h.whole)).join(', ')}` }
-  return { ...rest, base, rooms, bares, later: later.map((h) => h.whole) }
+  return { ...rest, base, rooms, later: later.map((h) => h.whole) }
 }
 
 // The lowest of five, in ms. The judge makes its limits by these: a slower server gives a program more time, not a worse verdict.
@@ -101,7 +101,7 @@ all: for (const l of LANGUAGES) for (const v of quick ? l.versions.filter(there)
   const got = await tryOut({ ...v, lang: l }).catch((e) => ({ why: `${e.message} ${e.detail || ''}`, wall: e.code === 'NO_ROOM' }))
   if (got.why) { bad++; say(`  ${name}: DOES NOT WORK. ${got.why}`); if (got.wall) { open = true; break all } continue }
   walls ||= got.walls; works.push(name); startMs[name] = got.startMs; compileMs[name] = got.compileMs; base[name] = got.base
-  say(`  ${name}: works, a start ${got.startMs} ms, compiled in ${got.compileMs} ms with ${Math.round(got.compileMemory / 1048576)} MB, needs ${Math.round(got.base.held / 1048576)} MB for itself, goes on with ${mb(got.base.level)} (gVisor counts ${Math.round(got.base.rss / 1048576)}); in three rooms ${got.rooms.map(mb).join(', ')}, built before ${got.later.map(mb).join(', ') || 'none'}; without gVisor's pieces ${got.bares.map(mb).join(', ')}, then ${mb(got.base.bare.level)}`)
+  say(`  ${name}: works, a start ${got.startMs} ms, compiled in ${got.compileMs} ms with ${Math.round(got.compileMemory / 1048576)} MB, needs ${Math.round(got.base.held / 1048576)} MB for itself, goes on with ${mb(got.base.level)} (gVisor counts ${Math.round(got.base.rss / 1048576)}); in three rooms ${got.rooms.map(mb).join(', ')}, built before ${got.later.map(mb).join(', ') || 'none'}`)
 }
 if (!walls || open) {
   keep({ version: 1, ready: false, why: 'The room could not be locked on this server, so no program runs.', mode, gvisor, at: new Date().toISOString() })
