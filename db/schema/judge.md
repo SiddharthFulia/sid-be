@@ -3,7 +3,11 @@
 Source: `services/judge/store.js`. A file of its own, `data/judge/judge.db`, which the API and the process `sid-be-judge`
 both open. It is not in the nightly copies: everything in it is gone after an hour, and what is deleted is overwritten
 (`secure_delete`) and leaves the log beside the file within minutes (`helpers/dbLog.js`). `runs.owner` is empty when its visitor
-deleted it: then only the address and the time are left of it, for the rest of the hour. The history of a visitor stands in `data/sid.db` and belongs to `services/algo`.
+deleted it: then only the address and the time are left of it, for the rest of the hour. The history of a visitor stands in `data/algo/algo.db` and belongs to `services/algo`.
+
+Who goes back to an older `data/sid.db` puts `judge.db`, `judge.db-wal` and `judge.db-shm` aside too, while the API and
+`sid-be-judge` are stopped: a press knows its account by number, and after going back a number can belong to somebody else.
+Nothing is lost by it, the file is made anew at the start. The steps are in `services/dbCopies/index.js`.
 
 | Table | One row per | Notes |
 |---|---|---|
