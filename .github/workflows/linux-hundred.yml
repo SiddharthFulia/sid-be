@@ -1,0 +1,80 @@
+name: Twenty people and two restarts on Linux
+
+# Runs on the kind of computer the server has. It deploys nothing and asks nobody outside. Before a release: everything here in under ten minutes.
+on:
+  push:
+    branches: ['linux-hundred*', 'linux-short*']
+
+permissions:
+  contents: read
+
+jobs:
+  short:
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - run: npm ci --no-audit --no-fund
+      - name: Twenty people with a few MB, one ordinary restart and one by force
+        run: SHORT=1 taskset -c 2,3 node tests/ml/stress/hundred.mjs
+
+  signals:
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - run: npm ci --no-audit --no-fund
+      - name: A restart that sends a signal to every process
+        run: timeout 500 node --test tests/ml/signals.test.mjs
+
+  again:
+    name: three times in a row, ${{ matrix.part }} of 4
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - run: npm ci --no-audit --no-fund
+      - name: The log of a run, the slots, the card and the pieces, again and again
+        run: |
+          wrong=0
+          for i in 1 2 3; do
+            for f in facts slots card pieces; do
+              c=0; timeout 120 node --test --test-reporter=tap tests/ml/$f.test.mjs > out.txt 2>&1 || c=$?
+              echo "$i $f: ended with $c, $(grep -E '^# (pass|fail)' out.txt | tr '\n' ' ')"
+              if [ $c != 0 ]; then wrong=1; tail -60 out.txt; fi
+            done
+          done
+          exit $wrong
+
+  folder:
+    name: folder ${{ matrix.part }}
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - run: npm ci --no-audit --no-fund
+      - name: Every test of the folder, a quarter in each job
+        run: |
+          files=$(ls tests/ml/*.test.mjs | grep -v signals | awk -v p=${{ matrix.part }} 'NR % 4 == p')
+          echo "$files"
+          timeout 500 node --test --test-concurrency=2 $files
