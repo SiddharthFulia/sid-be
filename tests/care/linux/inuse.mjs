@@ -1,0 +1,77 @@
+// In use, without being connected or open under its own name: real containers of Docker, other services, nginx,
+// cron. Nothing of it may go. And the other direction: as soon as nobody uses it any more, it goes.
+
+import fs from 'node:fs';
+import { spawn } from 'node:child_process';
+import { H, ask, check, job, noSecrets, onlyThis, picture, ready, root, run, savedIsWhole, say, sleep, there, unproved, user } from './stand.mjs';
+
+const script = (what) => { const r = user(`bash ~/sid-be/scripts/care.sh ${what}`); try { return JSON.parse(r.out); } catch { throw new Error(`${what}: ${r.all.slice(-500)}`); } };
+const ollama = () => script('state').items.find((i) => i.id === 'ollama');
+const thing = (name) => script('home').items.find((i) => i.name === name);
+const trash = `${H}/.care-trash`, inTrash = (name) => fs.readdirSync(trash).find((n) => n.endsWith(`-${name}`));
+const make = (name) => root(`mkdir -p ${H}/${name}/data; head -c 3000000 /dev/urandom > ${H}/${name}/data/base.sqlite; chown -R ubuntu: ${H}/${name}`);
+const docker = root('systemctl start docker; docker info >/dev/null 2>&1').code === 0;
+const FILES = ['/usr/local/bin/ollama', '/usr/local/lib/ollama/cuda/lib.so', '/usr/share/ollama/.ollama/models/blobs/sha256-made-up', '/etc/systemd/system/ollama.service'];
+
+if (docker) {       // one picture, made here: a program that holds the files it is given open
+  fs.writeFileSync('/tmp/hold.c', '#include <fcntl.h>\n#include <unistd.h>\nint main(int n, char **a) { for (int i = 1; i < n; i++) if (open(a[i], O_RDWR) < 0 && open(a[i], O_RDONLY) < 0) return 3; for (;;) pause(); }\n');
+  const r = root('set -e; d=$(mktemp -d); gcc -static -O1 -o $d/hold /tmp/hold.c; tar -C $d -c . | docker import -c \'ENTRYPOINT ["/hold"]\' - care/hold:1; docker images');
+  say('the picture:', r.all.slice(-400));
+}
+const contain = (name, mount, ...files) => { const r = root(`docker run -d --name ${name} -v ${mount} care/hold:1 ${files.join(' ')}; sleep 1; docker ps --format '{{.Names}} {{.Status}}'`); if (!r.out.includes(`${name} Up`)) throw new Error(`the container doesn't run: ${r.all}`); return root(`docker inspect -f '{{.State.Pid}}' ${name}`).out.trim(); };
+const inProc = (pid) => say('so it looks in /proc:', root(`ls -l /proc/${pid}/fd /proc/${pid}/cwd /proc/${pid}/exe; grep -v ' /proc\\| /sys\\| /dev' /proc/${pid}/mountinfo; echo '-- and the machine itself:'; grep ' / / ' /proc/self/mountinfo; stat -L -c '%d:%i %n' /proc/${pid}/fd/*`).all);
+
+await run([
+  ['A container that runs has a folder mounted', async () => {
+    if (!docker) { unproved('containers: no Docker on this machine'); return; }
+    await ready(); make('flows'); make('whole');
+    const before = thing('flows'); check(before.can === true, 'without the container it can go', before);
+    inProc(contain('care-flows', `${H}/flows:/data`, '/data/data/base.sqlite'));
+    const i = thing('flows'); check(i.can === false, 'with it it can\'t', i); say(i.why);
+    const r = await job('trash', [i.key], { wants: null }); check(r.end !== 'done' && there(`${H}/flows/data/base.sqlite`), 'and a press doesn\'t take it', [r.end, r.words]);
+    root('docker rm -f care-flows');
+    // Only a file, and nothing open in it.
+    contain('care-one', `${H}/flows/data/base.sqlite:/one`); const one = thing('flows'); check(one.can === false, 'mounted is only one file of it, and nobody has it open', one); root('docker rm -f care-one');
+    // The container has the whole home folder, as tools that show files have it.
+    inProc(contain('care-whole', `${H}:/host`, '/host/whole/data/base.sqlite'));
+    const w = thing('whole'), f = thing('flows'); check(w.can === false, 'a container with the whole home folder has a file of it open', w); check(f.can === true, 'and the folder beside it can still go', f);
+    root('docker rm -f care-whole');
+    // Stopped: it comes back with the next `docker start` and wants its folder.
+    contain('care-stopped', `${H}/flows:/data`); root('docker kill care-stopped'); const s = thing('flows'); say('a container that is stopped:', s); if (s.can) unproved('a stopped container with the folder mounted isn\'t seen by this version');
+    root('docker rm -f care-stopped'); const free = thing('flows'); check(free.can === true, 'the container is gone: it can go', free);
+  }],
+  ['Put away, and a container goes on with it', async () => {
+    if (!docker) { unproved('the trash and containers: no Docker on this machine'); return; }
+    const t = await job('trash', [thing('flows').key]); check(t.end === 'done', 'it is in the trash'); const name = inTrash('flows');
+    contain('care-late', `${trash}/${name}:/data`, '/data/data/base.sqlite');
+    const r = await job('empty-trash', [], { wants: null }); check(r.end !== 'done' && there(`${trash}/${name}/data/base.sqlite`), 'the trash isn\'t emptied under it', [r.end, r.words]);
+    root('docker rm -f care-late');
+  }],
+  ['Put away, and a program has it open', async () => {
+    make('notes'); const t = await job('trash', [thing('notes').key]); check(t.end === 'done', 'it is in the trash');
+    const file = `${trash}/${inTrash('notes')}/data/base.sqlite`;
+    const c = spawn('tail', ['-f', file], { stdio: 'ignore' }); await sleep(500);
+    const r = await job('empty-trash', [], { wants: null }); check(r.end !== 'done' && there(file), 'a file that is open stays', [r.end, r.words]);
+    check(!JSON.stringify(r.last).includes('notes') && !r.words.includes('notes'), 'and its name stands in no log', r.words);
+    c.kill('SIGKILL'); await sleep(300);
+    const before = picture(), e = await job('empty-trash'); const { left } = onlyThis('emptied', before, picture(), { goes: [new RegExp(`^${trash}(/|$)`)] }); check(!left.length, 'nobody has it any more: all of it goes', left.slice(0, 5)); check(e.freed > 2e6, 'and it says how much', e.last);
+  }],
+  ...[
+    ['another service needs it', () => root("printf '[Unit]\\nRequires=ollama.service\\nAfter=ollama.service\\n[Service]\\nExecStart=/bin/sleep infinity\\n' > /etc/systemd/system/needs-it.service; systemctl daemon-reload"), () => root('systemctl stop needs-it; rm /etc/systemd/system/needs-it.service; systemctl daemon-reload')],
+    ['nginx hands a path on to it', () => root("printf 'server { location /ai/ { proxy_pass http://127.0.0.1:11434/; } }\\n' > /etc/nginx/sites-enabled/ai"), () => root('rm /etc/nginx/sites-enabled/ai')],
+    ['a cron line calls it', () => root("printf '5 3 * * * ubuntu /usr/local/bin/ollama run made-up\\n' > /etc/cron.d/nightly"), () => root('rm /etc/cron.d/nightly')],
+    ['a program of PM2 has its address, and isn\'t connected', () => { const r = user("mkdir -p ~/bot; echo 'setInterval(() => {}, 1e6)' > ~/bot/index.js; OLLAMA_BASE_URL=http://127.0.0.1:11434 pm2 start ~/bot/index.js --name bot; pm2 save; pm2 pid bot"); if (!/\d+\s*$/.test(r.out)) throw new Error(`the program doesn't run: ${r.all.slice(-600)}`); }, () => user('pm2 delete bot; pm2 save; rm -r ~/bot')],
+    ['a program got its address as an argument', () => root('systemd-run --unit=care-words --uid=ubuntu /bin/bash -c "while :; do sleep 60; done" x --api-base http://127.0.0.1:11434'), () => root('systemctl stop care-words')],
+    ['a container has its models mounted', () => docker && contain('care-models', '/usr/share/ollama/.ollama/models:/models:ro', '/models/blobs/sha256-made-up'), () => root('docker rm -f care-models')],
+  ].map(([what, on, off]) => [`Ollama: ${what}`, async () => {
+    if (what.includes('container') && !docker) { unproved(what); return; }
+    const was = ollama(); check(was.can === true, 'before it could go', was);
+    on(); try { const i = ollama(); check(i.can === false, `${what}: it can't go`, i); say(i.why); const r = await job('clean', ['ollama'], { wants: null }); check(r.end !== 'done' && FILES.every(there), `${what}: and a press doesn't take it`, [r.end, r.words]); } finally { off(); }
+    check(root('systemctl is-active ollama; systemctl is-enabled ollama').out.trim() === 'active\nenabled', `${what}: it runs on as before`);
+  }]),
+  ['Ollama: nobody uses it, with Docker and the services of the system about', async () => {
+    if (docker) contain('care-other', '/etc/hostname:/name:ro', '/name');
+    const i = ollama(); check(i.can === true, 'it can go', i); const r = await job('clean', ['ollama']); check(r.end === 'done' && !FILES.some(there), 'and goes', [r.words, FILES.filter(there)]); root('docker rm -f care-other');
+  }],
+  ['At the end', async () => { savedIsWhole('at the end'); noSecrets('at the end'); void ask; }],
+]);

@@ -24,6 +24,7 @@ jobs:
       matrix:
         include:
           - { part: the machine itself, run: machine.mjs, sudo: sudo }
+          - { part: who still uses it, run: inuse.mjs, sudo: sudo }
           - { part: cleaning, run: clean.mjs, sudo: sudo }
           - { part: Ollama, run: ollama.mjs, sudo: sudo }
           - { part: home folder, run: home.mjs, sudo: sudo }
