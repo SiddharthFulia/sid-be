@@ -129,6 +129,21 @@ test('whoever pauses comes back into a line that is full', async () => {
   same([tables().q.runById.get({ id }).finishedAt, !!long.id], [null, true]);
 });
 
+test('the card: a slow line that is called gets in at the first try, and is called once', async () => {
+  const pc = worker(), me = browser(), file = madeFile({ rows: 60_000 }); await pc.beat();
+  const { id } = await me.order(order(file, { ms: 1 }, { where: 'gpu' })), lane = lanes.gpu;
+  await until('it is asked for pieces', () => lane.aheadOf(id)?.window.want().length);
+  lane.slow.set(id, Date.now());                                          // as after a turn in which it was
+  let called = 0; const { start } = lane.work;
+  lane.work.start = (run) => { const before = lane.called; start(run); if (lane.called !== before) called += 1; };
+  try {
+    feed(me, id, file, { only: (pass, part) => pass === 0 && part === 0 });
+    await until('a run is called', async () => (await pc.get('/ml-next')).data?.runId === id);
+    assert.ok(!lane.aheadOf(id).window.full()); await sleep(600);
+    same([(await pc.get(`/ml-job/${id}`)).http, called], [200, 1]);
+  } finally { lane.work.start = start; await pc.beat({ off: true }); }
+});
+
 test('the card: as many as the PC says, one of them called at a time, and a run it does not know any more begins again', async () => {
   const pc = worker(), people = [1, 2, 3].map(() => browser()), ids = [], set = { model: 'linear-regression', where: 'gpu', data: { set: 'line', rows: 200 } };
   await pc.beat();

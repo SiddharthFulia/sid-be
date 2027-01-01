@@ -17,7 +17,7 @@ export const largest = (d) => Math.min(PIECES.bytes, PIECES.rows * d * 8) + PIEC
 
 export class Window {
   constructor({ parts, passes, d, max, at = [0, 0] }) {
-    Object.assign(this, { parts, passes, d, size: largest(d), here: new Map(), coming: new Map(), since: Date.now(), begun: false, closed: false });
+    Object.assign(this, { parts, passes, d, size: largest(d), here: new Map(), coming: new Map(), kept: new Map(), since: Date.now(), begun: false, closed: false, atWork: false });
     this.next = at[0] * parts + at[1];
     this.end = parts * passes;
     this.resize(max);
@@ -52,6 +52,14 @@ export class Window {
   /** Is the next piece on its way, and did some of it come in the last seconds? */
   arriving() { const one = this.coming.get(this.next); return !!one && one.alive(); }
   ready() { return this.next >= this.end || this.here.has(this.next); }
+  /**
+   * The server itself keeps a piece waiting: at the door, while it is looked at, or until its page may ask again. That time
+   * is counted for each piece, and whoever asks whether somebody is late or slow takes it off.
+   */
+  keeps(k, until = Infinity) { this.goes(k); const one = this.kept.get(k) ?? { ms: 0 }; this.kept.set(k, Object.assign(one, { from: Date.now(), until })); }
+  goes(k) { const one = this.kept.get(k); if (one) Object.assign(one, { ms: this.ours(k), until: 0 }); }
+  /** ms of it for the next piece. */
+  ours(k = this.next) { const one = this.kept.get(k); return one ? one.ms + Math.max(0, Math.min(Date.now(), one.until) - one.from) : 0; }
   /** Nothing more has room. */
   full() { return !this.want().length; }
 
@@ -65,7 +73,8 @@ export class Window {
     return {
       one,
       put: (pack) => { if (this.coming.get(k) !== one || !this.inside(k)) return false; this.coming.delete(k); this.here.set(k, pack); this.since = Date.now(); this.changed?.(); return true; },
-      release: () => { if (this.coming.get(k) === one) this.coming.delete(k); },
+      /** Gives true when it was still its own. */
+      release: () => { if (this.coming.get(k) !== one) return false; this.coming.delete(k); this.goes(k); return true; },
     };
   }
   /** The next piece, out of the window, or null. */
@@ -73,11 +82,12 @@ export class Window {
     const pack = this.here.get(this.next);
     if (!pack) return null;
     this.here.delete(this.next);
-    const at = this.pair(this.next);
+    const at = this.pair(this.next), ours = this.ours();
+    this.kept.delete(this.next);
     this.next += 1;
     this.since = Date.now();
     this.changed?.();
-    return { pass: at[0], part: at[1], pack };
+    return { pass: at[0], part: at[1], pack, ours };
   }
   /** What was taken was not learned after all: it will be needed again. */
   back([pass, part]) {
@@ -87,12 +97,13 @@ export class Window {
     this.since = Date.now();
     for (const key of [...this.here.keys()]) if (!this.inside(key)) this.here.delete(key);
     for (const [key, one] of [...this.coming]) if (!this.inside(key)) this.drop(key, one);
+    for (const key of [...this.kept.keys()]) if (!this.coming.has(key)) this.kept.delete(key);
     this.changed?.();
   }
   close() {
     this.closed = true;
     all.delete(this);
-    this.here.clear();
+    this.here.clear(); this.kept.clear();
     for (const [k, one] of [...this.coming]) this.drop(k, one);
     this.changed = null;
   }

@@ -45,12 +45,12 @@ export function close(run, { status, code = null, note: why = null, early = null
 export class Job {
   /** lane: line.js. window: of a run with a file. adopted: the PC goes on with it while this server was restarted. numbers: SERVER or CARD. hand: { stop(), pause(), kill() } of whoever does the work. */
   constructor(lane, run, numbers, window = null, { adopted = false } = {}) {
-    Object.assign(this, { lane, run, numbers, window, hand: null, ended: false, leaving: null, stopping: false, asking: null, waitingSince: null, waited: 0, learned: [], given: null });
+    Object.assign(this, { lane, run, numbers, window, hand: null, ended: false, leaving: null, stopping: false, asking: null, waitingSince: null, waited: 0, byUs: 0, learned: [], given: null });
     Object.assign(this, { before: run.ms, since: Date.now(), diary: new Diary(run.id), curves: new Curves(), written: 0, feedAt: 0, fresh: 0, took: 0, lates: run.late });
     Object.assign(this, { memory: run.memory, temperature: run.temperature, step: run.step, goesOn: run.kind === 'file' && run.pass + run.part > 0 });
     this.log = new Log(this.diary);
     if (this.goesOn || adopted || run.attempt > 1) this.remember(this.goesOn || adopted);
-    if (window) { window.changed = () => this.moved(); window.resize(PIECES.windowBytes); }
+    if (window) { window.changed = () => this.moved(); window.atWork = true; window.resize(PIECES.windowBytes); }
   }
   get file() { return this.run.kind === 'file'; }
   /** At work so far, in ms. */
@@ -98,7 +98,7 @@ export class Job {
     if (!this.leaving && this.sliceIsOver()) this.leaving = 'slice';
     if (this.leaving) return Promise.resolve(null);
     const now = this.window.next === k ? this.window.take() : null;
-    if (now) { this.came(); return Promise.resolve(this.hold(k, now.pack)); }
+    if (now) { this.came(now.ours); return Promise.resolve(this.hold(k, now.pack)); }
     this.waitingSince ??= Date.now();
     return new Promise((resolve) => {
       const timer = Number.isFinite(ms) ? setTimeout(() => answer(undefined), ms) : null;
@@ -118,15 +118,21 @@ export class Job {
     if (this.fresh >= PIECES.forgiven) this.lates = 0;
     this.last = undefined;
   }
-  came() { if (this.waitingSince) this.waited += Date.now() - this.waitingSince; this.waitingSince = null; }
+  /** ours: what the server itself kept this piece waiting. That is not the fault of the line. */
+  came(ours) {
+    if (this.waitingSince) { const waits = Date.now() - this.waitingSince, kept = Math.min(waits, ours); this.waited += waits - kept; this.byUs += kept; }
+    this.waitingSince = null;
+  }
+  /** How long the next piece has kept this slot waiting by now, without what the server took of it. */
+  waits(now) { return this.waitingSince ? Math.max(0, now - this.waitingSince - this.window.ours()) : 0; }
   /**
    * A line that is slower than the training: the slot waits more than it works. Then somebody else has it while the next pieces
    * come, and this run goes on as soon as its window is full. What it has sent stays, and it keeps its turn. The next times it
    * is known already: then the slot is given back as soon as the window is empty.
    */
   isSlow(now) {
-    const waits = now - this.waitingSince, waited = this.waited + waits, known = this.lane.slow.has(this.run.id);
-    return (known ? waits > PIECES.slowMs / 10 : waited > PIECES.slowMs && waited > (now - this.since) / 2) && this.lane.rest(this.run) > PIECES.slowMs && this.lane.othersReady();
+    const waits = this.waits(now), waited = this.waited + waits, kept = this.byUs + now - this.waitingSince - waits, known = this.lane.slow.has(this.run.id);
+    return (known ? waits > PIECES.slowMs / 10 : waited > PIECES.slowMs && waited > (now - this.since - kept) / 2) && this.lane.rest(this.run) > PIECES.slowMs && this.lane.othersReady();
   }
   /** Something came into the window or went out of it. */
   moved() {
@@ -134,14 +140,14 @@ export class Job {
     const answer = this.asking;
     if (answer && this.window.here.has(this.window.next)) {
       this.asking = null;                                                // first: taking a piece calls this again
-      const { pass, part, pack } = this.window.take();
-      this.came();
+      const { pass, part, pack, ours } = this.window.take();
+      this.came(ours);
       answer(this.hold(this.window.number(pass, part), pack));
     }
     clearImmediate(this.soon);
     this.soon = setImmediate(() => this.feed());
   }
-  shownFeed() { return this.window && !this.window.closed ? { ...this.window.shown(), until: this.waitingSince ? this.waitingSince + PIECES.lateMs : null } : null; }
+  shownFeed() { return this.window && !this.window.closed ? { ...this.window.shown(), until: this.waitingSince ? this.waitingSince + Math.round(this.window.ours()) + PIECES.lateMs : null } : null; }
   /** Said when the wish changes, and again every few seconds while something is missing. */
   feed() {
     if (this.ended || !this.window || this.window.closed) return;
@@ -160,7 +166,7 @@ export class Job {
     if (this.file) {
       if (this.window.want().length && now - this.feedAt > PIECES.feedMs) this.feed();
       if (this.waitingSince && !this.leaving) {
-        const waits = now - this.waitingSince, comes = this.window.arriving();
+        const waits = this.waits(now), comes = this.window.arriving();
         // While a piece is visibly arriving and nobody else could go, there is nothing to win by letting go.
         if (waits > PIECES.lateMs && !comes) this.leave('late');
         else if (waits > PIECES.awayMs && !comes && quietFor(this.run.id, this.since) > PIECES.awayMs) this.leave('away');
@@ -234,7 +240,7 @@ export class Job {
       q.again.run({ id, at: back || aside ? this.run.queuedAt : at, late, attempt: back ? this.run.attempt : 0, pauses: back ? 0 : 1 });
       this.lane.free(this, null, { turn: back || aside });               // before it is asked where it stands now: what is at work counts
       note(this.diary, 'run.queued', { ...this.lane.placeOf(id), where: this.lane.name, why: said });
-      if (this.window) { this.window.changed = null; if (!aside) this.window.resize(PIECES.aheadBytes); this.window.back([this.run.pass, this.run.part]); this.lane.hand(id, this.window); }
+      if (this.window) { this.window.changed = null; this.window.atWork = false; if (!aside) this.window.resize(PIECES.aheadBytes); this.window.back([this.run.pass, this.run.part]); this.lane.hand(id, this.window); }
       return;
     }
     this.lane.free(this);

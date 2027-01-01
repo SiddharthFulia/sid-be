@@ -20,10 +20,10 @@ export function sizeFor(req, most) {
   return isPacked(req) ? most : said;
 }
 
-/** most: what sizeFor() gave. one (optional): gets alive() and end(error), for whoever gave this body a place. */
+/** most: what sizeFor() gave. one (optional): gets alive(), end(error) and came, the bytes so far, for whoever gave this body a place. */
 export function readBody(req, most, { one = {}, endMs = PIECES.endMs } = {}) {
   return new Promise((resolve, reject) => {
-    const packed = isPacked(req), from = packed ? req.pipe(zlib.createGunzip()) : req, into = Buffer.allocUnsafeSlow(most), begun = Date.now();
+    const packed = isPacked(req), from = packed ? req.pipe(zlib.createGunzip({ chunkSize: 128 * 1024 })) : req, into = Buffer.allocUnsafeSlow(most), begun = Date.now(), said = Number(req.headers['content-length']) || Infinity;
     let size = 0, came = 0, over = false; const last = { bytes: 0, at: begun };
     const done = (err) => {
       if (over) return;
@@ -35,13 +35,15 @@ export function readBody(req, most, { one = {}, endMs = PIECES.endMs } = {}) {
       if (err) reject(err); else resolve(size > most * 0.9 ? into.subarray(0, size) : Buffer.from(into.subarray(0, size)));
     };
     const cut = () => { if (!req.readableEnded) done(new MlError(400, 'VALIDATION', 'The request broke off on its way.')); };      // unpacking may end after the request
-    const count = (chunk) => { came += chunk.length; if (came > most) done(tooLarge(most)); };
+    const count = (chunk) => { came += chunk.length; one.came = came; if (came > most) done(tooLarge(most)); };
     const take = (chunk) => { if (size + chunk.length > most) { done(tooLarge(most)); return; } chunk.copy(into, size); size += chunk.length; };
     const finish = () => done();
     // Somebody slow is allowed, somebody silent is not.
     const timer = setInterval(() => {
+      if (came >= said) return undefined;                               // all of it is here, and only the unpacking takes its time
       const now = Date.now();
       if (now - begun > endMs) return done(SLOW());
+      if (from.writableNeedDrain) { Object.assign(last, { bytes: came, at: now }); return undefined; }      // it waits for the unpacking, not the other way round
       if (now - last.at < PIECES.stillMs) return undefined;
       if (came - last.bytes < PIECES.stillBytes) return done(SLOW());
       Object.assign(last, { bytes: came, at: now });
