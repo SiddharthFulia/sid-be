@@ -44,3 +44,17 @@ jobs:
         if: failure()
         run: |
           for f in /tmp/check/*/log-*.txt; do [ -f "$f" ] || continue; echo "== $f"; tail -n 120 "$f" | cut -c1-260; done
+
+  # Not red or green: how late the API is with so many answers and films at once. Two cores, as the server has.
+  quick:
+    name: How quick the API stays
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - run: sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ffmpeg > /dev/null
+      - run: npm ci --no-audit --no-fund
+      - run: taskset -c 0,1 node tests/queues/measure.mjs 12 answers 0 3 10 films 0 1 2 4
