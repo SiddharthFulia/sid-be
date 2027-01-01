@@ -111,6 +111,9 @@ export const claim = step((queue, key, worker = null) => {
   return { claim: mine ? 'yours' : 'taken', attempt: got.attempt, until: got.until };
 });
 
+/** What this worker has by its name, the oldest first. */
+export const heldBy = (queue, worker) => (ask("SELECT key FROM messages WHERE queue = ? AND state = 'processing' AND worker = ? AND until >= ? ORDER BY started_at")?.all(queue, worker, Date.now()) ?? []).map((m) => m.key);
+
 /** May this attempt still say something? An older program names none: it counts as long as nobody has claimed the message by name. */
 const counts = (m, attempt) => (attempt === null ? m.worker === null : m.attempt === attempt);
 

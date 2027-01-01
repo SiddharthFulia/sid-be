@@ -60,9 +60,8 @@ export function addInflightJob(jobData) {
   insertStmt.run(jobToRow(job));
   return job;
 }
-export async function getInflightJob(videoId) {
-  return rowToJob(selectStmt.get(videoId));
-}
+export const getJobNow = (videoId) => rowToJob(selectStmt.get(videoId));
+export const getInflightJob = async (videoId) => getJobNow(videoId);
 
 /** At once, for what has to be one step with something else. */
 export function updateJobNow(videoId, patch) {

@@ -4,10 +4,10 @@ import {
   recordWorkerHeartbeat,
 } from '../../services/aiVideo/jobStore.js';
 import {
-  getInflightJob, updateJobNow, removeInflightNow, nextQueuedNow,
+  getInflightJob, getJobNow, updateJobNow, removeInflightNow, nextQueuedNow,
 } from '../../services/aiVideo/storage.js';
 import { LANES, laneOf } from '../../services/queues/lanes.js';
-import { alive, claim, giveBack, settle } from '../../services/queues/messages.js';
+import { alive, claim, giveBack, heldBy, settle } from '../../services/queues/messages.js';
 import { onGivenUp } from '../../services/queues/send.js';
 
 const VALID_ROLES = new Set(['worker', 'local']);
@@ -95,6 +95,20 @@ export const postRegister = async (req, res) => {
   return success(res, status);
 };
 
+/**
+ * A film that is this worker's by its name, and that it doesn't have: the answer was lost on the way, or it ended in the middle.
+ * Only the worker can know that. `has` names every film it has, at work or made and not sent yet. An older one doesn't say it, and gets none again.
+ */
+function heldFilm(name, has) {
+  if (!name || typeof has !== 'string') return null;
+  const made = new Set(has.split(',').map((id) => id.trim()));
+  for (const id of heldBy('video', name)) {
+    const job = !made.has(id) && getJobNow(id), mine = job && claim('video', id, name);
+    if (mine && mine.claim !== 'drop') return { job, mine };
+  }
+  return null;
+}
+
 export const getNextJob = async (req, res) => {
   if (!checkAuth(req)) return error(res, 'Invalid worker token', 401);
 
@@ -104,11 +118,11 @@ export const getNextJob = async (req, res) => {
 
   // An older worker doesn't say by what name it claims (`worker`), and then doesn't name its attempt either.
   const name = NAME.test(req.query.worker ?? '') ? req.query.worker : null;
-  const job = nextQueuedNow(role), mine = job && claim('video', job.videoId, name);
+  const held = heldFilm(name, req.query.has), job = held?.job ?? nextQueuedNow(role), mine = held?.mine ?? (job && claim('video', job.videoId, name));
   if (!job || mine === null || mine?.claim === 'drop') return success(res, null);
-  updateJobNow(job.videoId, { status: 'processing', startedAt: new Date().toISOString(), workerId, attemptCount: (job.attemptCount || 0) + 1 });
+  if (!held) updateJobNow(job.videoId, { status: 'processing', startedAt: new Date().toISOString(), workerId, attemptCount: (job.attemptCount || 0) + 1 });
 
-  logger.info(`Dispatched ${job.videoId} → ${workerId} (${role})`);
+  logger.info(`Dispatched ${job.videoId} → ${workerId} (${role})${held ? ' once more, it has it already' : ''}`);
   return success(res, {
     jobId: job.videoId,
     ...(mine && { attempt: mine.attempt }),
