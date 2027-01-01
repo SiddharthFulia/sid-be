@@ -142,6 +142,8 @@ export function kinds(S) {
       async order(v) { const d = await v.say('POST', '/api/image-enhance', { engine: 'cloud', type: 'fast', prompt: `make it warmer ${v.mark}`, dataUrl: PICTURE }); return { id: d.imageId ?? d.jobId ?? d.id }; },
       look: row((o) => `/api/image-enhance/status/${o.id}`),
       times: (o, v) => S.outside.count('drawing', v.mark), asked: (o, v) => S.outside.asked('drawing', v.mark),
+      // The answer was out and the kill came before it could stand in a file (scene `paid`): nobody can ask for that one again.
+      hair: (o, v) => { const s = S.outside.list.find((x) => x.what === 'drawing' && x.whole && x.marks.includes(v.mark)); return !!s && S.restarts.some((r) => r.killed && r.killed - s.done > -50 && r.killed - s.done < 150); },
     },
     cobalt: {
       where: 'API',

@@ -86,7 +86,7 @@ export function bookOf(S, { rand = Math.random, tag = seed } = {}) {
         await sleep(300);
       }
       for (const o of orders) if (o.state === 'open') { o.state = 'hangs'; o.say = `still "${o.at ?? 'open'}"`; }
-      for (const o of orders) if (o.id !== undefined && S.kinds[o.kind].times) { try { o.times = S.kinds[o.kind].times(o.what, o.v); o.asked = S.kinds[o.kind].asked?.(o.what, o.v); } catch { /* no list of it */ } }
+      for (const o of orders) if (o.id !== undefined && S.kinds[o.kind].times) { try { o.times = S.kinds[o.kind].times(o.what, o.v); o.asked = S.kinds[o.kind].asked?.(o.what, o.v); o.hair = o.times === 2 && S.kinds[o.kind].hair?.(o.what, o.v); } catch { /* no list of it */ } }
     },
     async close() { on = false; await follow; for (const o of orders) await o.what?.close?.().catch(() => {}); },
   };
@@ -123,9 +123,9 @@ function tableOf(orders, how) {
 const EVERY = [];
 function totals() {
   const v = EVERY.map((o) => verdict(o)), n = (...w) => v.filter((x) => w.includes(x)).length;
-  return `In all ${v.length} orders: ${n('once')} done once, ${n('twice')} twice, ${n('lost', 'half a result')} lost, ${n('hangs for ever')} hanging, ${n('told')} told honestly that it did not work out, ${n('machine words')} told in words nobody understands, ${n('line broke', 'line broke in a normal restart')} whose line broke before the answer${n('broken test') ? `, ${n('broken test')} where the test itself failed` : ''}`;
+  return `In all ${v.length} orders: ${n('once')} done once, ${n('twice')} twice${EVERY.some((o) => o.hair) ? ` (${EVERY.filter((o) => o.hair).length} of them killed less than 0.15 s after the paid answer was out)` : ''}, ${n('lost', 'half a result')} lost, ${n('hangs for ever')} hanging, ${n('told')} told honestly that it did not work out, ${n('machine words')} told in words nobody understands, ${n('line broke', 'line broke in a normal restart')} whose line broke before the answer${n('broken test') ? `, ${n('broken test')} where the test itself failed` : ''}`;
 }
-const faults = (orders) => orders.filter((o) => RED.includes(verdict(o)) || verdict(o) === 'twice');
+const faults = (orders) => orders.filter((o) => RED.includes(verdict(o)) || (verdict(o) === 'twice' && !o.hair));
 const tellFault = (o) => `  ${o.kind} ${o.v.mark}: ${verdict(o)}${o.times > 1 ? ` (${o.times} times)` : o.asked > 3 ? ` (asked for ${o.asked} times)` : ''}${o.wrong ? `, ${o.wrong}` : ''}${o.say ? `, the visitor reads "${o.say.slice(0, 110).replace(/\s+/g, ' ')}"` : ''}, ordered at ${((o.from - born) / 1000).toFixed(1)} s`;
 
 // ── One round without a restart: does everything work, and how long does it take? ──

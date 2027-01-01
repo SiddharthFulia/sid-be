@@ -42,13 +42,13 @@ export async function startOutside({ port = 0, clips, slow = 1 }) {
     const marks = [...new Set([...words.matchAll(MARK), ...url.href.matchAll(MARK)].map(([m]) => m))];
     const seen = { at: Date.now(), app: req.headers['x-app'], what: url.host, path: url.pathname, marks, bytes: body.length, whole: false };
     list.push(seen);
-    const json = async (after, data, status = 200) => { await sleep(after * slow); if (res.destroyed) return; seen.whole = true; res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(data)); };
+    const json = async (after, data, status = 200) => { await sleep(after * slow); if (res.destroyed) return; seen.whole = true; seen.done = Date.now(); res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(data)); };
     /** A file the way a line of a few megabytes a second brings it. */
     const file = async (bytes, ms = 900) => {
       res.writeHead(200, { 'content-type': typeOf(bytes), 'content-length': bytes.length });
       const size = Math.max(1, Math.ceil(bytes.length / 20));
       for (let at = 0; at < bytes.length && !res.destroyed; at += size) { res.write(bytes.subarray(at, at + size)); await sleep((ms * slow) / 20); }
-      if (!res.destroyed) { seen.whole = true; res.end(); }
+      if (!res.destroyed) { seen.whole = true; seen.done = Date.now(); res.end(); }
     };
     try {
       if (url.host === 'res.cloudinary.com' || url.host === 'files.test') {

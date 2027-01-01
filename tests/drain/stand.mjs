@@ -125,6 +125,7 @@ export async function startStand({ port, name = `run-${process.pid}`, say = () =
       for (const end = Date.now() + 3000; !fs.existsSync(done) && Date.now() < end;) await sleep(20);
       entry.saved = Date.now() - from - entry.waited;
     }
+    if (how === 'crash' || how === 'force' || force?.now) entry.killed = Date.now();
     if (how === 'crash') S.hands.crash(only);
     else if (how === 'deploy' && S.hands.deploy) await S.hands.deploy();
     else await S.hands.restart({ force: how === 'force' || !!force?.now, only });

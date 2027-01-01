@@ -195,6 +195,30 @@ export const scenes = {
   },
 
   /**
+   * A picture costs money the moment its answer is out. The API is killed so many ms after that: from when on is it kept,
+   * and how wide is the moment in which it has to be painted a second time? 150 ms are the most.
+   */
+  async paid(S, t) {
+    const wrong = [], rows = [];
+    for (const after of [0, 20, 50, 150, 300, 600]) {
+      const b = t.book(`pd${after}x`), o = b.give('drawing');
+      S.calm();
+      let seen = null;
+      for (const end = Date.now() + 30_000; !seen && Date.now() < end; await sleep(1)) seen = S.outside.list.find((s) => s.what === 'drawing' && s.whole && s.marks.includes(o.v.mark));
+      if (!seen) { wrong.push(`  ${after} ms: the picture was never painted`); await b.close(); continue; }
+      while (Date.now() < seen.done + after) await sleep(1);
+      const late = Date.now() - seen.done;
+      await S.restart('crash', { only: ['sid-be'] });
+      await b.settle(60_000, t.say); await b.close();
+      const n = S.outside.count('drawing', o.v.mark), v = t.verdict(o);
+      rows.push(`${late} ms: ${n === 1 ? 'painted once' : `painted ${n} times`}`);
+      if ((n !== 1 && late >= 150) || n > 2 || n < 1 || !['once', 'twice'].includes(v)) wrong.push(`${t.tellFault(o)}, killed ${late} ms after the answer was out`);
+    }
+    t.say(`  the API killed so long after the answer was out: ${rows.join(' | ')}`);
+    return wrong;
+  },
+
+  /**
    * The owner has the log of a job open on the Server tab while the API restarts, and presses buttons for the PC all the
    * while; the PC has its long question open. The log has to end in order, come back by itself and go on without a gap
    * and without a line twice. An order has to reach the PC once, or the log of the press says that nothing was done there.
@@ -243,7 +267,7 @@ export const scenes = {
       })();
 
       // The PC, with the waits of remote.py: 1.2 to 1.8 s in the first minute without an answer, at once after a quiet one.
-      const pc = fakePc(S.base, S.token), had = [], line = { heard: 0, answers: [], gone: 0, longest: 0, pause: false };
+      const pc = fakePc(S.base, S.token), had = [], held = [], line = { heard: 0, answers: [], gone: 0, longest: 0, pause: false };
       let off = null;
       const listening = (async () => {
         for (let tries = 0; on;) {
@@ -255,7 +279,11 @@ export const scenes = {
             const a = await pc.ask({ signal: off.signal });
             if (a.status !== 200) throw new Error(`${a.status} ${a.code}`);
             if (a.orders?.length) taken();
-            for (const o of a.orders ?? []) { had.push(o); await pc.step(o, 'asked').catch(() => {}); await pc.step(o, 'done').catch(() => {}); }
+            for (const o of a.orders ?? []) {
+              had.push(o);
+              if (o.mode === 'force') { held.push(o); continue; }      // this one it only speaks about when the server is back
+              await pc.step(o, 'asked').catch(() => {}); await pc.step(o, 'done').catch(() => {});
+            }
             if (a.orders?.length) tries = 0; else if (Date.now() - from < 5000) { line.gone ||= Date.now(); await sleep(2000 * 2 ** Math.min(tries++, 3)); } else tries = 0;
           } catch (err) { if (!on) return; if (line.pause) continue; clearTimeout(soon); line.answers.push(err.message.slice(0, 40)); line.gone ||= from; await sleep(1200 + 600 * Math.random()); } finally { clearTimeout(soon); }
         }
@@ -281,11 +309,19 @@ export const scenes = {
       // Whether the server answers an ordinary call, every 50 ms, each on a line of its own.
       const door = { longest: 0, good: Date.now() }, knock = setInterval(async () => { try { const r = await fetch(`${S.base}/api/health`, { headers: { connection: 'close' }, signal: AbortSignal.timeout(3000) }); await r.arrayBuffer(); if (r.ok) { const now = Date.now(); door.longest = Math.max(door.longest, now - door.good); door.good = now; } } catch { /* away */ } }, 50);
       await sleep(1200);
+      // One order is at the PC, and the PC has not said a word about it yet when the server ends.
+      const quiet = { program: 'learning', do: 'restart', mode: 'force' };
+      presses.push(quiet);
+      try { const r = await owner.ask('POST', '/api/admin/care/pc', quiet, { headers: { ...vault.headers, 'x-care-key': key }, ms: 8000 }); Object.assign(quiet, { http: r.http, code: r.code, job: r.data?.job?.id ?? r.data?.job }); } catch (err) { Object.assign(quiet, { http: 0, cut: err.message }); }
+      for (const end = Date.now() + 1000; !held.length && Date.now() < end;) await sleep(10);
+      if (!held.length) wrong.push(`  ${how}: no order was at the PC when the server ended, so this proved little (${quiet.http} ${quiet.code ?? ''})`);
       // Its line has just broken and it waits for a moment: what is pressed now has not gone out when the server ends.
       line.pause = true; off?.abort(); await sleep(700);
       const restart = S.restart(how, { hold: 8000 });
       await sleep(300); line.pause = false;
       await restart;
+      // Now it has done it and says so, to a server that knows nothing of it any more.
+      for (const o of held) for (const step of ['asked', 'stopped', 'started', 'done']) for (let tries = 0; tries < 10; tries += 1) { const r = await pc.step(o, step).catch(() => null); if (r?.status === true) break; await sleep(500); }
       await pressing;
       await sleep(6500);                                  // the PC may be in its longest pause
       clearInterval(writer); clearInterval(knock);
@@ -312,6 +348,7 @@ export const scenes = {
         const log = await owner.ask('GET', `/api/admin/care/jobs/${p.job}/events?after=0`, undefined, { ...vault, ms: 10_000 }).catch((err) => ({ text: err.message })), last = [...(log.text ?? '').matchAll(/^data: (.*)$/gm)].map((m) => JSON.parse(m[1])).findLast((l) => l.end);
         if (!last) { wrong.push(`  ${what}: its log never ends: ${(log.text ?? '').slice(-120)}`); continue; }
         const nothing = /nothing (was|has been) done/i.test(last.say);
+        if (p === quiet) t.say(`  ${how}: the order that was just at the PC: it got it ${n} times, the log ends with ${last.end}: "${last.say}"`);
         if (last.end === 'done' && n === 1) sum.once += 1;
         else if (!n && nothing) sum['told that nothing was done'] += 1;
         // Written down before the answer goes out, and that can still be lost on its way: then the PC got it once or not at all.

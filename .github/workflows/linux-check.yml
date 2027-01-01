@@ -30,7 +30,7 @@ jobs:
           - { name: Restarts by force 1,       run: 'stress.mjs --normal 0 --force 17 --scenes none --seed linux-f1' }
           - { name: Restarts by force 2,       run: 'stress.mjs --normal 0 --force 17 --scenes none --seed linux-f2' }
           - { name: Restarts by force 3,       run: 'stress.mjs --normal 0 --force 17 --scenes none --seed linux-f3' }
-          - { name: Twice and then by force,   run: 'stress.mjs --normal 0 --force 0 --scenes twice,forced --seed linux-s1' }
+          - { name: Twice and then by force,   run: 'stress.mjs --normal 0 --force 0 --scenes twice,forced,paid --seed linux-s1' }
           - { name: No broker and no room,     run: 'stress.mjs --normal 0 --force 0 --scenes quiet,broker,disk --seed linux-s2' }
           - { name: A bad job and a deploy,    run: 'stress.mjs --normal 0 --force 0 --scenes poison,half,deploy --seed linux-s3' }
           - { name: The owner looks on,        run: 'stress.mjs --normal 0 --force 0 --scenes watched,pc --only video,picture,lipsync,audio,mesh,download --seed linux-s5' }
