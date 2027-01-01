@@ -163,6 +163,7 @@ test('deploy: what was stopped on purpose stays stopped, and old leftovers are n
   fs.writeFileSync(b.at('/pm2.json'), JSON.stringify(b.programs().map((p) => (p.name === 'sid-be-editor' ? { ...p, status: 'stopped', pid: 0, revision: good } : { ...p, revision: good }))));
   b.put(`${b.app}/data/care/deploying`, `${older}\n`);
   b.put(`${b.app}/data/care/before/old/index.js`, 'old');
+  b.put('/busy');                                                              // one answer that doesn't come proves nothing
   push({ 'behaviour.txt': 'dead' });
   const job = await b.job('deploy');
   assert.equal(job.code, 'WENT_BACK', JSON.stringify(job.lines));
