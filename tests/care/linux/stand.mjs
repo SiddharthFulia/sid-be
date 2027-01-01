@@ -81,7 +81,8 @@ export const look = () => ask('GET', '/admin/care', { ms: 60_000 });
 /** Logged in and unlocked. The key doesn't outlive a restart of the API, so this is asked before each step. */
 export async function ready() {
   if (!login) await logIn();
-  const now = await look();
+  let now = await look();
+  for (let i = 0; i < 20 && now.status === 0; i += 1) { await sleep(500); now = await look(); }      // it may be restarting just now
   if (now.status !== 200) throw new Error(`GET /admin/care: ${now.status} ${short(now.text)}`);
   if (key && now.data.open) return now.data;
   const r = await openCare();
