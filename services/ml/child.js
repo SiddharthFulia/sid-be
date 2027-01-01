@@ -18,7 +18,7 @@ const may = () => {
   const read = ['services/ml', 'services/editor/config.js', 'helpers/refuse.js', 'workers/mlRun.js', 'workers/mlWatch.js', 'package.json'].map((f) => path.join(HOME, f));
   return [flag, '--allow-worker', ...[...read, ...(TEST_MODELS ? [TEST_MODELS] : [])].map((f) => `--allow-fs-read=${fs.existsSync(f) && fs.statSync(f).isDirectory() ? path.join(f, '*') : f}`)];
 };
-const FLAGS = [`--max-old-space-size=${SERVER.heapMb}`, '--max-semi-space-size=8', '--disallow-code-generation-from-strings', '--no-warnings', ...may()];
+const MAY = ['--max-semi-space-size=8', '--disallow-code-generation-from-strings', '--no-warnings', ...may()];
 /** The end of a child, after its last words: on a busy computer 'exit' can come before the messages that were sent first. then(code, signal) */
 export function whenOver(child, then) {
   child.once('exit', (code, signal) => {
@@ -28,11 +28,12 @@ export function whenOver(child, then) {
     if (child.connected) child.once('disconnect', tell); else tell();
   });
 }
-/** A fresh process that waits for its order. */
-export function startChild() {
+/** A fresh process that waits for its order. heapMb: of its objects; all of its memory is watched from inside (workers/mlWatch.js). */
+export function startChild(heapMb = SERVER.heapMb) {
+  const flags = [`--max-old-space-size=${heapMb}`, ...MAY];
   const env = { NODE_ENV: process.env.NODE_ENV ?? '', ML_SERVER_PID: String(process.pid), ...(process.env.SystemRoot && { SystemRoot: process.env.SystemRoot }), ...(TEST_MODELS && { ML_TEST_MODELS: TEST_MODELS }), ...(!GIVES_WAY && { ML_GIVES_WAY: 'no' }) };
   // Through `nice`, so that every thread of it has the lowest priority from its first moment.
-  const child = fork(RUN, [], { execPath: NICE ?? process.execPath, execArgv: NICE ? ['-n', '19', process.execPath, ...FLAGS] : FLAGS, env, serialization: 'advanced', stdio: ['ignore', 'ignore', 'pipe', 'ipc'], cwd: HOME, windowsHide: true });
+  const child = fork(RUN, [], { execPath: NICE ?? process.execPath, execArgv: NICE ? ['-n', '19', process.execPath, ...flags] : flags, env, serialization: 'advanced', stdio: ['ignore', 'ignore', 'pipe', 'ipc'], cwd: HOME, windowsHide: true });
   if (!NICE && GIVES_WAY) try { os.setPriority(child.pid, os.constants.priority.PRIORITY_LOW); } catch { /* then as it is */ }
   return child;
 }

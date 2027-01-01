@@ -106,10 +106,9 @@ export const putPiece = answer(async (req, res, who) => {
 
 // ── Models ──────────────────────────────────────────────────────
 
-const raw = (res, body) => { res.setHeader('Content-Type', 'application/json; charset=utf-8'); return res.end(Buffer.concat([Buffer.from('{"status":true,"message":"ok","data":'), body, Buffer.from('}')])); };
-export const getRunModel = answer((req, res, who) => raw(res, runs.modelOfRun(who, runId(req))));
+export const getRunModel = answer((req, res, who) => runs.modelOfRun(who, runId(req), res));
 export const getModels = answer((req, res, who) => ok(res, runs.models(who, req.query)));
-export const getModel = answer((req, res, who) => raw(res, runs.model(who, modelId(req))));
+export const getModel = answer((req, res, who) => runs.model(who, modelId(req), res));
 export const patchModel = small((req, res, who, body) => ok(res, { model: runs.nameModel(who, modelId(req), named(body.name)) }));
 export const deleteModel = answer((req, res, who) => { runs.removeModel(who, modelId(req)); return ok(res, { deleted: true }); });
 
@@ -117,11 +116,11 @@ export const deleteModel = answer((req, res, who) => { runs.removeModel(who, mod
 
 export const postDataset = answer(async (req, res, who) => {
   if (!isPack(req)) throw invalid('pack', 'A data set is sent as a pack.');
-  return ok(res, { dataset: datasets.add(who, await bytes(req, datasets.MOST)) }, 201);
+  return ok(res, { dataset: await datasets.add(who, await bytes(req, datasets.MOST)) }, 201);
 });
 export const getDatasets = answer((req, res, who) => ok(res, datasets.list(who, req.query)));
 export const getDataset = answer((req, res, who) => ok(res, { dataset: datasets.one(who, dataId(req)) }));
-export const getRows = answer((req, res, who) => { const body = datasets.rows(who, dataId(req)); res.setHeader('Content-Type', 'application/octet-stream'); return res.end(body); });
+export const getRows = answer((req, res, who) => { res.setHeader('Content-Type', 'application/octet-stream'); return datasets.rows(who, dataId(req), res); });
 export const patchDataset = small((req, res, who, body) => ok(res, { dataset: datasets.change(who, dataId(req), body) }));
 export const deleteDataset = answer((req, res, who) => ok(res, { deleted: true, ...datasets.remove(who, dataId(req)) }));
 

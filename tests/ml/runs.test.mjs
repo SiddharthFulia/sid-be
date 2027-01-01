@@ -2,7 +2,7 @@
 // are those of the same training in the browser.
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { browser, bytes, close, lanes, listen, log, sleep, tables, until, unpack } from './stand.mjs';
+import { browser, bytes, close, lanes, listen, log, remains, sleep, tables, until, unpack } from './stand.mjs';
 import { runModel } from '../../services/ml/shared/core/run.js';
 import { makeSet } from '../../services/ml/shared/data/server.js';
 import linear from '../../services/ml/shared/models/linear-regression/model.js';
@@ -33,7 +33,7 @@ test('a model without data: the order, its events one after the other, its resul
   // Deleted: the run, its model and all its numbers, at once.
   assert.equal((await me.del(`/runs/${run.id}`)).http, 200);
   for (const url of [`/runs/${run.id}`, `/runs/${run.id}/model`, `/models/${model.id}`, `/runs/${run.id}/events`]) assert.equal((await me.get(url)).http, 404, url);
-  await until('the numbers are gone', () => ['events', 'results', 'states'].every((t) => tables().own.prepare(`SELECT COUNT(*) FROM ${t} WHERE id IN (?, ?)`).pluck().get(run.id, model.id) === 0));
+  await until('the numbers are gone', () => remains(run.id) + remains(model.id) === 0);
   assert.deepEqual((await me.get('/status')).data.you.bytes, 0);
 });
 
@@ -88,7 +88,7 @@ test('a saved data set: sent, listed, changed, trained with its recipe, and dele
   const gone = await me.del(`/datasets/${id}`);
   assert.deepEqual([gone.http, gone.data.deleted], [200, true]);
   for (const url of [`/datasets/${id}`, `/datasets/${id}/rows`, `/runs/${ran.id}`, `/models/${ran.modelId}`]) assert.equal((await me.get(url)).http, 404, url);
-  assert.equal(tables().own.prepare('SELECT COUNT(*) FROM rows').pluck().get(), 0);
+  await until('its rows are gone', () => remains(id) === 0);
 });
 
 test('stopped within a second, also when the model does not listen, and what was learned is kept', async () => {

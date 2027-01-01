@@ -9,31 +9,30 @@ import { ENDS } from './errors.js';
 import { addTime, roomLeft, timeLeft } from './limits.js';
 import { afterRun } from './pictures.js';
 import { tables } from './schema.js';
-import { Diary, addModel, endsAt, eventsAfter, inOne, modelIdOf, showRun, sizeOf } from './store.js';
+import { Diary, addModel, dropGiven, endsAt, eventsAfter, inOne, modelIdOf, newId, showRun, sizeOf, wipeSoon, withLarge } from './store.js';
+import { write } from './large.js';
 import { note, quietFor, say } from './stream.js';
 import { asJson } from './thin.js';
 
 const day = (at = Date.now()) => new Date(at).toISOString().slice(0, 10);
 const PAUSES = new Set(['late', 'away', 'visitor', 'time', 'card']);
 
-/** The last line of a run, from wherever it ends. Everything a visitor may still ask for is in place before the event goes out. */
+/** The last line of a run, from wherever it ends. Everything a visitor may still ask for is in place before the event goes out. state: { id, bytes } of the trained model, which is written already. */
 export function close(run, { status, code = null, note: why = null, result = null, curves = null, state = null, tooLarge = false, scores = null, step = run.step, ms = run.ms, memory = run.memory, temperature = run.temperature, diary = new Diary(run.id) }) {
   const { q, p } = tables(), at = Date.now();
+  if (!q.runById.get({ id: run.id })) return;                            // deleted while its model was written
   let notKept = tooLarge ? 'TOO_LARGE' : null;
-  // What it was given and what a pause needs have done their work.
-  for (const table of ['inputs', 'keeps']) p[`drop_${table}`].run({ id: run.id });
+  dropGiven(run.id);
   p.setResult.run({ id: run.id, result, curves: curves && JSON.stringify(curves), note: why });
   if (state) {
-    notKept = state.length > LIMITS.stateBytes ? 'TOO_LARGE' : roomLeft(run.owner, 'models', state.length);
-    if (!notKept) addModel(run.id, state);
+    notKept = state.bytes > LIMITS.stateBytes ? 'TOO_LARGE' : roomLeft(run.owner, 'models', state.bytes);
+    if (!notKept) addModel(state.id, run.id, state.bytes);
   }
   inOne(() => {
     q.finish.run({ id: run.id, status, code, scores: scores && JSON.stringify(scores), step, ms: Math.round(ms), memory: Math.round(memory ?? 0), temperature: temperature ?? null, bytes: sizeOf(run.id), at, endsAt: endsAt(run.owner, at) });
     q.addDay.run({ day: day(at), model: run.model, lane: run.lane, ending: code ?? status, ms: Math.round(ms), waitedMs: Math.max(0, (run.startedAt ?? at) - run.createdAt), memory: Math.round(memory ?? 0), temperature: temperature ?? null });
   });
-  const line = q.runById.get({ id: run.id });
-  if (!line) return;
-  const shown = showRun(line, { modelId: modelIdOf(line) });
+  const line = q.runById.get({ id: run.id }), shown = showRun(line, { modelId: modelIdOf(line) });
   if (status === 'failed') note(diary, 'run.failed', { run: shown, code, message: why ?? ENDS[code] ?? ENDS.FAILED });
   else note(diary, `run.${status}`, { run: shown, result: result ? JSON.parse(result) : null, ...(notKept && { notKept }) });
   q.setBytes.run({ id: run.id, bytes: sizeOf(run.id) });               // the last event has the result once more
@@ -44,7 +43,7 @@ export class Job {
   /** lane: line.js. window: of a run with a file. adopted: the PC goes on with it while this server was restarted. numbers: SERVER or CARD. hand: { stop(), pause(), kill() } of whoever does the work. */
   constructor(lane, run, numbers, window = null, { adopted = false } = {}) {
     Object.assign(this, { lane, run, numbers, window, hand: null, ended: false, leaving: null, stopping: false, asking: null, waitingSince: null, learned: [], given: null });
-    Object.assign(this, { before: run.ms, since: Date.now(), diary: new Diary(run.id), curves: new Curves(), written: 0, feedAt: 0, fresh: 0, lates: run.late });
+    Object.assign(this, { before: run.ms, since: Date.now(), diary: new Diary(run.id), curves: new Curves(), written: 0, feedAt: 0, fresh: 0, took: 0, lates: run.late });
     Object.assign(this, { memory: run.memory, temperature: run.temperature, step: run.step, goesOn: run.kind === 'file' && run.pass + run.part > 0 });
     if (this.goesOn || adopted || run.attempt > 1) this.remember(this.goesOn || adopted);
     if (window) { window.changed = () => this.moved(); window.resize(PIECES.windowBytes); }
@@ -100,7 +99,7 @@ export class Job {
       this.feed();
     });
   }
-  hold(k, pack) { this.given = { k, pack: this.lane.resends ? pack : null }; if (!this.lane.resends) this.given = null; this.last = k; return pack; }
+  hold(k, pack) { this.took += 1; this.given = { k, pack: this.lane.resends ? pack : null }; if (!this.lane.resends) this.given = null; this.last = k; return pack; }
   learnedTo(k) {
     if (this.last === undefined || k <= this.last) return;
     this.learned.push(this.window.pair(this.last));
@@ -161,13 +160,21 @@ export class Job {
 
   // ── How it ends ──
 
-  /** What a pause needs. body: packed JSON. */
-  kept([pass, part], body) {
+  /** What a pause needs. body: packed JSON. Its file is written first, then the line points to it, then the one from before goes. */
+  kept(at, body) { this.keeping = (this.keeping ?? Promise.resolve()).then(() => this.keep(at, body)); return this.keeping; }
+  async keep([pass, part], body) {
     if (this.ended || body.length > LIMITS.keepBytes) return false;
-    try { tables().p.setKeep.run({ id: this.run.id, pass, part, body }); } catch (err) { logger.warn('Machine learning: a run could not be kept', err.code ?? err.message); return false; }
-    Object.assign(this.run, { pass, part });
-    tables().q.kept.run({ id: this.run.id, pass, part, bytes: sizeOf(this.run.id) });
-    return true;
+    const { id } = this.run, file = `${id}.${newId()}`;
+    try {
+      await write('keeps', file, body);
+      if (this.ended) { wipeSoon([['keeps', file]]); return false; }
+      const { q, p } = tables(), before = p.keep.get({ id });
+      p.setKeep.run({ id, pass, part, file, bytes: body.length });
+      Object.assign(this.run, { pass, part });
+      q.kept.run({ id, pass, part, bytes: sizeOf(id) });
+      if (before) wipeSoon([['keeps', before.file]]);
+      return true;
+    } catch (err) { logger.warn('Machine learning: a run could not be kept', err.code ?? err.message); return false; }
   }
   over() {
     if (this.ended) return false;
@@ -186,7 +193,7 @@ export class Job {
     const { q } = tables(), { id } = this.run, at = Date.now();
     q.progress.run({ id, phase: null, step: this.step, steps: this.run.steps, ms: Math.round(this.before), memory: Math.round(this.memory ?? 0), temperature: this.temperature ?? null });
     const late = why === 'late' ? this.lates + 1 : this.lates;
-    if (PAUSES.has(why) && (why !== 'late' || late >= PIECES.lates)) { this.lane.pause(this.run, why, this.diary); this.window?.close(); } else {
+    if (PAUSES.has(why) && (why !== 'late' || late >= PIECES.lates)) { this.lane.pause(this.run, why, this.diary); if (this.window) this.lane.close(id, this.window); } else {
       // After a restart of the server, or when that was too busy to begin, it has the place it had. Everybody else goes to the end.
       const back = why === 'restart' || why === 'busy';
       q.again.run({ id, at: back ? this.run.queuedAt : at, late, attempt: back ? this.run.attempt : 0, pauses: back ? 0 : 1 });
@@ -195,19 +202,23 @@ export class Job {
     }
     this.lane.free(this);
   }
-  end(how) {
+  async end({ model = null, ...how }) {
     if (!this.over()) return;
     this.window?.close();
-    try { close(this.run, { curves: this.curves.shown(), step: this.step, ms: this.before, memory: this.memory, temperature: this.temperature, diary: this.diary, ...how }); } catch (err) {
-      logger.error('Machine learning: the end of a run could not be written down', err.code ?? err.message);
-    }
+    let written = false;
+    const last = (more) => { written = true; close(this.run, { curves: this.curves.shown(), step: this.step, ms: this.before, memory: this.memory, temperature: this.temperature, diary: this.diary, ...how, ...more }); };
+    try {
+      // When its model can't be written a run still has its result.
+      if (model) await withLarge('states', model, (id) => last({ state: { id, bytes: model.length } })).catch((err) => { if (written) throw err; logger.warn('Machine learning: a trained model could not be kept', err.code ?? err.message); });
+      if (!written) last(model && { tooLarge: true });
+    } catch (err) { logger.error('Machine learning: the end of a run could not be written down', err.code ?? err.message); }
     this.lane.free(this, how.status);
   }
   /** result: thinned already. state: packed JSON or null. */
   done({ result, state = null, tooLarge = false }) {
     const scores = result.scores ? { test: result.scores.test ?? null, train: result.scores.train ?? null } : null;
     const user = this.stopping || result.stopped === 'user';
-    this.end({ status: user ? 'stopped' : 'done', result: asJson(result, LIMITS.resultBytes), state, tooLarge, scores });
+    return this.end({ status: user ? 'stopped' : 'done', result: asJson(result, LIMITS.resultBytes), model: state, tooLarge, scores });
   }
   /** note: a sentence that may be shown, only for UNFIT. */
   failed(code, words = null) { if (this.stopping) this.end({ status: 'stopped' }); else this.end({ status: 'failed', code: ENDS[code] ? code : 'FAILED', note: code === 'UNFIT' && words ? String(words).slice(0, 300) : null }); }

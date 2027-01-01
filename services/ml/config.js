@@ -63,6 +63,7 @@ export const LIMITS = {
   eventsBytes:    4 * MB,                                                // all of one run; then the pictures are left out
   resultBytes:    1 * MB,
   stateBytes:     8 * MB,
+  workerJson:     2 * MB,                                                // of the PC in one body, without the large parts
   keepBytes:      24 * MB,                                               // of a pause, as JSON: the model and the rows for its scores
   replays:        int('ML_REPLAYS', 3),                                  // so many runs of a visitor keep their events
   curvePoints:    1000,
@@ -93,6 +94,15 @@ export const SERVER = {
   stopMs:         int('ML_STOP_MS', 700),                                // then it is ended the hard way
   startMs:        int('ML_START_MS', 30 * SECOND),                       // to load the code and make the numbers
   scoreMs:        int('ML_SCORE_MS', 45 * SECOND),                       // kept of runMs for the scores at the end
+};
+
+// Short work on a table for the API (helper.js). One after the other, beside the slot: both together are the most that runs here.
+export const HELPER = {
+  memoryBytes:    int('ML_HELPER_MEMORY_MB', 200) * MB,                  // the whole process is ended above this. The largest table, 8 million numbers of one byte each, needs 180
+  heapMb:         int('ML_HELPER_HEAP_MB', 80),
+  line:           int('ML_HELPER_LINE', 6),
+  waitMs:         int('ML_HELPER_WAIT_MS', 20 * SECOND),
+  partBytes:      1 * MB,
 };
 
 // The graphics card of the PC (card.js).

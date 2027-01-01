@@ -2,6 +2,7 @@
 // server (services/swarm/rateLimit.js), so a restart doesn't empty them. Time at work is counted when a run
 // gives its place back, by the seconds it really had it.
 
+import { byNumber } from '../player/store.js';
 import { take, usedNow } from '../swarm/rateLimit.js';
 import { CARD, DAY, LIMITS, MB, SERVER } from './config.js';
 import { MlError } from './errors.js';
@@ -59,6 +60,8 @@ export function roomLeft(owner, what, bytes) {
 const NAMES = { datasets: 'data sets', runs: 'runs', models: 'models' };
 export function assertRoom(owner, what, bytes) {
   const code = roomLeft(owner, what, bytes), kind = kindOf(owner);
+  // It can be deleted while 8 MB come in and are written. Nothing of it may begin after that.
+  if (kind === 'account' && !byNumber(owner.slice(2))) throw new MlError(404, 'NOT_FOUND', 'This account is gone.');
   if (code === 'DISK_FULL') { ease(); throw new MlError(507, 'DISK_FULL', `The server has no room for anything new right now. ${HERE}`); }
   if (code) throw new MlError(507, 'FULL', tooMany(roomOf(owner), what, kind) ? `You have ${LIMITS[what][kind]} ${NAMES[what]}, and that is the most. Delete some to make room.` : `Your ${Math.round(LIMITS.bytes[kind] / MB)} MB are full. Delete data sets, runs or models to make room.`);
 }

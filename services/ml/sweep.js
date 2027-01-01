@@ -5,16 +5,18 @@ import { DAY, LIMITS } from './config.js';
 import { close } from './job.js';
 import { letGoOfDeleted, lookSoon } from './line.js';
 import { dropEnded, ease } from './pictures.js';
+import { has, names, wipe } from './large.js';
+import { TABLES } from './private.js';
 import { available, tables } from './schema.js';
 import { clear, inOne } from './store.js';
 
 const breathe = () => new Promise(setImmediate);
 
-/** Numbers without a line, and lines without their numbers, page by page. */
-async function compareFiles() {
+/** What lies in data/ml without a line, and lines without what belongs to them, page by page. */
+async function compareFiles(now) {
   const { q, p } = tables(), known = { rows: q.knownDatasets, states: q.knownModels };
   let odd = 0;
-  for (const table of ['rows', 'inputs', 'events', 'results', 'keeps', 'states']) {
+  for (const table of TABLES) {
     for (let after = '', ids; (ids = p[`next_${table}`].all({ after }).map((r) => r.id)).length; after = ids.at(-1)) {
       const there = new Set((known[table] ?? q.knownRuns).all({ ids: JSON.stringify(ids) }).map((r) => r.id));
       // One that is being made stands in ml_gone already, with a time of its own.
@@ -22,11 +24,17 @@ async function compareFiles() {
       await breathe();
     }
   }
-  for (const [lines, numbers, drop] of [[q.nextDatasets, p.knownRows, q.dropDataset], [q.nextModels, p.knownStates, q.dropModel]]) {
+  for (const [kind, lines] of [['rows', p.knownRows], ['inputs', p.knownInputs], ['keeps', p.knownKeeps], ['states', q.knownModels]]) {
+    for await (const list of names(kind)) {
+      const there = new Set(lines.all({ ids: JSON.stringify(list.map((f) => f.name)) }).map((r) => r.id));
+      // One that was written just now gets its line in a moment.
+      for (const { name, at } of list) if (now - at > 10 * 60_000 && !there.has(name) && !q.isGone.get({ id: name })) { await wipe(kind, name); odd += 1; }
+    }
+  }
+  for (const [kind, lines, drop] of [['rows', q.nextDatasets, q.dropDataset], ['states', q.nextModels, q.dropModel]]) {
     for (let after = '', rows; (rows = lines.all({ after })).length; after = rows.at(-1).id) {
-      const there = new Set(numbers.all({ ids: JSON.stringify(rows.map((r) => r.id)) }).map((r) => r.id));
-      for (const { id, owner } of rows) if (!there.has(id)) { inOne(() => drop.run({ id, owner })); odd += 1; }
-      await breathe();
+      const there = await Promise.all(rows.map(({ id }) => has(kind, id)));
+      for (const [i, { id, owner }] of rows.entries()) if (!there[i]) { inOne(() => drop.run({ id, owner })); odd += 1; }
     }
   }
   return odd;
@@ -41,7 +49,7 @@ export async function sweep(now = Date.now()) {
   done.quiet = await dropEnded(now - LIMITS.eventHours * 3_600_000);
   await ease();
   q.dropDays.run({ before: new Date(now - 400 * DAY).toISOString().slice(0, 10) });
-  done.odd = await compareFiles();
+  done.odd = await compareFiles(now);
   done.cleared = await clear();
   letGoOfDeleted();
   lookSoon();

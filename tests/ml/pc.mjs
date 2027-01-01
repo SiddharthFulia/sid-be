@@ -4,12 +4,16 @@
 //   node tests/ml/pc.mjs http://127.0.0.1:4213/api        the token stands in GPU_WORKER_TOKEN
 import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import zlib from 'node:zlib';
 import { unpack } from '../../services/ml/pack.js';
 import { plain, thin } from '../../services/ml/thin.js';
 
 const [base] = process.argv.slice(2), token = process.env.GPU_WORKER_TOKEN, workerId = 'a-pretended-pc', shared = new URL('../../services/ml/shared/', import.meta.url);
 const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
 const ask = (method, url, body) => fetch(`${base}/gpu-worker${url}`, { method, headers: { 'content-type': 'application/json', authorization: `Bearer ${token}`, 'x-worker-id': workerId }, body: body && JSON.stringify({ workerId, ...body }) });
+/** The large part as bytes, packed, behind the rest as a head. */
+const withRest = (head, rest) => { const text = Buffer.from(JSON.stringify({ workerId, ...head })), start = Buffer.alloc((8 + text.length + 7) & ~7); start.write('MLP1'); start.writeUInt32LE(text.length, 4); text.copy(start, 8); return Buffer.concat([start, rest ? zlib.gzipSync(JSON.stringify(rest), { level: 1 }) : Buffer.alloc(0)]); };
+const large = async (url, head, rest) => { const res = await fetch(`${base}/gpu-worker${url}`, { method: 'POST', headers: { 'content-type': 'application/octet-stream', authorization: `Bearer ${token}`, 'x-worker-id': workerId }, body: withRest(head, rest) }); return { http: res.status, ...(await res.json()).data }; };
 const post = async (url, body) => { const res = await ask('POST', url, body); return { http: res.status, ...(await res.json()).data }; };
 const { runModel } = await import(new URL('core/run.js', shared)), { piecesFrom, runStream } = await import(new URL('core/stream.js', shared)), { makeSet } = await import(new URL('data/server.js', shared));
 const slugs = JSON.parse(fs.readFileSync(new URL('shared.json', shared))).models, test = process.env.ML_TEST_MODELS;
@@ -49,7 +53,7 @@ async function work(runId) {
       return { X: p.X, y: p.y, n: p.n, ...(p.head.spans ? { spans: p.head.spans } : { from: p.head.from }) };
     }
   };
-  const keep = (k, release) => post('/ml-keep', { runId, at: k.at, keep: k, ...(release && { release: true }) });
+  const keep = (k, release) => large('/ml-keep', { runId, at: k.at, ...(release && { release: true }) }, k);
   run = file ? runStream(model, piecesFrom({ info: { ...head.data, d, size: head.size, classes: head.classes, columns: head.columns, target: head.target }, next }), { ...base2, passes: head.data.passes, resume: head.data.resume, budget: { ms: head.budget.ms }, onKeep: (k) => { keep(k); }, keepEvery: 30_000 })
     : runModel(model, { data, ...base2, look: head.look, budget: { ms: head.budget.ms } });
   let frame = null;
@@ -58,7 +62,7 @@ async function work(runId) {
   if (result.paused) { if (!stop) await keep(result.paused.keep, true); return; }
   if (frame) await report(frame, true);
   const test2 = result.rows?.test, answers = !file && data?.y && test2 ? Float64Array.from(test2, (i) => data.y[i]) : null;
-  await post('/ml-complete', { runId, result: thin(result, answers), state: result.save?.() ?? null, ms: result.ms, temperature: hot, memory: 900e6 });
+  await large('/ml-complete', { runId, result: thin(result, answers), ms: result.ms, temperature: hot, memory: 900e6 }, result.save?.() ?? null);
 }
 for (;;) {
   try {

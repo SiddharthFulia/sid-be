@@ -10,6 +10,7 @@ import { jsonBody } from '../../helpers/jsonBody.js';
 import { isTangled } from '../../helpers/jsonShape.js';
 import { isWorker } from '../auth/workerKey.js';
 import { LIMITS as CHESS } from '../chess/gameInput.js';
+import { LIMITS as TRAINING } from '../ml/config.js';
 import { LIMITS as CHAT } from '../swarm/config.js';
 import { holdMemory } from './atOnce.js';
 
@@ -87,7 +88,13 @@ export function largeBody(at) {
 // The PC signs each request in its header, so that is known before the body is read.
 const [readWorkers, sayTooLarge] = jsonBody(MOST, LARGE['PATCH /sentinel/worker/sessions/:id'].says);
 const fromWorker = (req) => (GPU_WORKER_TOKEN ? isWorker(req) : NODE_ENV !== 'production');
+// What is large of a training comes as bytes (controllers/gpuWorker/ml.js): JSON of that size would be read for half a second, and nobody answered.
+const [readTrainings, sayAsBytes] = jsonBody(TRAINING.workerJson, 'That is too much as JSON. The large part comes as bytes.');
 export const workerBody = [
-  (req, res, next) => (fromWorker(req) ? readWorkers(req, res, (err) => (err ? sayTooLarge(err, req, res, next) : next())) : readSmall(req, res, next)),
+  (req, res, next) => {
+    if (!fromWorker(req)) return readSmall(req, res, next);
+    const [read, refuse] = /^\/ml-/i.test(req.path) ? [readTrainings, sayAsBytes] : [readWorkers, sayTooLarge];
+    return read(req, res, (err) => (err ? refuse(err, req, res, next) : next()));
+  },
   sayTooMuch,
 ];

@@ -6,13 +6,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 Object.assign(process.env, { ML_TOTAL_MB: '50' });
-const { browser, bytes, close, db, log, sleep, tables, until } = await import('./stand.mjs');
+const { PASS, browser, bytes, close, db, lieIn, log, remains, sleep, tables, until } = await import('./stand.mjs');
 const { ACTIVE } = await import('../../services/ml/schema.js');
 const { OF_SERVER, OF_VISITORS, QUERIES } = await import('../../services/ml/queries.js');
 const { PRIVATE } = await import('../../services/ml/private.js');
 const { DATA_DIR, DAY } = await import('../../services/ml/config.js');
 const store = await import('../../services/ml/store.js');
-const { sweep } = await import('../../services/ml/sweep.js');
+const { sweep } = await import('../../services/ml/sweep.js'), { write } = await import('../../services/ml/large.js');
 const limits = await import('../../services/ml/limits.js');
 
 after(close);
@@ -54,16 +54,29 @@ test('every question a visitor can cause has the owner in it, and nothing else i
 });
 
 const X = Float64Array.from({ length: 3000 }, (_, i) => i + 0.123456), columns = [{ name: 'a secret column', kind: 'number' }];
-const inFile = (needle) => ['private.db', 'private.db-wal'].some((f) => { try { return fs.readFileSync(path.join(DATA_DIR, f)).includes(needle); } catch { return false; } });
-test('deleted: gone from both files at once, zeros where it was', async () => {
-  const me = browser(), { id } = await me.save('A name nobody else has', X, columns), run = await me.ends((await me.slow({ steps: 2 })).id);
-  const mark = Buffer.from(X.buffer, 800, 64);
-  assert.ok(inFile(mark));
-  await me.del(`/datasets/${id}`); await me.del(`/runs/${run.id}`);
-  await until('the file is empty', () => !inFile(mark) && !inFile('a secret column'), 20_000);
-  for (const t of ['rows', 'events', 'results', 'states', 'inputs', 'keeps']) assert.equal(numbers(t), 0, t);
-  assert.deepEqual([count('ml_gone'), count('ml_datasets'), count('ml_runs'), count('ml_models'), count('ml_room', "owner <> ''")], [0, 0, 0, 0, 0]);
-  // And the copies of the big database never had the numbers.
+test('deleted: gone from every file, the log as well, whoever takes it away', async () => {
+  // By the visitor, with the account, and by the hourly sweep. Each has numbers, a name of a column and a result of its own.
+  const ways = {
+    visitor: async (me, set, runs) => { await me.del(`/datasets/${set}`); for (const id of runs) await me.del(`/runs/${id}`); },
+    account: async (me) => { const a = await me.ask('DELETE', '/player/me', { password: PASS }); assert.equal(a.http, 200, a.text); },
+    sweep: async (me) => { const { owner } = db.prepare('SELECT owner FROM ml_runs WHERE ipHash IS NOT NULL OR 1 ORDER BY createdAt DESC LIMIT 1').get(); db.prepare('UPDATE ml_runs SET endsAt = 5 WHERE owner = ?').run(owner); db.prepare('UPDATE ml_datasets SET endsAt = 5 WHERE owner = ?').run(owner); await sweep(); },
+  };
+  for (const [way, go] of Object.entries(ways)) {
+    const me = browser(), at = way.length + 0.123456, Y = X.map((v) => v * at), columns = ['x', 'y'].map((c) => ({ name: `the secret ${c} of ${way}`, kind: 'number' }));
+    if (way === 'account') await me.join('gone');
+    const set = (await me.save(`A name for ${way}`, Y, columns)).id, run = await me.ends((await me.order({ model: 'ridge-regression', data: { dataset: set, recipe: { target: columns[1].name } } })).id);
+    const own = await me.post('/runs', bytes({ run: { model: 'test-slow', where: 'server', params: {} }, d: 2, columns }, Y)); assert.equal(own.code, 'UNFIT');     // refused after it came
+    assert.equal(run.status, 'done', run.code);
+    const marks = [Buffer.from(Y.buffer, 800, 64), columns[1].name, run.id, JSON.stringify(run.curves ?? run.scores).slice(0, 60)];
+    for (const mark of marks.slice(0, 3)) assert.ok(lieIn(mark).length, `${way}: ${mark} was there`);
+    await go(me, set, [run.id]);
+    const where = () => marks.map((mark) => lieIn(mark).join());
+    try { await until(way, () => !where().some(Boolean) && !count('ml_gone'), 20_000); } catch { assert.fail(`${way}: still in ${JSON.stringify(where())}, ${count('ml_gone')} to be cleared`); }
+    assert.equal(remains(), 0, way);
+    assert.deepEqual([count('ml_datasets'), count('ml_runs'), count('ml_models'), count('ml_room', "owner <> ''")], [0, 0, 0, 0]);
+    assert.equal(fs.statSync(path.join(DATA_DIR, 'private.db-wal')).size, 0, 'the log is cut off');
+  }
+  // And the big database, of which there are copies, never had the numbers.
   assert.ok(!db.prepare("SELECT group_concat(sql) FROM sqlite_master WHERE name LIKE 'ml_%'").pluck().get().includes('BLOB'));
   assert.equal(tables().own.pragma('secure_delete', { simple: true }), 1);
 });
@@ -78,31 +91,34 @@ test('the process dies between the two files: nobody reaches what is left, and i
   // The same without the lines of code that clean up after a fault, as it is when the process is killed.
   const id = store.newId();
   q.addGone.run({ id, due: Date.now() + 600_000 });
-  p.addRows.run({ id, head: '[]', recipe: null, body: Buffer.from(X.buffer) });
+  await write('rows', id, Buffer.from(X.buffer));
+  p.addRows.run({ id, head: '[]', recipe: null });
   for (const url of [`/datasets/${id}`, `/datasets/${id}/rows`]) assert.equal((await me.get(url)).http, 404);
   assert.deepEqual((await me.get('/datasets')).data.items, []);
-  await sweep();
-  assert.equal(numbers('rows', id), 1);                                    // it could still be in the making
+  await sweep(Date.now() + 660_000);
+  assert.equal(remains(id), 2);                                         // it could still be in the making
   db.prepare('UPDATE ml_gone SET due = 0 WHERE id = ?').run(id);
   await sweep();
-  assert.deepEqual([numbers('rows'), count('ml_gone')], [0, 0]);
+  assert.deepEqual([remains(), count('ml_gone')], [0, 0]);
 
   // While something is deleted: the line is gone, the numbers are not.
   const two = await me.save();
   store.inOne(() => q.dropDataset.run({ id: two.id, owner: db.prepare('SELECT owner FROM ml_datasets WHERE id = ?').pluck().get(two.id) }));
-  assert.deepEqual([numbers('rows', two.id), count('ml_gone')], [1, 1]);
+  assert.deepEqual([remains(two.id), count('ml_gone')], [2, 1]);
   assert.equal((await me.get(`/datasets/${two.id}/rows`)).http, 404);
   await store.clear();
-  assert.deepEqual([numbers('rows', two.id), count('ml_gone')], [0, 0]);
+  assert.deepEqual([remains(two.id), count('ml_gone')], [0, 0]);
 
-  // Numbers nobody knows of, and a line without its numbers (a copy of the big database was put back).
-  p.addState.run({ id: store.newId(), body: Buffer.from('x') });
-  const three = await me.save();
-  p.drop_rows.run({ id: three.id });
-  assert.equal((await me.get(`/datasets/${three.id}/rows`)).http, 404);
-  const done = await sweep();
-  assert.equal(done.odd, 2);
-  assert.deepEqual([numbers('states'), count('ml_datasets')], [0, 0]);
+  // Files nobody knows of, one of them half written, and lines without what belongs to them (a copy of the big database was put back).
+  for (const [kind, name] of [['states', store.newId()], ['inputs', store.newId()], ['keeps', `${store.newId()}.${store.newId()}`], ['rows', `${store.newId()}.new`]]) await write(kind, name, Buffer.from('x'));
+  const three = await me.save(), four = await me.save(), run = await me.ends((await me.slow({ steps: 1 })).id);
+  fs.unlinkSync(path.join(DATA_DIR, 'rows', three.id)); fs.unlinkSync(path.join(DATA_DIR, 'states', run.modelId)); p.drop_rows.run({ id: four.id });
+  for (const url of [`/datasets/${three.id}/rows`, `/models/${run.modelId}`]) assert.equal((await me.get(url)).http, 404, url);
+  assert.equal((await sweep()).odd, 2, 'what was written just now may still get its line');
+  const done = await sweep(Date.now() + 660_000);
+  assert.deepEqual([done.odd, count('ml_datasets'), count('ml_models'), remains(three.id) + remains(four.id)], [6, 0, 0, 0]);
+  assert.equal(fs.readdirSync(path.join(DATA_DIR), { recursive: true, withFileTypes: true }).filter((e) => e.isFile() && !e.name.startsWith('private.db')).length, 0);
+  await me.del(`/runs/${run.id}`);
 });
 
 test('nobody came back: data sets, runs and events go after their time, and what is at work stays', async () => {

@@ -44,27 +44,33 @@ function viewOf(buf, at, length, Kind) {
 }
 
 const typeOf = (X) => TYPES.find((t) => X instanceof KINDS[t]);
-export function pack(head, X, y = null) {
-  const text = Buffer.from(JSON.stringify({ ...head, type: typeOf(X), y: !!y }), 'utf8'), at = (8 + text.length + 7) & ~7;
-  const out = Buffer.alloc(at + X.byteLength + (y?.byteLength ?? 0));
+/** What stands before the numbers, for a head of `length` bytes of which `text` is the whole or the first part. more: free bytes behind it. */
+export function startOf(text, { length = text.length, more = 0 } = {}) {
+  const out = Buffer.alloc(length === text.length ? ((8 + length + 7) & ~7) + more : 8 + text.length);
   out.writeUInt32LE(MAGIC, 0);
-  out.writeUInt32LE(text.length, 4);
+  out.writeUInt32LE(length, 4);
   text.copy(out, 8);
+  return out;
+}
+export const headOf = (head, type, y) => Buffer.from(JSON.stringify({ ...head, type, y: !!y }), 'utf8');
+export function pack(head, X, y = null) {
+  const more = X.byteLength + (y?.byteLength ?? 0), out = startOf(headOf(head, typeOf(X), y), { more }), at = out.length - more;
   out.set(new Uint8Array(X.buffer, X.byteOffset, X.byteLength), at);
   if (y) out.set(new Uint8Array(y.buffer, y.byteOffset, y.byteLength), at + X.byteLength);
   return out;
 }
-
-/** The same numbers under another head, without looking at them. */
-export function withHead(buf, head) {
-  const at = (8 + buf.readUInt32LE(4) + 7) & ~7, text = Buffer.from(JSON.stringify(head), 'utf8'), to = (8 + text.length + 7) & ~7;
-  const out = Buffer.alloc(to + buf.length - at);
-  out.writeUInt32LE(MAGIC, 0);
-  out.writeUInt32LE(text.length, 4);
-  text.copy(out, 8);
-  buf.copy(out, to, at);
-  return out;
+/** What the PC sends when one part of it is large: { head, rest }. The rest is packed already and isn't looked into. */
+export function headAndRest(buf, most) {
+  if (buf.length < 8 || buf.readUInt32LE(0) !== MAGIC) throw broken('it is not a pack');
+  const length = buf.readUInt32LE(4), at = (8 + length + 7) & ~7;
+  if (length > most || 8 + length > buf.length) throw broken('its head is too long');
+  let head;
+  try { head = JSON.parse(buf.toString('utf8', 8, 8 + length)); } catch { throw broken('its head is not JSON'); }
+  if (!head || typeof head !== 'object' || Array.isArray(head)) throw broken('its head is not an object');
+  return { head, rest: buf.subarray(Math.min(at, buf.length)) };
 }
+/** Is this one gzip, and how many bytes does it have unpacked? 0 when it is none. */
+export const unpackedSize = (buf) => (buf.length >= 20 && buf.readUInt16LE(0) === 0x8b1f ? buf.readUInt32LE(buf.length - 4) : 0);
 
 /** Every number finite and not larger than 1e15. NaN is a missing value where `missing` is true. */
 export function checkNumbers(values, { missing = false } = {}) {
@@ -78,12 +84,4 @@ export function checkNumbers(values, { missing = false } = {}) {
   }
 }
 
-const gunzip = promisify(zlib.gunzip);
 export const gzip = promisify(zlib.gzip);
-/** Unpacks to `most` bytes, whatever the packed ones claim. */
-export async function unzip(buf, most) {
-  try { return await gunzip(buf, { maxOutputLength: most }); } catch (err) {
-    if (err.code === 'ERR_BUFFER_TOO_LARGE') throw new MlError(413, 'TOO_LARGE', `That is too much at once. ${Math.round(most / 1024 / 1024)} MB is the most.`);
-    throw broken('it is not packed as it says');
-  }
-}

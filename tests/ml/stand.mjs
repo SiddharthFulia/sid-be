@@ -38,6 +38,12 @@ ml.startMl();
 export const base = `http://127.0.0.1:${server.address().port}/api`;
 export async function close() { closeStreams(); await ml.stopMl(); server.closeAllConnections(); server.close(); setTimeout(() => process.exit(), 300).unref(); }
 
+const files = (folder = config.DATA_DIR) => fs.readdirSync(folder, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => path.join(e.parentPath, e.name));
+/** How much there is in data/ml of one id, or of everybody: lines of private.db and files. */
+export const remains = (id = '') => ['rows', 'events', 'results', 'inputs', 'keeps'].reduce((n, t) => n + tables().own.prepare(`SELECT COUNT(*) FROM ${t} WHERE id LIKE ? || '%'`).pluck().get(id), files().filter((f) => path.dirname(f) !== config.DATA_DIR && path.basename(f).startsWith(id)).length);
+/** The files of data/ml, private.db and its log among them, in which these bytes lie. */
+export const lieIn = (bytes) => files().filter((f) => { try { return fs.readFileSync(f).includes(bytes); } catch { return false; } }).map((f) => path.relative(config.DATA_DIR, f));
+
 export const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
 /** Waits for the thing itself: how long it takes says more about the computer than about the server. */
 export async function until(what, test, ms = 30_000) {

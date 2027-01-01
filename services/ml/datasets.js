@@ -1,24 +1,25 @@
 // Data sets of visitors: the pack as it was sent, a name and a recipe.
 
-import { clearSoon, addDataset, datasetOf, endsAt, inOne, showDataset } from './store.js';
+import { clearSoon, addDataset, datasetOf, endsAt, inOne, showDataset, withLarge } from './store.js';
 import { assertRoom, takeBytes } from './limits.js';
 import { LIMITS } from './config.js';
 import { invalid, notFound } from './errors.js';
 import { datasetIn, named, nextOf, pageIn, recipeIn } from './input.js';
+import { send } from './large.js';
 import { letGoOfDeleted } from './line.js';
 import { checkNumbers, unpack } from './pack.js';
 import { tables } from './schema.js';
 
 const json = (text) => (text ? JSON.parse(text) : null);
 
-export function add({ owner, ip }, body) {
+export async function add({ owner, ip }, body) {
   const pack = unpack(body);
   if (pack.type === 'u8' && pack.head.columns?.some?.((c) => c?.missing)) throw invalid('type', 'Small whole numbers have no sign for a missing value.');
   checkNumbers(pack.X, { missing: true });
   const data = datasetIn(pack);
   assertRoom(owner, 'datasets', body.length);
   takeBytes(ip, body.length);
-  return showDataset(addDataset(owner, data, body));
+  return withLarge('rows', body, (id) => { assertRoom(owner, 'datasets', body.length); return showDataset(addDataset(id, owner, data, body.length)); });
 }
 export function list({ owner }, query) {
   const { limit, at, before } = pageIn(query), rows = tables().q.datasets.all({ owner, at, before, limit: limit + 1 });
@@ -28,20 +29,19 @@ const used = (owner, id) => tables().q.useDataset.run({ id, owner, endsAt: endsA
 export function one({ owner }, id) {
   const { q, p } = tables(), row = datasetOf(owner, id);
   used(owner, id);
-  return { ...showDataset(row), recipe: json(p.rowsHead.get({ id })?.recipe), runs: q.countOfDataset.get({ dataset: id, owner }).runs };
+  return { ...showDataset(row), recipe: json(p.rows.get({ id })?.recipe), runs: q.countOfDataset.get({ dataset: id, owner }).runs };
 }
-export function rows({ owner }, id) {
+/** Sends the pack as it came. */
+export async function rows({ owner }, id, res) {
   datasetOf(owner, id);
   used(owner, id);
-  const kept = tables().p.rows.get({ id });
-  if (!kept) throw notFound('This data set');
-  return kept.body;
+  if (!await send(res, 'rows', id, { packed: false })) throw notFound('This data set');
 }
 export function change({ owner }, id, body) {
   const { q, p } = tables(), row = datasetOf(owner, id), name = body.name === undefined ? row.name : named(body.name);
   let { bytes } = row;
   if (body.recipe !== undefined) {
-    const recipe = recipeIn(body.recipe), before = p.rowsHead.get({ id })?.recipe;
+    const recipe = recipeIn(body.recipe), before = p.rows.get({ id })?.recipe;
     bytes += (recipe?.length ?? 0) - (before?.length ?? 0);
     if (bytes > row.bytes) assertRoom(owner, null, bytes - row.bytes);
     p.setRecipe.run({ id, recipe });

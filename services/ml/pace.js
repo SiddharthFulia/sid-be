@@ -25,4 +25,11 @@ export class Pace {
     this.models.set(model, add(this.models.get(model) ?? { ops: 0, ms: 0 }));
   }
 }
+/** How fast the numbers of files came in lately, over whatever lines the visitors had. Nothing is said before one did. */
+export class Arrivals {
+  constructor() { Object.assign(this, { numbers: 0, ms: 0 }); }
+  learn(numbers, ms) { if (numbers > 0 && ms > 0) Object.assign(this, { numbers: this.numbers * 0.5 + numbers, ms: this.ms * 0.5 + ms }); }
+  /** ms for so many, or null. */
+  guess(numbers) { return this.numbers ? (numbers * this.ms) / this.numbers : null; }
+}
 export const paceOf = { server: () => new Pace({ start: 300, perOp: 3e-6, trust: 1e9, wide: 8 }), gpu: () => new Pace({ start: 2500, perOp: 2e-7, trust: 1e10, wide: 30 }) };

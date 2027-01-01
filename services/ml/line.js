@@ -11,7 +11,7 @@ import logger from '../../helpers/logger.js';
 import { onWork } from './account.js';
 import { AGED_MS, PIECES } from './config.js';
 import { Job, close } from './job.js';
-import { paceOf } from './pace.js';
+import { Arrivals, paceOf } from './pace.js';
 import { available, tables } from './schema.js';
 import { Diary } from './store.js';
 import { hangUp, note, quietFor, say } from './stream.js';
@@ -19,6 +19,11 @@ import { Window } from './window.js';
 
 const GAP_MS = 50;                                      // between two runs
 const clamp = (v, low, high) => Math.min(high, Math.max(low, v));
+const arrivals = new Arrivals();                        // the same lines lead to both lanes
+/** The numbers in one piece, about. */
+const inPiece = (run) => (run.rows * (run.columns + 1)) / run.parts;
+/** A run with a file that has no window wants nothing, and says with which piece it goes on. */
+const wantsNothing = ({ pass, passes, part, parts }) => ({ want: [], pass, passes, part, parts, window: { bytes: 0, max: 0 }, until: null });
 
 export class Lane {
   /** numbers: SERVER or CARD. work: { free(): null or why nobody can start, start(lane, run, window), called?(): a run that waits to be fetched } */
@@ -42,6 +47,7 @@ export class Lane {
 
   // ── How long it takes ──
 
+  /** ms, or null: how long a file takes is mostly a matter of the line it comes over, and that is not known before one came. */
   rest(run) {
     const job = this.working?.run.id === run.id ? this.working : null, ms = job ? job.ms() : run.ms, most = (run.kind === 'file' ? this.numbers.streamMs : this.numbers.runMs) - ms;
     const guess = run.ops > 0 ? this.pace.guess(run.model, run.ops) : 5000;
@@ -49,16 +55,17 @@ export class Lane {
     if (run.kind === 'file') {
       const all = run.passes * run.parts, done = job?.window ? job.window.next : run.pass * run.parts + run.part;
       if (done / all > 0.02 && ms > 1000) left = (ms * (all - done)) / done;
+      else { const comes = arrivals.guess(inPiece(run) * (all - done)); if (comes === null) return null; left = Math.max(left, comes); }
     }
     return clamp(left, 300, Math.max(300, most));
   }
-  turn(run) { return run.kind === 'file' ? Math.min(this.rest(run), this.numbers.sliceMs) : this.rest(run); }
-  /** id → ms until it begins. null for all when nobody can say: the card is off or does something else. */
+  turn(run, since = 0) { const rest = this.rest(run); return rest !== null && run.kind === 'file' ? Math.min(rest, Math.max(0, this.numbers.sliceMs - since)) : rest; }
+  /** id → ms until it begins, or null. null for all when nobody can say: the card is off or does something else. */
   waits(list = this.order()) {
     if (this.work?.free()) return null;
-    const out = new Map();
-    let at = this.working ? Math.min(this.rest(this.working.run), this.working.file ? Math.max(0, this.numbers.sliceMs - (Date.now() - this.working.since)) : Infinity) + GAP_MS : 0;
-    for (const run of list) { out.set(run.id, Math.round(at)); at += this.turn(run) + GAP_MS; }
+    const out = new Map(), then = (at, turn) => (at === null || turn === null ? null : at + turn + GAP_MS);
+    let at = this.working ? then(0, this.turn(this.working.run, Date.now() - this.working.since)) : 0;
+    for (const run of list) { out.set(run.id, at === null ? null : Math.round(at)); at = then(at, this.turn(run)); }
     return out;
   }
   /** How long somebody would wait who came now. */
@@ -67,15 +74,16 @@ export class Lane {
     return this.waits(this.order([...this.rows(), now]))?.get('') ?? null;
   }
   /** In how many ms a place in a full line gets free, about. */
-  nextFreeMs() { const first = this.waits()?.values().next().value; return first === undefined ? 120_000 : clamp(first, 5000, 600_000); }
+  nextFreeMs() { const first = this.waits()?.values().next().value; return (first ?? null) === null ? 120_000 : clamp(first, 5000, 600_000); }
   placeOf(id, list = this.order(), waits = this.waits(list)) {
     const at = list.findIndex((run) => run.id === id);
     return at < 0 ? { position: 0, inLine: list.length, estimateMs: null } : { position: at + 1, inLine: list.length, estimateMs: waits?.get(id) ?? null };
   }
   shown(run) {
     if (run.status === 'running' && this.working?.run.id === run.id) return { ms: Math.round(this.working.ms()), step: this.working.step, feed: this.working.shownFeed() };
-    if (run.status !== 'queued' && run.status !== 'feeding') return {};
-    return { ...this.placeOf(run.id), feed: this.ahead?.id === run.id ? { ...this.ahead.window.shown(), until: null } : null };
+    const feed = run.kind !== 'file' ? null : this.ahead?.id === run.id ? { ...this.ahead.window.shown(), until: null } : wantsNothing(run);
+    if (run.status === 'queued' || run.status === 'feeding') return { ...this.placeOf(run.id), feed };
+    return run.finishedAt ? {} : { feed };
   }
 
   // ── One look at everything ──
@@ -136,10 +144,12 @@ export class Lane {
     window.changed = () => { clearImmediate(this.soon); this.soon = setImmediate(() => { this.tellFeed(); if (!this.working) this.tick(); }); };
     this.tellFeed();
   }
+  /** Its window is gone: whoever sends stops at once, and hears when something is wanted again. */
+  close(id, window) { window.close(); const run = tables().q.runById.get({ id }); if (run && !run.finishedAt) say(id, 'run.feed', wantsNothing(run)); }
   /** A run that gave the slot back keeps what was sent ahead, when it is the next one with a file again. */
   hand(id, window) {
     const first = this.order().find((run) => run.kind === 'file');
-    if (this.ahead || first?.id !== id) { window.close(); return; }
+    if (this.ahead || first?.id !== id) { this.close(id, window); return; }
     this.open(first, window);
   }
   tellFeed() {
@@ -149,7 +159,7 @@ export class Lane {
     Object.assign(this.ahead, { wish, toldAt: Date.now() });
     say(this.ahead.id, 'run.feed', { ...shown, until: null });
   }
-  forget(id) { if (this.ahead?.id === id) { this.ahead.window.close(); this.ahead = null; tables().q.setStatus.run({ id, from: 'feeding', status: 'queued' }); } if (this.called?.id === id) this.called = null; }
+  forget(id) { if (this.ahead?.id === id) { const { window } = this.ahead; this.ahead = null; tables().q.setStatus.run({ id, from: 'feeding', status: 'queued' }); this.close(id, window); } if (this.called?.id === id) this.called = null; }
 
   fill(list) {
     const next = list.find((run) => this.ready(run));
@@ -173,6 +183,8 @@ export class Lane {
     this.served.set(job.run.owner, Date.now());
     if (this.served.size > 200) this.served.delete(this.served.keys().next().value);
     if (status === 'done' && !job.file) this.pace.learn(job.run.model, job.run.ops, job.before);
+    // Not from one whose visitor was away or too late: that says nothing about the next one.
+    if (job.file && (status === 'done' || job.leaving === 'slice')) arrivals.learn(job.took * inPiece(job.run), Date.now() - job.since);
     setImmediate(() => this.tick());
   }
   pause(run, why, diary = new Diary(run.id)) {

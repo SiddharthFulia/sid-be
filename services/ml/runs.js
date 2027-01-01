@@ -2,8 +2,7 @@
 // that there is none.
 
 import crypto from 'crypto';
-import zlib from 'zlib';
-import { clearSoon, Diary, addRun, endsAt, inOne, modelIdOf, modelRowOf, runOf, datasetOf, showModel, showRun, kindOf } from './store.js';
+import { clearSoon, Diary, addRun, dropGiven, endsAt, inOne, modelIdOf, modelRowOf, runOf, datasetOf, showModel, showRun, kindOf, withLarge } from './store.js';
 import { allowance, assertMayRun, assertRoom, shownLimits, takeBytes, takePieceBytes, takeRun, takeTry, timeLeft } from './limits.js';
 import { DAY, LIMITS } from './config.js';
 import { MlError, invalid, notFound } from './errors.js';
@@ -11,6 +10,7 @@ import { card } from './card.js';
 import { takePiece } from './feed.js';
 import { idIn, nextOf, pageIn, slugIn } from './input.js';
 import { close } from './job.js';
+import { read, send } from './large.js';
 import { jobOf, lanes, letGoOfDeleted, look, lookSoon, shownOf } from './line.js';
 import { aimOf } from './shared/core/run.js';
 import { modelOf } from './models.js';
@@ -38,7 +38,7 @@ const door = (lane, owner) => {
   const wait = lanes[lane].estimateFor(owner);
   if (wait !== null && wait > lanes[lane].numbers.doorMs) throw new MlError(503, 'QUEUE_FULL', 'The line is longer than half an hour right now. Training in the browser works as always.', { retryAfterMs: 300_000, data: { estimateMs: wait } });
 };
-/** What private.db gets of an order: { head, body }, or null when everything is in the line already. */
+/** What is kept of an order besides its line: { head, body }, or null. */
 function inputOf(data, recipe) {
   if (data.kind === 'own') return { head: '', body: pack({ n: data.rows, d: data.d, classes: data.classes, columns: data.columns, target: data.target }, data.X, data.y) };
   if (data.kind === 'file') return { head: JSON.stringify({ size: data.size, classes: data.classes, columns: data.columns, target: data.target, stats: data.stats }), body: nothing };
@@ -54,28 +54,31 @@ export async function create(who, order) {
   takeTry(ip);
   let { data } = order;
   if (data.kind === 'dataset') {
-    const row = datasetOf(owner, data.dataset), rows = p.rows.get({ id: row.id });
-    if (!rows) throw notFound('This data set');
-    data = { kind: 'dataset', row, body: rows.body, columns: json(rows.head), recipe: data.recipe ?? rows.recipe, own: data.recipe };
+    const row = datasetOf(owner, data.dataset), rows = p.rows.get({ id: row.id }), body = await read('rows', row.id);
+    if (!rows || !body) throw notFound('This data set');
+    data = { kind: 'dataset', row, body, columns: json(rows.head), recipe: data.recipe ?? rows.recipe, own: data.recipe };
   }
   const plan = await planFor(order, data, card());
-  // Others came in while that was worked out, maybe the same order a second time.
-  const twin = same();
-  if (twin) return shown(twin);
-  may();
   const input = inputOf(data, data.own), bytes = input ? input.head.length + input.body.length : 0;
   if (data.kind === 'file') {
     const wants = (data.bytes ?? data.rows * (data.d + 1) * 4) * plan.passes, { pieceBytesLeft } = allowance(who);
     if (wants > pieceBytesLeft) throw new MlError(429, 'PIECES_USED', `This would send ${gb(wants)} of pieces, and ${gb(pieceBytesLeft)} are left for today. A sample of the file trains here as well, and the whole file trains in the browser.`, { retryAfterMs: DAY - (Date.now() % DAY), data: { bytes: wants, left: pieceBytesLeft } });
   }
-  assertRoom(owner, 'runs', bytes);
-  if (data.kind === 'dataset') q.useDataset.run({ id: data.row.id, owner, endsAt: endsAt(owner) });
+  const room = () => { may(); assertRoom(owner, 'runs', bytes); };
+  room();
   if (bytes) takeBytes(ip, bytes);
-  takeRun(who);
-  const run = addRun({ ...plan, owner, ipHash: ip, request: order.request, name: order.name, seed: order.seed, print: data.kind === 'file' ? printOf(data.print) : null }, input);
-  note(new Diary(run.id), 'run.queued', { ...lanes[lane].placeOf(run.id), where: lane, why: 'new' });
-  lookSoon();
-  return shown(run);
+  return withLarge('inputs', input?.body, (id) => {
+    // Others came in while that was worked out and written, maybe the same order a second time.
+    const twin = same();
+    if (twin) return shown(twin);
+    room();
+    if (data.kind === 'dataset') { datasetOf(owner, data.row.id); q.useDataset.run({ id: data.row.id, owner, endsAt: endsAt(owner) }); }
+    takeRun(who);
+    const run = addRun(id, { ...plan, owner, ipHash: ip, request: order.request, name: order.name, seed: order.seed, print: data.kind === 'file' ? printOf(data.print) : null }, input && { head: input.head, bytes: input.body.length });
+    note(new Diary(run.id), 'run.queued', { ...lanes[lane].placeOf(run.id), where: lane, why: 'new' });
+    lookSoon();
+    return shown(run);
+  });
 }
 const gb = (n) => (n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(1)} GB` : `${Math.round(n / 1024 ** 2)} MB`);
 
@@ -157,9 +160,9 @@ export async function move(who, id, where) {
   waits();
   line(who, run, where);
   lanes[run.lane].forget(id);
-  p.drop_keeps.run({ id });
+  dropGiven(id, false);
   p.dropProgress.run({ id });
-  tables().q.move.run({ id, lane: where, at: Date.now(), passes: plan.passes, ops: plan.ops, bytes: input ? input.head.length + input.body.length : 0, look: plan.look });
+  tables().q.move.run({ id, lane: where, at: Date.now(), passes: plan.passes, ops: plan.ops, bytes: input ? input.head.length + input.bytes : 0, look: plan.look });
   note(new Diary(id), 'run.queued', { ...lanes[where].placeOf(id), where, why: 'moved' });
   look();
   return again(who, id);
@@ -186,27 +189,30 @@ export async function piece(req, who, id, pass, part) {
   try {
     return await takePiece(req, { window, run, pass, part, answer: answers.get(run.model)(run.classes), counted: (bytes) => takePieceBytes(who.owner, who.ip, bytes) });
   } catch (err) {
-    if (err.code === 'NOT_WANTED') err.more = { data: { feed: shownOf(run).feed ?? null } };
+    // What is true now, not what was when the piece set out.
+    if (err.code === 'NOT_WANTED') {
+      const { feed = null, estimateMs = null } = shownOf(runOf(who.owner, id));
+      err.more = { data: { feed }, ...(!feed?.want.length && estimateMs !== null && { retryAfterMs: Math.min(60_000, Math.max(5000, estimateMs)) }) };
+    }
     throw err;
   }
 }
 
 // ── Models ──────────────────────────────────────────────────────
 
-const stateOf = (row) => {
-  const kept = tables().p.state.get({ id: row.id });
-  if (!kept) throw notFound('This model');
-  return zlib.gunzipSync(kept.body, { maxOutputLength: LIMITS.stateBytes + 1024 });
-};
-/** As bytes: a trained model of 8 MB doesn't have to become an object and JSON again. */
-export function modelJson(row) { const head = JSON.stringify({ ...showModel(row), state: 0 }); return Buffer.concat([Buffer.from(head.slice(0, -2)), stateOf(row), Buffer.from('}')]); }
-export function modelOfRun({ owner }, id) {
+/** Answers with a model. Its 8 MB go from their file into their place in the JSON, without becoming an object. */
+async function sendModel(res, row) {
+  const front = JSON.stringify({ status: true, message: 'ok', data: { ...showModel(row), state: 0 } });      // ends with 0}}
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  if (!await send(res, 'states', row.id, { parts: () => [front.slice(0, -3), '}}'] })) throw notFound('This model');
+}
+export function modelOfRun({ owner }, id, res) {
   runOf(owner, id);
   const row = tables().q.modelOfRun.get({ id, owner });
   if (!row) throw new MlError(409, 'NO_RESULT', 'There is no trained model of this run.');
-  return modelJson(row);
+  return sendModel(res, row);
 }
-export const model = ({ owner }, id) => modelJson(modelRowOf(owner, id));
+export const model = ({ owner }, id, res) => sendModel(res, modelRowOf(owner, id));
 export function models({ owner }, query) {
   const { q } = tables(), { limit, at, before } = pageIn(query), slug = slugIn(query.model), page = { owner, at, before, limit: limit + 1, model: slug };
   const rows = slug ? q.modelsOfModel.all(page) : q.models.all(page);

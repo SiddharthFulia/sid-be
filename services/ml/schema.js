@@ -2,26 +2,27 @@
 //
 //   data/sid.db           ml_*: whose it is, names, settings, scores, sizes. The server keeps copies of this file
 //                         (services/dbCopies), so a deleted name stays in those for up to three days.
-//   data/ml/private.db    the numbers: rows of data sets, what a run was given, its events, its result, the trained
-//                         model. No copy is made of it: what is deleted is gone, and its room is counted once.
+//   data/ml/private.db    what belongs to them: names of columns, recipes, events, results.
+//   data/ml/rows, inputs, keeps, states    the large things, each a file of its own (large.js).
+//                         No copy is made of anything in data/ml: what is deleted is gone, and its room is counted once.
 //
-// Whatever lies in the second file is only reached through its line in the first, where the owner stands. So a line
-// that is gone there means that nobody can open the numbers any more. Two files can't change in one step, and the
+// Whatever lies in data/ml is only reached through its line in the first, where the owner stands. So a line
+// that is gone there means that nobody can open the rest any more. Several files can't change in one step, and the
 // process may die between them. That is what ml_gone is for: in the same step in which a line goes, a trigger writes
-// its id there, also for lines that go because their data set or their account went. Then the numbers are removed, and
-// the id after them. For something new it is the other way round: its id stands in ml_gone first, for ten minutes from
+// its id there, also for lines that go because their data set or their account went. Then the rest is removed, and
+// the id after it. For something new it is the other way round: its id stands in ml_gone first, for ten minutes from
 // then on, and is taken out in the step that makes its line. Whatever happens in between, clear() finds it.
 //
 // The tables are only made after a good copy of the database, like those of the players. Until then every address
 // here says 503, and the rest of the server doesn't notice.
 
 import fs from 'fs';
-import path from 'path';
 import Database from 'better-sqlite3';
 import logger from '../../helpers/logger.js';
 import { db } from '../aiVideo/db.js';
 import { mayAddTables } from '../dbCopies/index.js';
 import { DATA_DIR } from './config.js';
+import { FILE } from './disk.js';
 import { notYet } from './errors.js';
 import { QUERIES } from './queries.js';
 import { PRIVATE } from './private.js';
@@ -182,27 +183,26 @@ const ready = (where, sql) => Object.fromEntries(Object.entries(sql).map(([name,
 // Apart from the words CREATE TABLE, because services/dbCopies reads the tables of sid.db out of the source, and looks
 // for a copy of it from before each new one. These are in the other file, and have no copy.
 const SHAPES = {
-  rows:    'id TEXT PRIMARY KEY NOT NULL, head TEXT NOT NULL, recipe TEXT, body BLOB NOT NULL',
-  inputs:  'id TEXT PRIMARY KEY NOT NULL, head TEXT NOT NULL, body BLOB NOT NULL',
+  rows:    'id TEXT PRIMARY KEY NOT NULL, head TEXT NOT NULL, recipe TEXT',
+  inputs:  'id TEXT PRIMARY KEY NOT NULL, head TEXT NOT NULL, bytes INTEGER NOT NULL',
   events:  'id TEXT NOT NULL, seq INTEGER NOT NULL, at INTEGER NOT NULL, type TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY (id, seq)',
   results: 'id TEXT PRIMARY KEY NOT NULL, result TEXT, curves TEXT, note TEXT',
-  keeps:   'id TEXT PRIMARY KEY NOT NULL, pass INTEGER NOT NULL, part INTEGER NOT NULL, body BLOB NOT NULL',
-  states:  'id TEXT PRIMARY KEY NOT NULL, body BLOB NOT NULL',
+  keeps:   'id TEXT PRIMARY KEY NOT NULL, pass INTEGER NOT NULL, part INTEGER NOT NULL, file TEXT NOT NULL, bytes INTEGER NOT NULL',
 };
 
 /**
- * The file with the numbers. secure_delete: a deleted page is filled with zeros at once, so the numbers are gone from
- * the file when the answer "deleted" goes out. VACUUM would do that too, but it writes the whole file anew, needs the
- * room twice, and nobody is answered meanwhile. The empty pages are given back to the disk in small steps instead
- * (auto_vacuum = INCREMENTAL, see private.js). What lay in the log of this file goes when the log is emptied, right after.
+ * secure_delete: a deleted page is filled with zeros. VACUUM would do that too, but it writes the whole file anew, needs
+ * the room twice, and nobody is answered meanwhile. The empty pages are given back to the disk in small steps instead
+ * (auto_vacuum = INCREMENTAL). The log is written into the file by a thread, never by this connection: disk.js.
  */
 function openPrivate() {
   fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
-  const own = new Database(path.join(DATA_DIR, 'private.db'));
+  const own = new Database(FILE);
   own.pragma('page_size = 8192');
   own.pragma('auto_vacuum = INCREMENTAL');      // both count only before the first table
   own.pragma('journal_mode = WAL');
   own.pragma('synchronous = NORMAL');
+  own.pragma('wal_autocheckpoint = 0');
   own.pragma('secure_delete = ON');
   for (const [name, columns] of Object.entries(SHAPES)) own.exec(`CREATE TABLE IF NOT EXISTS ${name} (${columns})`);
   return own;

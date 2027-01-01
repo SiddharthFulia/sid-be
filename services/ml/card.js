@@ -4,7 +4,6 @@
 //
 // The endpoints are in README.md under "The worker of the graphics card".
 
-import zlib from 'zlib';
 import logger from '../../helpers/logger.js';
 import { publishMlJob } from '../aiVideo/messageQueue.js';
 import { CARD, LIMITS, PIECES } from './config.js';
@@ -13,14 +12,16 @@ import { drawn, framesIn } from './frames.js';
 import { helper } from './helper.js';
 import { ID } from './input.js';
 import { Job } from './job.js';
+import { read, send } from './large.js';
 import { Lane, addLane, lookSoon } from './line.js';
 import { modelOf, setOf } from './models.js';
-import { gzip, pack } from './pack.js';
+import { gzip, pack, startOf, unpackedSize } from './pack.js';
 import { tables } from './schema.js';
 import { plain, thin } from './thin.js';
 import { Window } from './window.js';
 
 const CALL_MS = 60_000, STOP_MS = 3000;
+const PLACE = '<what was kept>';                          // where it goes into a head, see jobPack
 const gpu = new Lane('gpu', CARD);
 gpu.resends = true;
 const pc = { at: 0, workerId: null, temperature: null, memoryFree: null, memoryTotal: null, busy: null, warm: false, models: null, sets: [] };
@@ -97,6 +98,7 @@ export async function takeJob(id, workerId) {
   const job = adopt(gpu.begin(run, { workerId: me }), me);
   try { const body = await jobPack(job); if (job.ended) throw over(); job.heard = Date.now(); job.started(); return body; } catch (err) { job.failed(err.code === 'UNFIT' ? 'UNFIT' : err.code === 'TOO_BIG' ? 'MEMORY' : 'FAILED', err.message); throw over(); }
 }
+/** The order for the PC: a pack, or a function that sends it. */
 async function jobPack(job) {
   const { run } = job, { p } = tables(), input = p.input.get({ id: run.id }), model = await modelOf(run.model);
   const head = {
@@ -104,19 +106,24 @@ async function jobPack(job) {
     n: run.rows, d: run.columns, classes: run.classes || null, columns: null, target: null, budget: { ms: job.left(), memory: CARD.memoryBytes, temperature: CARD.temperature },
   };
   const none = new Float32Array(0), bare = (data, more = {}) => pack({ ...head, ...more, data }, none);
+  const make = async (data, shown = { kind: data.kind }) => (await helper({ type: 'make', head: { ...head, data: shown }, data })).body;
   if (run.kind === 'none') return bare({ kind: 'none' });
   if (run.kind === 'file') {
     const { stats, ...rest } = JSON.parse(input.head), keep = p.keep.get({ id: run.id });
-    return bare({ kind: 'file', rows: run.rows, parts: run.parts, passes: run.passes, stats, resume: keep ? { at: [keep.pass, keep.part], keep: JSON.parse(zlib.gunzipSync(keep.body)) } : null }, rest);
+    const data = { kind: 'file', rows: run.rows, parts: run.parts, passes: run.passes, stats, resume: null };
+    if (!keep) return bare(data, rest);
+    // What it has learned can be 24 MB, so it goes straight from its file into its place in the head.
+    const [front, back] = JSON.stringify({ ...head, ...rest, type: 'f32', y: false, data: { ...data, resume: { at: [keep.pass, keep.part], keep: PLACE } } }).split(JSON.stringify(PLACE)).map((t) => Buffer.from(t));
+    return (res) => send(res, 'keeps', keep.file, { parts: (size) => { const length = front.length + size + back.length; return [startOf(front, { length }), Buffer.concat([back, Buffer.alloc(-length & 7)])]; } });
   }
   if (run.kind === 'set') {
     const set = { id: run.setId, ...JSON.parse(run.options) }, known = await setOf(run.setId);
     if (known?.only === 'gpu' || run.rows * (run.columns + 1) * 4 > CARD.packBytes) return bare({ kind: 'set', set: { ...set, noise: set.noise ?? 0 }, make: true });
-    return Buffer.from((await helper({ type: 'make', head: { ...head, data: { kind: 'set', set } }, data: { kind: 'set', set } })).body);
+    return make({ kind: 'set', set }, { kind: 'set', set });
   }
-  if (run.kind === 'own') return Buffer.from((await helper({ type: 'make', head: { ...head, data: { kind: 'own' } }, data: { kind: 'own', pack: input.body } })).body);
+  if (run.kind === 'own') return make({ kind: 'own', pack: await read('inputs', run.id) });
   const rows = p.rows.get({ id: run.datasetId });
-  return Buffer.from((await helper({ type: 'make', head: { ...head, data: { kind: 'dataset' } }, data: { kind: 'dataset', pack: rows.body, columns: JSON.parse(rows.head), recipe: JSON.parse((input?.head || rows.recipe) ?? 'null') } })).body);
+  return make({ kind: 'dataset', pack: await read('rows', run.datasetId), columns: JSON.parse(rows.head), recipe: JSON.parse((input?.head || rows.recipe) ?? 'null') });
 }
 
 // ── While it works ──────────────────────────────────────────────
@@ -142,16 +149,21 @@ export function progress(body) {
   for (const part of parts) job.progress({ points, ...part, phase: text(part.phase, 40), step: number(part.step) ?? 0, of: number(part.of) ?? 0, memory, temperature, say: words(part.say), eq: words(part.eq), put: words(part.put) });
   return { ok: true, stop: job.stopping || job.ended, giveBack: !!job.leaving };
 }
+/** What the PC sends as an object becomes packed JSON. Large ones come like that already, so nobody has to read them here (controllers/gpuWorker/ml.js). */
+async function packedOf(what, options) {
+  if (Buffer.isBuffer(what)) { const size = unpackedSize(what); if (!size) throw new MlError(400, 'VALIDATION', 'The large part has to be one gzip'); return { packed: what, size }; }
+  const json = Buffer.from(JSON.stringify(what));
+  return { packed: await gzip(json, options), size: json.length };
+}
 export async function keep(body) {
   const job = mine(body.runId, body.workerId), { at } = body, k = Array.isArray(at) ? job.window?.number(at[0], at[1]) : NaN;
   if (!Number.isInteger(k) || k < 0 || k > job.run.parts * job.run.passes || at[1] >= job.run.parts || !object(body.keep)) throw new MlError(400, 'VALIDATION', 'at and keep are needed');
-  const json = JSON.stringify(body.keep);
-  if (Buffer.byteLength(json) > LIMITS.keepBytes) {
+  const { packed, size } = await packedOf(body.keep, { level: 1 });
+  if (size > LIMITS.keepBytes) {
     if (body.release) job.failed('MEMORY');
     return { ok: !body.release, stop: job.stopping || job.ended };
   }
-  const packed = await gzip(json, { level: 1 });
-  job.kept(at, packed);
+  await job.kept(at, packed);
   if (body.release) job.letGo();
   return { ok: true, stop: job.stopping || job.ended };
 }
@@ -163,11 +175,10 @@ const ended = (body) => { const run = ID.test(body.runId) && tables().q.runById.
 const endOf = (act) => async (body) => { who(body.workerId); if (gpu.working?.run.id !== body.runId && ended(body)) return { ok: true }; await act(mine(body.runId, body.workerId), body); return { ok: true }; };
 export const complete = endOf(async (job, body) => {
   if (!object(body.result)) throw new MlError(400, 'VALIDATION', 'result is missing');
-  const state = object(body.state) ? JSON.stringify(body.state) : null, tooLarge = !!state && Buffer.byteLength(state) > LIMITS.stateBytes;
-  const packed = state && !tooLarge ? await gzip(state) : null;
+  const { packed, size } = object(body.state) ? await packedOf(body.state) : { packed: null, size: 0 }, tooLarge = size > LIMITS.stateBytes;
   if (number(body.memory)) job.memory = Math.max(job.memory ?? 0, body.memory);
   if (number(body.temperature)) job.temperature = Math.max(job.temperature ?? -99, body.temperature);
-  job.done({ result: thin(body.result), state: packed, tooLarge });
+  await job.done({ result: thin(body.result), state: tooLarge ? null : packed, tooLarge });
 });
 export const failed = endOf((job, body) => job.failed(text(body.code, 20) ?? 'FAILED', text(body.message, 300)));
 export const stopped = endOf((job) => job.stopped());

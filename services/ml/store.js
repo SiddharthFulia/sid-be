@@ -1,4 +1,4 @@
-// Everything that is written to both files of this section, in the right order (see schema.js), and what a
+// Everything that is written to the files of this section, in the right order (see schema.js), and what a
 // visitor sees of a line. Nothing in here decides whether somebody may do something: limits.js, runs.js.
 
 import crypto from 'crypto';
@@ -6,7 +6,9 @@ import logger from '../../helpers/logger.js';
 import { FLOOR, diskLeft } from '../diskRoom.js';
 import { overwriting } from '../overwriting.js';
 import { DAY, LIMITS } from './config.js';
+import { tidy, wrote } from './disk.js';
 import { ENDS, MlError, notFound } from './errors.js';
+import { wipe, write } from './large.js';
 import { TABLES } from './private.js';
 import { db, tables } from './schema.js';
 
@@ -22,65 +24,64 @@ export const inOne = (work) => {
   try { return overwriting(() => db.transaction(work).immediate()); } catch (err) { if (DISK.test(err.code)) throw full(); throw err; }
 };
 
-// ── Something new, in both files ────────────────────────────────
+// ── Something new ───────────────────────────────────────────────
 
-/** put(p): the numbers. line(q): the line that leads to them. Between the two the id stands in ml_gone. */
-function make(id, put, line) {
-  const { q, p, own } = tables();
+const never = (id) => { tables().q.addGone.run({ id, due: 0 }); clearSoon(); };
+/**
+ * Something new gets its id, and its large part is written first, since that takes a moment. Then everything else in one
+ * go: then(id) asks again whether it may be there, and makes the line with one of the three below. Until there is a line
+ * the id stands in ml_gone.
+ */
+export async function withLarge(kind, body, then) {
+  const id = newId(), { q } = tables();
   q.addGone.run({ id, due: Date.now() + 10 * MINUTE });
   try {
-    own.transaction(() => put(p)).immediate();
-    return inOne(() => { const made = line(q); q.forgetGone.run({ id }); return made; });
-  } catch (err) {
-    q.addGone.run({ id, due: 0 });
-    clearSoon();
-    if (DISK.test(err.code)) throw full();
-    throw err;
-  }
+    if (body?.length) await write(kind, id, body);
+    const made = then(id);
+    if (q.isGone.get({ id })) never(id);
+    return made;
+  } catch (err) { never(id); if (DISK.test(err.code)) throw full(); throw err; }
 }
-export function addDataset(owner, { columns, recipe, ...data }, body) {
-  const id = newId(), at = Date.now(), head = JSON.stringify(columns);
-  make(id, (p) => p.addRows.run({ id, head, recipe, body }), (q) => q.addDataset.run({ id, owner, name: data.name, source: data.source, rows: data.n, columns: data.d, bytes: body.length + head.length + (recipe?.length ?? 0), at, endsAt: endsAt(owner, at) }));
+/** put(p): what private.db gets. line(q): the line that leads to it. */
+function make(id, put, line) {
+  const { q, p, own } = tables();
+  own.transaction(() => put(p)).immediate();
+  return inOne(() => { const made = line(q); if (made.changes) q.forgetGone.run({ id }); return made; });
+}
+export function addDataset(id, owner, { columns, recipe, ...data }, bytes) {
+  const at = Date.now(), head = JSON.stringify(columns);
+  make(id, (p) => p.addRows.run({ id, head, recipe }), (q) => q.addDataset.run({ id, owner, name: data.name, source: data.source, rows: data.n, columns: data.d, bytes: bytes + head.length + (recipe?.length ?? 0), at, endsAt: endsAt(owner, at) }));
   return tables().q.dataset.get({ id, owner });
 }
-/** input: { head, body } of own numbers or of a file, or null. */
-export function addRun(run, input) {
-  const id = newId(), at = Date.now(), line = { ...run, id, at, endsAt: endsAt(run.owner, at), bytes: input ? input.head.length + input.body.length : 0 };
+/** input: { head, bytes } of own numbers or of a file, or null. */
+export function addRun(id, run, input) {
+  const at = Date.now(), line = { ...run, id, at, endsAt: endsAt(run.owner, at), bytes: input ? input.head.length + input.bytes : 0 };
   make(id, (p) => { if (input) p.addInput.run({ id, ...input }); }, (q) => q.addRun.run(line));
   return tables().q.run.get({ id, owner: run.owner });
 }
-/** The trained model of a run, packed. null when it has one already. */
-export function addModel(runId, body) {
-  const { q } = tables(), id = newId();
-  const { changes } = make(id, (p) => p.addState.run({ id, body }), (sql) => sql.addModel.run({ id, runId, bytes: body.length, at: Date.now() }));
-  if (!changes) { q.addGone.run({ id, due: 0 }); clearSoon(); return null; }
-  return id;
-}
+/** The trained model of a run. Nothing happens when it has one already, or when the run is gone. */
+export const addModel = (id, runId, bytes) => make(id, () => {}, (q) => q.addModel.run({ id, runId, bytes, at: Date.now() }));
 
 // ── What is gone ────────────────────────────────────────────────
 
-/** Takes the numbers of everything out whose line is gone. The one place where they are deleted. */
-function clearOne(id) {
+/** Takes everything out that belongs to ids whose lines are gone. The one place where that happens, besides the sweep. */
+async function clearThese(ids) {
   const { q, p, own } = tables();
-  own.transaction(() => { for (const table of TABLES) p[`drop_${table}`].run({ id }); }).immediate();
-  q.forgetGone.run({ id });
+  await Promise.all(ids.map(async (id) => { const keep = p.keep.get({ id }); for (const [kind, name] of [['rows', id], ['inputs', id], ['states', id], ...(keep ? [['keeps', keep.file]] : [])]) await wipe(kind, name); }));
+  const drop = own.transaction((id) => { for (const table of TABLES) p[`drop_${table}`].run({ id }); });
+  for (const id of ids) { drop.immediate(id); await new Promise(setImmediate); }          // one can have a diary of some MB
+  inOne(() => { for (const id of ids) q.forgetGone.run({ id }); });
 }
-const STEP = 2048;                                              // pages of 8 KB given back to the disk in one go
-/** The log of the file still holds what was deleted until it is written into the file and cut off. Then the empty pages go back to the disk, a few at a time. */
-async function emptyFile() {
-  const { own } = tables();
-  own.pragma('wal_checkpoint(TRUNCATE)');
-  for (let left = own.pragma('freelist_count', { simple: true }), n = 0; left > 0 && n < 64; n++) {
-    own.pragma(`incremental_vacuum(${STEP})`);
-    await new Promise(setImmediate);
-    const now = own.pragma('freelist_count', { simple: true });
-    if (now >= left) break;
-    left = now;
-  }
-  own.pragma('wal_checkpoint(TRUNCATE)');
+/** What a run was given and what its pause needs, when they have done their work. Should the server end before the files are gone, the sweep finds them. */
+export function dropGiven(id, all = true) {
+  const { p } = tables(), keep = p.keep.get({ id }), input = all && p.input.get({ id });
+  p.drop_keeps.run({ id });
+  if (all) p.drop_inputs.run({ id });
+  wipeSoon([keep && ['keeps', keep.file], input?.bytes && ['inputs', id]]);
 }
+export const wipeSoon = (list) => { Promise.all(list.filter(Boolean).map(([kind, name]) => wipe(kind, name))).catch((err) => logger.warn('Machine learning: a file could not be removed, the next sweep does it', err.code ?? err.message)); };
 let clearing = null, again = false;
-/** Clears until nothing is due. Others are answered in between, since one trained model alone can have 8 MB. */
+/** Clears until nothing is due. Others are answered in between. */
 export function clear() {
   if (clearing) { again = true; return clearing; }
   clearing = (async () => {
@@ -89,9 +90,9 @@ export function clear() {
       do {
         again = false;
         for (let list = tables().q.gone.all({ now: Date.now() }); list.length; list = tables().q.gone.all({ now: Date.now() })) {
-          for (const { id } of list) { clearOne(id); n += 1; await new Promise(setImmediate); }
+          await clearThese(list.map((r) => r.id)); n += list.length;
         }
-        if (n) await emptyFile();
+        if (n) await tidy({ empty: true });           // what was deleted still stands in the log
       } while (again);
     } catch (err) { logger.error('Machine learning: what was deleted could not be cleared, the next sweep does it', err.code ?? err.message); }
     return n;
@@ -117,6 +118,7 @@ export class Diary {
     try { p.addEvent.run({ id: this.id, ...line }); } catch (err) { logger.warn('Machine learning: an event could not be kept', err.code ?? err.message); return null; }
     this.seq += 1;
     this.bytes += body.length;
+    wrote(body.length);
     return line;
   }
 }
@@ -136,7 +138,7 @@ export const showRun = (r, now = {}) => ({
 });
 export const showModel = (m) => ({ id: m.id, runId: m.runId, name: m.name, model: m.model, way: m.way, params: json(m.params) ?? {}, data: dataOf(m), scores: json(m.scores), bytes: m.bytes, createdAt: m.createdAt });
 export const showDataset = (d) => {
-  const { head } = tables().p.rowsHead.get({ id: d.id }) ?? {};
+  const { head } = tables().p.rows.get({ id: d.id }) ?? {};
   return { id: d.id, name: d.name, source: d.source, rows: d.rows, columns: json(head) ?? [], bytes: d.bytes, createdAt: d.createdAt, updatedAt: d.updatedAt };
 };
 export const modelIdOf = (r) => tables().q.modelOfRun.get({ id: r.id, owner: r.owner })?.id ?? null;

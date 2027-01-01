@@ -3,14 +3,14 @@
 //
 //   in    { type: 'start', job }   { type: 'piece', pack }   { type: 'pause' }   { type: 'stop' }
 //   out   { type: 'ready', rows, features }   { type: 'progress', … }   { type: 'ask', pass, part }   { type: 'kept', at, body, final }
-//         { type: 'answer', … } to one of the short orders 'plan' and 'make'
+//         to the short orders: 'plan' { type: 'answer', … }, 'make' { type: 'begin', bytes, start }, { type: 'part', bytes } …, { type: 'end' }
 //         { type: 'done', result, state, tooLarge }   { type: 'failed', code, words }
 import os from 'node:os';
 import zlib from 'node:zlib';
 import { Worker } from 'node:worker_threads';
 import { GIVES_WAY } from '../services/ml/config.js';
 import { Frames } from '../services/ml/frames.js';
-import { pack, unpack } from '../services/ml/pack.js';
+import { headOf, startOf, unpack } from '../services/ml/pack.js';
 import { plain, thin } from '../services/ml/thin.js';
 
 if (GIVES_WAY) try { os.setPriority(os.constants.priority.PRIORITY_LOW); } catch { /* then as it is */ }
@@ -45,7 +45,7 @@ async function numbers(data) {
   if (data.kind === 'none') return null;
   if (data.kind === 'set') { const { makeSet } = await import('../services/ml/shared/data/server.js'); return makeSet(data.set.id, { rows: data.set.rows ?? undefined, seed: data.set.seed ?? undefined, options: data.set.noise === null ? {} : { noise: data.set.noise } }); }
   const { n, d, X, y, head } = unpack(data.pack);
-  if (data.kind === 'dataset') { const { prepare } = await import('../services/ml/shared/data/server.js'); return prepare({ n, columns: data.columns, values: wide(X) }, data.recipe ?? {}); }
+  if (data.kind === 'dataset') { const { prepare } = await import('../services/ml/shared/data/server.js'); return prepare({ n, columns: data.columns, values: X }, data.recipe ?? {}); }
   return { X: wide(X), y: y && wide(y), n, d, columns: head.columns, target: head.target ?? null, classes: head.classes ?? null };
 }
 
@@ -116,11 +116,14 @@ async function plan(model) {
   const { problemWith } = await import('../services/ml/shared/core/run.js'), data = await numbers(job.data);
   return end({ type: 'answer', n: data.n, d: data.d, classes: data.classes?.length ?? 0, problem: problemWith(model, data) });
 }
-/** The numbers as a pack for the PC. */
+/** The numbers as a pack for the PC, in parts: as a whole it would be here three times, and sent a fourth time. */
 async function make() {
-  const data = await numbers(job.data), { n, d, classes, columns, target } = data;
-  const body = pack({ ...job.head, n, d, classes: classes ?? null, columns: columns ?? null, target: target ?? null }, Float32Array.from(data.X), data.y && Float32Array.from(data.y));
-  return end({ type: 'answer', body });
+  const { X, y, n, d, classes, columns, target } = await numbers(job.data), most = job.partBytes / 4;
+  const start = startOf(headOf({ ...job.head, n, d, classes: classes ?? null, columns: columns ?? null, target: target ?? null }, 'f32', y));
+  await send({ type: 'begin', bytes: start.length + (n * d + (y ? n : 0)) * 4, start });
+  const part = new Float32Array(most);                                   // one for all of them: new ones would only be let go of when there are many
+  for (const list of [X, ...(y ? [y] : [])]) for (let i = 0; i < list.length; i += most) { const some = list.subarray(i, i + most); part.set(some); await send({ type: 'part', bytes: new Uint8Array(part.buffer, 0, some.length * 4) }); }
+  return end({ type: 'end' });
 }
 
 const NO_ROOM = /allocation failed|Invalid (typed )?array length|out of memory/i;

@@ -2,11 +2,13 @@
 // the slot, and however often a run gives it back, its model is the one it would have been.
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import http from 'node:http';
+import path from 'node:path';
 import zlib from 'node:zlib';
 
 Object.assign(process.env, { ML_PIECE_LATE_MS: '2500', ML_PIECE_FIRST_MS: '1000', ML_PIECE_STILL_MS: '1000', ML_PIECE_END_MS: '4000', ML_AWAY_MS: '1500', ML_KEEP_MS: '100', ML_SERVER_SLICE_MS: '400', ML_FEED_MS: '400' });
-const { base, browser, bytes, close, lanes, log, sleep, sumOf, tables, until, unpack } = await import('./stand.mjs');
+const { base, browser, bytes, close, config, lanes, log, sleep, sumOf, tables, until, unpack } = await import('./stand.mjs');
 const { all, feeder, madeFile, order, same } = await import('./file.mjs');
 const { comingNow, heldNow, largest } = await import('../../services/ml/window.js');
 
@@ -16,7 +18,7 @@ test('learned from a file as it would be in the browser, and nothing of it stays
   assert.deepEqual([run.status, run.code, run.passes, run.step], ['done', null, 2, run.of], log.slice(-3).join('\n'));
   await same(me, id, file);
   assert.deepEqual([heldNow(), comingNow()], [0, 0]);
-  assert.equal(tables().own.prepare('SELECT COUNT(*) FROM keeps').pluck().get() + tables().own.prepare('SELECT COUNT(*) FROM inputs').pluck().get(), 0);
+  await until('what it was given is gone', () => ['inputs', 'keeps'].every((t) => tables().own.prepare(`SELECT COUNT(*) FROM ${t}`).pluck().get() === 0 && !(fs.existsSync(path.join(config.DATA_DIR, t)) && fs.readdirSync(path.join(config.DATA_DIR, t)).length)));
   await f.ears.done;
   assert.deepEqual(f.ears.of('progress').flatMap((e) => e.pieces ?? []), all(file).slice(0, f.ears.of('progress').flatMap((e) => e.pieces ?? []).length));
   assert.ok(!f.answers.some(([, status]) => status >= 400), JSON.stringify(f.answers));
@@ -33,6 +35,44 @@ test('three people with files take turns, and each gets the model of an undistur
   assert.ok(people.reduce((n, p) => n + p.run.pauses, 0) >= 3, JSON.stringify(people.map((p) => p.run.pauses)));
   assert.ok(people.some((p) => p.f.ears.of('queued').some((e) => e.why === 'slice')));
   assert.ok(most <= 80 * 1024 * 1024, `${most}`);
+});
+
+test('whoever lost the window hears that nothing is wanted, and every refusal says so too', async () => {
+  const file = madeFile({ rows: 60_000 }), people = [1, 2, 3].map(() => browser()), body = file.piece(0, 0), put = (me, id, at) => me.put(`/runs/${id}/pieces/${at}`, body, { headers: { 'x-piece-sum': sumOf(body) } });
+  const [a, b, c] = people, first = (await a.order(order(file, { ms: 40 }))).id, f = feeder(a, first, file);
+  await until('it learns', async () => (await a.run(first)).step > 0);
+  // Two more stand behind it. Nobody can say yet how long a file takes here, so nobody does, and only the next one gets a window.
+  const second = (await b.order(order(file, { ms: 1 }))).id, third = (await c.order(order(file, { ms: 1 }))).id;
+  const waits = await c.run(third);
+  assert.deepEqual([waits.position, waits.feed.want, waits.feed.window.max], [2, [], 0]);
+  const no = await put(c, third, '0/0');
+  assert.deepEqual([no.http, no.code, no.data.feed], [409, 'NOT_WANTED', waits.feed]);
+  // A pause: the last wish is an empty one, and a piece that was on its way hears the same.
+  await a.post(`/runs/${first}/pause`);
+  await until('it is paused', async () => (await a.run(first)).status === 'paused');
+  f.stop();
+  await until('the wish is taken back', () => f.ears.of('feed').at(-1).want.length === 0);
+  const paused = await put(a, first, `0/${f.ears.of('feed').at(-1).part}`);
+  assert.deepEqual([paused.code, paused.data.feed.want, paused.retryAfterMs], ['NOT_WANTED', [], undefined]);
+  // It goes on behind the others. Who listens from now on hears it as well.
+  await a.post(`/runs/${first}/resume`, { print: file.print });
+  const again = a.listen(first, 1e6);
+  await until('the stream says so', () => again.of('feed').length > 0);
+  assert.deepEqual(again.of('feed')[0].want, []);
+  for (const [me, id] of [[b, second], [c, third]]) { const g = feeder(me, id, file); assert.equal((await me.ends(id)).status, 'done'); g.stop(); }
+  const g = feeder(a, first, file); assert.equal((await a.ends(first)).status, 'done'); g.stop();
+  await same(a, first, file);
+});
+test('the told wait behind a file knows the line it comes over', async () => {
+  const file = madeFile({ rows: 60_000 }), [a, b] = [browser(), browser()], ran = async (slow) => { const id = (await a.order(order(file, { ms: 1 }))).id, g = feeder(a, id, file, { slow, atOnce: 1 }), run = await a.ends(id); g.stop(); return run; };
+  await ran(120);                                                        // the files of the tests before came quickly, and they count a little still
+  const long = (await ran(120)).ms, { id } = await a.order(order(file, { ms: 1 }));
+  const behind = (await b.slow({ steps: 1 })).id, told = (await b.run(behind)).estimateMs ?? 0, g = feeder(a, id, file, { slow: 120, atOnce: 1 });
+  // Without a file before it, it could begin at once; so this one only waits when the slot is taken already.
+  assert.ok(told === 0 || (told > long / 4 && told < long * 4), `${told} told, ${long} the last time`);
+  const { estimateMs } = (await b.get('/status')).data.server;
+  assert.ok(estimateMs > long / 4 && estimateMs < long * 4, `${estimateMs} told, ${long} the last time`);
+  assert.equal((await a.ends(id)).status, 'done'); g.stop();
 });
 
 test('however much is sent at once: never more than the window, and only from whoever is next', async () => {
