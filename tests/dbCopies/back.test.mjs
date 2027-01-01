@@ -20,6 +20,9 @@ test('the database is ruined, and a copy takes its place: the same tables, count
   const { copy } = await F.copy().ended, good = contents(F.db);
   assert.ok(good.objects.length > 100 && good.counts.chat_messages === 1 && good.counts.much === 24);
   live.exec("DELETE FROM chat_messages; INSERT INTO a (x) VALUES ('after the copy')");        // the mistake
+  // Somebody with an account from after the copy runs a program. The next new account gets that number again.
+  const judge = (code) => run(`const judge = await import(${JSON.stringify(new URL('../../services/judge/store.js', import.meta.url).href)}); ${code}; console.log(judge.countOf('a:1')); judge.closeTables()`);
+  assert.equal(judge("judge.add({ id: judge.newId(), owner: 'a:1', ip: 'x', kind: 'run', lang: 'js', version: '24', slug: 's', same: 'h', guess: 100, queuedAt: Date.now() }, { code: 'x' })"), '1');
   assert.ok(fs.statSync(`${F.db}-wal`).size > 0);
 
   // 1. All processes that have it open are stopped. Killed, so that a -wal and a -shm stay behind, which is the worst case.
@@ -30,6 +33,8 @@ test('the database is ruined, and a copy takes its place: the same tables, count
   const data = path.dirname(F.db), aside = path.join(data, 'set-aside'); fs.mkdirSync(aside);
   for (const n of ['sid.db', 'sid.db-wal', 'sid.db-shm']) if (fs.existsSync(path.join(data, n))) fs.renameSync(path.join(data, n), path.join(aside, n));
   assert.equal(fs.readdirSync(aside).length, 3);
+  const programs = path.join(data, 'judge'), ofJudge = fs.readdirSync(programs).filter((n) => n.startsWith('judge.db'));
+  assert.ok(ofJudge.includes('judge.db')); for (const n of ofJudge) fs.renameSync(path.join(programs, n), path.join(aside, n));
   // 3. The copy under the name of the database, and nothing beside it.
   fs.copyFileSync(F.file(copy.name), F.db);
   assert.deepEqual(fs.readdirSync(data).filter((n) => n.startsWith('sid.db')), ['sid.db']);
@@ -40,13 +45,15 @@ test('the database is ruined, and a copy takes its place: the same tables, count
   same(contents(F.db), good);
   run("db.exec(\"INSERT INTO chat_messages (chatId, role, content, createdAt) VALUES ('c1', 'user', 'it goes on', '2026-12-31')\")");
   assert.equal(contents(F.db).counts.chat_messages, 2);
+  assert.equal(judge(''), '0', 'nobody finds the programs of somebody else');
   assert.ok(fs.existsSync(F.file(copy.name)), 'the copy is still there');
   assert.ok((await F.copy().ended).copy, 'and the next one can be made');
 });
 
-test('every process that opens the database is named in the steps', () => {
+test('every process of the server is named in the steps, and the file that goes along', () => {
   const steps = fs.readFileSync(path.join(app, 'services/dbCopies/index.js'), 'utf8'), pm2 = fs.readFileSync(path.join(app, 'ecosystem.config.cjs'), 'utf8');
   const names = [...pm2.matchAll(/^\s+name:\s+'([\w-]+)'/gm)].map((m) => m[1]);
   assert.ok(names.length >= 3);
-  for (const way of ['stop', 'restart']) assert.match(steps, new RegExp(`pm2 ${way} ${names.join(' ')}`));
+  for (const way of ['stop', 'restart']) assert.match(steps, new RegExp(`pm2 ${way} ${names.join(' ')}\\s`));
+  assert.match(steps, /mv judge\/judge\.db\* set-aside\//);
 });
