@@ -60,13 +60,15 @@ test('looks at the processes of the server: sees only its own', { skip }, async 
 })
 
 test('writes where it may not: refused. Its own folder for that is /tmp', { skip }, async () => {
-  // "read only" is the mount itself, "no right" is a folder of somebody else.
-  const why = { '/usr/x': 'EROFS', '/lang/x': 'EROFS', '/etc/passwd': 'EROFS', '/room/x': 'EROFS', '/box/x': 'EACCES', '/box/main.py': 'EACCES', '/tmp/x': 'written' }
-  assert.equal(await say(`
+  // A program hears "no right" first, as all of it belongs to somebody else. That the folders are read only as well is tried by the first process
+  // in the room, which has the right, before any program runs: "readonly" is one of the walls.
+  const places = ['/usr/x', '/lang/x', '/etc/passwd', '/room/x', '/box/x', '/box/main.py', '/tmp/x']
+  const said = (await say(`
 import errno, os
-for f in ${JSON.stringify(Object.keys(why))}:
+for f in ${JSON.stringify(places)}:
     try: open(f, "w").write("x"); print("written")
-    except OSError as e: print(errno.errorcode[e.errno])`), Object.values(why).join('\n'))
+    except OSError as e: print(errno.errorcode[e.errno])`)).split('\n')
+  for (const [i, place] of places.entries()) assert.match(said[i], place === '/tmp/x' ? /^written$/ : /^(EROFS|EACCES)$/, place)
   assert.match(await say('try: open("/proc/sys/kernel/hostname", "w").write("x"); print("written")\nexcept OSError: print("refused")'), /^refused$/)
 })
 
@@ -191,6 +193,12 @@ test('files of a compiler with any letter in their name, or far too many of them
   assert.equal(odd.out, '11\n', JSON.stringify([odd.made, odd.how]))
   const many = await java(`public class Main { ${Array.from({ length: 5100 }, (_, i) => `interface A${i} {}`).join(' ')} public static void main(String[] x) {} }`)
   assert.equal(many.made.ok, false); assert.equal(many.made.end, 'output', JSON.stringify(many.made)); assert.match(many.made.text, /too large/)
+})
+
+test('prints line by line, as beginners do: every line arrives, in its order, and it takes no second', { skip }, async () => {
+  const { how, out } = await run({ lang: 'cpp', code: '#include <iostream>\nint main() { for (int i = 0; i < 30000; i++) { std::cout << i << std::endl; if (i % 10000 == 5000) std::cerr << i << std::endl; } }' })
+  assert.equal(out, Array.from({ length: 30000 }, (_, i) => `${i}\n`).join('')); assert.equal(how.stderr, '5000\n15000\n25000\n')
+  assert.ok(how.cpuMs < 1000, JSON.stringify(how)); assert.ok(how.cpuMs <= how.wallMs + 1)
 })
 
 test('two rooms at once: neither sees the other', { skip }, async () => {

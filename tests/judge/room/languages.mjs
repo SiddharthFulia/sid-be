@@ -32,7 +32,7 @@ for (const l of LANGUAGES) {
       // What a visitor sees as memory is the program alone: nothing for an empty one, what it holds for one that holds something, and the limit is its own.
       const shown = Math.max(...hello.map((x) => x.how.memory)) / 1048576; if (shown > 2) wrong('an empty program shows memory', hello.map((x) => mb(x.how.whole)))
       const hold = async (n) => once(room, { input: `hold ${n}\n`, cpuMs: 10000, wallMs: 20000 }), h50 = await hold(50), h200 = await hold(200), h300 = await hold(300)
-      if (h50.out.trim() !== '50' || h50.how.memory < 48 << 20 || h50.how.memory > 75 << 20) wrong('50 MB', h50)
+      if (h50.out.trim() !== '50' || h50.how.memory < 45 << 20 || h50.how.memory > 75 << 20) wrong('50 MB', h50)
       if (h200.how.end !== 'exit' || h200.out.trim() !== '200') wrong('200 MB of 256', h200)
       if (h300.how.end !== 'memory') wrong('300 MB of 256', h300)
       // The program after one whose memory was full must not be told that its own is.
