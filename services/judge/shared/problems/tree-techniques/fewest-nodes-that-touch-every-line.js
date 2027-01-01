@@ -5,7 +5,7 @@ export default {
   sections: ['greedy'],
   call: {
     name: 'fewestBoxes',
-    takes: { up: { type: 'int[]', label: 'Uphill from each crossing', min: -1, max: 19999, least: 1, upTo: 20000, most: 9 } },
+    takes: { up: { type: 'int[]', label: 'Uphill from each crossing', min: -1, max: 19998, least: 1, upTo: 20000, most: 9 } },
     gives: 'int',
     valid({ up }) {
       if (up[0] !== -1) return 'Crossing 0 is the highest one, so its entry is -1.'

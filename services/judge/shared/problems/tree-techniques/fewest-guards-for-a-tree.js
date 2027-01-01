@@ -5,7 +5,7 @@ export default {
   sections: ['binary-trees', 'greedy'],
   call: {
     name: 'fewestGuards',
-    takes: { before: { type: 'int[]', label: 'Each room is entered from', min: -1, max: 49999, least: 1, upTo: 50000, most: 9 } },
+    takes: { before: { type: 'int[]', label: 'Each room is entered from', min: -1, max: 49998, least: 1, upTo: 50000, most: 9 } },
     gives: 'int',
     valid({ before }) {
       if (before[0] !== -1) return 'Room 0 is the hall, so its entry is -1.'
