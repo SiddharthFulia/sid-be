@@ -12,7 +12,7 @@ import zlib from 'node:zlib';
 const usual = {
   NODE_ENV: 'test', CRONS: 'off', ROOMS: 'off', RABBITMQ_URL: '', ML_GIVES_WAY: 'no', VAULT_PASSWORD: 'a test password', VAULT_JWT_SECRET: 'a test session secret', GPU_WORKER_TOKEN: 'a test token',
   ML_TEST_MODELS: fileURLToPath(new URL('./models/', import.meta.url)), ML_DATA_DIR: path.resolve('data/ml'),
-  ML_ALL_RUNS_PER_MINUTE: '1000', ML_GUEST_RUNS_PER_MINUTE: '100', ML_ACCOUNT_RUNS_PER_MINUTE: '100', ML_IP_TRIES_PER_MINUTE: '1000', ML_IP_CALLS_PER_MINUTE: '100000', ML_IP_PIECES_PER_MINUTE: '100000',
+  ML_ALL_RUNS_PER_MINUTE: '1000', ...Object.fromEntries(['GUEST', 'ACCOUNT', 'IP'].flatMap((who) => [[`ML_${who}_RUNS_PER_MINUTE`, '1000'], [`ML_${who}_TRIES_PER_MINUTE`, '1000'], [`ML_${who}_CALLS_PER_MINUTE`, '100000'], [`ML_${who}_PIECES_PER_MINUTE`, '100000']])),
 };
 for (const [key, value] of Object.entries(usual)) process.env[key] ??= value;                // an empty one keeps what config.js says
 // Cheap hashes, as in tests/player/stand.mjs: joining isn't what is tested here.
@@ -123,7 +123,7 @@ export async function second({ folder = fs.mkdtempSync(path.join(os.tmpdir(), 's
   out.base = await ready;
   /** Runs `return …` in there, with { db, lanes, ml, tables, window }. */
   out.in = (code) => new Promise((r) => { asked.push((m) => r(m.value)); child.send({ code }); });
-  out.child = () => until('a child works there', () => out.in('return lanes.server.working?.hand?.pid'));
+  out.child = () => until('a child works there', () => out.in('return lanes.server.jobs[0]?.hand?.pid'));
   const gone = new Promise((r) => { child.once('exit', r); });
   out.kill = () => { child.kill('SIGKILL'); return gone; };
   out.stop = () => { child.send({ stop: true }); return gone; };

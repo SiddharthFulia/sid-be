@@ -221,13 +221,16 @@ Feed     { want: [[pass, part], …], pass, passes, part, parts, window: { bytes
 - **The window.** For a run that works at most 32 MB are kept or on their way, for the next in line 16 MB (status `feeding`), for nobody else anything. They are in memory, never on the disk.
   A piece has its place before its first byte is read, and is thrown away when it was learned.
 - **The line** is fair: one run of everybody, then the second one of everybody. Who comes new stands before the second run of others. A run with a file gets the slot only when its next piece is here.
+  A new key costs nothing, so the 21st run of one address counts as a second one and the 41st as a third: a school keeps its own order, and somebody from elsewhere doesn't stand behind all of it.
 - **Time.** While others wait, a run with a file gives back the slot after 2 minutes (server) or 3 (card), at the next piece. What it has learned is kept, and it stands in the line again. That
   costs it nothing: it goes on with exactly the state it had.
 - **Late.** When the next piece doesn't come within 20 s, the slot goes to somebody else, and so it does while that piece is still on its way: a slow line costs nobody else their time. An empty slot
   waits 5 s for the first byte. The run goes back into the line, and the third time in a row it pauses (`why: 'late'`); one that never sent anything pauses the first time.
 - **Away.** When nobody listens to the events of a run with a file for 10 s and it would be its turn, it pauses (`why: 'away'`). The page opens again, the visitor picks the same file, `resume`. `/live` doesn't count as listening: it can't ask for pieces.
+  Whoever hasn't listened for a minute when the turn comes isn't asked for pieces first, so the next one begins without waiting for that.
 - A paused run is kept for 3 days with all it has learned, then it ends with `LEFT`.
-- A restart of the server: the run goes on from what was last kept (every 30 s, and at an orderly end at the last piece). Its pieces after that are asked for again.
+- A restart of the server: the run goes on from what was last kept (every 30 s, and at an orderly end at the last piece). Its pieces after that are asked for again. Whoever wants to restart can let the server rest first
+  (`restMl()` in `index.js`): orders are still taken and nobody is ended, but nobody new begins, until the restart or `restMl(false)`.
 - One run may work for 15 minutes in all on the server, 30 on the card, and its daily time counts as for any other. When the day's time is used up in the middle of it, it pauses (`why: 'time'`);
   when the card is off or does something else for 10 minutes, too (`why: 'card'`).
 - What all its pieces weigh is asked at the order already: more than is left for today is refused with `PIECES_USED` then, and not in the middle.
@@ -363,7 +366,7 @@ The trainings have the lowest priority of the system, so however many there are,
 
 - **A file**: nothing of it is here while it waits, only a line in the table and what the browser told of it (some KB). Only the next one in each line sends ahead.
 - **Numbers that came with the order** (a sample of a file is that too) lie on the disk until their run is over, up to 8 MB each. All of them together may have 1,280 MB, that is 160 of the largest, and never more than a quarter of
-  what is free above the floor of 3 GB. Above that `DISK_FULL`. They don't take from the 768 MB for what people keep.
+  what is free above the floor of 3 GB. Above that `DISK_FULL`. They don't take from the 768 MB for what people keep, but when those are full too an order is refused: its result would find no room.
 - **Memory**: nothing that grows with the line but its rows, about 1 KB each.
 - **Who comes at the same moment**: at most 12 large bodies are read at once, the others wait for their turn up to 50 s before the first byte is read, then `BUSY`. `BUSY` never says that something is wrong: ask again by yourself
   after `retryAfterMs`, and tell the visitor only when that went on for two minutes.
@@ -428,7 +431,7 @@ One PC has one `workerId`, whatever number of processes it uses: the beat speaks
 | POST | `/ml-keep` | `{ runId, workerId, at: [pass, part], keep, release? }` → `{ ok: true, stop }`. Every 30 s without `release`, so that a crash costs little. With `release: true` the slot is given back. `at`: the next piece to learn, `keep` 24 MB at most. Above 2 MB in the binary form, see below |
 | POST | `/ml-progress` | `{ runId, workerId, phase, step, of, frames? or say?, eq?, put?, views?, points: [{ step, … }], temperature, memory, log?, now? }` → `{ ok: true, stop: false, giveBack: false }`. At least every 10 s, at most four a second |
 | POST | `/ml-complete` | `{ runId, workerId, result, state, ms, temperature, memory }` → `{ ok: true }`, also when it comes twice. 410 when the run is gone. Above 2 MB in the binary form |
-| POST | `/ml-failed` | `{ runId, workerId, code: 'MEMORY' \| 'HOT' \| 'TIMEOUT' \| 'BAD_NUMBERS' \| 'UNFIT' \| 'FAILED', message? }`. The visitor reads our sentence for the code; only with `UNFIT` they read `message`, which names no value of the data |
+| POST | `/ml-failed` | `{ runId, workerId, code: 'MEMORY' \| 'HOT' \| 'TIMEOUT' \| 'BAD_NUMBERS' \| 'UNFIT' \| 'FAILED' \| 'CLOSED', message? }`. The visitor reads our sentence for the code; only with `UNFIT` they read `message`, which names no value of the data. `CLOSED`: the PC closes and nothing was wrong with the run. It goes back to its old turn in the line (`why: 'restart'`) and begins again, twice at most, then it ends as `GPU_LOST` |
 | POST | `/ml-stopped` | `{ runId, workerId }`, after `stop: true` when there is nothing to keep. Else `/ml-complete` with `result.stopped: 'user'`, within five seconds: after six the server ends the run without it |
 
 - Head of the job's pack: `{ runId, model, way, params, seed, look, task, n, d, type: 'f32' | 'f64', y, classes, columns, target, budget: { ms, memory, temperature }, data: { kind, set?, make? } }`.
@@ -436,7 +439,7 @@ One PC has one `workerId`, whatever number of processes it uses: the beat speaks
   Sample sets over 40 MB, and those that only the PC has (`sets` of its beat), come without numbers: `data: { kind: 'set', set: { id, rows, seed, noise }, make: true }`, n = rows, `noise` always a number.
 - With a file: n and d of one pass, no numbers, `data: { kind: 'file', rows, parts, passes, stats, resume: { at, keep } | null }`. `giveBack: true` in the answer to a progress means the same as 409 `GIVE_BACK`.
 - `stop: true` means that the visitor stopped it: end the training now, and send `/ml-complete` with what was learned. The server waits six seconds from the visitor's click, and the worker hears of it up to a second later.
-- 410 `OVER`, from any of these, means that nobody wants anything of it any more: the run was deleted, has ended, or was taken from this worker because it was silent for 45 s (it ends as `GPU_LOST` then; one with a file goes back into the line). End the job at once.
+- 410 `OVER`, from any of these, means that nobody wants anything of it any more: the run was deleted, has ended, or was taken from this worker because it was silent for 45 s (it goes back into the line then, as after `CLOSED`). End the job at once.
 - `result`, `state`, `points` and `views` have the shapes of the browser: what core/worker.js posts and what `model.save()` of the same model gives, so that `model.load(state)` predicts in the page.
 - `log`, in a progress and in the last report of a run (`/ml-complete`, `/ml-failed`, `/ml-stopped`, `/ml-keep`): `[{ at, what, … }]`, up to 50 lines as in *The log of a run*, `at` on the clock of the PC, and `now` the same clock when it was sent:
   the server puts them on its own. From the PC only what nobody else can know: `loaded`, `use` (every 5 s, `load` of the card in percent) and `test`. `piece`, `phase`, `round`, `slot`, `kept`, `gave`, `saved` and `end` are made here from what the PC

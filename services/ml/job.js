@@ -130,7 +130,7 @@ export class Job {
     Object.assign(this, { wish, feedAt: Date.now() });
     say(this.run.id, 'run.feed', shown);
   }
-  sliceIsOver() { return this.file && Date.now() - this.since > this.numbers.sliceMs && this.lane.othersReady(); }
+  sliceIsOver() { return this.file && this.lane.sliceIsOver(this.run, Date.now() - this.since) && this.lane.othersReady(); }
 
   // ── Looked at every second ──
 
@@ -182,10 +182,11 @@ export class Job {
       return true;
     } catch (err) { logger.warn('Machine learning: a run could not be kept', err.code ?? err.message); return false; }
   }
-  over() {
+  /** counts: no visitor pays twice for a run that has to begin anew through no fault of theirs. */
+  over(counts = true) {
     if (this.ended) return false;
     const ms = this.ms();
-    addTime(this.run.owner, this.run.ipHash, this.lane.name, (Date.now() - this.since) / 1000);
+    if (counts) addTime(this.run.owner, this.run.ipHash, this.lane.name, (Date.now() - this.since) / 1000);
     this.ended = true;
     this.before = ms;
     clearImmediate(this.soon);
@@ -196,9 +197,9 @@ export class Job {
   /** Back into the line, or a pause. What was kept last is what it goes on with. */
   letGo(why = this.leaving ?? 'slice') {
     if (this.stopping) { this.stopped(); return; }                       // told to stop while it was already giving back: it doesn't go on later
-    if (!this.over()) return;
-    const { q } = tables(), { id } = this.run, at = Date.now();
-    q.progress.run({ id, phase: null, step: this.step, steps: this.run.steps, ms: Math.round(this.before), memory: Math.round(this.memory ?? 0), temperature: this.temperature ?? null });
+    if (!this.over(this.file)) return;
+    const { q } = tables(), { id } = this.run, at = Date.now(), [step, ms] = this.file ? [this.step, Math.round(this.before)] : [0, 0];
+    q.progress.run({ id, phase: null, step, steps: this.run.steps, ms, memory: Math.round(this.memory ?? 0), temperature: this.temperature ?? null });
     const late = why === 'late' ? this.lates + 1 : this.lates;
     if (PAUSES.has(why) && (why !== 'late' || late >= PIECES.lates)) { this.lane.pause(this.run, why, this.diary); if (this.window) this.lane.close(id, this.window); } else {
       // After a restart of the server, or when that was too busy to begin, it has the place it had. Everybody else goes to the end.
