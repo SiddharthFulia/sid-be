@@ -233,6 +233,10 @@ class Proc {
     // warden is asked by gVisor's own count, where that is exact: a large runtime gets its memory in pieces of 2 MB and touches little of them.
     const base = room.v.base || { held: 0, rss: 0 }, exact = (room.v.reserve ?? room.v.lang.reserve) <= 16
     const own = (held, rss = 0) => Math.min(limit, Math.max(0, held - base.held, exact ? rss - base.rss : 0))
+    // A program that gets its tests one by one has started long ago when the first lap begins. Then what it goes on holding is taken off, not the
+    // highest moment of a start: that one is some megabytes more, and every test would be told too small by them.
+    const after = (held) => Math.min(limit, Math.max(0, held - (base.level ?? base.held)))
+    let laps = 0, late = 0
     this.room = room; this.wire = room.wire; this.taken = 0; this.sent = 0; this.queue = []; this.asked = { L: [], U: [] }; this.finished = false
     const { on } = this.wire
     this.done = new Promise((yes) => {
@@ -249,11 +253,16 @@ class Proc {
         // A language that hits its own wall says so and ends by itself. That is no crash, its memory was full.
         const full = (x.end === 'exit' && x.code !== 0 || x.end === 'signal') && room.v.lang.full?.test(stderr)
         const end = full ? 'memory' : x.end
-        finish(hide({ end, code: x.code, signal: x.signal, cpuMs: x.cpuMs, wallMs: x.wallMs, totalCpuMs: x.totalCpuMs, memory: end === 'memory' ? limit : own(x.memory, x.rss), whole: x.memory, rss: x.rss, rested: x.rested, kernel: x.kernel, heap: x.heap, start: x.start, way: x.way, stderr: clean(stderr), stderrCut: x.stderrCut }, { detail: x.why }))
+        finish(hide({ end, code: x.code, signal: x.signal, cpuMs: x.cpuMs, wallMs: x.wallMs, totalCpuMs: x.totalCpuMs, memory: end === 'memory' ? limit : Math.max(own(x.memory, x.rss), late, laps ? after(x.lap ?? 0) : 0), whole: x.memory, rss: x.rss, rested: x.rested, kernel: x.kernel, heap: x.heap, start: x.start, way: x.way, stderr: clean(stderr), stderrCut: x.stderrCut }, { detail: x.why }))
       }
       on.w = (piece) => { try { onOut?.(piece) } catch { /* the fault of the listener is not the program's */ } }
       on.a = (n) => { this.taken += n.readUInt32BE(0); while (this.queue.length && this.queue[0].until <= this.taken) this.queue.shift().yes() }
-      for (const k of ['L', 'U']) on[k] = (x) => this.asked[k].shift()?.({ cpuMs: x.cpuMs, wallMs: x.wallMs, memory: own(x.memory) })
+      for (const k of ['L', 'U']) on[k] = (x) => {
+        const memory = laps ? after(x.memory) : own(x.memory)
+        if (laps) late = Math.max(late, memory)
+        if (k === 'L') laps++
+        this.asked[k].shift()?.({ cpuMs: x.cpuMs, wallMs: x.wallMs, memory })
+      }
       if (room.closed || room.broken || !room.compiled) { finish(broken(room.broken || (room.closed ? 'The room is closed.' : 'Nothing is compiled.'))); return }
       this.wire.send('s', job)
       if (room.signal?.aborted) this.kill()
