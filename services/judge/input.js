@@ -4,10 +4,10 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { LIMITS, PRESS } from './config.js';
-import { invalid } from './errors.js';
+import { invalid, otherQuestion } from './errors.js';
+import { stateHere } from './questions.js';
 
 const read = (name) => fs.readFileSync(new URL(`shared/${name}`, import.meta.url), 'utf8');
-const { slugs } = JSON.parse(read('list.json'));
 /** With other problems or other tests an old result is no answer any more. */
 const EDITION = crypto.createHash('sha256').update(read('shared.json')).digest('hex');
 
@@ -34,9 +34,11 @@ export function orderIn(body, languages) {
 
   const order = { lang, version: version.id, code };
   if (slug !== undefined) {
-    if (!isText(slug) || !Object.hasOwn(slugs, slug)) throw invalid('slug', 'This problem is not known here.');
+    if (!isText(slug)) throw invalid('slug', 'The name of the question could not be read.');
+    const state = stateHere(slug, lang);
+    if (!state || (body.state !== undefined && body.state !== state)) throw otherQuestion();
     if (kind !== 'run' && kind !== 'submit') throw invalid('kind', 'A press is a run or a submit.');
-    Object.assign(order, { slug, kind });
+    Object.assign(order, { slug, kind, state });   // it may still wait when this server gets new questions
     if (open === true) order.open = true;
     if (kind === 'submit' && (only !== undefined || own !== undefined)) throw invalid('kind', 'A submit always has all tests.');
     if (only !== undefined) {

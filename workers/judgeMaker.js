@@ -4,12 +4,12 @@
 //
 // Nothing of a visitor runs in here. Their code is a text, and so is what their program prints.
 
-import fs from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { parentPort, workerData } from 'node:worker_threads';
 import { PRESS } from '../services/judge/config.js';
 import { short } from '../services/judge/short.js';
 import { answerer, hasShape, within } from '../services/judge/answers.js';
+import { questionOf, stateHere } from '../services/judge/questions.js';
 import { judged, reader, stdinOf } from '../services/judge/shared/code/judged.js';
 import { compileSaid, crashSaid } from '../services/judge/shared/code/mistakes.js';
 import { inputOf, isRight, testsOf } from '../services/judge/shared/code/tests.js';
@@ -17,7 +17,6 @@ import { problemWith } from '../services/judge/shared/code/values.js';
 import { limitsOf } from '../services/judge/shared/run/limits.js';
 
 const SHARED = new URL('../services/judge/shared/', import.meta.url);
-const { slugs } = JSON.parse(fs.readFileSync(new URL('list.json', SHARED), 'utf8'));
 const KNOWN = workerData?.answers ?? 64 * 1024 * 1024;
 
 // ── Right answers, kept while there is room ─────────────────────
@@ -32,9 +31,8 @@ function keep(key, json) {
 
 const problems = new Map();
 async function problemOf(slug) {
-  if (!Object.hasOwn(slugs, slug)) throw new Error('no such problem');
   if (!problems.has(slug)) {
-    const { default: problem } = await import(new URL(`problems/${slugs[slug].section}/${slug}.js`, SHARED).href);
+    const { default: problem } = await import(new URL(`problems/${questionOf(slug).section}/${slug}.js`, SHARED).href);
     problems.set(slug, { problem, answer: answerer(problem) });
     if (problems.size > 200) problems.delete(problems.keys().next().value);
   }
@@ -71,7 +69,10 @@ function wrongWith({ call }, own) {
 
 async function begin({ job, order }) {
   now = { job, spent: 0 };
-  const { slug, kind, lang, version, code, own = [], only, open = false } = order, { problem, answer } = await problemOf(slug);
+  const { slug, kind, lang, version, code, own = [], only, open = false, state } = order, here = stateHere(slug, lang);
+  // It was taken in by a server that had other questions.
+  if (!here || (state !== undefined && state !== here)) { say({ t: 'refused', code: 'QUESTION', text: 'another version of the question' }); now = null; return; }
+  const { problem, answer } = await problemOf(slug);
   const limits = limitsOf(problem, lang), wrong = wrongWith(problem, own);
   if (wrong) { say({ t: 'refused', text: wrong }); now = null; return; }
   // only: some of them by name, also hidden ones. With an empty list nothing but the visitor's own inputs.
