@@ -5,9 +5,9 @@
 //   node prove.mjs look     opens one room, writes nothing down, and says everything gVisor says when it does not open
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { LANGUAGES, toolsOf } from '../languages.js'
+import { LANGUAGES, findVersion, toolsOf } from '../languages.js'
 import { _openRaw } from '../room.js'
-import { HELLO } from './hello.js'
+import { HELLO, SPEED } from './hello.js'
 
 const home = process.env.JUDGE_HOME, socket = process.env.JUDGE_SOCKET, mode = process.env.JUDGE_KIND, quick = process.argv[2] === 'quick'
 // During a renewal the note says "not ready"; what was known before lies beside it.
@@ -43,6 +43,20 @@ async function tryOut(v) {
   } finally { await room.close() }
 }
 
+// The lowest of five, in ms. The judge makes its limits by these: a slower server gives a program more time, not a worse verdict.
+async function measure() {
+  const room = await _openRaw({ socket, v: findVersion('c'), files: { 'main.c': SPEED } })
+  try {
+    const made = await room.compile(), got = { outside: Number(process.env.JUDGE_CALLS) || null }; if (!made.ok) throw new Error(made.text || made.detail)
+    for (const what of ['compute', 'calls', 'lines']) {
+      const all = []
+      for (let i = 0; i < 5; i++) { const proc = room.start({ memory: 64, outputBytes: 1 << 20, cpuMs: 30000, wallMs: 60000 }); proc.write(what + '\n'); proc.end(); const how = await proc.done; if (how.end !== 'exit') throw new Error(`${what}: ${how.end} ${how.detail || ''}`); all.push(how.cpuMs) }
+      got[what] = Math.min(...all)
+    }
+    return got
+  } finally { await room.close() }
+}
+
 const works = [], startMs = {}, compileMs = {}, base = {}
 let walls = null, open = false, bad = 0
 all: for (const l of LANGUAGES) for (const v of quick ? l.versions.filter(there).slice(0, 1) : l.versions) {
@@ -57,8 +71,10 @@ if (!walls || open) {
   keep({ version: 1, ready: false, why: 'The room could not be locked on this server, so no program runs.', mode, gvisor, at: new Date().toISOString() })
   say('NOT READY: the room could not be locked. Nothing will run. "judge-setup.sh look" says more.'); process.exit(2)
 }
+const speed = await measure().catch((e) => { say(`How fast the server is could not be measured: ${e.message} ${e.detail || ''}`); return old.speed || null })
+if (speed) say(`In a room: 100 million rounds of computing ${speed.compute} ms, 100,000 system calls ${speed.calls} ms (outside ${speed.outside ?? '?'}), 30,000 lines one by one ${speed.lines} ms`)
 keep({
-  version: 1, ready: true, mode, socket, gvisor, at: new Date().toISOString(), walls,
+  version: 1, ready: true, speed, mode, socket, gvisor, at: new Date().toISOString(), walls,
   works: quick ? [...new Set([...(old.works || []), ...works])] : works, startMs: { ...(quick ? old.startMs : {}), ...startMs }, compileMs: { ...(quick ? old.compileMs : {}), ...compileMs },
   base: { ...(quick ? old.base : {}), ...base },      // what the empty program of each version holds: it comes on top of every limit and is taken off what a visitor sees
 })

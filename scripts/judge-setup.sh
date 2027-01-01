@@ -149,6 +149,24 @@ lasting() { # without sudo the service belongs to the user, and the services of 
 room_mb() { df -Pm "$1" | awk 'NR==2 {print $4}'; }
 where() { local d=$J; while [ ! -d "$d" ]; do d=$(dirname "$d"); done; echo "$d"; }
 
+calls() { # ms that 100,000 tiny system calls take here, outside of any room
+  python3 -I -S -c 'import os, time
+def t(f):
+    a = time.process_time()
+    for _ in range(100000): f()
+    return time.process_time() - a
+print("%.1f" % (1000 * max(0, min(t(os.getppid) for _ in range(5)) - min(t(b"".isdigit) for _ in range(5)))))' 2>/dev/null || echo 0
+}
+computer() { # what this machine is. Two of the same speed can differ by four in everything that goes through the kernel, and a room does that a lot
+  [ "$(uname -s)" = Linux ] || return 0
+  local p v=/sys/devices/system/cpu/vulnerabilities x y; p=$(awk -F': *' '/^CPU part/ {print $2; exit}' /proc/cpuinfo)
+  case $p in 0xd0c) p="$p (Neoverse N1)" ;; 0xd49) p="$p (Neoverse N2)" ;; 0xd40) p="$p (Neoverse V1)" ;; 0xd4f) p="$p (Neoverse V2)" ;; esac
+  say "This computer: $(nproc) cores, processor part ${p:-unknown}, kernel $(uname -r), large pages: $(sed -n 's/.*\[\(.*\)\].*/\1/p' /sys/kernel/mm/transparent_hugepage/enabled 2>/dev/null)"
+  for x in meltdown spectre_v2 spec_store_bypass; do say "  $x: $(cat "$v/$x" 2>/dev/null || echo unknown)"; done
+  y=$(sed -n 's/.*"speed":{[^}]*"calls":\([0-9.]*\).*/\1/p' "$J/installed.json" 2>/dev/null || true)
+  say "  100,000 tiny system calls: $(calls) ms, and in a room ${y:+$y ms}${y:-as the setup will measure}"
+}
+
 plan() {
   local t sum=0 most=0 mb load left; left=$(room_mb "$(where)")
   [ "$MODE" = system ] && say 'With sudo: the room gets a user of its own.' || say 'Without sudo: the room runs under the user of the server, locked in by namespaces.'
@@ -388,7 +406,7 @@ not_measuring() { # a file for the measurements on GitHub: with it the room take
   [ ! -e "$J/measure" ] || stop 'The room is set to measuring. That is for tests only, so the setup does not finish. Take the file "measure" out of its folder.'
 }
 prove() { # every wall and every language, by the server's own code; writes installed.json
-  JUDGE_HOME=$J JUDGE_SOCKET=$SOCKET JUDGE_KIND=$MODE node "$HERE/services/judge/room/prove.mjs" "$@"
+  JUDGE_CALLS=$(calls) JUDGE_HOME=$J JUDGE_SOCKET=$SOCKET JUDGE_KIND=$MODE node "$HERE/services/judge/room/prove.mjs" "$@"
 }
 
 install() {
@@ -479,7 +497,7 @@ if [ "$verb" = switch ]; then
 fi
 for word in "$@"; do [[ " small all $(names | tr '\n' ' ')" == *" $word "* ]] || stop 'That is no set and no tool of this setup.'; done
 case $verb in
-  plan) m=$(missing_here); [ -z "$m" ] || printf 'Missing: %s\n' "$m"; plan "${@:-small}" ;;
+  plan) m=$(missing_here); [ -z "$m" ] || printf 'Missing: %s\n' "$m"; computer; plan "${@:-small}" ;;
   install) install "${@:-small}" ;;
   check) [ -e "$J/done/gvisor" ] || stop 'The room is not set up yet.'; alone; not_measuring; half_renewed; prove ;;
   look) prove look ;;
