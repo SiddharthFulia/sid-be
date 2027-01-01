@@ -73,7 +73,7 @@ await run([
   }],
   ['Keys nobody was given', async () => {
     const before = picture();
-    for (const ids of [['../sid-be'], ['sid-be'], [`${H}/precious`], ['.'], ['..'], ['/'], ['*'], ['-rf'], ['$(id)'], [''], [], [null], ['a', 'b'], 'x', [`${APP}`]]) for (const kind of ['trash', 'untrash']) {
+    for (const ids of [['../sid-be'], ['sid-be'], [`${H}/precious`], ['.'], ['..'], ['/'], ['*'], ['-rf'], ['$(id)'], [''], [], [null], ['a', 'b'], ['0'.repeat(24)], ['0'.repeat(25)], ['A'.repeat(24)], 'x', [`${APP}`]]) for (const kind of ['trash', 'untrash']) {
       const r = await job(kind, ids, { wants: null });
       check(r.end !== 'done', `${kind} ${JSON.stringify(ids)}: nothing happens`, [r.status, r.words]);
     }
@@ -83,6 +83,9 @@ await run([
     const d = await list();
     for (const n of ['project-2024', 'line\nbreak', '-rf']) await job('trash', [called(d, n).key]);
     const weird = d.items.find((i) => i.name.startsWith('not-utf8-')); if (weird?.can) await job('trash', [weird.key]);
+    root(`t=$(ls -d ${trash}/*-project-2024) && mount -t tmpfs -o size=1m tmpfs "$t/deep" && echo stays > "$t/deep/kept"`);
+    const no = await job('empty-trash', [], { wants: null }); check(no.end === 'failed' && root(`cat ${trash}/*-project-2024/deep/kept`).out.trim() === 'stays', 'with another disk hung in there it is not emptied', [no.last, no.words]);
+    root(`umount ${trash}/*-project-2024/deep`);
     const before = picture(), free = fs.statfsSync(H);
     const r = await job('empty-trash', []);
     const after = picture(), { left } = onlyThis('empty-trash', before, after, { goes: [new RegExp(`^${trash}/[^]`)], may: inTrash });
