@@ -8,8 +8,8 @@
 // with a hundred people keeps its own order, and somebody from elsewhere doesn't stand behind all of them.
 //
 // What is true stands in the database (queued, feeding, running, paused). In here is only what is lost without harm
-// when the server restarts: the pieces, and how fast this computer is. Who was served last is found in the tables again
-// (takeUp in index.js), so that everybody stands where they stood.
+// when the server restarts: the pieces. Who was served last and how fast it goes here are found in the tables again
+// (takeUp in index.js), so that everybody stands where they stood and hears the same wait.
 //
 // A line can have 150 people in it, and all of them want to know where they stand. So the order and the waits are worked
 // out once for everybody (look()), and again only when something was written or a moment has passed.
@@ -31,6 +31,7 @@ const FRESH_MS = 250;                                   // so long a look at the
 const ROWS_MS = 2000;                                   // and so long who stands in it. Nothing but this section writes there (queries.js)
 const clamp = (v, low, high) => Math.min(high, Math.max(low, v));
 const arrivals = new Arrivals();                        // the same lines lead to both lanes
+let learning = false;                                   // see setLearning()
 /** The numbers in one piece, about. */
 const inPiece = (run) => (run.rows * (run.columns + 1)) / run.parts;
 /** Who goes first: an earlier round, then who came first. */
@@ -99,32 +100,49 @@ export class Lane {
     const guess = run.ops > 0 ? this.pace.guess(run.model, run.ops) : 5000;
     let left = guess - ms;
     if (run.kind === 'file') {
-      const all = run.passes * run.parts, done = job?.window ? job.window.next : run.pass * run.parts + run.part;
-      if (done / all > 0.02 && ms > 1000) left = (ms * (all - done)) / done;
+      const { all, done } = this.learnedOf(run);
+      if (this.showsPace(run)) left = (ms * (all - done)) / done;
       else left = Math.max(left, arrivals.guess(inPiece(run) * (all - done)));
     }
     return clamp(left, 300, Math.max(300, most));
   }
+  /** The pieces of a file: all of them, and those it has learned. */
+  learnedOf(run) { const window = this.jobOf(run.id)?.window; return { all: run.passes * run.parts, done: window ? window.next : run.pass * run.parts + run.part }; }
+  /** Has this file learned enough to say how long the rest takes? */
+  showsPace(run) { const { all, done } = this.learnedOf(run); return done / all > 0.02 && (this.jobOf(run.id)?.ms() ?? run.ms) > 1000; }
+  /** Or can it be told from the files of before? If not, nobody behind it can be told a wait. */
+  isSure(run) { return run.kind !== 'file' || arrivals.known || this.showsPace(run); }
   /** Has a run with a file to give its slot back after `since` ms? Not when it would be done within another turn: then whoever waits has it sooner too, and nobody comes back for a rest. */
   sliceIsOver(run, since) { const { sliceMs } = this.numbers; return since > sliceMs && (since > 3 * sliceMs || this.rest(run) > sliceMs); }
   /** How long it keeps the slot from now on. */
   turn(run, since = 0) { const rest = this.rest(run), slice = Math.max(0, this.numbers.sliceMs - since); return run.kind !== 'file' || rest <= slice + this.numbers.sliceMs ? rest : slice; }
-  /** { free: how long each of the list waits, in ms, last: and somebody behind all of them }, as if everything went on from now. waits: the same, or null when nobody can begin: then nobody can say. */
+  /**
+   * { free: how long each of the list waits, in ms, last: and somebody behind all of them }, as if everything went on from now.
+   * waits, wait: the same as it is told. null when nobody can begin, and for those behind a file of which nobody can say how long it takes.
+   */
   waits(list) {
     const now = Date.now(), slots = Math.max(1, this.slots()), ends = this.jobs.map((job) => this.turn(job.run, now - job.since) + GAP_MS).sort((a, b) => a - b);
     // More at work than there may be right now: the first of them to end leave their slots to nobody.
     const at = ends.length > slots ? ends.slice(ends.length - slots) : [...Array(slots - ends.length).fill(0), ...ends], next = () => at.indexOf(Math.min(...at));
     const free = list.map((run) => { const one = next(), from = at[one]; at[one] = from + this.turn(run) + GAP_MS; return Math.round(from); });
-    return { free, waits: this.blocked() ? null : free, last: Math.round(at[next()]) };
+    const last = Math.round(at[next()]), can = !this.blocked() && !learning;
+    // So many of them can be told theirs: behind a file of which nobody knows how long it takes, nobody knows the wait. A slot that is free is free.
+    const sure = this.jobs.some((job) => !this.isSure(job.run)) ? 0 : list.findIndex((run) => !this.isSure(run)) + 1 || Infinity;
+    return { free, last, waits: can ? free.map((ms, i) => (i < sure || !ms ? ms : null)) : null, wait: can && (sure === Infinity || !last) ? last : null };
   }
   /** How long a run would wait that stood here with this turn, once somebody can begin. It is in no line, or in the other one. */
-  waitAs(run) {
-    const { marks, many, free, last } = this.look();
-    const mine = this.mark(run, many.get(run.owner) ?? 0, many.get(`ip:${run.ipHash}`) ?? 0, Date.now()), at = marks.findIndex((m) => before(mine, m) < 0);
-    return at < 0 ? last : free[at];
+  waitAs(run) { const { free, last } = this.look(), at = this.standsAt(run); return at < 0 ? last : free[at]; }
+  /** Before whom of the list it would stand, or -1 behind all. */
+  standsAt(run) {
+    const { marks, many } = this.look(), mine = this.mark(run, many.get(run.owner) ?? 0, many.get(`ip:${run.ipHash}`) ?? 0, Date.now());
+    return marks.findIndex((m) => before(mine, m) < 0);
   }
-  /** How long somebody would wait who came now, or null. */
-  estimateFor(owner, ipHash = null) { return this.blocked() ? null : this.waitAs({ id: '~', owner, ipHash, queuedAt: Date.now() }); }
+  /** How long somebody would wait who came now, or null when nobody can say. */
+  estimateFor(owner, ipHash = null) {
+    if (this.blocked()) return null;
+    const { waits, wait } = this.look(), at = this.standsAt({ id: '~', owner, ipHash, queuedAt: Date.now() });
+    return at < 0 ? wait : waits?.[at] ?? null;
+  }
   /** In how many ms a place in a full line gets free, about. */
   nextFreeMs() { const first = this.look().waits?.[0] ?? null; return first === null ? 120_000 : clamp(first, 5000, 600_000); }
   placeOf(id) {
@@ -282,7 +300,12 @@ export class Lane {
   windowOf(id) { return this.jobOf(id)?.window ?? this.aheadOf(id)?.window ?? null; }
 }
 
+/** The same for the lines of the visitors: [{ rows, columns, passes, ms }] of files, the latest first. */
+export const knewFiles = (runs) => { for (const { rows, columns, passes, ms } of runs.reverse()) arrivals.learn(rows * (columns + 1) * passes, ms); };
+
 export const lanes = {};
+/** on: the runs of before are being read right now, after a start. Until then nobody is told a wait. */
+export function setLearning(on) { learning = on; for (const lane of Object.values(lanes)) lane.seen = null; }
 let timer = null;
 /** `every`: ms between two looks. Nothing of this runs while nobody waits or trains. */
 export function addLane(lane) { lanes[lane.name] = lane; }
