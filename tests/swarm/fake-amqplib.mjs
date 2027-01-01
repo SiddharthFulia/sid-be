@@ -15,6 +15,7 @@ class Channel extends EventEmitter {
     await this.conn.call('consume', { name, tag, noAck, prefetch: this.limit });
     return { consumerTag: tag };
   }
+  cancel(tag) { return this.conn.call('cancel', { tag }); }
   sendToQueue(name, buf, props = {}) { this.conn.post('send', { name, content: buf.toString('base64'), props }); return true; }
   ack(msg) { this.conn.post('ack', { tag: msg.fields.deliveryTag }); }
   nack(msg, _all, requeue = true) { this.conn.post('nack', { tag: msg.fields.deliveryTag, requeue }); }
