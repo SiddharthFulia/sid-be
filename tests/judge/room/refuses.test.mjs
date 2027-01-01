@@ -33,7 +33,8 @@ async function without(name, wall, ...changes) {
 }
 // The same for a line of the service, which systemd reads again.
 const own = there.mode === 'system', unit = own ? '/etc/systemd/system/sid-judge@.service' : join(homedir(), '.config/systemd/user/sid-judge@.service')
-const root = (word, args, input) => { const r = own ? spawnSync('sudo', ['-n', word, ...args], { input }) : spawnSync(word, args, { input }); assert.equal(r.status, 0, String(r.stderr)) }
+const env = { ...process.env, XDG_RUNTIME_DIR: `/run/user/${process.getuid?.()}` }      // without it systemctl doesn't find the services of a user
+const root = (word, args, input) => { const r = own ? spawnSync('sudo', ['-n', word, ...args], { input }) : spawnSync(word, args, { input, env }); assert.equal(r.status, 0, String(r.stderr)) }
 const put = (text, file = unit) => { if (own) root('tee', [file], text); else writeFileSync(file, text); root('systemctl', [...(own ? [] : ['--user']), 'daemon-reload']) }
 async function looser(name, from, to, what) {
   await opens()
