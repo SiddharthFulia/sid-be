@@ -130,13 +130,13 @@ jobs:
         with:
           node-version: 22.22.2
       - run: bash scripts/judge-setup.sh install small
-      - run: timeout 600 node tests/judge/room/measure.mjs
+      - run: timeout 420 node tests/judge/room/measure.mjs
 
   languages:
     name: ${{ matrix.of }}
     needs: first
     runs-on: ubuntu-22.04-arm
-    timeout-minutes: 20
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -152,7 +152,14 @@ jobs:
         with:
           node-version: 22.22.2
       - run: bash scripts/judge-setup.sh install ${{ matrix.tools }}
-      - run: timeout 600 node tests/judge/room/languages.mjs ${{ matrix.run }}
+      - name: Every version does the same things
+        run: timeout 900 node tests/judge/room/languages.mjs ${{ matrix.run }}
+      - name: The judge's own programs
+        if: always() && hashFiles('tests/judge/programs.mjs') != ''
+        env: { ROOM: services/judge/room.js, STARTERS: tests/judge/shapes.json, LANES: '2', RUN: '${{ matrix.run }}' }
+        run: timeout 500 node tests/judge/programs.mjs "${RUN// /,}" --versions
       - name: How large
         if: always()
-        run: du -sm /opt/sid-judge/base /opt/sid-judge/gvisor /opt/sid-judge/lang/* /opt/sid-judge
+        run: |
+          for d in /opt/sid-judge /opt/sid-judge/base /opt/sid-judge/gvisor /opt/sid-judge/lang/*; do du -sm "$d"; done
+          find /opt/sid-judge/base -name '*.gch' -type f -exec du -m {} +
