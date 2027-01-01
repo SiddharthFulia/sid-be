@@ -93,9 +93,9 @@ test('a file over the limit is told so, before it is written', async () => {
 });
 
 test('files of the worker get in until 1 GB is left; below that the job says why', async () => {
-  const add = (id, status = 'processing') => S.db.prepare("INSERT INTO yt_jobs (id, url, format, quality, status, createdAt) VALUES (?, 'https://youtu.be/x', 'mp4', '720', ?, ?)").run(id, status, new Date().toISOString());
+  const add = (id, worker) => S.db.prepare("INSERT INTO yt_jobs (id, url, format, quality, status, worker, createdAt) VALUES (?, 'https://youtu.be/x', 'mp4', '720', 'processing', ?, ?)").run(id, worker, new Date().toISOString());
   const mesh = (id) => S.db.prepare("INSERT INTO mesh_jobs (jobId, status, prompt, model, createdAt) VALUES (?, 'processing', 'a chair', 'shap-e', ?)").run(id, new Date().toISOString());
-  for (const id of [901, 902]) add(id); for (const id of ['mesh-1', 'mesh-2']) mesh(id);
+  add(901, 'cobalt'); add(902, 'home'); for (const id of ['mesh-1', 'mesh-2']) mesh(id);
   const yt = (id, headers = WORKER) => S.send(`/gpu-worker/yt-complete/${id}`, form([['file', 'song.mp4', film(3)]], { title: 'Song' }), { headers });
   const model = (id) => S.send('/gpu-worker/mesh-complete-binary', form([['glb', 'm.glb', film(3), 'model/gltf-binary']], { jobId: id }), { headers: WORKER });
 
@@ -109,8 +109,8 @@ test('files of the worker get in until 1 GB is left; below that the job says why
   const words = 'The server has no room for new downloads right now. Your file was not saved.';
   assert.deepEqual(said(await yt(902)), [507, 'DISK_FULL', words]); assert.deepEqual(S.db.prepare('SELECT status, error FROM yt_jobs WHERE id = 902').get(), { status: 'failed', error: words });
   assert.equal((await model('mesh-2')).http, 507); assert.match(S.db.prepare("SELECT error FROM mesh_jobs WHERE jobId = 'mesh-2'").pluck().get(), /no room for new 3D models/);
-  // Sent twice: the finished one stays as it is
-  assert.equal((await yt(901)).http, 507); assert.equal(S.db.prepare('SELECT status FROM yt_jobs WHERE id = 901').pluck().get(), 'completed'); assert.deepEqual(S.disk(), before);
+  // Sent twice: the finished one stays as it is, and nobody has to send it a third time
+  const twice = await yt(901); assert.deepEqual([twice.http, twice.data.taken], [200, false]); assert.equal(S.db.prepare('SELECT status FROM yt_jobs WHERE id = 901').pluck().get(), 'completed'); assert.deepEqual(S.disk(), before);
   await S.free(500 * GB); assert.equal((await yt(902)).http, 200);
 });
 

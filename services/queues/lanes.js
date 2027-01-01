@@ -5,6 +5,7 @@
 //   attempts   how often somebody may begin
 //   holdMs     how long whoever works on it is believed without a word
 //   again      sent again after the broker has had it once. Not videos: the PC asks for those over HTTP as well
+//   ours       is it a job for the PC? Some tables have jobs of the API too, and those get no message
 //   body       what is sent, made from the row, for a job that has no message yet
 //   anew       like back, when the owner puts one that is over into the line again
 
@@ -25,10 +26,11 @@ const iso = () => new Date().toISOString();
 
 /** A job whose row has status, startedAt, completedAt, error and workerId. */
 const simple = (label, at, table, id, update, { where = '1', fields = 'NULL', body, ...more } = {}) => {
-  const one = db.prepare(`SELECT status, ${fields} FROM ${table} WHERE ${id} = ? AND ${where}`);
+  const one = db.prepare(`SELECT status, ${fields} FROM ${table} WHERE ${id} = ?`), ours = db.prepare(`SELECT 1 FROM ${table} WHERE ${id} = ? AND ${where}`);
   return {
     label, where: 'PC', at: [at].flat(), attempts: 3, holdMs: 6 * HOUR, again: true,
     own: (key) => STATES[one.get(key)?.status] ?? null,
+    ours: (key) => !!ours.get(key),
     begin: (key, worker) => update(key, { status: 'processing', startedAt: iso(), ...(worker && { workerId: worker }) }),
     back: (key) => update(key, { status: 'queued', startedAt: null, completedAt: null, error: null, workerId: null }),
     fail: (key, error) => update(key, { status: 'failed', error, completedAt: iso() }),
