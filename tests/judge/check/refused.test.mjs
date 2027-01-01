@@ -13,7 +13,8 @@ import { once, skip, there, wait } from '../room/help.mjs'
 const no = skip || (process.env.JUDGE_TEST_BREAK ? false : 'changes the room, so only on a computer for tests')
 const system = there.mode === 'system', home = process.env.JUDGE_HOME || (system ? '/opt/sid-judge' : join(homedir(), '.sid-judge'))
 const warden = join(home, 'bin/warden.py'), unit = system ? '/etc/systemd/system/sid-judge@.service' : join(homedir(), '.config/systemd/user/sid-judge@.service')
-const env = { ...process.env, LC_ALL: 'C', XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR || `/run/user/${process.getuid?.()}` }
+// Always this user's own: on GitHub the folder of the user before `sudo -u` stands in there.
+const mine = `/run/user/${process.getuid?.()}`, env = { ...process.env, LC_ALL: 'C', XDG_RUNTIME_DIR: mine, DBUS_SESSION_BUS_ADDRESS: `unix:path=${mine}/bus` }
 const as = (word, args, input) => spawnSync(system ? 'sudo' : word, system ? ['-n', 'env', 'LC_ALL=C', word, ...args] : args, { encoding: 'utf8', input, env })
 const files = { 'main.py': 'print("ran")' }
 
@@ -24,7 +25,17 @@ function inside() {
 const called = (what) => execFileSync('ps', ['-eo', 'pid=,args='], { encoding: 'utf8' }).split('\n').map((x) => x.trim().match(/^(\d+) (.*)$/)).filter((m) => m && what.test(m[2])).map((m) => m[1])
 /** Whatever belongs to a room, by its group and, for one that got out of the group, by its name. */
 const still = () => [...new Set([...inside(), ...called(/^\/gvisor\/runsc |^runsc-(sandbox|gofer) |^\[gvisor_sentry\]|bin\/warden\.py$|^\S*bwrap --unshare/)])]
-async function gone(ms = 6000) { const until = Date.now() + ms; while (still().length && Date.now() < until) await wait(25); return still() }
+const named = (pid) => { try { return `${pid} ${readFileSync(`/proc/${pid}/cmdline`, 'utf8').replaceAll('\0', ' ').trim().slice(0, 90) || readFileSync(`/proc/${pid}/comm`, 'utf8').trim()}` } catch { return `${pid} just ended` } }
+/** What is still there after up to eight seconds, with its name. Nothing means: nothing for half a second, because a room that was called begins a moment later. */
+async function gone(ms = 8000) {
+  const until = Date.now() + ms
+  for (let quiet = Date.now(), last = []; ;) {
+    const now = still(); if (now.length) { quiet = Date.now(); last = now.map(named) }
+    if (Date.now() - quiet > 500) return []
+    if (Date.now() > until) return last
+    await wait(25)
+  }
+}
 const tried = () => open({ lang: 'python', files }).then((room) => room, (e) => e)
 
 function put(file, text) {
