@@ -10,7 +10,8 @@
 // process-<name>.json is 0 or the time is over. By force: nobody is asked, affected() writes down before it what is at work.
 
 import logger from '../../helpers/logger.js';
-import { atWork, beginEnd, callOffEnd, closing, ending } from './work/atwork.js';
+import { PROCESS as JUDGE, atWork as programs } from '../judge/atWork.js';
+import { atWork, beginEnd, callOffEnd, closing, ending, idOf } from './work/atwork.js';
 import { drop, get, isJob, put, tell } from './work/files.js';
 import { HOME, KINDS, ask, inTables, shape } from './work/kinds.js';
 import { lineOf } from './work/lines.js';
@@ -64,9 +65,8 @@ function standing({ id, kind, ref }, here) {
 
 let me = null;
 const isThere = (pid) => { try { process.kill(pid, 0); return true; } catch (err) { return err.code === 'EPERM'; } };
-const LISTS = new Set(Object.values(HOME));
-/** Does this program write lists, and does the process that wrote its card still run? The judge has a line of its own instead. */
-export const runsNow = (name) => { if (!LISTS.has(name)) return false; const pid = get(`process-${name}.json`)?.pid; return Number.isInteger(pid) && pid > 0 && isThere(pid); };
+/** Does the process that wrote this program's card still run? Without a card it takes no part. */
+export const runsNow = (name) => { const pid = get(`process-${name}.json`)?.pid; return Number.isInteger(pid) && pid > 0 && isThere(pid); };
 
 class Part {
   constructor(name, { here = atWork, rest = () => {}, goOn = () => {}, save = async () => {}, back = {} }) {
@@ -214,8 +214,10 @@ export function takePart(name, more = {}) {
  */
 export async function affected({ job, mode = 'force', names = Object.values(HOME) }) {
   if (!isJob(job)) throw new Error('no such job');
-  const all = [], tables = inTables();
+  const all = [], cutOff = [], tables = inTables();
   for (const name of new Set(names)) {
+    // The judge has its line in a file of its own. It needs no list to come back to them, so this is the last word here.
+    if (name === JUDGE) { cutOff.push(...programs().running.map((r) => ({ id: idOf('program', r.ref), kind: 'program', ...r }))); continue; }
     const items = name === me?.name ? me.here() : tables.filter((i) => HOME[KINDS[i.kind].where] === name);
     const before = get(`affected-${name}.json`), now = new Set(items.map((i) => i.id));
     // In the middle of a restart in order: what was given back already is still on its way.
@@ -223,8 +225,9 @@ export async function affected({ job, mode = 'force', names = Object.values(HOME
     put(`affected-${name}.json`, { job, mode, at: new Date().toISOString(), items: [...items.map(({ id, kind, ref }) => ({ id, kind, ref, state: null })), ...onTheWay] });
     all.push(...items);
   }
-  const shown = all.map(shape);
+  const shown = [...all, ...cutOff].map(shape);
   tell(job, { step: 'affected', items: shown });
+  for (const { id } of cutOff) tell(job, { step: 'item', of: JUDGE, id, state: 'kept' });
   // The last thing, so that what is saved is as new as can be.
   if (names.includes(me?.name)) await Promise.race([me.save().catch((err) => logger.warn(`Before the restart: ${err.message}`)), new Promise((r) => { setTimeout(r, 1500); })]);
   return shown;
