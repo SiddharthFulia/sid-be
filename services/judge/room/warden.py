@@ -35,6 +35,7 @@ QUICK, FIRST = 0.003, 0.06      # and in the first moments of a program, and whi
 GATHER = 0.001        # a program that prints piece by piece: how long its pieces gather before they are fetched
 CALM = 4 << 20        # what may be left of the last program when the next one starts
 REST = 0.15           # how long that may take before a new sandbox is made instead
+TIGHT = 5             # looks in a row at which the room stands above the line where the kernel slows it down, then the program has too much memory
 PACKED = 96 << 20     # what a compiler may leave behind
 MEASURED = ('--directfs=true', '--overlay2=all:memory', '--file-access=shared')     # other ways to read files, only for tests/judge/room/measure.mjs
 SPARE = 48            # MB above the limit before the kernel ends the room: what gVisor itself needs more with a large program, its own heap
@@ -136,6 +137,10 @@ def number(path, key):
         if row.startswith(key + ' '):
             return int(row.split()[1])
     return 0
+
+
+def number_of(path):
+    return int(read(path))
 
 
 # ── the connection ──────────────────────────────────────────────────────────
@@ -424,8 +429,14 @@ class Sandbox:
 
     def limit(self, high, most):
         """At the first one the kernel slows the room down, so that the next tick ends the program. The second ends the room."""
+        self.high = high
         write(ROOM + '/memory.max', most)
         write(ROOM + '/memory.high', high)
+
+    def crowded(self):
+        """Has the kernel begun to slow the room down? A program can also make gVisor itself large, with thousands of full pipes for example. That isn't
+        counted as its memory, and without this look it would crawl on at that line until its time is up."""
+        return number_of(ROOM + '/memory.current') > self.high and self.held() > self.high
 
     def ran_over(self):
         return number(ROOM + '/memory.events', 'oom') > self.full
@@ -479,7 +490,7 @@ class Program:
         block = b''.join(x.encode() + b'\0' for x in job['argv'] + job['env'])
         self.waiting, self.closing, self.err, self.err_all = [], False, b'', 0
         self.peak = self.top = self.last = 0
-        self.rising = False
+        self.rising, self.tight = False, 0
         self.heard, self.hold = {}, {}
         self.born = self.looked = time.monotonic()
         self.first_cpu = box.cpu()
@@ -528,7 +539,8 @@ class Program:
         self.looked, was, now = time.monotonic(), self.last, self.seen()
         self.last, self.rising = now, now - was > CALM >> 1
         cpu, wall = self.times()
-        if now > int(self.job['memory']) << 20:
+        self.tight = self.tight + 1 if self.box.crowded() else 0
+        if now > int(self.job['memory']) << 20 or self.tight >= TIGHT:
             self.stop('memory')
         elif cpu > self.cpu_limit or wall > self.wall_limit:
             self.stop('time')
@@ -623,7 +635,8 @@ class Warden:
         """Runs one program to its end and says how it ended."""
         box = self.sandbox()
         rested = box.rest(None if job.get('base') is None else int(job['base']) << 20) if box.last else 0
-        if rested is None:
+        # What gVisor itself still holds after the last program is missing for the next one. Half of what is meant for it gone: a new sandbox.
+        if rested is None or box.last and box.held() > box.fixed + (int(job.get('base') or 0) + SPARE // 2 << 20):
             self.drop()
             box, rested = self.sandbox(), -1
         before = box.kernel() if os.path.exists(HOME + '/measure') else None
