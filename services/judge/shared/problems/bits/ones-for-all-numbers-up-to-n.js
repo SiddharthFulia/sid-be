@@ -1,6 +1,7 @@
 // Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
 export default {
   level: 'easy',
+  sections: ['dp-sequences', 'dp-advanced'],
   call: {
     name: 'lampsFor',
     takes: { n: { type: 'int', label: 'Visitors in the evening', min: 0, max: 100000, most: 15 } },

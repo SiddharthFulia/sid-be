@@ -4,6 +4,7 @@ const range = (n) => Array.from({ length: n }, (_, i) => i)
 const HARD = [77, 57, 38, 85, 38, 100, 57, 53, 94, 79, 41, 90, 76, 80, 77, 46]
 export default {
   level: 'hard',
+  sections: ['dp-advanced'],
   call: {
     name: 'canBalance',
     takes: {
@@ -29,6 +30,9 @@ export default {
     { name: 'One group fits, the rest does not', in: { crates: [6, 6, 5, 1], carts: 3 } },
     { name: 'The largest weights', in: { crates: [100, 60, 40, 100, 30, 70], carts: 4 } },
     { name: 'Eight carts', in: { crates: [8, 1, 7, 8, 2, 6, 8, 8, 8, 8], carts: 8 } },
+    { name: 'A single crate on a single cart', in: { crates: [100], carts: 1 } },
+    { name: 'Two heavy ones against three', in: { crates: [6, 6, 5, 4, 3], carts: 2 } },
+    { name: 'The seven goes with the five', in: { crates: [6, 7, 9, 4, 5, 7], carts: 2 } },
   ],
   large: [10, 16],
   random: (r, n = r.int(1, 7)) => {

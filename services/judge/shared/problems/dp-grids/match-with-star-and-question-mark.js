@@ -3,6 +3,7 @@ const upTo = (n) => Array.from({ length: Math.max(0, n) }, (_, i) => i)
 const letters = (n) => (n === 1 ? '1 letter' : `${n} letters`)
 export default {
   level: 'hard',
+  sections: ['strings'],
   call: {
     name: 'couldBe',
     takes: {
@@ -27,6 +28,7 @@ export default {
     { name: 'Stars at both ends', in: { name: 'lettuce', label: '*tt*' } },
     { name: 'One letter cannot count twice', in: { name: 'aba', label: 'ab*ba' } },
     { name: 'Five letters and only four ?', in: { name: 'dates', label: '????' } },
+    { name: 'Only a question mark', in: { name: 'ab', label: '?' } },
   ],
   large: [200, 1000],
   random: (r, n) => {

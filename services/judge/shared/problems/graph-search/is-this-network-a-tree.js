@@ -2,6 +2,7 @@
 const all = (n) => Array.from({ length: n }, (_, i) => i)
 export default {
   level: 'easy',
+  sections: ['tree-techniques', 'advanced-graphs'],
   call: {
     name: 'isTree',
     takes: {

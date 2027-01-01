@@ -3,6 +3,7 @@ const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a +
 const name = (i) => String.fromCharCode(65 + (i % 26)) + (i > 25 ? Math.floor(i / 26) : '')
 export default {
   level: 'hard',
+  sections: ['dp-sequences', 'greedy'],
   call: {
     name: 'mostCourses',
     takes: { courses: { type: 'int[][]', label: 'Days and last day of each course', min: 1, max: 1000000, least: 0, upTo: 10000, most: 7 } },

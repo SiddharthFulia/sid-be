@@ -8,6 +8,7 @@ function deep(n, most) {
 }
 export default {
   level: 'easy',
+  sections: ['backtracking'],
   call: {
     name: 'contentsOf',
     takes: { root: { type: 'tree', label: 'Tree, level by level', min: -1000, max: 1000, least: 0, upTo: 100000, most: 11 } },

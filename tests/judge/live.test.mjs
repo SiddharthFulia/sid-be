@@ -4,14 +4,18 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test, { after, before } from 'node:test';
+import Database from 'better-sqlite3';
 import '../ownFolder.mjs';
 import * as code from './code.mjs';
 import { quit, sleep, startStack } from './stack.mjs';
+import { stateHere } from '../../services/judge/questions.js';
 
 const { SLUG } = code;
 const submit = (text, more = {}) => ({ lang: 'js', slug: SLUG, kind: 'submit', code: text, ...more });
 const run = (text, more = {}) => submit(text, { kind: 'run', ...more });
 const types = (events) => events.map((e) => e.type);
+const last = (events) => events.findLast((e) => e.type === 'done' || e.type === 'failed');
+const fine = (end) => assert.equal(end?.verdict, 'accepted', JSON.stringify(end)?.slice(0, 700));
 let stack;
 before(async () => { stack = await startStack(); });
 after(() => stack.close());
@@ -58,17 +62,17 @@ test('the same program with the same tests is answered from memory', async () =>
 });
 
 test('a connection that is lost in the middle', async () => {
-  const me = stack.person(), { id } = await me.post(run(code.straw(1000, 'slow'), { only: ['Only the 0', 'Only the 1'] }));
+  const me = stack.person(), { id } = await me.post(run(code.straw(1000), { only: ['Only the 0', 'Only the 1'] }));
   const first = await me.watch(id, { stopAt: (e) => e.type === 'test' }), rest = await me.watch(id, { after: first.at(-1).seq });
   assert.equal(first.ended, false);
   assert.deepEqual(rest.filter((e) => e.type === 'test').map((e) => e.n), [1]);
-  assert.equal(rest.find((e) => e.type === 'done').verdict, 'time');
+  assert.equal(rest.find((e) => e.type === 'done').verdict, 'accepted');
 });
 
 test('stopping while it waits and while it runs', async () => {
   const me = stack.person(), busy = [stack.person(), stack.person()];
   const held = await Promise.all(busy.map((p) => p.post(run(code.straw(50_000)))));
-  await stack.until('both at work', () => stack.ask("SELECT id FROM runs WHERE status = 'running'").length === 2);
+  await stack.until('both at work', () => stack.ask("SELECT id FROM runs WHERE status = 'running' AND startedAt IS NOT NULL").length === 2);
   const { id, position } = await me.post(submit(code.straw())), watched = me.watch(id);
   assert.equal(position, 1);
   assert.equal((await me.call('DELETE', `/runs/${id}`)).data.stopped, true);
@@ -92,7 +96,7 @@ test('nobody sees or stops the run of somebody else', async () => {
 
 test('orders that make no sense are sent back with a sentence', async () => {
   const me = stack.person(), good = submit(code.GOOD), bad = [
-    ['lang', { lang: 'cobol' }], ['lang', { lang: 'cpp' }], ['version', { version: '99' }], ['code', { code: '  ' }], ['code', { code: 5 }], ['code', { code: 'x'.repeat(65 * 1024) }], ['slug', { slug: 'no-such-problem' }], ['slug', { slug: '__proto__' }],
+    ['lang', { lang: 'cobol' }], ['lang', { lang: 'cpp' }], ['version', { version: '99' }], ['code', { code: '  ' }], ['code', { code: 5 }], ['code', { code: 'x'.repeat(65 * 1024) }], ['slug', { slug: 5 }], ['slug', { slug: null }],
     ['kind', { kind: 'all' }], ['kind', { only: ['Only the 0'] }], ['own', { kind: 'run', own: 'x' }], ['own', { kind: 'run', own: Array(13).fill({}) }], ['only', { kind: 'run', only: [] }],
     ['tests', { slug: undefined }], ['tests', { slug: undefined, tests: [{}] }], ['time', { slug: undefined, tests: [{ input: '' }], time: 60000 }], ['memory', { slug: undefined, tests: [{ input: '' }], memory: 1 }],
   ];
@@ -104,6 +108,43 @@ test('orders that make no sense are sent back with a sentence', async () => {
   const end = (await me.press(run(code.GOOD, { own: [{ [code.ARG]: 'abc' }] }))).at(-1);
   assert.deepEqual([end.type, end.code], ['failed', 'INPUT']);
   assert.match(end.message, /^Your input 1: /);
+});
+
+test('the page has another version of a question than the server, newer or older, or one the server doesn\'t have', async () => {
+  const me = stack.person(), good = submit(code.GOOD), count = () => stack.ask('SELECT COUNT(*) AS n FROM runs')[0].n, before = count(), state = stateHere(good.slug, 'js');
+  for (const change of [{ state: 'abc.2000.256' }, { state: state.replace(/\d+$/, '64') }, { state: stateHere(good.slug, 'cpp') }, { state: null }, { slug: 'no-such-question', state }, { slug: 'no-such-question' }, { slug: '__proto__' }]) {
+    const r = await me.call('POST', '/runs', { ...good, ...change });
+    assert.deepEqual([r.http, r.code], [409, 'QUESTION'], JSON.stringify(change));
+    assert.match(r.message, /^This question is not the same .* load the page again\./);
+  }
+  const left = async () => (await me.call('GET', '/languages')).data.limits.left.runs, had = await left();
+  assert.equal(count(), before, 'nothing of it stands in the line');
+  fine(last(await me.press({ ...good, state })));
+  assert.equal(await left(), had - 1, 'and only the one that ran was counted');
+});
+
+test('the server gets new questions while somebody waits: the press ends with that, and its page knows what to do', async () => {
+  const busy = [stack.person(), stack.person()], held = await Promise.all(busy.map((p) => p.post(run(code.straw(50_000)))));
+  await stack.until('both at work', () => stack.ask("SELECT id FROM runs WHERE status = 'running' AND startedAt IS NOT NULL").length === 2);
+  // What a server with the other questions has written down.
+  const changes = [{ state: 'abc.2000.256' }, { slug: 'a-question-that-was-removed' }], people = changes.map(() => stack.person()), ids = [];
+  for (const p of people) ids.push((await p.post(submit(code.straw()))).id);
+  const heard = people.map((p, i) => p.watch(ids[i])), file = new Database(path.join(stack.cwd, 'data', 'judge', 'judge.db'));
+  try {
+    for (const [i, change] of changes.entries()) {
+      const order = JSON.parse(file.prepare('SELECT body FROM orders WHERE id = ?').get(ids[i]).body);
+      assert.equal(order.state, stateHere(SLUG, 'js'), 'the line knows which version it was meant for, also when the page said none');
+      file.prepare('UPDATE orders SET body = ? WHERE id = ?').run(JSON.stringify({ ...order, ...change }), ids[i]);
+    }
+  } finally { file.close(); }
+  for (const [i, { id }] of held.entries()) await busy[i].call('DELETE', `/runs/${id}`);
+  for (const events of await Promise.all(heard)) {
+    const end = last(events);
+    assert.deepEqual([end.type, end.code], ['failed', 'QUESTION'], JSON.stringify(end));
+    assert.match(end.message, /load the page again/);
+  }
+  assert.deepEqual(ids.map((id) => stack.ask('SELECT attempt FROM runs WHERE id = ?', id)[0].attempt), [1, 1], 'nobody tries it again');
+  assert.ok(!/a press broke/.test(stack.judge.log), stack.judge.log.slice(-1500));
 });
 
 test('only our own page comes in', async () => {

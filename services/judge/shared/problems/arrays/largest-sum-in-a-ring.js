@@ -1,6 +1,7 @@
 // Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
 export default {
   level: 'medium',
+  sections: ['dp-sequences'],
   call: {
     name: 'bestRound',
     takes: { points: { type: 'int[]', label: 'Points per station', min: -10000, max: 10000, least: 1, upTo: 100000, most: 8 } },

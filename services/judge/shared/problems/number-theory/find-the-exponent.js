@@ -17,12 +17,13 @@ function root(m) {
 }
 export default {
   level: 'hard',
+  sections: ['numbers'],
   call: {
     name: 'hopsToSlab',
     takes: {
       a: { type: 'long', label: 'Times this at each hop, a', min: 1, max: 2999999998 },
       b: { type: 'long', label: 'Wanted slab, b', min: 1, max: 2999999998 },
-      m: { type: 'long', label: 'Prime number m', min: 2, max: 3000000000, most: 37 },
+      m: { type: 'long', label: 'Prime number m', min: 2, max: 2999999929, most: 37 },
     },
     gives: 'long',
     valid({ a, b, m }) {

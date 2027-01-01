@@ -2,6 +2,7 @@
 const people = (line, who, tone = {}) => ({ cells: line, tone: { ...(who && { now: [line.indexOf(who)] }), ...tone } })
 export default {
   level: 'hard',
+  sections: ['number-theory'],
   call: {
     name: 'countLineUps',
     takes: {

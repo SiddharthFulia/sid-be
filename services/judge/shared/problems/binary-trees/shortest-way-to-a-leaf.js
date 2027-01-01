@@ -2,6 +2,7 @@
 const line = (n) => [1, ...Array.from({ length: 2 * n - 2 }, (_, i) => (i % 2 ? (i % 90) + 1 : null))]
 export default {
   level: 'easy',
+  sections: ['shortest-paths'],
   call: {
     name: 'shortestRide',
     takes: { root: { type: 'tree', label: 'Basins, level by level', min: -1000, max: 1000, least: 0, upTo: 100000, most: 12 } },

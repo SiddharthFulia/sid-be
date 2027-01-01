@@ -2,6 +2,7 @@
 const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + i)
 export default {
   level: 'medium',
+  sections: ['matrices'],
   call: {
     name: 'placeOnSheet',
     takes: {
@@ -32,6 +33,7 @@ export default {
     { name: 'Before the first photo', in: { sheet: [[10, 20], [30, 40], [50, 60]], minute: 3 } },
     { name: 'After the last photo', in: { sheet: [[10, 20], [30, 40], [50, 60]], minute: 61 } },
     { name: 'Smallest and largest number', in: { sheet: [[0], [1000000]], minute: 1000000 } },
+    { name: 'Minute 0 is on the sheet', in: { sheet: [[0, 4], [7, 9]], minute: 0 } },
   ],
   large: [300],
   random(r, n) {

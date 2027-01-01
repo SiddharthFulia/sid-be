@@ -8,6 +8,8 @@
 // Every turn has a thousand numbers of its own: 1 is `compiling`, 2 and up are the tests, 999 is the end. So whoever comes
 // back says the last number they saw. `done` has everything in it, so of a run that is over nothing else is told.
 
+import { QUESTION } from './errors.js';
+
 const TURN = 1000, END = Buffer.from('\n\n');
 export const seqOf = (turn, { type, n }) => turn * TURN + (type === 'compiling' ? 1 : type === 'test' ? 2 + n : 999);
 
@@ -18,12 +20,13 @@ export const passedOn = ({ seq, is }, text) => framed(seq, is, text);
 /** A small one that the API says by itself. */
 export const said = (seq, type, data) => framed(seq, type, Buffer.from(JSON.stringify({ type, at: Date.now(), ...data })));
 
-/** Our own trouble, in words. */
+/** Why nothing came of a run, in words. */
 export const FAILED = {
   BROKEN: 'Our server could not finish this run, and it was not your code. Please press again.',
   WAITED: 'This run waited too long for its turn, so it was taken out of the line. Please press again.',
   LEFT: 'Nobody was listening to this run any more, so it was taken out of the line.',
   AWAY: 'The server that runs code is not there right now. Please try again in a few minutes.',
+  QUESTION,
 };
 
 /** What is known of a run that its visitor stopped. */

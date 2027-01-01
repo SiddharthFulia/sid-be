@@ -1,6 +1,7 @@
 // Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
 export default {
   level: 'medium',
+  sections: ['dp-sequences'],
   call: {
     name: 'bestStretch',
     takes: { nums: { type: 'int[]', label: 'Points per round', min: -10000, max: 10000, least: 1, upTo: 100000, most: 10 } },

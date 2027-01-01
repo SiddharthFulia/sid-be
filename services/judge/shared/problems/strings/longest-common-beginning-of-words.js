@@ -1,6 +1,7 @@
 // Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
 export default {
   level: 'easy',
+  sections: ['advanced-strings', 'search-trees'],
   call: {
     name: 'commonBeginning',
     takes: { words: { type: 'string[]', label: 'Words', least: 1, upTo: 10000, most: 5 } },

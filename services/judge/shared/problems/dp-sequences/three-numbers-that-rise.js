@@ -2,6 +2,7 @@
 const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + i)
 export default {
   level: 'easy',
+  sections: ['greedy'],
   call: {
     name: 'canHang',
     takes: { trees: { type: 'int[]', label: 'Heights of the trees', min: 1, max: 1000000, least: 1, upTo: 100000, most: 8 } },
@@ -23,6 +24,7 @@ export default {
     { name: 'The first tree is too tall', in: { trees: [9, 4, 6, 3, 8] } },
     { name: 'A step down between each two', in: { trees: [4, 9, 6, 7, 5] } },
     { name: 'Lowest and tallest', in: { trees: [1000000, 1, 500000, 1000000] } },
+    { name: 'A single tree', in: { trees: [5] } },
   ],
   large: [1000, 100000],
   random: (r, n = null) => (n ? { trees: range(0, n).map((i) => (n - i) * 2 + r.int(1, 2)) } : { trees: r.ints(r.int(1, 8), 1, r.pick([5, 9, 20])) }),

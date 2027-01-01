@@ -2,6 +2,7 @@
 const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + i)
 export default {
   level: 'easy',
+  sections: ['advanced-strings'],
   call: {
     name: 'isRepeated',
     takes: { text: { type: 'string', label: 'Text', least: 1, upTo: 100000, most: 10 } },

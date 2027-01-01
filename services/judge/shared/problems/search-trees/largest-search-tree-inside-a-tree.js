@@ -12,6 +12,7 @@ const treeFrom = (sorted, top) => {
 }
 export default {
   level: 'hard',
+  sections: ['binary-trees'],
   call: {
     name: 'largestBranch',
     takes: { root: { type: 'tree', label: 'Tree, level by level', min: 0, max: 1000000000, least: 0, upTo: 100000, most: 11 } },

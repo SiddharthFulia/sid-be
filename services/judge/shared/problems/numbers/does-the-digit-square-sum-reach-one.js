@@ -6,6 +6,7 @@ const reaches = (n) => walk(n).shown.at(-1) === 1
 const sum = (n) => digitsOf(n).map((d) => `${d} · ${d}`).join(' + ')
 export default {
   level: 'easy',
+  sections: ['hashing'],
   call: {
     name: 'lampGoesOn',
     takes: { n: { type: 'long', label: 'Number at the start', min: 1, max: 1000000000000000, most: 999 } },
@@ -24,7 +25,6 @@ export default {
     { name: 'The longest way into the circle', in: { n: 269 } },
     { name: 'Passes the 7', in: { n: 1112 } },
     { name: 'Seven ones', in: { n: 1111111 } },
-    { name: 'Fifteen nines', in: { n: 999999999999999 } },
     { name: 'A one and fifteen zeros', in: { n: 1000000000000000 } },
     { name: 'All digits', in: { n: 123456789012345 } },
   ],

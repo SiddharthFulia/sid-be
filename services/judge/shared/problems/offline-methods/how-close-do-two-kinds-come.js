@@ -2,6 +2,7 @@
 const some = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`
 export default {
   level: 'hard',
+  sections: ['two-pointers'],
   call: {
     name: 'howFar',
     takes: {
@@ -27,6 +28,7 @@ export default {
     { name: 'Just not popular', in: { stalls: [3, 1, 1, 6, 1, 2, 5, 2, 2], wishes: [[1, 2], [3, 2], [6, 1], [5, 3]] } },
     { name: 'The second stalls are nearer', in: { stalls: [10, 30, 40, 20, 50, 10, 20], wishes: [[10, 20], [20, 10], [30, 20], [50, 30]] } },
     { name: 'The largest number', in: { stalls: [1000000, 3, 999999, 1000000], wishes: [[999999, 1000000], [1000000, 1000000], [1, 1000000]] } },
+    { name: 'A single guest', in: { stalls: [5, 8], wishes: [[5, 8]] } },
   ],
   large: [1000, 20000],
   random(r, size) {

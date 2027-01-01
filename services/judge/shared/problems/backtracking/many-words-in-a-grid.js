@@ -14,6 +14,7 @@ function traced(r, grid, n) {
 }
 export default {
   level: 'hard',
+  sections: ['search-trees', 'matrices'],
   call: {
     name: 'walkableWords',
     takes: {

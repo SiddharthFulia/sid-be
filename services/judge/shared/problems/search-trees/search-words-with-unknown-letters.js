@@ -5,6 +5,7 @@ const LETTERS = 'abcdefghijklmnopqrstuvwxyz'
 const blank = (text, i) => `${text.slice(0, i)}.${text.slice(i + 1)}`
 export default {
   level: 'medium',
+  sections: ['advanced-strings'],
   call: {
     name: 'findFits',
     takes: {
@@ -36,6 +37,7 @@ export default {
     { name: 'No points at all', in: { words: ['hat', 'hut', 'hats'], patterns: ['hat', 'hot', 'ha', 'hats'] } },
     { name: 'Longer and shorter words', in: { words: ['sun', 'sunny', 'su'], patterns: ['sun.', 's.', 'sunn.', 'su.n.'] } },
     { name: 'No word begins like this', in: { words: ['mouse', 'moose'], patterns: ['h.use', 'mo.se', 'm.use'] } },
+    { name: 'A single point', in: { words: ['go'], patterns: ['.'] } },
   ],
   large: [500, 5000],
   random(r, n) {

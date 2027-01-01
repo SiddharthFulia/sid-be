@@ -3,6 +3,7 @@ const mirror = (half, middle = '') => half + middle + [...half].reverse().join('
 const put = (s, at, c) => s.slice(0, at) + c + s.slice(at)
 export default {
   level: 'easy',
+  sections: ['strings', 'greedy'],
   call: {
     name: 'canBeMirrored',
     takes: { beads: { type: 'string', label: 'Beads', least: 1, upTo: 100000, most: 10, letters: 'a-z', lettersSay: 'only small letters from a to z' } },

@@ -6,6 +6,7 @@ const fours = (n) => {
 }
 export default {
   level: 'medium',
+  sections: ['strings'],
   call: {
     name: 'groupWords',
     takes: { words: { type: 'string[]', label: 'Words', least: 1, upTo: 10000, most: 8 } },

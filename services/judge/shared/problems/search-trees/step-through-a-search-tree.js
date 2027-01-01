@@ -29,6 +29,7 @@ const misplaced = (cells) => {
 const nodesOf = (cells) => cells.filter((x) => x !== null).length
 export default {
   level: 'medium',
+  sections: ['design'],
   call: {
     kind: 'class',
     name: 'TreeWalker',

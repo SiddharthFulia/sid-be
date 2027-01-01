@@ -3,6 +3,7 @@ const letters = (n) => (n === 1 ? '1 letter' : `${n} letters`)
 const hears = (stream) => [...stream].map((x) => ['hear', x])
 export default {
   level: 'medium',
+  sections: ['advanced-strings', 'design'],
   call: {
     kind: 'class',
     name: 'Door',
@@ -29,6 +30,8 @@ export default {
     { name: 'After a hit comes a wrong letter', in: { word: 'aha', calls: hears('ahaxaha') } },
     { name: 'The wrong letter begins the word', in: { word: 'sun', calls: hears('susun') } },
     { name: 'A false start that keeps nothing', in: { word: 'aabaacd', calls: hears('aabaacabaacd') } },
+    { name: 'The first letter is the whole word', in: { word: 'a', calls: [['hear', 'a']] } },
+    { name: 'Three alike, then a wrong one', in: { word: 'oo', calls: hears('oooxo') } },
   ],
   large: [1000, 20000],
   random(r, n) {

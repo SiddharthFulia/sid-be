@@ -1,6 +1,7 @@
 // Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
 export default {
   level: 'easy',
+  sections: ['numbers'],
   call: {
     name: 'isPowerOfTwo',
     takes: { n: { type: 'int', label: 'Number of layers', min: -2147483648, max: 2147483647, most: 255 } },

@@ -1,6 +1,7 @@
 // Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
 export default {
   level: 'medium',
+  sections: ['numbers'],
   call: {
     name: 'fewestBlankets',
     takes: { patches: { type: 'int', label: 'Patches', min: 1, max: 10000000, most: 30 } },

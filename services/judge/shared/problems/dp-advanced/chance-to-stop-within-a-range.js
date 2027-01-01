@@ -1,6 +1,7 @@
 // Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
 export default {
   level: 'medium',
+  sections: ['sliding-window'],
   call: {
     name: 'chanceOfNoSpill',
     takes: {
@@ -26,6 +27,7 @@ export default {
     { name: 'A barrel far too large', in: { enough: 2, stroke: 2, room: 12 } },
     { name: 'Twenty litres, exactly', in: { enough: 20, stroke: 6, room: 20 } },
     { name: 'Strokes larger than the need', in: { enough: 6, stroke: 1000, room: 500 } },
+    { name: 'Enough from the start', in: { enough: 0, stroke: 1, room: 200000 } },
   ],
   large: [10, 100000],
   random(r, n) {

@@ -1,6 +1,7 @@
 // Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
 export default {
   level: 'hard',
+  sections: ['sorting'],
   call: {
     name: 'smallestCost',
     takes: { boats: { type: 'int[][]', label: 'Boats, days and fee', min: 1, max: 1000, least: 1, upTo: 20000, most: 6 } },

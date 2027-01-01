@@ -2,6 +2,7 @@
 const letters = (n) => (n === 1 ? '1 letter' : `${n} letters`)
 export default {
   level: 'medium',
+  sections: ['advanced-strings'],
   call: {
     name: 'joinWords',
     takes: {

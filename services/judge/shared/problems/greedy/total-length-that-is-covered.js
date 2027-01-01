@@ -1,6 +1,7 @@
 // Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
 export default {
   level: 'easy',
+  sections: ['geometry'],
   call: {
     name: 'chalkedLength',
     takes: { strokes: { type: 'int[][]', label: 'Strokes', min: 0, max: 1000000000, least: 0, upTo: 20000, most: 7 } },

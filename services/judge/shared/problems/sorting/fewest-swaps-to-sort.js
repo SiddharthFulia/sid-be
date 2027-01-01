@@ -14,7 +14,6 @@ export default {
     { in: { pictures: [20, 30, 40, 10] }, out: 3, why: 'Again all four hang wrong, but no two of them want each other’s place. The first two swaps bring home one picture each, the last one two.' },
   ],
   cases: [
-
     { name: 'One picture', in: { pictures: [5] } },
     { name: 'Already in order', in: { pictures: [11, 12, 15, 20, 31] } },
     { name: 'The largest hangs first', in: { pictures: [60, 10, 20, 30, 40, 50] } },

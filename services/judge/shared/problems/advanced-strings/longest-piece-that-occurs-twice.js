@@ -2,6 +2,7 @@
 const letters = (n) => (n === 1 ? '1 letter' : `${n} letters`)
 export default {
   level: 'hard',
+  sections: ['binary-search'],
   call: {
     name: 'longestRepeat',
     takes: { text: { type: 'string', label: 'Text', least: 1, upTo: 50000, most: 8, letters: 'a-z', lettersSay: 'only small letters from a to z' } },

@@ -2,6 +2,7 @@
 const upTo = (n) => Array.from({ length: Math.max(0, n) }, (_, i) => i)
 export default {
   level: 'hard',
+  sections: ['bits'],
   call: {
     name: 'possibleOrders',
     takes: { orders: { type: 'int[]', label: 'Orders of each combination', min: 0, max: 1000, least: 1, upTo: 32768, most: 8 } },

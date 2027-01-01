@@ -13,7 +13,7 @@ const { DATA_DIR, PRESS } = await import('../../services/judge/config.js');
 const { Maker } = await import('../../services/judge/maker.js');
 const { Broken, Refused, Stopped, press } = await import('../../services/judge/press.js');
 const { Built } = await import('../../services/judge/built.js');
-const { Budget, finished, short } = await import('../../services/judge/short.js');
+const { Budget, briefOf, finished, short } = await import('../../services/judge/short.js');
 const rooms = await import('./room.mjs');
 const code = await import('./code.mjs');
 
@@ -55,18 +55,22 @@ test('a wrong solution is wrong everywhere and a submit still goes on to the end
   assert.ok(open.result.tests.some((t) => t.group === 'hidden' && t.breaks));
 });
 
-test('a loop without an end: a submit stops there, a run tries every test', async () => {
+test('a loop without an end: it is stopped, and nothing more is tried', async () => {
   const submit = await go({ code: code.untilMany('for (;;) {}') });
   assert.equal(submit.result.verdict, 'time');
   const at = statuses(submit).indexOf('slow');
-  assert.ok(at > 0 && submit.result.tests[at].ms >= 2000 && submit.result.tests[at].fault.fault === 'slow', JSON.stringify(submit.result.tests[at]));
+  assert.ok(at > 0 && submit.result.tests[at].ms >= 2000 && submit.result.tests[at].fault.fault === 'cut', JSON.stringify(submit.result.tests[at]));
   assert.ok(statuses(submit).slice(at + 1).every((s) => s === 'skipped'));
   assert.equal(submit.events.filter((e) => e.type === 'test').length, at + 1, 'skipped ones are not told one by one');
   const run = await go({ kind: 'run', code: code.ENDLESS, only: ['Only the 0', 'Only the 1'] });
-  assert.ok(run.result.total === 2 && statuses(run).every((s) => s === 'slow'));
+  assert.deepEqual([run.result.total, run.result.verdict, ...statuses(run)], [2, 'time', 'slow', 'skipped']);
+  const own = await go({ kind: 'program', slug: undefined, code: 'for (;;) {}', tests: Array(3).fill({ input: '' }), time: 1000, memory: 64 });
+  assert.deepEqual([statuses(own), own.result.tests[0].fault.fault], [['slow', 'skipped', 'skipped'], 'cut']);
 });
 
-test('a right answer that comes after the limit is too slow, and a submit ends there', async () => {
+test('a right answer that comes after the limit is too slow, and nothing more is tried', async () => {
+  const run = await go({ kind: 'run', code: code.late(3300), only: ['Only the 0', 'Only the 1'], open: true });
+  assert.deepEqual([...statuses(run), run.result.tests[0].fault.fault, run.result.tests[0].got], ['slow', 'skipped', 'slow', 1]);
   const { result } = await go({ code: code.late(2300) });
   assert.deepEqual([result.verdict, result.tests[0].status, result.tests[0].fault.fault, result.passed], ['time', 'slow', 'slow', 0]);
   assert.ok(result.tests[0].ms > result.tests[0].limit);
@@ -113,6 +117,19 @@ test('a program that ends by itself in the middle', async () => {
   assert.equal(result.verdict, 'error');
 });
 
+test('a function that gives nothing back: the page can show it', async () => {
+  const { result } = await go({ kind: 'run', code: code.GOOD.replace(/return [^\n;]+/g, 'return'), only: ['Only the 0'], open: true });
+  assert.deepEqual([result.verdict, 'got' in result.tests[0], result.tests[0].got, result.tests[0].want], ['wrong', true, null, 1], JSON.stringify(result.tests[0]));
+});
+
+test('the history gets what the language itself said, with its line, and no words of ours', () => {
+  const brief = (fault, more) => briefOf({ verdict: 'error', passed: 0, total: 1, ms: null, tests: [{ name: 'a', group: 'sample', status: 'error', ms: null, fault }], ...more });
+  assert.equal(brief({ fault: 'error', text: 'x is not defined', line: 3 }).error, 'Line 3: x is not defined');
+  assert.equal(brief({ fault: 'error', text: 'main.py, line 3: no', line: 3 }).error, 'main.py, line 3: no');
+  assert.equal(brief(null, { verdict: 'compile', tests: [], error: 'expected ;', line: 9 }).error, 'Line 9: expected ;');
+  for (const fault of ['cut', 'slow', 'deep', 'missing', 'whole', 'memory', 'loud']) { const b = brief({ fault }); assert.ok(!('error' in b) && !('ms' in b) && b.failed.name === 'a', fault); }
+});
+
 test('errors and endless recursion are told with their text', async () => {
   const thrown = await go({ kind: 'run', code: code.untilMany("throw new TypeError('not with me')"), only: [], own: [{ [ARG]: MANY }] });
   assert.equal(thrown.result.tests[0].status, 'error');
@@ -145,6 +162,7 @@ test('a function that is not there', async () => {
   for (const order of [{ code: 'const other = 1' }, { lang: 'python', version: '3.14', code: 'other = 1' }]) {
     const { result } = await go(order);
     assert.deepEqual([result.verdict, result.tests[0].fault.fault, result.tests[0].status, result.tests[1].status], ['error', 'missing', 'error', 'skipped']);
+    assert.deepEqual([result.ms, result.tests[0].ms], [null, null], 'it never ran');
   }
 });
 
@@ -194,6 +212,20 @@ test('when our part of a test takes long, nobody is too slow for that', async ()
   assert.deepEqual(statuses({ result }), ['right', 'right']);
 });
 
+test('a press that is taken back leaves nothing behind that could disturb the next one', async () => {
+  const was = PRESS.makeMs, heard = [], stop = new AbortController();
+  // Taken back at the moment when its program has just been given to the thread.
+  const maker = {
+    begin: (o, hear, fail) => theirs.begin(o, (m) => { if (m.t === 'token') { stop.abort(); PRESS.makeMs = 400; } hear(m); }, fail),
+    send: (m) => { heard.push(m.t); theirs.send(m); }, out: (b) => theirs.out(b), end: () => { heard.push('end'); theirs.end(); }, drop: () => heard.push('drop'),
+  };
+  try {
+    await assert.rejects(go({ code: code.GOOD }, stop.signal, maker), Stopped);
+    await new Promise((ok) => setTimeout(ok, 900));
+  } finally { PRESS.makeMs = was; }
+  assert.equal(heard.at(-1), 'end', `nothing comes after the end: ${heard}`);
+});
+
 test('a program that does nothing is ended soon, and the slot it had counts', async () => {
   const { result, cpuMs } = await go({ kind: 'run', code: code.straw(30_000, 'asleep'), only: ['Only the 0', 'Only the 1', 'Sample 1'] });
   assert.deepEqual(result.tests.map((t) => [t.status, t.fault?.fault]), [['slow', 'idle'], ['skipped', undefined], ['skipped', undefined]]);
@@ -238,10 +270,12 @@ test('what was compiled for a Run starts again for the Submit, and is thrown awa
 });
 
 test('stopping ends it at once', async () => {
-  const stop = new AbortController(), from = Date.now();
-  setTimeout(() => stop.abort(), 600);
-  await assert.rejects(go({ kind: 'run', code: code.ENDLESS }, stop.signal), Stopped);
-  assert.ok(Date.now() - from < 1500, `${Date.now() - from} ms`);
+  const stop = new AbortController();
+  let from = null;
+  // In the middle of the endless loop, however long the start of it took.
+  const maker = { begin: (o, hear, fail) => theirs.begin(o, (m) => { if (m.t === 'ready') setTimeout(() => { from = Date.now(); stop.abort(); }, 300); hear(m); }, fail), send: (m) => theirs.send(m), out: (b) => theirs.out(b), end: () => theirs.end(), drop: () => theirs.drop() };
+  await assert.rejects(go({ kind: 'run', code: code.ENDLESS }, stop.signal, maker), Stopped);
+  assert.ok(from && Date.now() - from < 1000, `${Date.now() - from} ms`);
 });
 
 test('trouble with the room is ours and says nothing about the program', async () => {

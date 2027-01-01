@@ -122,14 +122,15 @@ export function startJudge({ rooms, languages, slots: many = PRESS.slots, exitMs
       if (err instanceof Stopped && at.why === 'visitor') {
         done(stoppedResult(run, at.tests, at.total), { cpuMs });
       } else if (err instanceof Stopped) store.giveBack(id, name, { free: true, cpuMs });
-      else if (err instanceof Refused) over({ status: 'failed', code: 'INPUT', result: { code: 'INPUT', message: err.message }, cpuMs });
+      else if (err instanceof Refused) over({ status: 'failed', code: err.code, ...(err.code === 'INPUT' && { result: { code: err.code, message: err.message } }), cpuMs });
       else {
         logger.error('[judge] a press broke', err instanceof Broken ? `${err.message} ${String(err.detail ?? '').slice(0, 300)}` : err.stack);
         broke += 1;
-        // Its room didn't open: it was never begun, and that may be because others have only just left theirs.
-        const out = err.message === 'NO_ROOM', times = (refused.get(id) ?? 0) + 1, free = out && times <= PRESS.refused;
+        // Its room didn't open: it was never begun, and that may be because others have only just left theirs. Too many at the
+        // same moment says nothing about the room either.
+        const full = err.message === 'TOO_MANY', out = full || err.message === 'NO_ROOM', times = (refused.get(id) ?? 0) + 1, free = out && times <= PRESS.refused;
         if (out) { if (refused.size > 1000) refused.clear(); refused.set(id, times); }
-        if (broke >= 2 || out) lookAtRoom();
+        if (full) broke -= 1; else if (broke >= 2 || out) lookAtRoom();
         if (!free && run.attempt >= PRESS.attempts) over({ status: 'failed', code: 'BROKEN', cpuMs });
         else store.giveBack(id, name, { free, cpuMs });
       }
@@ -201,7 +202,7 @@ export function startJudge({ rooms, languages, slots: many = PRESS.slots, exitMs
         const { fine, missing, state } = await lookedAt();
         fit = fine;
         why = state.why ?? (missing.length ? 'The place where programs run is not ready.' : null);
-        if (!fit) logger.error(`[judge] no room, nothing runs: ${missing.map((m) => `${m.wall} ${String(m.detail ?? '').slice(0, 300)}`).join(', ') || state.why}`);
+        if (!fit) logger.error(`[judge] no room, nothing runs: ${missing.map((m) => `${m.wall} ${String(m.detail ?? m.why ?? '').slice(0, 300)}`).join(', ') || state.why}`);
         broke = 0;
       } catch (err) { fit = false; why = 'The place where programs run is not ready.'; logger.error('[judge] the room could not be checked', err.code ?? err.message); }
       clearTimeout(again);

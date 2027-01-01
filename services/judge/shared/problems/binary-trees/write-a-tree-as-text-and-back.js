@@ -47,6 +47,7 @@ function deep(n) {
 const line = (n) => [0, ...from(1, n).flatMap((i) => (i + 1 < n ? [i % 10, null] : [i % 10]))]
 export default {
   level: 'medium',
+  sections: ['design'],
   call: {
     kind: 'class',
     name: 'TreePost',

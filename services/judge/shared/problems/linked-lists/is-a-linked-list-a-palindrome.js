@@ -3,6 +3,7 @@ const from = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + 
 const mirrored = (half, middle = []) => [...half, ...middle, ...[...half].reverse()]
 export default {
   level: 'easy',
+  sections: ['two-pointers'],
   call: {
     name: 'readsSameBothWays',
     takes: { head: { type: 'list', label: 'Linked list', min: 0, max: 1000, least: 0, upTo: 100000, most: 7, stays: true } },
@@ -25,6 +26,7 @@ export default {
     { name: 'Two colours in turn', in: { head: [1, 2, 1, 2] } },
     { name: 'Smallest and largest colour', in: { head: [1000, 0, 0, 1000] } },
     { name: '801 beads, one wrong', in: { head: mirrored(from(0, 400), [400]).map((x, i) => (i === 700 ? x + 1 : x)) } },
+    { name: 'Three beads, the same both ways', in: { head: [5, 9, 5] } },
   ],
   large: [1000, 100000],
   random(r, n = r.int(0, 7)) {

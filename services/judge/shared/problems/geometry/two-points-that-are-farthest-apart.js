@@ -4,6 +4,7 @@ const name = (p) => `(${p[0]}, ${p[1]})`
 const round = (corners, look) => { const h = corners.length; return corners.slice(0, h < 3 ? 1 : h).map((c, i) => [c, corners[(i + 1) % h], look]) }
 export default {
   level: 'hard',
+  sections: ['two-pointers'],
   call: {
     name: 'longestCall',
     takes: { hikers: { type: 'int[][]', label: 'Places of the hikers', min: -30000000, max: 30000000, least: 2, upTo: 50000, wide: 2, most: 9 } },
