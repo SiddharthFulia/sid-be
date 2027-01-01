@@ -53,8 +53,8 @@ export const slugFor = (id) => slugs.get(id) ?? null;
 
 // ── Writing ─────────────────────────────────────────────────────
 
-let line = [], going = false, cutting = null, since = 0, settling = null;
-const SETTLE = 300;                   // writes, then the log is taken into the file (settle.js)
+let line = [], going = false, cutting = null, since = 0, settling = null, rest = null;
+const SETTLE = 300, REST = 1500;      // writes, or ms without one: then the log is taken into the file (settle.js)
 const LONGEST = 64 * 1024 * 1024;     // with more in it the log is emptied, and who writes waits for that
 /** Does one deed of deeds.js. The promise is kept when it is on the disk. */
 export async function write(deed, given) {
@@ -66,6 +66,15 @@ function hear({ changed = [], wiped }) {
   for (const { id, stars, solved } of changed) { const n = numbers.get(id); if (n) Object.assign(n, { stars, solved }); }
   if (changed.length) shown = null;
   if (wiped) cutSoon();
+}
+/** What comes while this is under way stays in the log until the next time, so after a busy hour it is done once more. */
+function settle() {
+  since = 0;
+  settling = log.run('settle').catch((err) => { say('the log could not be taken into the file', err); }).finally(() => { settling = null; });
+}
+function restSoon() {
+  clearTimeout(rest);
+  rest = since ? setTimeout(() => { if (settling) restSoon(); else if (!going && since) settle(); }, REST).unref() : null;
 }
 async function go() {
   if (going) return;
@@ -89,12 +98,12 @@ async function go() {
       for (const { fail } of some) fail(why);
     }
     if (since >= SETTLE && !settling) {
-      since = 0;
-      settling = log.run('settle').catch((err) => { say('the log could not be taken into the file', err); }).finally(() => { settling = null; });
+      settle();
       if (sizeOf(`${FILE}-wal`) > LONGEST) await side.run('cut').catch((err) => { say('the log could not be emptied', err); });
     }
   }
   going = false;
+  restSoon();
 }
 /** What was deleted is out of the log a moment later. Nobody waits for it. */
 function cutSoon(after = CUT) {
@@ -120,6 +129,7 @@ export async function tidy(now = Date.now()) {
 export async function close() {
   while (going) await new Promise((r) => { setTimeout(r, 5); });
   clearTimeout(cutting); cutting = null;
+  clearTimeout(rest); rest = null;
   if (!db) return;
   db.close(); db = null; q = null;
   await settling; log.end();
