@@ -2,6 +2,7 @@
 process.env.VAULT_PASSWORD = 'the password';
 process.env.VAULT_JWT_SECRET = 'for the tests';
 process.env.ROOMS = 'off';
+process.env.PATIENT_ANSWER_MS = '600000';      // on a busy computer each answer keeps its status: patient.test.mjs has the other ones
 await import('../ownFolder.mjs');
 const { default: test, after } = await import('node:test');
 const { default: assert } = await import('node:assert/strict');
@@ -132,8 +133,8 @@ test('a job that ended while the second order came is not done twice, one that h
   const held = async (id, end) => {
     fs.writeFileSync(b.file(id), `{"at":"2020-01-03T00:00:00.000Z","step":"start","say":"x","kind":"clean","ids":["pip-cache"],"by":"script"}\n{"at":"${new Date(end).toISOString()}","end":"done","freedBytes":5,"code":null,"say":"y"}\n`);
     fs.rmSync(b.at('/let-go'), { force: true });
-    b.bash(`PATH="$R/bin:$PATH"; cd "$R/home/ubuntu/sid-be/data/care" && rm -f at-work.*; exec 9>>lock; flock -n 9 && : >"at-work.${id}" && : >"$R/held"; for i in {1..600}; do [[ -e "$R/let-go" ]] && break; sleep 0.1; done; rm -f "$R/held"`);
-    for (let i = 0; i < 300 && !b.there('/held'); i++) await new Promise((r) => { setTimeout(r, 50); });      // eslint-disable-line no-await-in-loop
+    b.bash(`PATH="$R/bin:$PATH"; cd "$R/home/ubuntu/sid-be/data/care" && exec 9>>lock; flock -w 60 9 && rm -f at-work.* && : >"at-work.${id}" && : >"$R/held"; for i in {1..600}; do [[ -e "$R/let-go" ]] && break; sleep 0.1; done; rm -f "$R/held"`);
+    for (let i = 0; i < 600 && !b.there('/held'); i++) await new Promise((r) => { setTimeout(r, 50); });      // eslint-disable-line no-await-in-loop
     assert.ok(b.there('/held'));
   };
   const order = { body: { kind: 'clean', ids: ['site-logs'] }, key };

@@ -10,6 +10,7 @@
 
 import { jsonBody } from '../../helpers/jsonBody.js';
 import logger from '../../helpers/logger.js';
+import { patientAnswer } from '../../helpers/patientAnswer.js';
 import { refuse } from '../../helpers/refuse.js';
 import { success } from '../../helpers/res_helper.js';
 import { home, start, view } from '../../services/care/index.js';
@@ -23,9 +24,11 @@ export const readBody = jsonBody('16kb', 'That is too much for one request. 16 K
 export const fresh = (_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); };
 
 const FAILED = 'The server could not be asked just now. Try again in a minute.';
-const answer = (what) => async (req, res) => {
+/** The script may take its time with whatever goes out as JSON. The stream of a job has signs of life of its own. */
+const answer = (what, { stream = false } = {}) => async (req, res) => {
+  const begun = stream ? () => false : patientAnswer(res);
   try { return await what(req, res); } catch (err) {
-    if (res.headersSent) { res.destroy(); return undefined; }
+    if (res.headersSent && !begun()) { res.destroy(); return undefined; }
     if (err.status) return refuse(res, err.status, err.code, err.message);
     logger.error('[care]', err.message);
     return refuse(res, 500, 'FAILED', FAILED);
@@ -49,4 +52,4 @@ export const getEvents = answer(async (req, res) => {
   if (how === 'none') return refuse(res, 404, 'NO_JOB', 'This job is not there any more.');
   if (how === 'many') return refuse(res, 429, 'TOO_MANY_OPEN', 'Too many open tabs are listening. Close one and try again.', { retryAfterMs: 5000 });
   return undefined;
-});
+}, { stream: true });
