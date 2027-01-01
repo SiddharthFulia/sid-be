@@ -28,7 +28,7 @@ import logger from "../../helpers/logger.js";
 import { success, error } from "../../helpers/res_helper.js";
 import { halfOf } from "../../helpers/half.js";
 import { refuse } from "../../helpers/refuse.js";
-import { roomStorage, withRoom } from "../../middlewares/uploads.js";
+import { endingOf, roomStorage, withRoom } from "../../middlewares/uploads.js";
 import { NoRoom } from "../../services/diskRoom.js";
 import { closing } from "../../services/care/work/atwork.js";
 import { program } from "../../services/care/work/programs.js";
@@ -257,7 +257,7 @@ const processStorage = roomStorage({
     cb(null, req.workDir);
   },
   filename: (_req, file, cb) => {
-    const ext = path.extname(file.originalname || "") || (file.fieldname === "music" ? ".mp3" : ".mp4");
+    const ext = endingOf(file.originalname, file.fieldname === "music" ? ".mp3" : ".mp4");
     cb(null, `${file.fieldname}-${crypto.randomBytes(4).toString("hex")}${ext}`);
   },
 });

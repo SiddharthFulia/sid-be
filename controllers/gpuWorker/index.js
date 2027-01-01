@@ -491,7 +491,7 @@ export const postMeshComplete = (req, res) => {
 // middleware (mirrors the yt-complete pattern noted in routes/index.js).
 import multerMod from 'multer';
 import { drain, refuse } from '../../helpers/refuse.js';
-import { roomStorage, withRoom } from '../../middlewares/uploads.js';
+import { endingOf, roomStorage, withRoom } from '../../middlewares/uploads.js';
 import { WORKER_FLOOR, assertRoom } from '../../services/diskRoom.js';
 // For routes that take a file: the token has to be in the header, so that nothing
 // of a stranger's file is kept. The rest is read and dropped, or the 401 gets lost.
@@ -637,7 +637,7 @@ import {
   getJob as getYtJob,
   updateJob as updateYtJob,
 } from '../../services/ytdl/store.js';
-import { DOWNLOADS_DIR as YT_DOWNLOADS_DIR, NO_ROOM as NO_ROOM_FOR_DOWNLOADS } from '../../services/ytdl/runner.js';
+import { DOWNLOADS_DIR as YT_DOWNLOADS_DIR, NO_ROOM as NO_ROOM_FOR_DOWNLOADS, safeFilename } from '../../services/ytdl/runner.js';
 
 // Worker uploads via multipart, file stored to disk under the standard
 // yt-downloads dir, named with the jobId prefix to match the Cobalt-lane
@@ -647,11 +647,7 @@ const ytUpload = multer({
     destination: (_req, _file, cb) => cb(null, YT_DOWNLOADS_DIR),
     filename: (req, file, cb) => {
       const jobId = req.params.jobId || req.body?.jobId || 'noid';
-      const ext = (pathNode.extname(file.originalname) || '').toLowerCase() || '.bin';
-      const base = pathNode.basename(file.originalname, ext)
-        .replace(/[\/\:*?"<>|\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').trim()
-        .slice(0, 160) || `yt-${jobId}`;
-      cb(null, `${jobId}-${base}${ext}`);
+      cb(null, `${jobId}-${safeFilename(pathNode.parse(file.originalname).name) || `yt-${jobId}`}${endingOf(file.originalname, '.bin')}`);
     },
   }),
   limits: { fileSize: 5 * 1024 * 1024 * 1024 },     // 5 GB hard cap

@@ -147,3 +147,18 @@ test('without the worker token nothing of a file is kept, in memory or on the di
   }
   assert.deepEqual(S.db.prepare("SELECT status, error FROM mesh_jobs WHERE jobId = 'mesh-3'").get(), { status: 'processing', error: null });
 });
+
+test('of the name of a file only a plain ending is taken over, and a long title of any language fits', async () => {
+  await S.free(500 * GB); const byte = Buffer.from('x');
+  const made = async (send) => { const before = S.disk(), r = await send(); return { http: r.http, files: Object.keys(S.disk()).filter((f) => !(f in before)) }; };
+  for (const [name, ending] of [
+    ['clip.MOV', '.mov'], ['clip', '.mp4'], ['clip.', '.mp4'], ['clip.a b', '.mp4'], [`clip.${'m'.repeat(300)}`, '.mp4'], ["clip.mp4'x", '.mp4'],
+    ["a.mov\"; filename*=utf-8''clip.m%0Afile%20%27x%27; x=\"", '.mp4'], ["a.mov\"; filename*=utf-8''clip.%00; x=\"", '.mp4'], ["a.mov\"; filename*=utf-8''clip.webm; x=\"", '.webm'], ['clip.व%d', '.mp4'],
+  ]) {
+    const { http, files } = await made(() => S.send('/combine/upload', form([['file', name, byte]])));
+    assert.equal(http, 200, name); assert.equal(files.length, 1, name); assert.match(files[0], new RegExp(`^data/combine-uploads/[0-9a-f-]{36}\\${ending}$`), name);
+  }
+  const id = S.db.prepare("INSERT INTO yt_jobs (url, format, quality, status, worker, createdAt) VALUES ('https://youtu.be/abc', 'mp4', '720', 'processing', 'home', ?)").run(new Date().toISOString()).lastInsertRowid;
+  const { http, files } = await made(() => S.send(`/gpu-worker/yt-complete/${id}`, form([['file', `a"; filename*=utf-8''${encodeURIComponent('हिन्दी '.repeat(40))}.mp4; x="`, byte]]), { headers: WORKER }));
+  assert.equal(http, 200); assert.match(files[0], /^data\/yt-downloads\/\d+-हिन्दी .*\.mp4$/); assert.ok(Buffer.byteLength(path.basename(files[0])) < 230);
+});
