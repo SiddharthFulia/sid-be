@@ -121,6 +121,16 @@ export const heldBy = (queue, worker) => (ask("SELECT key FROM messages WHERE qu
 /** May this attempt still say something? An older program names none: it counts as long as nobody has claimed the message by name. */
 const counts = (m, attempt) => (attempt === null ? m.worker === null : m.attempt === attempt);
 
+/** Does the word of this attempt count? `no`: it doesn't, and that is the answer. `m`: its message. */
+function mayEnd(queue, k, attempt, state, now) {
+  const lane = LANES[queue], before = lane.own?.(k);
+  if (lane.own && !before) return { no: { taken: false, row: null, there: false } };
+  if (before === 'finished' || before === 'stopped') return { no: { taken: false, row: null, there: true } };
+  const m = table() && follow(queue, k, now);
+  if (m && (m.state === 'finished' || m.state === 'stopped' || !counts(m, attempt) || (state !== 'finished' && attempt !== null && !m.open))) return { no: { taken: false, row: null, there: true } };
+  return { m };
+}
+
 /**
  * How it ended. `write` changes the job's own row in the same step, and is only called when the word of this attempt counts.
  *   state   'finished' | 'failed' | 'queued' (back into the line for another attempt, after `inMs`)
@@ -128,15 +138,26 @@ const counts = (m, attempt) => (attempt === null ? m.worker === null : m.attempt
  * A result counts as long as nobody has begun anew, a failure only once and only from who is at work.
  */
 export const settle = step((queue, key, { attempt = null, state, error = null, inMs = 0 }, write = () => null) => {
-  const now = Date.now(), lane = LANES[queue], k = String(key), before = lane.own?.(k);
-  if (lane.own && !before) return { taken: false, row: null, there: false };
-  if (before === 'finished' || before === 'stopped') return { taken: false, row: null, there: true };
-  const m = table() && follow(queue, k, now);
-  if (m && (m.state === 'finished' || m.state === 'stopped' || !counts(m, attempt) || (state !== 'finished' && attempt !== null && !m.open))) return { taken: false, row: null, there: true };
+  const now = Date.now(), lane = LANES[queue], k = String(key), { no, m } = mayEnd(queue, k, attempt, state, now);
+  if (no) return no;
   const row = write();
   if (m) set(m, state === 'queued' ? { ...waiting(m, lane, now), due: lane.again ? now + inMs : null, error: error && plain(error) } : { ...ended(m, state, error, now, lane), open: 0 }, state === 'queued' ? 'That did not work out. It is tried again.' : undefined);
   return { taken: true, row, there: true };
 });
+const asks = step((queue, k, attempt) => mayEnd(queue, k, attempt, 'finished', Date.now()));
+const follows = step((queue, k) => table() && follow(queue, k, Date.now()));
+/**
+ * The same for a result so large that a thread writes it, a 3D model, while others are answered. So the message changes a moment
+ * after the job's row, and believes it. `write` gives the row, or null when the job was over or gone by then.
+ */
+export async function settleLarge(queue, key, attempt, write) {
+  const k = String(key), { no } = asks(queue, k, attempt);
+  if (no) return no;
+  const row = await write();
+  if (!row) return { taken: false, row, there: LANES[queue].own(k) !== null };
+  follows(queue, k);
+  return { taken: true, row, there: true };
+}
 
 /** A sign of life. `say` and `part`: what it says it does, and how far that is, 0 to 1. False: nobody waits for this work any more, and `write` was not called. */
 export const alive = step((queue, key, attempt = null, write = () => {}, { say, part } = {}) => {

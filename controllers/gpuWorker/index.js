@@ -7,7 +7,7 @@ import {
   getInflightJob, getJobNow, updateJobNow, removeInflightNow, nextQueuedNow,
 } from '../../services/aiVideo/storage.js';
 import { LANES, laneOf } from '../../services/queues/lanes.js';
-import { alive, claim, giveBack, heldBy, noEnd, settle } from '../../services/queues/messages.js';
+import { alive, claim, giveBack, heldBy, noEnd, settle, settleLarge } from '../../services/queues/messages.js';
 import { isLive } from '../../services/pc/signs.js';
 import { sendsLists, sign, word } from '../../services/queues/programs.js';
 import { givenUp, onGivenUp } from '../../services/queues/send.js';
@@ -48,7 +48,10 @@ const attemptOf = (req) => { const n = Number(req.body?.attempt ?? req.query?.at
 /** The end of a job. Its row as it is now, or null when the answer is out already. */
 function end(req, res, [queue, key, state], missing, write) {
   const why = state === 'finished' ? null : String(req.body?.error || 'unknown').split('\n')[0].slice(0, 200);
-  const r = settle(queue, key, { attempt: attemptOf(req), state, error: why }, write);
+  return told(res, queue, key, missing, settle(queue, key, { attempt: attemptOf(req), state, error: why }, write));
+}
+/** What settle() said becomes the answer, or the row. */
+function told(res, queue, key, missing, r) {
   if (r.taken) return { ...r.row, taken: true };
   if (r.there) { logger.info(`${LANES[queue].label}: ${key} was over already, or somebody else has it. Nothing changed`); success(res, { ok: true, taken: false }); } else error(res, missing, 404);
   return null;
@@ -467,7 +470,7 @@ export const postAudioFailed = (req, res) => {
 // Worker GETs the full mesh_jobs row
 // when it pulls from QUEUE_MESH (which only carries the jobId), then
 // streams progress + final GLB URL back.
-import { getMeshJob, updateMeshJob } from '../../services/aiVideo/meshStore.js';
+import { getMeshJob, finishMeshJob, updateMeshJob } from '../../services/aiVideo/meshStore.js';
 
 export const postMeshJob = (req, res) => {
   // Lets the worker pull the full mesh_jobs row (prompt + model + steps) —
@@ -539,6 +542,7 @@ export const postMeshComplete = (req, res) => {
 import multerMod from 'multer';
 import { halfOf } from '../../helpers/half.js';
 import { drain, refuse } from '../../helpers/refuse.js';
+import { inPieces } from '../../helpers/pieces.js';
 import { endingOf, roomStorage, withRoom } from '../../middlewares/uploads.js';
 import { WORKER_FLOOR, assertRoom } from '../../services/diskRoom.js';
 // For routes that take a file: the token has to be in the header, so that nothing
@@ -549,7 +553,7 @@ const tokenFirst = async (req, res, next) => {
   return error(res, 'Invalid worker token', 401);
 };
 const meshUpload = multerMod({
-  storage: multerMod.memoryStorage(),
+  storage: inPieces,
   // Hunyuan3D at ultra polygon target can push 200MB; 512MB hard cap
   // leaves headroom without inviting accidental gigabyte payloads.
   limits: { fileSize: 512 * 1024 * 1024 },
@@ -557,10 +561,10 @@ const meshUpload = multerMod({
 export const postMeshCompleteBinary = [
   tokenFirst,
   meshUpload.single('glb'),
-  (req, res) => {
+  async (req, res) => {
     const jobId = req.body?.jobId;
     if (!jobId) return error(res, 'jobId required', 400);
-    if (!req.file?.buffer) return error(res, 'glb file part required', 400);
+    if (!req.file?.pieces) return error(res, 'glb file part required', 400);
 
     // SQLite writes it twice: into its log, then into the database.
     try { assertRoom(req.file.size * 2, { floor: WORKER_FLOOR, message: 'The server has no room for new 3D models right now. Your model was not saved.' }); } catch (err) {
@@ -573,19 +577,19 @@ export const postMeshCompleteBinary = [
     const elapsedMs = Number.isFinite(parseInt(elapsedRaw, 10))
       ? parseInt(elapsedRaw, 10) : null;
 
-    const row = end(req, res, ['mesh', jobId, 'finished'], 'Mesh job not found', () => updateMeshJob(jobId, {
+    const bytes = req.file.size;
+    const row = told(res, 'mesh', jobId, 'Mesh job not found', await settleLarge('mesh', jobId, attemptOf(req), () => finishMeshJob(jobId, req.file, {
       status: 'completed',
-      glbBlob: req.file.buffer,
       // glbUrl is a relative path — the FE prepends VITE_BE_URL so drei
       // loads the binary directly from this BE rather than Cloudinary.
       glbUrl: `/api/mesh/file/${jobId}`,
       publicId: null,
-      bytes: req.file.buffer.length,
+      bytes,
       elapsedMs,
       completedAt: new Date().toISOString(),
-    }));
+    })));
     if (!row) return undefined;
-    logger.info(`Mesh ${jobId} completed (BLOB, ${(req.file.buffer.length / 1024 / 1024).toFixed(1)}MB) in ${elapsedMs ?? '?'}ms`);
+    logger.info(`Mesh ${jobId} completed (BLOB, ${(bytes / 1024 / 1024).toFixed(1)}MB) in ${elapsedMs ?? '?'}ms`);
     return success(res, row);
   },
 ];

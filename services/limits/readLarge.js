@@ -5,13 +5,13 @@
 // SentFile for every long text and hands it on to services/aiVideo/cloudinaryStore.js, which takes either.
 
 import zlib from 'node:zlib';
+import { Pieces } from '../../helpers/pieces.js';
 import { Side } from '../../helpers/side.js';
 
 export const reading = new Side('../services/limits/parse.js', { idle: 15_000, heap: 512 });
 
 /** From here on a thread reads it. Below that it takes 2 ms. */
 export const LARGE_FROM = 512 * 1024;
-const PIECE = 1024 * 1024;
 const wrong = (status, type, message = type) => Object.assign(new Error(message), { status, type });
 
 /** What lay in a data address. `chars`: how long the text was. `bytes` is missing when it was none: then `wrong` says why. */
@@ -36,30 +36,22 @@ const UNPACK = { gzip: zlib.createGunzip, deflate: zlib.createInflate, br: zlib.
 function gather(req, limit, length = 0) {
   return new Promise((done, fail) => {
     const packed = (req.headers['content-encoding'] || 'identity').toLowerCase(), from = UNPACK[packed]?.() ?? req;
-    let size = length || PIECE, piece = null, at = 0, all = 0;
-    const pieces = [];
+    const all = new Pieces(length || undefined);
     const stop = (err) => {
       from.off('data', take); from.off('end', end);
       if (from !== req) { req.unpipe(from); from.on('error', () => {}); from.destroy(); }
       req.off('aborted', left);
-      if (!err) return done(pieces);
+      if (!err) return done(all.end());
       // What still comes is thrown away first, so that the visitor hears the answer.
       if (req.readableEnded || req.destroyed) return fail(err);
       req.once('close', () => fail(err)); req.once('end', () => fail(err)); req.resume();
       return undefined;
     };
     const take = (chunk) => {
-      all += chunk.length;
-      if (all > limit) return stop(wrong(413, 'entity.too.large'));
-      for (let i = 0; i < chunk.length;) {
-        if (!piece) { piece = new Uint8Array(size); at = 0; }
-        const n = Math.min(chunk.length - i, size - at);
-        piece.set(chunk.subarray(i, i + n), at); at += n; i += n;
-        if (at === size) { pieces.push(piece); piece = null; size = PIECE; }
-      }
-      return undefined;
+      if (all.size + chunk.length > limit) return stop(wrong(413, 'entity.too.large'));
+      return all.add(chunk);
     };
-    const end = () => { if (piece) pieces.push(piece.subarray(0, at)); stop(); };
+    const end = () => stop();
     const left = () => stop(wrong(400, 'request.aborted'));
     req.on('aborted', left);
     from.on('data', take); from.on('end', end);
@@ -83,8 +75,8 @@ export const readLarge = (small, { limit, shape, files }) => async function read
   if ((known && (length <= LARGE_FROM || length > limit)) || (packed !== 'identity' && !UNPACK[packed]) || req.readableEnded || !req.is('application/json')) return small(req, res, next);
   if (!/^utf-?8$/i.test(/charset\s*=\s*"?([^\s;"]+)/i.exec(req.headers['content-type'])?.[1] ?? 'utf-8')) return small(req, res, next);
   try {
-    const pieces = await gather(req, limit, known ? length : 0);
-    req.body = whole(await reading.run('parse', [pieces, { shape, files }], { give: pieces.map((p) => p.buffer) }));
+    const { pieces, give } = await gather(req, limit, known ? length : 0);
+    req.body = whole(await reading.run('parse', [pieces, { shape, files }], { give }));
   } catch (err) {
     if (err.code === 'TOO_MUCH') Object.assign(err, { status: 413, type: 'entity.too.large' });
     return next(Object.assign(err, { type: err.type ?? err.data?.type }));

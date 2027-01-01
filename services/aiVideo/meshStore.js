@@ -9,6 +9,7 @@ import { db } from './db.js';
 import { noLeftovers } from './leftovers.js';
 import { emitJobUpdate } from '../events/jobEvents.js';
 import { forgetMaker } from '../auth/madeBy.js';
+import { looking, writing } from '../database/threads.js';
 
 function newMeshJobId() {
   return `mesh_${Date.now()}_${randomUUID().slice(0, 8)}`;
@@ -54,7 +55,7 @@ const COLUMNS = new Set([
   'seed', 'guidance', 'negativePrompt',
   'meshQuality', 'textureQuality', 'textureResolution', 'polygonTarget',
   'imageUrl',
-  'glbUrl', 'glbBlob', 'publicId', 'bytes', 'elapsedMs',
+  'glbUrl', 'publicId', 'bytes', 'elapsedMs',
   'error', 'workerId', 'logs', 'progressMessage',
   'startedAt', 'completedAt',
 ]);
@@ -62,11 +63,11 @@ const COLUMNS = new Set([
 // Read just the binary GLB column for streaming. Kept separate from the
 // regular getMeshJob() so list/status reads don't pull a 100MB BLOB into
 // memory by accident — only /api/mesh/file/:jobId calls this.
-const blobSelectStmt = db.prepare('SELECT glbBlob, bytes FROM mesh_jobs WHERE jobId = ?');
-export function getMeshBlob(jobId) {
-  const row = blobSelectStmt.get(jobId);
-  if (!row || !row.glbBlob) return null;
-  return { buffer: row.glbBlob, bytes: row.bytes || row.glbBlob.length };
+// 200 MB are possible, so it is read and written in the threads of the database.
+export async function getMeshBlob(jobId) {
+  const row = await looking.run('bytes', ['SELECT glbBlob AS file, bytes FROM mesh_jobs WHERE jobId = ?', [jobId]]);
+  if (!row?.file) return null;
+  return { buffer: Buffer.from(row.file.buffer, row.file.byteOffset, row.file.byteLength), bytes: row.bytes || row.file.length };
 }
 
 export function createMeshJob({
@@ -111,17 +112,30 @@ export function getMeshJob(jobId) {
   return selectStmt.get(jobId) || null;
 }
 
+const change = (jobId, patch) => {
+  const cols = Object.keys(patch).filter((c) => COLUMNS.has(c));
+  return { sql: `UPDATE mesh_jobs SET ${cols.map((c) => `${c} = @${c}`).join(', ')} WHERE jobId = @jobId`, values: { jobId, ...Object.fromEntries(cols.map((c) => [c, patch[c]])) }, none: !cols.length };
+};
 export function updateMeshJob(jobId, patch) {
   const existing = selectStmt.get(jobId);
   if (!existing) return null;
-  const cols = Object.keys(patch).filter(c => COLUMNS.has(c));
-  if (cols.length === 0) return existing;
-  const applied = Object.fromEntries(cols.map(c => [c, patch[c]]));
-  const set = cols.map(c => `${c} = @${c}`).join(', ');
-  db.prepare(`UPDATE mesh_jobs SET ${set} WHERE jobId = @jobId`)
-    .run({ jobId, ...applied });
-  // emitJobUpdate strips glbBlob (and any other Buffer) before broadcast.
-  emitJobUpdate(jobId, { jobId, ...applied });
+  const { sql, values, none } = change(jobId, patch);
+  if (none) return existing;
+  db.prepare(sql).run(values);
+  emitJobUpdate(jobId, values);
+  return selectStmt.get(jobId);
+}
+
+/**
+ * The same with the model itself. All of it in one go: every later change of a row with a model in it writes the model
+ * once more. `file`: { pieces, give } of helpers/pieces.js, given away. Null: the job is gone, or was over already.
+ */
+export async function finishMeshJob(jobId, file, patch) {
+  if (!selectStmt.get(jobId)) return null;
+  const { sql, values } = change(jobId, patch);
+  const open = `${sql.replace(' SET ', ' SET glbBlob = @file, ')} AND status NOT IN ('completed', 'cancelled')`;
+  if (!await writing.run('runWithFile', [open, values, file.pieces], { give: file.give })) return null;
+  emitJobUpdate(jobId, values);
   return selectStmt.get(jobId);
 }
 
