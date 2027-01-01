@@ -9,6 +9,7 @@ import logger from '../../helpers/logger.js';
 import { closing, isAtWork, signIn } from '../care/work/atwork.js';
 import { addLine, allLines, dropLine, lineOf } from '../care/work/lines.js';
 import { db } from './db.js';
+import { WAITS_FOR_PC, getRoomJob } from './roomStore.js';
 
 const AGAIN_MS = Number(process.env.ORDERS_AGAIN_MS ?? 15_000);
 const waits = (sql) => (id) => !!db.prepare(sql).get(id);
@@ -20,7 +21,7 @@ const LANES = {
   mesh: waits("SELECT 1 FROM mesh_jobs WHERE jobId = ? AND status = 'queued'"),
   deepfake: waits("SELECT 1 FROM deepfake_jobs WHERE jobId = ? AND status = 'queued'"),
   download: waits("SELECT 1 FROM yt_jobs WHERE id = ? AND status = 'queued'"),
-  room: waits("SELECT 1 FROM room_jobs WHERE jobId = ? AND status = 'rendering' AND progressMessage = 'Queued for the GPU worker'"),
+  room: (id) => { const job = getRoomJob(id); return job?.status === 'rendering' && job.progressMessage === WAITS_FOR_PC; },
 };
 
 let send = null;
