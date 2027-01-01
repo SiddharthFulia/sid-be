@@ -16,7 +16,10 @@ test('a killed consumer loses nothing', async () => {
   assert.equal(events.at(-1).type, 'run.done');
 });
 
+// One that ends within a few seconds is finished first (tests/drain/queues.test.mjs), so here the consumer has none to give.
 test('a deploy hands the run back without using up an attempt', async () => {
+  await quit(stack.consumer);
+  await stack.startConsumer({ CARE_WAIT_MS: '0' });
   const p = stack.person();
   const { run } = await p.say('slow deploy');
   await p.watch(run.runId, { stopAt: (e, t) => t.length > 20 });
