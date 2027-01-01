@@ -70,12 +70,12 @@ export async function view(open) {
   return { supported: true, why: null, root: all.root, disk: room, busy, version: now.version && { ...now.version, newest: latest }, processes, playing: people, bootsByItself: now.bootsByItself, items, hidden: unseen, missing: all.missing, open };
 }
 
-/** The room for programs of visitors: what is there, and what the setup could put there. */
+/** The room for programs of visitors: what is there, and what the setup could put there. Asked each time, so that a switch shows at once what was done to it. */
 export async function judge() {
   if (!supported()) return { supported: false, why: WHY_NOT, root: false, state: null, tools: [], disk: await disk(), busy: null };
   const all = await tools();
   if (!all) return { supported: false, why: 'This version of the site has no room for programs yet.', root: false, state: null, tools: [], disk: await disk(), busy: await busyJob() };
-  const [{ judge: now }, room, busy] = await Promise.all([keep('judge', 30_000, () => ask(['judge'])), disk(), busyJob()]);
+  const [{ judge: now }, room, busy] = await Promise.all([keep('judge', 0, () => ask(['judge'])), disk(), busyJob()]);
   return { supported: true, why: null, root: now?.root ?? false, state: now?.state ?? null, tools: all, disk: room, busy };
 }
 
