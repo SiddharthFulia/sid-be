@@ -7,8 +7,8 @@ import {
   getInflightJob, getJobNow, updateJobNow, removeInflightNow, nextQueuedNow,
 } from '../../services/aiVideo/storage.js';
 import { LANES, laneOf } from '../../services/queues/lanes.js';
-import { alive, claim, giveBack, heldBy, settle } from '../../services/queues/messages.js';
-import { onGivenUp } from '../../services/queues/send.js';
+import { alive, claim, giveBack, heldBy, noEnd, settle } from '../../services/queues/messages.js';
+import { givenUp, onGivenUp } from '../../services/queues/send.js';
 
 const VALID_ROLES = new Set(['worker', 'local']);
 function normalizeRole(role) {
@@ -98,13 +98,21 @@ export const postRegister = async (req, res) => {
 /**
  * A film that is this worker's by its name, and that it doesn't have: the answer was lost on the way, or it ended in the middle.
  * Only the worker can know that. `has` names every film it has, at work or made and not sent yet. An older one doesn't say it, and gets none again.
+ * Twice is enough for an answer that was lost. One that ends its program each time would stand before all the others, so after
+ * that it costs an attempt, and after the last one the film has failed. Films the program had fetched ahead were given again
+ * with it and are not to blame: their count begins anew, and they come first now.
  */
+const MOST_AGAIN = 2, again = new Map();      // worker → (film and attempt → how often it was given once more)
 function heldFilm(name, has) {
   if (!name || typeof has !== 'string') return null;
   const made = new Set(has.split(',').map((id) => id.trim()));
   for (const id of heldBy('video', name)) {
     const job = !made.has(id) && getJobNow(id), mine = job && claim('video', id, name);
-    if (mine && mine.claim !== 'drop') return { job, mine };
+    if (!mine || mine.claim === 'drop') continue;
+    const one = `${id} ${mine.attempt}`, given = again.get(name) ?? new Map(), times = (given.get(one) ?? 0) + 1;
+    if (times <= MOST_AGAIN) { again.set(name, given.set(one, times)); return { job, mine }; }
+    again.delete(name);
+    if (noEnd('video', id)) givenUp('video', id);
   }
   return null;
 }

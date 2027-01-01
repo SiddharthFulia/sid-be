@@ -190,14 +190,21 @@ export const allOut = step((queue, fits = () => true) => {
 
 // ── The look at what is late ────────────────────────────────────
 
-const lateOne = step((id) => {
+const lateOne = step((id, why) => {
   const now = Date.now(), was = ask('SELECT * FROM messages WHERE id = ?').get(id), m = was && follow(was.queue, was.key, now), lane = was && LANES[was.queue];
   if (!m || m.state !== 'processing' || m.until > now) return null;
   // `open` stays: as long as nobody has begun anew, the result of whoever was so slow still counts.
-  if (m.attempt < m.most) { set(m, { state: 'queued', until: null, started_at: null, due: lane.again ? now : null }, `Nothing was heard from ${who(lane).replace('The', 'the')} for a long time. It goes back into the line.`); lane.back?.(m.key); return null; }
+  if (m.attempt < m.most) { set(m, { state: 'queued', until: null, started_at: null, due: lane.again ? now : null }, `${why ?? `Nothing was heard from ${who(lane).replace('The', 'the')} for a long time.`} It goes back into the line.`); lane.back?.(m.key); return null; }
   set(m, ended(m, 'failed', INTERRUPTED, now, lane), INTERRUPTED);
   lane.fail?.(m.key, INTERRUPTED);
   return { queue: m.queue, key: m.key };
+});
+/** Whoever has it begins it again and again: as if its time were over. Gives the message if this was the last attempt, and it was given up. */
+export const noEnd = step((queue, key) => {
+  const m = rowOf(queue, key);
+  if (m?.state !== 'processing') return null;
+  ask('UPDATE messages SET until = 0 WHERE id = ?').run(m.id);
+  return lateOne(m.id, `${who(LANES[queue])} has begun it several times and never came to its end.`);
 });
 /** Those whose time is over: back into the line, or given up. Gives the ones that were given up. */
 export function late(now = Date.now()) {

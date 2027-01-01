@@ -75,7 +75,8 @@ by name.
 `GET /gpu-worker/next-job?worker=&has=` claims by itself. `has` names every video the worker really has, separated by commas:
 at work, or made and not sent yet. One that is its own by name and isn't among them is given once more, the same attempt: its
 answer was lost, or the worker ended in the middle. The server believes this word. Whoever leaves out one it is working on, or
-shares its name with another program, makes that video twice, and one result counts. Without `has` nothing is given twice.
+shares its name with another program, makes that video twice, and one result counts. After two times it costs an attempt, so that one which ends the worker each time
+doesn't stand before the others for hours. Others the worker had fetched with it lose nothing and come first then. Without `has` nothing is given twice.
 
 ## The consumer
 
