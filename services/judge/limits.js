@@ -1,0 +1,51 @@
+// Who may press how often. The counters are those of the whole server (services/swarm/rateLimit.js), so a restart doesn't
+// begin them anew. What costs is the time of the processor, and that is known when a press is over, so it is counted then
+// and looked at before the next one.
+
+import { take, usedNow } from '../swarm/rateLimit.js';
+import { DAY, LIMITS } from './config.js';
+import { JudgeError } from './errors.js';
+import { countAt, countOf } from './store.js';
+
+const MINUTE = 60_000;
+const atMidnight = (now = Date.now()) => DAY - (now % DAY);
+const kindOf = (who) => (who.signedIn ? 'account' : 'guest');
+const many = (n, one, more = `${one}s`) => `${n.toLocaleString('en-US')} ${n === 1 ? one : more}`;
+
+export function takeCall(ip) {
+  const r = take([{ name: `judge:call:${ip}`, ms: MINUTE, limit: LIMITS.ipCalls }]);
+  if (!r.ok) throw new JudgeError(429, 'RATE_MINUTE', 'Too many requests at once. Give it a moment.', { retryAfterMs: r.retryAfterMs });
+}
+
+/** Everything that is asked before a press gets into the line. Throws the sentence for the page. */
+export function takePress(who) {
+  const is = kindOf(who), atOnce = LIMITS.atOnce[is];
+  if (countOf(who.owner) >= atOnce) throw new JudgeError(429, 'AT_ONCE', `${many(atOnce, 'run')} of yours ${atOnce === 1 ? 'is' : 'are'} still at work or waiting. Let one finish, or stop it.`, { retryAfterMs: 2000 });
+  if (countAt(who.ip) >= LIMITS.ipAtOnce) throw new JudgeError(429, 'AT_ONCE', 'Many runs from your network are waiting already. Give it a moment.', { retryAfterMs: 5000 });
+  const spent = (name, limit) => usedNow(name, DAY) >= limit;
+  if (spent(`judge:s:${who.owner}`, LIMITS.seconds[is])) throw new JudgeError(429, 'RATE_DAY', `Your programs used all of today's ${many(LIMITS.seconds[is] / 60, 'minute')} on our server. It starts again at midnight UTC.`, { retryAfterMs: atMidnight() });
+  if (spent(`judge:s:${who.ip}`, LIMITS.ipSeconds)) throw new JudgeError(429, 'RATE_DAY', 'Your network used all of its time on our server today. It starts again at midnight UTC.', { retryAfterMs: atMidnight() });
+  if (spent('judge:s:all', LIMITS.allSeconds)) throw new JudgeError(503, 'FULL_DAY', 'Our server has run as much code today as it can. It starts again at midnight UTC.', { retryAfterMs: atMidnight() });
+  const r = take([
+    { name: `judge:${who.owner}`, ms: MINUTE, limit: LIMITS.perMinute[is], why: `You can press ${many(LIMITS.perMinute[is], 'time')} in a minute. Give it a moment.` },
+    { name: `judge:${who.ip}`,    ms: MINUTE, limit: LIMITS.ipPerMinute,   why: 'Very many runs came from your network in this minute. Give it a moment.' },
+    { name: `judge:${who.owner}`, ms: DAY,    limit: LIMITS.perDay[is],    why: `You have used today's ${many(LIMITS.perDay[is], 'run')}. They start again at midnight UTC.` },
+    { name: `judge:${who.ip}`,    ms: DAY,    limit: LIMITS.ipPerDay,      why: 'Your network has used its runs for today. They start again at midnight UTC.' },
+  ]);
+  if (!r.ok) throw new JudgeError(429, r.rule.ms === DAY ? 'RATE_DAY' : 'RATE_MINUTE', r.rule.why, { retryAfterMs: r.retryAfterMs });
+}
+
+/** A press is over. What it needed counts for its visitor, for the address and for everybody. */
+export function countTime({ owner, ip, cpuMs }) {
+  const cost = Math.ceil(cpuMs / 1000);
+  if (cost > 0) take([owner, ip, 'all'].map((name) => ({ name: `judge:s:${name}`, ms: DAY, limit: Infinity, cost })));
+}
+
+/** For the page: what it may send, and what is left for this visitor. */
+export function limitsFor(who) {
+  const is = who ? kindOf(who) : 'guest';
+  return {
+    codeBytes: LIMITS.codeBytes, ownTests: LIMITS.ownTests, ownBytes: LIMITS.ownBytes, perMinute: LIMITS.perMinute[is], perDay: LIMITS.perDay[is], secondsPerDay: LIMITS.seconds[is], atOnce: LIMITS.atOnce[is],
+    ...(who && { left: { runs: Math.max(0, LIMITS.perDay[is] - usedNow(`judge:${who.owner}`, DAY)), seconds: Math.max(0, LIMITS.seconds[is] - usedNow(`judge:s:${who.owner}`, DAY)) } }),
+  };
+}
