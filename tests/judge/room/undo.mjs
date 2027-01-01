@@ -2,7 +2,7 @@
 // Only for a computer that is thrown away afterwards: it ends with the setup undone.
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, readdirSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { homedir, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { open, state } from '../../../services/judge/room.js'
 import { empty, left, wait } from './help.mjs'
@@ -20,10 +20,12 @@ for (const line of await empty()) bad.push(`still runs: ${line}`)
 for (const path of ['/opt/sid-judge', join(homedir(), '.sid-judge'), there.socket]) if (existsSync(path)) bad.push(`still there: ${path}`)
 for (const dir of [units, join(units, 'sockets.target.wants')]) if (existsSync(dir)) for (const f of readdirSync(dir)) if (/sid-?judge/.test(f)) bad.push(`still there: ${join(dir, f)}`)
 const env = { ...process.env, XDG_RUNTIME_DIR: `/run/user/${process.getuid()}` }
-// Where the setup had switched on services without a login it switched that off again, and then systemd of this user is gone with everything it knew.
+// Where the setup had switched on services without a login it switched that off again, and then systemd of this user ends with everything it knew.
+const answers = () => system || spawnSync('pgrep', ['-u', String(process.getuid()), '-x', 'systemd']).status === 0
+if (!system && !existsSync(join('/var/lib/systemd/linger', userInfo().username))) for (let i = 0; i < 50 && answers(); i++) await wait(200)
 const asked = spawnSync('systemctl', [...(system ? [] : ['--user']), 'list-units', '--all', '--plain', '--no-legend', 'sid-judge*', 'sidjudge*'], { encoding: 'utf8', env })
 if (asked.stdout.trim()) bad.push(`systemd still knows: ${asked.stdout.trim()}`)
-if (asked.status && (system || existsSync(`/run/user/${process.getuid()}/systemd/private`))) bad.push(`systemd does not answer: ${asked.stderr.trim()}`)
+if (asked.status && answers()) bad.push(`systemd does not answer: ${asked.stderr.trim()}`)
 await wait(2100); if (state().ok) bad.push('the judge still thinks that programs can run')
 for (const b of bad) console.log('WRONG ' + b)
 console.log(bad.length ? `${bad.length} wrong` : 'Nothing is left, and the open room has ended.')
