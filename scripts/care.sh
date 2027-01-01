@@ -753,7 +753,17 @@ do_clean() {
 
 # ── One job at a time ───────────────────────────────────────────
 
-lock() { exec 9>>"$CARE/lock" && flock -w "$1" 9; }
+# Nobody waits for a job: whoever pressed second hears so at once. Only somebody who just looks at the
+# lock, for a moment, is waited for.
+lock() {
+  local i
+  exec 9>>"$CARE/lock" || return 1
+  for i in 1 2 3 4 5; do
+    if flock -n 9; then return 0; fi
+    if at_work; then return 1; fi
+  done
+  return 1
+}
 at_work() {   # who holds the lock? BUSY is its job, empty for the deploy of GitHub; fails when nobody does
   local f
   BUSY=''
@@ -791,8 +801,7 @@ start() {
   missing
   if (( ${#LACKS[@]} )); then js "This is missing on the server: ${LACKS[*]}"; printf '{"refused":%s}\n' "$J"; return 64; fi
   if ! care_folder 2>/dev/null; then printf '{"refused":"The folder for the jobs could not be made."}\n'; return 64; fi
-  # When it is free again a moment later, it was no job but somebody who looked.
-  if ! lock 3 && { at_work || ! lock 3; }; then
+  if ! lock; then
     or_null "$BUSY"; printf '{"busy":%s}\n' "$J"
     return 75
   fi

@@ -56,14 +56,23 @@ const GITHUB = { id: null, kind: 'deploy', ids: [], startedAt: null, endedAt: nu
 async function busyJob(busy) {
   const now = busy === undefined ? await atWork() : busy;
   if (!now) return null;
-  return (now.id && await jobOf(now.id)) || GITHUB;
+  if (!now.id) return GITHUB;
+  const job = await jobOf(now.id);
+  return job?.end ? null : job;                            // it has written its end and lets go of the lock any moment
 }
 
 /** Starts a job: { job }, { busy: Job } or { refused: words }. */
 export async function start({ args }) {
-  const said = await ask(['start', ...args], { codes: [0, 64, 75], timeout: 30_000 });
-  if (said.refused) return said;
-  if ('busy' in said) return { busy: await busyJob({ id: said.busy }) };
+  let said, busy;
+  for (let i = 0; i < 4; i++) {
+    said = await ask(['start', ...args], { codes: [0, 64, 75], timeout: 30_000 });      // eslint-disable-line no-await-in-loop
+    if (said.refused) return said;
+    if (said.job) break;
+    busy = await busyJob({ id: said.busy });                                            // eslint-disable-line no-await-in-loop
+    if (busy) return { busy };
+    await new Promise((r) => { setTimeout(r, 300); });                                  // eslint-disable-line no-await-in-loop
+  }
+  if (!said.job) throw new Error('the lock is held, and nobody says by whom');
   forget();
   watch(said.job, args).catch((err) => logger.warn(`[care] ${err.message}`));
   logger.info(`[care] job ${said.job}`);
