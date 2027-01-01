@@ -91,7 +91,7 @@ export function largeBody(at) {
 // The PC signs each request in its header, so that is known before the body is read.
 const [readSmaller, sayTooLarge] = jsonBody(MOST, LARGE['PATCH /sentinel/worker/sessions/:id'].says);
 const readWorkers = readLarge(readSmaller, { limit: MOST });
-const fromWorker = (req) => (GPU_WORKER_TOKEN ? isWorker(req) : NODE_ENV !== 'production');
+export const fromWorker = (req) => (GPU_WORKER_TOKEN ? isWorker(req) : NODE_ENV !== 'production');
 // What is large of a training comes as bytes (controllers/gpuWorker/ml.js): JSON of that size would be read for half a second, and nobody answered.
 const [readTrainings, sayAsBytes] = jsonBody(TRAINING.workerJson, 'That is too much as JSON. The large part comes as bytes.');
 // What runs on the PC, for the settings (controllers/gpuWorker/pc.js): a few numbers and words.

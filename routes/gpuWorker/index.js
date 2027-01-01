@@ -4,7 +4,8 @@
 
 import { Router } from 'express';
 import { plainError } from '../../helpers/plainError.js';
-import { workerBody } from '../../services/limits/bodies.js';
+import { fromWorker, workerBody } from '../../services/limits/bodies.js';
+import { readSign } from '../../services/pc/signs.js';
 import { openLine } from '../../helpers/withoutPaths.js';
 import {
   postRegister, getNextJob, postJobComplete, postJobFailed, postJobProgress,
@@ -26,6 +27,7 @@ router.use('/gpu-worker', workerBody, (req, _res, next) => {
   for (const key of ['error', 'message', 'logLine']) {
     if (typeof req.body?.[key] === 'string') req.body[key] = openLine(plainError(req.body[key]));
   }
+  if (fromWorker(req)) readSign(req);
   next();
 });
 

@@ -6,10 +6,12 @@
 //   line.js    who on the PC listens, and the orders on their way
 //   state.js   what the PC said last
 //   jobs.js    a press of a button, its log and its end
+//   signs.js   whether the PC is on at all, from every program there: also without the window
 
 import { openJob } from '../care/jobs.js';
 import { createJobs } from './jobs.js';
 import { createLine } from './line.js';
+import { signs } from './signs.js';
 import { createState } from './state.js';
 import { KINDS, labelOf } from './words.js';
 
@@ -29,6 +31,7 @@ export function createPc({ open = openJob, times = {}, mono, wall } = {}) {
     said({ id, starter }, body) {
       if (!line.claim(id, starter)) return false;
       jobs.said(state.put(id, body));
+      if (!starter) for (const p of state.get().programs) signs[['stopped', 'failed', 'off'].includes(p.state) ? 'over' : 'heard'](p.name);
       if (body?.bye === true) { line.bye(id); tell(); }
       return true;
     },

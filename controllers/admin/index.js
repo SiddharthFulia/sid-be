@@ -23,6 +23,7 @@ import { success, error } from '../../helpers/res_helper.js';
 import logger from '../../helpers/logger.js';
 import { ownerLook } from '../../services/database/threads.js';
 import { getAllWorkerStatuses, isWorkerOnline } from '../../services/aiVideo/jobStore.js';
+import { signs } from '../../services/pc/signs.js';
 import { listTables } from '../../services/admin/dbExplorer.js';
 import { listAllQueues } from '../../services/rabbitmq/managementApi.js';
 import { diskUsage, room } from '../../services/admin/diskUsage.js';
@@ -161,20 +162,26 @@ function clamp(n, min, max) {
 }
 
 // ─── Worker heartbeats ──────────────────────────────────────────
-// Worker heartbeats live in data/gpu-worker-status.json (written by
-// /api/gpu-worker/register + every /next-job poll). We flatten the
-// per-role map into a list for the FE and tack on a derived `status`
-// (online | stale) from the lastSeenAt age.
+// The owner's PC has a row for each of its programs (services/pc/signs.js).
+// The page writes "My PC is on" or "off" from `status`, so while the PC is
+// on, a program that doesn't run there has none: only when it was last seen.
+// The rented card is read from data/gpu-worker-status.json, where
+// /api/gpu-worker/register and every /next-job poll write it down.
 export const getWorkers = async (_req, res) => {
   try {
     const map = await getAllWorkerStatuses();
-    const rows = Object.entries(map).map(([role, entry]) => ({
+    const pc = signs.now();
+    const mine = pc.programs.map((p) => ({
+      id: p.label, role: 'local', program: p.name, on: p.on, lastSeenAt: p.lastSeenAt,
+      status: p.on ? 'online' : pc.on ? null : 'stale',
+    }));
+    const rented = Object.entries(map).filter(([role]) => role !== 'local').map(([role, entry]) => ({
       id:         entry?.workerId || role,
       role:       entry?.role || role,
       lastSeenAt: entry?.lastSeenAt || null,
       status:     isWorkerOnline(entry) ? 'online' : 'stale',
     }));
-    return success(res, { workers: rows });
+    return success(res, { workers: [...mine, ...rented] });
   } catch (err) {
     logger.error('admin getWorkers failed', err.message);
     return error(res, err.message, 500);

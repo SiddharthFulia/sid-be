@@ -24,6 +24,7 @@ import { verifyVaultToken } from '../auth/vault.js';
 import { browserOf } from '../auth/madeBy.js';
 import { getSession, madeSession, updateSession } from './store.js';
 import { isRooms } from '../rooms/doors.js';
+import { signs } from '../pc/signs.js';
 import logger from '../../helpers/logger.js';
 
 const wss = new WebSocketServer({ noServer: true });
@@ -201,7 +202,8 @@ function attachWorker(ws) {
   }
   workerSocket = ws;
   ws.isAlive = true;
-  ws.on('pong', () => { ws.isAlive = true; });
+  signs.heard('sentinel');
+  ws.on('pong', () => { ws.isAlive = true; if (workerSocket === ws) signs.heard('sentinel'); });
   logger.info('[sentinel] GPU worker connected');
   broadcastWorkerStatus(true);
 
@@ -229,6 +231,7 @@ function attachWorker(ws) {
   ws.on('close', () => {
     if (workerSocket === ws) {
       workerSocket = null;
+      signs.over('sentinel');
       logger.info('[sentinel] GPU worker disconnected');
       broadcastWorkerStatus(false);
     }
