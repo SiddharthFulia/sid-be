@@ -1,6 +1,7 @@
 // Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
 export default {
   level: 'easy',
+  sections: ['hashing', 'two-pointers'],
   call: {
     name: 'runsInCircle',
     takes: { next: { type: 'int[]', label: 'Next station for each station', min: -1, max: 99999, least: 1, upTo: 100000, most: 8 } },

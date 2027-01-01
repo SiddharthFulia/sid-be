@@ -2,6 +2,7 @@
 const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + i)
 export default {
   level: 'hard',
+  sections: ['two-pointers'],
   call: {
     name: 'countHalved',
     takes: { water: { type: 'int[]', label: 'Water', min: 0, max: 2000000000, least: 0, upTo: 50000, most: 8 } },

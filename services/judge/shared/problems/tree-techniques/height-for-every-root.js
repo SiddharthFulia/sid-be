@@ -10,6 +10,7 @@ function burn(links, first) {
 }
 export default {
   level: 'hard',
+  sections: ['dp-advanced'],
   call: {
     name: 'minutesUntilAllBurn',
     takes: { sees: { type: 'int[][]', label: 'See each other', min: 0, max: 19999, least: 0, upTo: 19999, most: 7 } },

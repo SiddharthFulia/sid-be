@@ -1,6 +1,7 @@
 // Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
 export default {
   level: 'easy',
+  sections: ['backtracking', 'dp-grids'],
   call: {
     name: 'waysUp',
     takes: { stairs: { type: 'int', label: 'Steps of the staircase', min: 1, max: 75, most: 7 } },

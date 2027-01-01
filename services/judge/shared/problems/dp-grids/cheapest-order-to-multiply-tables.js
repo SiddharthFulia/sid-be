@@ -2,6 +2,7 @@
 const upTo = (n) => Array.from({ length: Math.max(0, n) }, (_, i) => i)
 export default {
   level: 'hard',
+  sections: ['dp-advanced'],
   call: {
     name: 'leastWork',
     takes: { sizes: { type: 'int[]', label: 'Rows of A, then all columns', min: 1, max: 100, least: 2, upTo: 201, most: 6 } },

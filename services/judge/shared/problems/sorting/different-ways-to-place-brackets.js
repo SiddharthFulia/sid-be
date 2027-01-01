@@ -3,6 +3,7 @@ const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a +
 const tokens = (line) => line.match(/\d+|[-+*]/g)
 export default {
   level: 'medium',
+  sections: ['backtracking'],
   call: {
     name: 'allResults',
     takes: { line: { type: 'string', label: 'Line', least: 1, upTo: 29, most: 9, letters: '0-9+*\\-', lettersSay: 'only digits and the signs + - *' } },

@@ -9,6 +9,7 @@ function tableOf(n, paths) {
 const put = (table, ...changes) => { for (const [i, j, x] of changes) table[i][j] = x; return table }
 export default {
   level: 'easy',
+  sections: ['matrices'],
   call: {
     name: 'couldBeRight',
     takes: { table: { type: 'int[][]', label: 'Table of minutes', min: 0, max: 1000, least: 1, upTo: 100, most: 7 } },

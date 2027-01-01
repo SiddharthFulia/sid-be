@@ -22,6 +22,7 @@ function roundRoof(n) {
 }
 export default {
   level: 'medium',
+  sections: ['binary-search'],
   call: {
     name: 'hitsRoof',
     takes: {

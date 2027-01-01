@@ -1,6 +1,7 @@
 // Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
 export default {
   level: 'medium',
+  sections: ['arrays', 'geometry'],
   call: {
     name: 'mostWater',
     takes: { heights: { type: 'int[]', label: 'Heights', min: 0, max: 10000, least: 2, upTo: 100000, most: 9 } },

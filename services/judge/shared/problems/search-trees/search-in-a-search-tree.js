@@ -18,6 +18,7 @@ const treeFrom = (sorted, top) => {
 }
 export default {
   level: 'easy',
+  sections: ['binary-search', 'binary-trees'],
   call: {
     name: 'contains',
     takes: {

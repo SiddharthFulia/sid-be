@@ -2,6 +2,7 @@
 const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + i)
 export default {
   level: 'hard',
+  sections: ['numbers'],
   call: {
     name: 'goodPairs',
     takes: { teeth: { type: 'int[]', label: 'Teeth of each gear', min: 1, max: 100000, least: 1, upTo: 100000, most: 7 } },

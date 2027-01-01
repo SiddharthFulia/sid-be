@@ -1,7 +1,8 @@
 // Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
 const upTo = (n) => Array.from({ length: Math.max(0, n) }, (_, i) => i)
 export default {
-  level: 'hard',
+  level: 'very hard',
+  sections: ['dp-grids'],
   call: {
     name: 'leastEffort',
     takes: { piles: { type: 'int[]', label: 'Kilos in each pile', min: 1, max: 1000, least: 1, upTo: 1000, most: 6 } },

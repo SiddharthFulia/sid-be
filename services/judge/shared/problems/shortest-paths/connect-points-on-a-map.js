@@ -4,6 +4,7 @@ const spot = ([x, y]) => `(${x}, ${y})`
 const head = ([x, y]) => `${x}, ${y}`
 export default {
   level: 'medium',
+  sections: ['geometry'],
   call: {
     name: 'leastCable',
     takes: { houses: { type: 'int[][]', label: 'Houses (east, north)', min: 0, max: 10000, least: 1, upTo: 1000, most: 6 } },

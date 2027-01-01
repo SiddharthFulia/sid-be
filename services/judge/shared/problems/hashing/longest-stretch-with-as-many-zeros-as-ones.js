@@ -1,6 +1,7 @@
 // Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
 export default {
   level: 'medium',
+  sections: ['arrays'],
   call: {
     name: 'longestEven',
     takes: { log: { type: 'int[]', label: 'Log', min: 0, max: 1, least: 0, upTo: 100000, most: 9 } },

@@ -3,6 +3,7 @@ const range = (n, from = 0) => Array.from({ length: n }, (_, i) => from + i)
 const list = (words) => words.join(', ').replace(/, (?=[^,]*$)/, ' and ')
 export default {
   level: 'hard',
+  sections: ['graph-search', 'dp-grids'],
   call: {
     name: 'longestClimb',
     takes: { heights: { type: 'int[][]', label: 'Heights, row by row', min: 0, max: 9999, least: 1, upTo: 60, most: 6 } },

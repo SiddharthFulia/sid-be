@@ -3,6 +3,7 @@ const upTo = (n) => Array.from({ length: n }, (_, i) => i)
 const FIRST = [[5, 6], [1, 2], [3, 5], [2, 3], [0, 4], [4, 7], [0, 3], [2, 5]]
 export default {
   level: 'easy',
+  sections: ['dp-sequences'],
   call: {
     name: 'longestChain',
     takes: {

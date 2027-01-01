@@ -3,6 +3,7 @@ const upTo = (n) => Array.from({ length: n }, (_, i) => i)
 const FIRST = [3, 4, 6, 1, 7, 2, 8, 1, 5, 5]
 export default {
   level: 'medium',
+  sections: ['advanced-graphs'],
   call: {
     name: 'longestLoop',
     takes: { next: { type: 'int[]', label: 'To whom each child throws', min: 0, max: 49999, least: 2, upTo: 50000, most: 10 } },

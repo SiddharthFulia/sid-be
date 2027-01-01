@@ -3,7 +3,7 @@ const upTo = (k) => Array.from({ length: k }, (_, i) => i)
 const afterOf = (n, follows) => { const after = upTo(n).map(() => []); for (const [a, b] of follows) after[a].push(b); return after }
 const reachOf = (n, follows) => { const next = afterOf(n, follows); return upTo(n).map((a) => { const seen = new Set(next[a]); for (const x of seen) for (const y of next[x]) seen.add(y); return seen }) }
 export default {
-  level: 'hard',
+  level: 'very hard',
   call: {
     name: 'fewestHeatings',
     takes: {

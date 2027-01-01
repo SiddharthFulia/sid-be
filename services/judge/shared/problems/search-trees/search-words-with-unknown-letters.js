@@ -5,6 +5,7 @@ const LETTERS = 'abcdefghijklmnopqrstuvwxyz'
 const blank = (text, i) => `${text.slice(0, i)}.${text.slice(i + 1)}`
 export default {
   level: 'medium',
+  sections: ['advanced-strings'],
   call: {
     name: 'findFits',
     takes: {

@@ -11,6 +11,7 @@ function linesOf(n, at) {
 }
 export default {
   level: 'easy',
+  sections: ['matrices'],
   call: {
     name: 'whoHasWon',
     takes: {

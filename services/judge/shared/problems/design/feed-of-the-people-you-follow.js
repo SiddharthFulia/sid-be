@@ -3,6 +3,7 @@ const list = (xs) => (xs.length < 2 ? String(xs[0] ?? 'nobody') : `${xs.slice(0,
 const number = (i) => ((i * 3701) % 10007) + 1
 export default {
   level: 'medium',
+  sections: ['heaps'],
   call: {
     kind: 'class',
     name: 'Feed',

@@ -3,6 +3,7 @@ const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a +
 const name = (q) => 'ABCDEFGH'[q]
 export default {
   level: 'hard',
+  sections: ['heaps'],
   call: {
     name: 'shortestRule',
     takes: {

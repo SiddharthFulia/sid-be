@@ -4,7 +4,7 @@ const nearOf = (n, trails) => { const near = upTo(n).map(() => []); for (const [
 const reach = (near, start, open = () => true) => { const seen = new Set([start]); for (const a of seen) for (const b of near[a]) if (open(b)) seen.add(b); return [...seen] }
 const SAMPLE = [[0, 1], [1, 2], [1, 3], [3, 4], [4, 5], [5, 6], [6, 7]]
 export default {
-  level: 'hard',
+  level: 'very hard',
   call: {
     name: 'visitingPairs',
     takes: {

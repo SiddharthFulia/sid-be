@@ -6,6 +6,7 @@ const reaches = (n) => walk(n).shown.at(-1) === 1
 const sum = (n) => digitsOf(n).map((d) => `${d} · ${d}`).join(' + ')
 export default {
   level: 'easy',
+  sections: ['hashing'],
   call: {
     name: 'lampGoesOn',
     takes: { n: { type: 'long', label: 'Number at the start', min: 1, max: 1000000000000000, most: 999 } },

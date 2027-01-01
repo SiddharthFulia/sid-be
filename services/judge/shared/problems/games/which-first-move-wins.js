@@ -3,6 +3,7 @@ const upTo = (n) => Array.from({ length: n }, (_, i) => i)
 const xorOf = (tins) => tins.reduce((x, t) => x ^ t, 0)
 export default {
   level: 'medium',
+  sections: ['bits'],
   call: {
     name: 'winningMoves',
     takes: { tins: { type: 'int[]', label: 'Buttons in the tins', min: 0, max: 1000000000, least: 1, upTo: 20000, most: 4 } },

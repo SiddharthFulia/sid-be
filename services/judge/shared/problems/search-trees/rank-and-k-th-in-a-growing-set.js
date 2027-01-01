@@ -10,6 +10,7 @@ const bag = () => {
 }
 export default {
   level: 'medium',
+  sections: ['range-queries', 'design'],
   call: {
     kind: 'class',
     name: 'LockersInUse',

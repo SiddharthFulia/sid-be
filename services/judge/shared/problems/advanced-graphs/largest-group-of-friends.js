@@ -4,6 +4,7 @@ const pairsOf = (xs) => xs.flatMap((a, i) => xs.slice(i + 1).map((b) => [a, b]))
 const whoKnows = (n, friends) => { const knows = upTo(n).map(() => Array(n).fill(false)); for (const [a, b] of friends) knows[a][b] = knows[b][a] = true; return knows }
 export default {
   level: 'hard',
+  sections: ['backtracking'],
   call: {
     name: 'largestGroup',
     takes: {

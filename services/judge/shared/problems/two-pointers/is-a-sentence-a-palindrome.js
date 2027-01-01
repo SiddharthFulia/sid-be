@@ -2,6 +2,7 @@
 const span = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + i)
 export default {
   level: 'easy',
+  sections: ['strings'],
   call: {
     name: 'isPalindrome',
     takes: { text: { type: 'string', label: 'Text', least: 0, upTo: 100000, most: 14 } },

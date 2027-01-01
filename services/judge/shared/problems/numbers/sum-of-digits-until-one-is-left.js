@@ -1,6 +1,7 @@
 // Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
 export default {
   level: 'easy',
+  sections: ['number-theory'],
   call: {
     name: 'luckyDigit',
     takes: { digits: { type: 'string', label: 'Number', letters: '0-9', lettersSay: 'only the digits 0 to 9', least: 1, upTo: 100000, most: 10 } },

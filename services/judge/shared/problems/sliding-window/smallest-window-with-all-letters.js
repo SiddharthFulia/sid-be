@@ -3,6 +3,7 @@ const countOf = (text) => { const m = new Map(); for (const c of text) m.set(c, 
 const holds = (piece, letters) => { const has = countOf(piece); return [...countOf(letters)].every(([c, n]) => (has.get(c) ?? 0) >= n) }
 export default {
   level: 'hard',
+  sections: ['hashing', 'strings'],
   call: {
     name: 'smallestWindow',
     takes: {

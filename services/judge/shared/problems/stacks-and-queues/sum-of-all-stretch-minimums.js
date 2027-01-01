@@ -1,6 +1,7 @@
 // Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
 export default {
   level: 'hard',
+  sections: ['arrays'],
   call: {
     name: 'totalStrength',
     takes: { links: { type: 'int[]', label: 'Strength of each link', min: 1, max: 1000000, least: 1, upTo: 100000, most: 9 } },

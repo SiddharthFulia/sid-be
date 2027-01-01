@@ -2,6 +2,7 @@
 const branch = (n) => { const out = [0]; for (let i = 1; i < n; i++) out.push(i % 1000, null); if (n > 1) out.pop(); return out }
 export default {
   level: 'easy',
+  sections: ['search-trees'],
   call: {
     name: 'valuesInOrder',
     takes: { root: { type: 'tree', label: 'Tree, level by level', min: -1000, max: 1000, least: 0, upTo: 50000, most: 11, stays: true } },

@@ -2,6 +2,7 @@
 const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + i)
 export default {
   level: 'easy',
+  sections: ['greedy'],
   call: {
     name: 'canHang',
     takes: { trees: { type: 'int[]', label: 'Heights of the trees', min: 1, max: 1000000, least: 1, upTo: 100000, most: 8 } },

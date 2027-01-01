@@ -2,6 +2,7 @@
 const NUMBERS = { type: 'int[]', min: -10000, max: 10000, least: 1, upTo: 300, most: 4 }
 export default {
   level: 'medium',
+  sections: ['offline-methods'],
   call: {
     name: 'waysToOpen',
     takes: { a: { ...NUMBERS, label: 'First ring' }, b: { ...NUMBERS, label: 'Second ring' }, c: { ...NUMBERS, label: 'Third ring' }, d: { ...NUMBERS, label: 'Fourth ring' } },

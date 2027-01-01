@@ -2,6 +2,7 @@
 const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + i)
 export default {
   level: 'medium',
+  sections: ['arrays'],
   call: {
     name: 'reachesTheEnd',
     takes: { leaps: { type: 'int[]', label: 'Longest leap from each stone', min: 0, max: 100000, least: 1, upTo: 30000, most: 8 } },
