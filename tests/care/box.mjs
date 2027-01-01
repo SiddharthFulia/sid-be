@@ -3,6 +3,7 @@
 // <folder> for the root of everything (see `where` in the script), so nothing outside is touched.
 // It works in Git Bash and on Linux.
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -86,6 +87,42 @@ exec perl -MFcntl=:flock -e 'my ($fd, $wait) = @ARGV; open(my $f, "<&=", $fd) or
     tool('pm2', `env | cut -d= -f1 | sort >"${R}/pm2-env"\nexec "${posix(process.execPath)}" "${FAKE('fake-pm2.mjs').replace(/\\/g, '/')}" "${root.replace(/\\/g, '/')}" "$@"`);
   };
 
+  /** A repository for the app with its remote beside it, and npm. Needs pm2() before. Gives push(files), which brings a version to the remote, and head(). */
+  const git = () => {
+    const real = process.env.BOX_GIT || (process.env.BOX_GIT = posix((process.env.PATH ?? process.env.Path).split(path.delimiter).map((d) => path.join(d, WINDOWS ? 'git.exe' : 'git')).find((p) => fs.existsSync(p))));
+    put('/git-path', WINDOWS ? path.dirname(real.replace(/^\/(\w)\//, '$1:/')) : path.dirname(real));
+    tool('git', `[[ "$*" == *fetch* || "$*" == *ls-remote* ]] && [[ -e "${R}/no-net" ]] && { echo "fatal: no net" >&2; exit 128; }\nexec "${real}" "$@"`);
+    const g = (where, words) => sh(`cd "$R/${where}" && export GIT_CONFIG_NOSYSTEM=1 && G="${real}" && git() { "$G" -c user.name=x -c user.email=x@x -c commit.gpgsign=false -c init.defaultBranch=main -c core.autocrlf=false "$@"; } && ${words}`).trim();
+    put(`${app}/.gitignore`, 'data/*\nnode_modules/\n.env\n');
+    put(`${app}/node_modules/one/index.js`, 'one');
+    g('home/ubuntu/sid-be', 'git init -q && git config core.autocrlf false && git add -A && git commit -qm "The first one" && git clone -q --bare . ../../../remote.git && git remote add origin ../../../remote.git && git clone -q ../../../remote.git ../../../author');
+    const head = (where = 'home/ubuntu/sid-be') => g(where, 'git rev-parse HEAD');
+    let n = 0;
+    const push = (files, title = `Version ${++n}`) => {
+      for (const [name, text] of Object.entries(files)) put(`/author/${name}`, text);
+      g('author', `git add -A && git commit -qm '${title}' && git push -q origin HEAD:main`);
+      return head('author');
+    };
+    const list = JSON.parse(fs.readFileSync(at('/pm2.json'), 'utf8'));
+    fs.writeFileSync(at('/pm2.json'), JSON.stringify(list.map((p) => ({ ...p, revision: p.name === 'face-service' ? undefined : head() }))));
+    put(`${home}/.pm2/dump.pm2`, JSON.stringify(list));
+    // npm does what the file npm.txt of the version says: fail, hang, or a good installation
+    tool('npm', `env | cut -d= -f1 | sort >"${R}/npm-env"\nhow=$(cat npm.txt 2>/dev/null)\n[[ $how == fail ]] && { rm -rf node_modules/one; echo "npm error code ENOTFOUND"; echo "npm error secret /home/x" ; exit 1; }\n[[ $how == *hang* ]] && { rm -rf node_modules/one; touch "${R}/hangs"; for ((i = 0; i < 150; i++)); do [[ -e "${R}/go-on" ]] && break; sleep 0.2; done; [[ -e "${R}/fails" ]] && exit 1; }\necho two >node_modules/two\necho "[database copy] good: 3 MB, written in 1 s, checked in 1 s, 4 copies"`);
+    return { push, head, git: g };
+  };
+  /** An API that answers as fake-pm2.mjs says. Close it at the end. */
+  const api = () => new Promise((done) => {
+    const server = http.createServer((req, res) => {
+      const me = JSON.parse(fs.readFileSync(at('/pm2.json'), 'utf8')).find((p) => p.name === 'sid-be');
+      if (me.status !== 'online' || me.how === 'dead' || (me.how === 'dies' && Date.now() - me.since > 1500)) { req.socket.destroy(); return; }
+      const good = me.how !== 'no-db' || req.url === '/api/health';
+      res.writeHead(good ? 200 : 500, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ status: good, data: { uptime: (Date.now() - (me.how === 'old' ? me.before : me.since)) / 1000 } }));
+    });
+    server.listen(0, '127.0.0.1', () => { put(`${app}/.env`, `SECRET="a & b"\nPORT=${server.address().port}\n`); done(server); });
+  });
+  const programs = () => JSON.parse(fs.readFileSync(at('/pm2.json'), 'utf8'));
+
   const care = (args, more = {}) => {
     const r = spawnSync(BASH, [`${app}/scripts/care.sh`, ...args], { cwd: root, env: { ...env, ...more }, encoding: 'utf8', timeout: 120_000 });
     return { code: r.status, out: r.stdout, err: r.stderr };
@@ -111,7 +148,7 @@ exec perl -MFcntl=:flock -e 'my ($fd, $wait) = @ARGV; open(my $f, "<&=", $fd) or
     throw new Error(`no end: ${fs.readFileSync(file(id), 'utf8')}`);
   };
   /** Everything that is there, as `<type> <size> <path>`, without what the script writes for itself. */
-  const all = () => sh('cd "$R" && find . \\( -path ./proc -o -path ./home/ubuntu/sid-be/data/care -o -path ./bin -o -path ./calls -o -path ./pm2-env -o -name sid.db-shm -o -name sid.db-wal \\) -prune -o \\( -type d -printf "d 0 %P\\0" -o -printf "%y %s %P\\0" \\)').split('\0').filter(Boolean).sort();
+  const all = () => sh('cd "$R" && find . \\( -path ./proc -o -path ./home/ubuntu/sid-be/data/care -o -path ./bin -o -path ./calls -o -path ./pm2-env -o -path ./npm-env -o -name sid.db-shm -o -name sid.db-wal \\) -prune -o \\( -type d -printf "d 0 %P\\0" -o -printf "%y %s %P\\0" \\)').split('\0').filter(Boolean).sort();
   const calls = () => (fs.existsSync(at('/calls')) ? fs.readFileSync(at('/calls'), 'utf8').split('\n').filter(Boolean) : []);
-  return { R, root, home, app, at, real, env, put, folder, link, sh, there, tool, process: process_, gone, pm2, care, state, item, start, job, lines, file, calls, all, spawn: (args, options) => spawn(BASH, [`${app}/scripts/care.sh`, ...args], { cwd: root, env, ...options }) };
+  return { R, root, home, app, at, real, env, put, folder, link, sh, there, tool, process: process_, gone, pm2, git, api, programs, care, state, item, start, job, lines, file, calls, all, spawn: (args, options) => spawn(BASH, [`${app}/scripts/care.sh`, ...args], { cwd: root, env, ...options }) };
 }

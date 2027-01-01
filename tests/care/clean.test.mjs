@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import Database from 'better-sqlite3';
 import { ITEMS } from '../../services/care/items.js';
-import { KB, MB, box } from './box.mjs';
+import { KB, MB, box, sleep } from './box.mjs';
 import { furnish, sqlite } from './furnished.mjs';
 
 const ids = ITEMS.map((i) => i.id);
@@ -198,4 +198,30 @@ test('when the look at who uses it is cut off, it stays', async () => {
   assert.match(said(job, 'ollama').say, /could not be looked at.* Nothing was deleted\.$/);
   assert.deepEqual(b.all(), before);
   assert.ok(b.calls().includes('systemctl start ollama.service'));
+});
+
+test('a disk so full that nothing can be written until the first thing is gone', async () => {
+  const b = furnish();
+  const care = `${b.app}/data/care`;
+  b.put(`${care}/lock`); b.put(`${care}/room`, MB);
+  // no real disk to fill here: the file of the job is a folder until rm has taken the cache
+  b.tool('rm', `/usr/bin/rm "$@"; rc=$?
+if [[ "$*" == *room* ]]; then echo room >>"${b.R}/order"; fi
+if [[ "$*" == *cache/pip* ]]; then rmdir "${b.R}/home/ubuntu/sid-be/data/care/"*.jsonl; fi; exit $rc`);
+  b.tool('touch', `/usr/bin/touch "$@"; echo touch >>"${b.R}/order"`);
+  b.tool('cp', 'for i in {1..400}; do [[ -e "' + b.R + '/begun" ]] && break; sleep 0.05; done; exec /usr/bin/cp "$@"');
+  const child = b.spawn(['start', 'clean', 'pip-cache', 'apt-cache']);
+  let out = ''; child.stdout.on('data', (d) => { out += d; });
+  const ended = new Promise((r) => { child.on('exit', r); });
+  let file;
+  for (let i = 0; i < 200 && !file; i++) { await sleep(50); file = fs.readdirSync(b.at(care)).find((n) => n.endsWith('.jsonl')); }      // eslint-disable-line no-await-in-loop
+  fs.rmSync(b.at(`${care}/${file}`)); fs.mkdirSync(b.at(`${care}/${file}`));
+  b.put('/begun');
+  await ended;
+  const id = JSON.parse(out).job;
+  assert.equal(`${id}.jsonl`, file);
+  for (let i = 0; i < 300 && !(fs.statSync(b.file(id), { throwIfNoEntry: false })?.isFile() && b.lines(id).at(-1)?.end); i++) await sleep(100);      // eslint-disable-line no-await-in-loop
+  assert.deepEqual(b.lines(id).map((l) => [l.step ?? l.end, l.ok]), [['start', undefined], ['pip-cache', undefined], ['pip-cache', true], ['apt-cache', undefined], ['apt-cache', true], ['done', undefined]]);
+  await sleep(300);
+  assert.deepEqual([fs.readFileSync(b.at('/order'), 'utf8').split('\n')[0], fs.statSync(b.at(`${care}/room`)).size], ['room', MB]);      // given away first, and set aside again
 });

@@ -93,10 +93,15 @@ missing() {
   for t in flock timeout realpath stat find du rm mv cp sha256sum; do has "$t" || LACKS+=("$t"); done
 }
 
+# On a disk that is full to the last byte not even an empty folder can be made, and that is when
+# somebody cleans. So the folder is there from the start of the API on (services/care/index.js), with a
+# megabyte in the file `room` that a job gives away before it writes anything, and sets aside again at its end.
 care_folder() {
-  [[ -d $CARE ]] || mkdir -p -m 700 -- "$CARE"
+  rm -f -- "$CARE/room" 2>/dev/null || true
+  [[ -d $CARE ]] || (umask 077; mkdir -p -- "$CARE") || return 1
   [[ -e $CARE/lock ]] || (umask 077; : >>"$CARE/lock")
 }
+set_aside() { { (umask 077; head -c 1048576 /dev/zero >"$CARE/room"); } 2>/dev/null || rm -f -- "$CARE/room" 2>/dev/null || true; }
 
 # The surroundings of the API that runs: its Node, its PATH, its port. PM2 writes the variables of
 # whoever calls it into every program and keeps them, so it is only ever called with exactly these.
@@ -252,6 +257,7 @@ finish() {   # done|failed, code, words, freed bytes
   now; js "$3"
   write "{\"at\":\"$NOW\",\"end\":\"$1\",\"freedBytes\":$freed,\"code\":$code,\"say\":$J}"
   for (( i = 0; i < 10 && ${#WAIT[@]}; i++ )); do sleep 1; write; done
+  set_aside
   rm -f -- "$CARE/at-work.$JOB" 2>/dev/null || true
 }
 
@@ -381,6 +387,7 @@ targets() {
     npm-cache) T=("$HOME/.npm/_cacache" "$HOME/.nvm/.cache") ;;
     ollama) T=("$R/usr/share/ollama" "$R/usr/local/lib/ollama" "$R/usr/local/bin/ollama" "$HOME/.ollama" "$UNITS/ollama.service" "$UNITS/ollama.service.d") ;;
     packages) T=("$CARE/before" "$CARE/part" "$CARE/broken") ;;
+    trash) T=("$TRASH") ;;
     *) T=() ;;
   esac
 }
@@ -737,6 +744,17 @@ room_now() {
   done
 }
 
+# What really got free, into FREED and as words into J. The disk has the last word when it says much
+# less: a deleted file somebody has open still takes its room. A small difference is only what the
+# server wrote meanwhile.
+freed() {   # what went, and the room there was before
+  local more
+  room_now; more=$(( ROOM > $2 ? ROOM - $2 : 0 )) FREED=$1
+  if (( $1 > more + 50 * 1024 * 1024 )); then FREED=$more; fi
+  human "$FREED"; J="$SIZE got free."
+  if (( $1 != FREED )); then human "$1"; J+=" $SIZE went, so a program still holds some of it, or something new was written meanwhile."; fi
+}
+
 do_clean() {
   local id before good=0 bad=0 sum=0 words
   room_now; before=$ROOM
@@ -754,13 +772,8 @@ do_clean() {
     else line "$id" "$WHY" "$GOT" false; bad=$(( bad + 1 )); fi
     sum=$(( sum + GOT ))
   done
-  # The disk has the last word when it says much less: a deleted file somebody has open still takes its
-  # room. A small difference is only what the server wrote meanwhile.
-  room_now; FREED=$sum
-  if (( before = ROOM > before ? ROOM - before : 0, sum > before + 50 * 1024 * 1024 )); then FREED=$before; fi
-  human "$FREED"; words="$SIZE got free."
-  if (( sum == 0 )); then words='There was nothing to clean.'
-  elif (( sum != FREED )); then human "$sum"; words+=" $SIZE went, so a program still holds some of it, or something new was written meanwhile."; fi
+  freed "$sum" "$before"; words=$J
+  if (( sum == 0 )); then words='There was nothing to clean.'; fi
   if (( bad == 0 )); then finish done '' "$words" "$FREED"
   elif (( good == 0 )); then finish failed "${CODE:-NOT_DONE}" "Nothing could be cleaned." "$FREED"
   else finish failed "${CODE:-NOT_ALL}" "Not everything could be cleaned. $words" "$FREED"; fi
@@ -786,6 +799,9 @@ ask_api() {   # a path: what the API on this machine answers, into OUT
   OUT=$(timeout -k 1 "$LIMIT" bash -c 'exec 3<>"/dev/tcp/127.0.0.1/$0" && printf "GET %s HTTP/1.0\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n" "$1" >&3 && cat <&3' "$PORT" "$1" </dev/null 2>/dev/null 9>&-) || return 1
   [[ $OUT == HTTP/1.?' 200 '* ]]
 }
+# Health is fine with a database that can't be read, this list isn't. If a version has no such list any
+# more, that is no fault: only an answer like 500, or none, is.
+reads_database() { ask_api /api/chess/matches/lobby/live || [[ $OUT == HTTP/1.?' '[1-4]* ]]; }
 # An answer alone says little: the old process may still have the port. Its age has to fit as well.
 answers() {   # the second it was restarted
   ask_api /api/health || return 1
@@ -810,11 +826,12 @@ up() {   # name, number of the process before, the second it was restarted
       processes && row "$name" || continue 2
       [[ $STATUS == online && $PID == "$pid" && $TIMES == "$times" ]] || continue 2
     done
-    [[ $name != sid-be ]] || { answers "$from" && ask_api /api/stats; } || continue
+    [[ $name != sid-be ]] || { answers "$from" && reads_database; } || continue
     return 0
   done
   return 1
 }
+was_pid() { local a; read -r _ _ _ _ _ _ a _ <<<"$1"; printf '%s' "$a"; }
 seconds() { if (( $1 == 1 )); then J='1 second'; else J="$1 seconds"; fi; }
 
 do_restart() {
@@ -851,7 +868,7 @@ do_restart() {
 # Until the new version has proved itself, the one before waits whole beside it: its commit in the
 # file `deploying`, its packages as a copy in `before`. Going back is a git reset and two renames and
 # needs neither the network nor npm. The database is never touched on the way back.
-DEPLOY='' RESTARTED='' OLD=''
+DEPLOY='' RESTARTED='' OLD='' NPM_GROUP=''
 declare -a HAD=()
 
 do_deploy() {
@@ -869,10 +886,16 @@ do_deploy() {
   target=$OUT
   # An earlier one died in the middle, in a power cut for example: what it kept is the good version, not what lies there now.
   if [[ -d $CARE/before && $(cat -- "$CARE/deploying" 2>/dev/null || true) =~ ^([0-9a-f]{40})$ ]] && in_git 20 cat-file -e "${BASH_REMATCH[1]}^{commit}"; then
-    OLD=${BASH_REMATCH[1]} half=yes
-    line look 'An earlier try broke off in the middle. This one goes on from the version before it.'
+    half=${BASH_REMATCH[1]}
   fi
   running_version || VERSION=''
+  # If what lies there runs and answers, a later deploy went well, and what was kept is only old.
+  if [[ -n $half ]] && ! { [[ $VERSION == "$OLD" ]] && ask_api /api/health && reads_database; }; then
+    OLD=$half
+    line look 'An earlier try broke off in the middle. This one goes on from the version before it.'
+  else
+    if [[ -n $half ]]; then again=yes; half=''; fi      # its packages may still be half of something
+  fi
   if [[ -z $again && -z $half && $target == "$OLD" && $target == "$VERSION" ]]; then finish done NOTHING_NEW 'The newest version runs already.'; return; fi
   in_git 20 log -1 --format=%s "$target" -- || true
   title=${OUT:0:200}
@@ -915,6 +938,7 @@ do_deploy() {
   RESTARTED=yes
   from=$SECONDS
   pm2 240 startOrRestart ecosystem.config.cjs --update-env || true
+  stop_again
   if ! up sid-be "${before[sid-be]:-0}" "$from"; then go_back 'The new version does not answer.'; return; fi
   seconds "$AFTER"; line sid-be "It answers, after $J." '' true
   # The others count too, if they ran before.
@@ -930,6 +954,14 @@ do_deploy() {
   finish done '' "The newest version runs: $title"
 }
 
+stop_again() {   # startOrRestart starts everything, also what somebody stopped on purpose
+  local r name status _
+  for r in "${HAD[@]}"; do
+    read -r name status _ <<<"$r"
+    if [[ $name == sid-be-* && $status == stopped ]] && pm2 60 stop "$name"; then line "$name" 'It was stopped on purpose, so it stays that way.'; fi
+  done
+}
+
 install() {
   local l rc=1
   NPM_SAID=''
@@ -937,13 +969,28 @@ install() {
   while IFS= read -r l; do
     l=${l%$'\r'}
     case $l in
+      'care pid '*) NPM_GROUP=${l##* } ;;
       'care rc '*) rc=${l##* }; break ;;
       *'[database copy] '*) line copy "Copy of the database: ${l#*'[database copy] '}" ;;
       'npm error code '*|'npm ERR! code '*) if [[ ${l##* } =~ ^[A-Z0-9_]{2,30}$ ]]; then NPM_SAID=${l##* }; fi ;;
     esac
-  done < <(umask 022; cd -- "$APP"; x=0; timeout -k 10 "$LIMIT" "${RUN[@]}" "$NPM" install --omit=dev --no-audit --no-fund </dev/null 2>&1 || x=$?; printf '\ncare rc %s\n' "$x")
+  done < <(umask 022; cd -- "$APP"; x=0
+    timeout -k 10 "$LIMIT" "${RUN[@]}" "$NPM" install --omit=dev --no-audit --no-fund </dev/null 2>&1 & printf 'care pid %s\n' "$!"
+    wait "$!" || x=$?
+    printf '\ncare rc %s\n' "$x")
+  NPM_GROUP=''
   RC=$rc
   return "$rc"
+}
+# timeout and everything it started are a group of their own. An npm that goes on would write into the
+# packages that were just put back.
+end_npm() {
+  local i
+  [[ $NPM_GROUP =~ ^[1-9][0-9]+$ ]] || return 0
+  kill -TERM -- "-$NPM_GROUP" 2>/dev/null || true
+  for (( i = 0; i < 20; i++ )); do kill -0 -- "-$NPM_GROUP" 2>/dev/null || return 0; sleep 0.5; done
+  kill -KILL -- "-$NPM_GROUP" 2>/dev/null || true
+  sleep 1
 }
 
 # What PM2 starts after the whole server was off. Never a shorter list than the one it has.
@@ -956,40 +1003,51 @@ save_list() {
 }
 
 go_back() {   # why
-  local why=$1 name r was from bad=''
+  local why=$1 name r was from bad='' weak=''
   trap '' TERM INT
   DEPLOY=back
   MOST=$(( SECONDS + 900 ))                          # it has its own time
   line back "$why The version before is put back." '' false
-  in_git 60 reset --hard --quiet "$OLD" || bad=yes
+  end_npm
+  # Only our own git can have left a lock behind: there was none at the start.
+  in_git 60 reset --hard --quiet "$OLD" || { rm -f -- "$APP/.git/index.lock"; in_git 60 reset --hard --quiet "$OLD"; } || bad=yes
+  # Meanwhile PM2 may have started something by itself, with new files and half of the packages.
+  processes || true
+  for r in "${HAD[@]}"; do
+    read -r name _ _ was _ <<<"$r"
+    if ! row "$name" || [[ "$TIMES $PID" != "$was $(was_pid "$r")" ]]; then RESTARTED=yes; fi
+  done
   if [[ -d $CARE/before ]]; then
     if [[ -e $CARE/broken ]]; then delete packages "$CARE/broken" me || true; fi
     if [[ -e $APP/node_modules ]]; then mv -T -- "$APP/node_modules" "$CARE/broken" 2>/dev/null || bad=yes; fi
     if [[ -e $APP/node_modules ]] || ! mv -T -- "$CARE/before" "$APP/node_modules" 2>/dev/null; then bad=yes; fi
   fi
-  if [[ -n $bad ]]; then
-    DEPLOY=''
-    stop "$(if [[ -n $RESTARTED ]]; then printf DOWN; else printf BROKE; fi)" "$why The version before could not be put back whole. Over SSH: cd ~/${APP##*/} && git reset --hard ${OLD:0:12} && npm install --omit=dev && pm2 restart all"
-    return
-  fi
-  rm -f -- "$CARE/deploying"
+  if [[ -z $bad ]]; then rm -f -- "$CARE/deploying"; else why+=" The version before could not be put back whole. Over SSH: cd ~/${APP##*/} && git reset --hard ${OLD:0:12} && npm install --omit=dev && pm2 restart all"; fi
+  if [[ -n $bad && -z $RESTARTED ]]; then DEPLOY=''; stop BROKE "$why"; return; fi
   if [[ -z $RESTARTED ]]; then
     DEPLOY=''
     delete packages "$CARE/broken" me || true
     finish failed WENT_BACK "$why The version before runs on, it was never stopped."
     return
   fi
-  processes || true
   for r in "${ROWS[@]}"; do      # what only the new version has
     name=${r%% *}
     if [[ $name == sid-be* && " ${HAD[*]%% *} " != *" $name "* ]]; then pm2 60 delete "$name" || true; fi
   done
-  row sid-be || true
-  was=${PID:-0} from=$SECONDS
+  local -A before=()
+  for r in "${ROWS[@]}"; do name=${r%% *}; row "$name"; before[$name]=$PID; done
+  from=$SECONDS
   pm2 240 startOrRestart ecosystem.config.cjs --update-env || true
+  stop_again
   DEPLOY=''
-  if up sid-be "$was" "$from"; then
+  if up sid-be "${before[sid-be]:-0}" "$from"; then
+    if [[ -n $bad ]]; then stop BROKE "$why"; return; fi
     delete packages "$CARE/broken" me || true
+    for r in "${HAD[@]}"; do
+      read -r name was _ <<<"$r"
+      if [[ $name == sid-be-* && $was == online ]] && ! up "$name" "${before[$name]:-0}" "$from"; then weak+="${weak:+, }$name"; fi
+    done
+    if [[ -n $weak ]]; then stop NOT_UP "$why The version before answers again, but this does not stay up: $weak."; return; fi
     finish failed WENT_BACK "$why The version before runs again. The database stays as it is."
   else
     stop DOWN "$why The version before does not answer either. Over SSH, this shows why: pm2 logs sid-be --lines 50"
@@ -1011,6 +1069,181 @@ newest() {
     fi
   fi
   printf '{"newest":%s}\n' "$J"
+}
+
+# ── The home folder and its trash ───────────────────────────────
+
+# Only what lies directly in the home folder, isn't hidden and is no link, and never the app. Nothing
+# of it is deleted: it goes into ~/.care-trash and can come back until the trash is emptied. The page
+# gets names and keys; a key belongs to one thing (its disk, its number there and its name), and each
+# order looks it up in a fresh list. Names are only ever shown, never written into the log of a job.
+declare -A HELD=()
+declare -a THINGS=() SIZES=() NAMED=()
+
+named() {   # does a setting name this thing of the home folder? As a whole, not `old` in `old-site`
+  local l p
+  for l in "${NAMED[@]}"; do
+    for p in "$1" "${1// /\\ }"; do if [[ $l == "$p"* && ! ${l#"$p"} =~ ^[A-Za-z0-9._-] ]]; then return 0; fi; done
+  done
+  return 1
+}
+# What the server needs out of the home folder: HELD says it by name, and NAMED has what comes behind
+# the home folder wherever a setting names it. Both stay in the memory of this process.
+holders() {
+  local i f to
+  local -a at=()
+  HELD=()
+  scan
+  pattern "$HOME"
+  for f in "$R"/proc/[0-9]*; do at+=("$f/fd" "$f/map_files" "$f/cwd" "$f/exe"); done
+  links "${at[@]}" -- -lname "$Q/*" || return 1
+  for i in "${USES[@]}"; do
+    pid_of "$i"
+    to=${i#* "$HOME/"}; to=${to%%/*}
+    f=${NAME[$PID]-A program}
+    HELD["$to"]="${f%% *} uses it right now."
+  done
+  while IFS= read -r -d '' f; do
+    [[ $f == "$HOME"/* ]] || continue
+    to=${f#"$HOME/"}; to=${to%%/*}
+    HELD["$to"]=${HELD["$to"]-'A link from elsewhere leads to it.'}
+  done < <(timeout -k 5 20 find "$HOME" "$R/usr/local/bin" "$R/etc/nginx" "$UNITS" -maxdepth 3 -type l ! -path "$APP/node_modules/*" -print0 2>/dev/null | xargs -0 -r readlink -z -f -- 2>/dev/null || true)
+  f=$(sed 's/[].[*^$#\\]/\\&/g' <<<"$HOME")
+  mapfile -t NAMED < <( {
+    cat -- "$APP/.env" "$PM2DIR/dump.pm2" "$R/proc/swaps" "$R/etc/fstab" "$R/etc/crontab" "$HOME/.profile" "$HOME/.bashrc" "$HOME/.bash_profile"
+    cat -- "$R"/etc/cron.*/* "$R"/etc/profile.d/*
+    find "$UNITS" "$R/etc/nginx" "$HOME/.config/systemd" -maxdepth 4 -type f -size -1000k -exec cat -- {} +
+    if has crontab; then timeout -k 2 10 crontab -l; if has_root; then sudo -n timeout -k 2 10 crontab -l; fi; fi
+    printf '%s\n' "${WORDS[@]}"
+  } 2>/dev/null </dev/null | tr '\0' '\n' | sed -E "s#($f|~|%h|\\$HOME|\\$\\{HOME\\})/#\\n\\x01#g" | sed -n 's/^\x01\(.\{1,300\}\).*/\1/p' | sort -u || true)
+}
+may_go() {   # name, owner: WHY says why not
+  WHY=${HELD["$1"]-}
+  [[ -z $WHY ]] || return 1
+  if named "$1"; then WHY='The settings of the server name it, so something may need it.'
+  elif mounted "$HOME/$1"; then WHY='Another disk or folder is hung in there.'
+  elif (( ${#1} > 220 )); then WHY='Its name is too long for the trash.'
+  elif [[ $2 != "$EUID" ]] && ! has_root; then WHY='It belongs to another user, and the server gives the site no administrator rights.'
+  else return 0; fi
+  return 1
+}
+
+key_of() { KEY=$(printf '%s' "$1" | sha256sum); KEY=${KEY:0:24}; }      # disk:number:name
+things() {   # home|trash, into THINGS: `disk:number type owner time name`
+  local -a not=()
+  local at=$TRASH
+  if [[ $1 == home ]]; then at=$HOME not=(! -name '.*' ! -name "${APP##*/}" ! -name snap ! -type l); fi
+  mapfile -d '' -t THINGS < <(find "$at" -mindepth 1 -maxdepth 1 "${not[@]}" -printf '%D:%i %y %U %Ts %f\0' 2>/dev/null </dev/null || true)
+}
+thing() { read -r NODE_ TYPE OWNER TIME _ <<<"${1%%$'\n'*}"; TITLE=${1#"$NODE_ $TYPE $OWNER $TIME "}; }      # the name may have spaces and line breaks
+sizes() {   # folder, seconds: what each of THINGS takes, into SIZES by its place; empty when there was no time
+  local i l name
+  local -A of=()
+  SIZES=()
+  local -a how=(timeout -k 2 "$2")
+  if has_root; then how=(sudo -n "${how[@]}"); fi
+  while IFS= read -r -d '' l; do of["${l#*$'\t'}"]=${l%%$'\t'*}; done < <(for i in "${THINGS[@]}"; do thing "$i"; printf '%s\0' "$1/$TITLE"; done | "${how[@]}" du -xs0 -B1 --files0-from=- 2>/dev/null || true)
+  for i in "${!THINGS[@]}"; do thing "${THINGS[i]}"; name=$1/$TITLE; SIZES[i]=${of["$name"]-}; done
+}
+day() { printf -v J '"%(%Y-%m-%dT%H:%M:%S)T.000Z"' "$1"; }
+
+# The trash has to be a folder of ours on the same disk, or moving would be copying.
+trash_fine() {
+  if [[ ! -e $TRASH && ! -L $TRASH ]]; then return 0; fi
+  if [[ -L $TRASH || ! -d $TRASH || ! -O $TRASH ]]; then WHY='The trash, .care-trash in the home folder, is not the folder this has made. Have a look at it yourself.'; return 1; fi
+  if mounted "$TRASH" || [[ $(stat -c %d -- "$TRASH") != "$(stat -c %d -- "$HOME")" ]]; then WHY='The trash lies on another disk.'; return 1; fi
+}
+# In the trash a thing is called `20270101T120000Z-<name>`.
+untitled() {
+  if [[ $TITLE =~ ^([0-9]{4})([0-9]{2})([0-9]{2})T([0-9]{2})([0-9]{2})([0-9]{2})Z- ]]; then
+    TITLE=${TITLE:17}
+    J="\"${BASH_REMATCH[1]}-${BASH_REMATCH[2]}-${BASH_REMATCH[3]}T${BASH_REMATCH[4]}:${BASH_REMATCH[5]}:${BASH_REMATCH[6]}.000Z\""
+  else day "$TIME"; fi
+}
+
+home() {
+  local i items='' trash='' at can unseen=''
+  runtime
+  holders || unseen=$WHY
+  things home
+  sizes "$HOME" 30
+  for i in "${!THINGS[@]}"; do
+    thing "${THINGS[i]}"
+    key_of "$NODE_:$TITLE"
+    if [[ -n $unseen ]]; then WHY=$unseen can=false; elif may_go "$TITLE" "$OWNER"; then can=true; else can=false; fi
+    day "$TIME"; at=$J
+    js "$TITLE"
+    items+="${items:+,}{\"key\":\"$KEY\",\"name\":$J,\"sizeBytes\":${SIZES[i]:-null},\"changedAt\":$at,\"folder\":$([[ $TYPE == d ]] && printf true || printf false),\"can\":$can"
+    or_null "$WHY"; items+=",\"why\":$J}"
+  done
+  if trash_fine; then
+    things trash
+    sizes "$TRASH" 12
+    for i in "${!THINGS[@]}"; do
+      thing "${THINGS[i]}"
+      key_of "$NODE_:$TITLE"
+      untitled; at=$J
+      js "$TITLE"
+      trash+="${trash:+,}{\"key\":\"$KEY\",\"name\":$J,\"sizeBytes\":${SIZES[i]:-null},\"at\":$at}"
+    done
+  fi
+  printf '{"items":[%s],"trash":[%s]}\n' "$items" "$trash"
+}
+
+find_key() {   # home|trash, key: NODE_, TYPE, OWNER, TIME and TITLE are those of the thing afterwards
+  local i
+  things "$1"
+  for i in "${THINGS[@]}"; do thing "$i"; key_of "$NODE_:$TITLE"; if [[ $KEY == "$2" ]]; then return 0; fi; done
+  return 1
+}
+# A rename on the same disk and nothing else: -T never goes into a folder that is there, -n never over
+# something. mv says little about what it left alone, so the thing itself is looked at afterwards.
+move() {   # from, to
+  local who=me
+  if [[ -e $2 || -L $2 || $(stat -c %d:%i -- "$1" 2>/dev/null) != "$NODE_" || ${NODE_%%:*} != "$(stat -c %d -- "${2%/*}")" ]]; then return 1; fi
+  if [[ $OWNER != "$EUID" ]] && has_root; then who=root; fi
+  as "$who" 60 mv -T -n -- "$1" "$2" || true
+  [[ ! -e $1 && ! -L $1 && $(stat -c %d:%i -- "$2" 2>/dev/null) == "$NODE_" ]]
+}
+
+do_trash() {
+  local to
+  if ! find_key home "$1"; then stop GONE 'It is not there any more, or it has changed. Look at the list again.'; return; fi
+  to=$TITLE
+  if ! holders || ! find_key home "$1" || ! may_go "$TITLE" "$OWNER" || ! trash_fine; then stop REFUSED "${WHY:-It has just changed.}"; return; fi
+  if [[ ! -d $TRASH ]] && ! (umask 077; mkdir -- "$TRASH") 2>/dev/null; then stop NOT_DONE 'The trash could not be made. Is the disk full?'; return; fi
+  now
+  to=${NOW%.*}Z; to=$TRASH/${to//[-:]/}-$TITLE
+  if move "$HOME/$TITLE" "$to"; then finish done '' 'It is in the trash, and still takes its room there until the trash is emptied.'
+  else stop NOT_DONE 'It could not be moved into the trash.'; fi
+}
+do_untrash() {
+  local from
+  if ! trash_fine; then stop REFUSED "$WHY"; return; fi
+  if ! find_key trash "$1"; then stop GONE 'It is not in the trash any more. Look at the list again.'; return; fi
+  from=$TRASH/$TITLE
+  untitled
+  if [[ -z $TITLE || $TITLE == */* || $TITLE == . || $TITLE == .. ]]; then stop REFUSED 'Its name is none that could be put back.'; return; fi
+  if [[ -e $HOME/$TITLE || -L $HOME/$TITLE ]]; then stop REFUSED 'Something of that name is in the home folder again, so it stays in the trash.'; return; fi
+  if move "$from" "$HOME/$TITLE"; then finish done '' 'It is back in the home folder.'
+  else stop NOT_DONE 'It could not be put back.'; fi
+}
+do_empty_trash() {
+  local before
+  if ! trash_fine; then stop REFUSED "$WHY"; return; fi
+  things trash
+  if (( ${#THINGS[@]} == 0 )); then finish done '' 'The trash is empty already.' 0; return; fi
+  size_of "$(who_can)" "$TRASH"; SUM=${BYTES:-0}
+  room_now; before=$ROOM
+  line trash 'It is being emptied.'
+  if delete trash "$TRASH" me; then
+    freed "$SUM" "$before"
+    finish done '' "$J" "$FREED"
+  else
+    if [[ -e $TRASH ]]; then size_of "$(who_can)" "$TRASH"; SUM=$(( SUM > ${BYTES:-0} ? SUM - ${BYTES:-0} : 0 )); fi
+    freed "$SUM" "$before"
+    finish failed NOT_ALL "$WHY $J" "$FREED"
+  fi
 }
 
 # ── One job at a time ───────────────────────────────────────────
@@ -1056,6 +1289,8 @@ order() {
       for j in "${NAMES[@]}"; do if [[ $1 == "$j" ]]; then return 0; fi; done
       WHY='That is not one of the programs of this site.'; return 1 ;;
     deploy) (( $# == 0 )) || [[ $# == 1 && $1 == again ]] || { WHY='A deploy takes the newest version, or that one again: `deploy again`.'; return 1; } ;;
+    trash|untrash) [[ $# == 1 && $1 =~ ^[0-9a-f]{24}$ ]] || { WHY='This takes one key out of `bash scripts/care.sh home`.'; return 1; } ;;
+    empty-trash) (( $# == 0 )) || { WHY='This takes nothing else.'; return 1; } ;;
     *) WHY='That is not one of its orders. `bash scripts/care.sh help` lists them.'; return 1 ;;
   esac
 }
@@ -1227,10 +1462,13 @@ follow() {   # shows a job line by line until it has ended
 help() {
   cat <<'WORDS'
 care.sh looks after this server.
-  state                    what can be done now, as JSON. Changes nothing
+  state                    what can be cleaned and what runs, as JSON. Changes nothing
   clean <id> [<id> ...]    pip-cache npm-cache apt-cache journal old-logs site-logs join-uploads ollama old-snaps
   restart <name> | all     sid-be sid-be-consumer sid-be-editor face-service
   deploy [again]           the newest version of GitHub, and back to the one before if it doesn't answer
+  home                     what lies in the home folder and in its trash, as JSON. Changes nothing
+  trash <key>, untrash <key>, empty-trash
+If the page is gone and the power went off in the middle of a deploy, `deploy` over SSH puts it right.
 One job runs at a time. It goes on when the line breaks off; data/care has what each one did.
 WORDS
 }
@@ -1244,6 +1482,7 @@ main() {
   case $1 in
     state) case ${2-} in quick|busy) state "$2" ;; *) state all ;; esac ;;
     newest) newest ;;
+    home) home ;;
     start) shift; start "$@" ;;
     work) shift; work "$@" ;;
     *)

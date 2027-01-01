@@ -1,0 +1,118 @@
+// The home folder and its trash with scripts/care.sh: what is offered, what has to stay and why, and
+// that nothing is deleted before the trash is emptied.
+import '../ownFolder.mjs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { KB, MB, box } from './box.mjs';
+
+const WILD = [process.platform === 'win32' ? 'a "b" c' : 'a "b" \\ c', '-rf', '$(touch x) `y`', '<b>ü 🎈', 'two\nlines'];
+function server() {
+  const b = box();
+  b.pm2();
+  const { home, app } = b;
+  b.put(`${home}/old/one`, MB);
+  b.put(`${home}/old-site/server.js`, 'x');
+  b.put(`${home}/film.mp4`, 300 * KB, { days: 9 });
+  b.put(`${home}/.ssh/key`, 'x');
+  b.put(`${home}/snap/x`, 'x');
+  for (const [i, n] of WILD.entries()) b.sh('mkdir -- "$R/home/ubuntu/$N"; printf "%s" "$I" >"$R/home/ubuntu/$N/inside"', { N: n, I: String(i) });
+  return b;
+}
+const home = (b) => { const { out, err } = b.care(['home']); try { return JSON.parse(out); } catch { throw new Error(`${out}\n${err}`); } };
+const at = (list, name) => list.find((i) => i.name === name);
+
+test('what is there, with any name, and what the server needs out of it', () => {
+  const b = server();
+  const { home: H, app } = b;
+  for (const n of ['engine', 'tool', 'swapfile', 'web', 'my job', 'run', 'stands', 'linked', 'hung', 'site2']) b.put(`${H}/${n}/x`, 'x');
+  b.put(`${app}/.env`, `PORT=1\nSTOCKFISH_PATH="${H}/engine/stockfish"\n`);
+  b.put('/etc/systemd/system/tool.service', '[Service]\nExecStart=%h/tool/x\n');
+  b.put('/proc/swaps', `Filename Type Size Used Priority\n${H}/swapfile file 1 0 -2\n`);
+  b.put('/etc/nginx/sites-available/site', `server { root ${H}/web; }\nserver { root ${H}/old-site/dist; }\n`);
+  b.tool('crontab', `echo '5 * * * * ${H}/my\\ job/x'`);
+  b.process(70, ['python3', `${H}/run/x.py`]);
+  b.process(71, ['node', 'server.js'], { cwd: '/home/ubuntu/stands' });
+  b.link('/usr/local/bin/linked', `${H}/linked/x`);
+  b.put('/proc/self/mountinfo', `22 1 8:1 / / rw - ext4 x rw\n30 22 8:1 /m ${H}/hung/x rw - ext4 x rw\n`);
+  b.put(`${H}/.pm2/dump.pm2`, JSON.stringify([{ name: 'other', pm_cwd: `${H}/site2`, env: { X: 'y'.repeat(2000) } }]));
+  b.link('/home/ubuntu/a-link', `${H}/old`);
+  const { items, trash } = home(b);
+  assert.deepEqual(trash, []);
+  const names = items.map((i) => i.name);
+  for (const n of WILD) assert.ok(names.includes(n), n);
+  for (const n of ['sid-be', 'snap', '.ssh', 'a-link']) assert.ok(!names.includes(n), n);
+  const why = Object.fromEntries(items.filter((i) => !i.can).map((i) => [i.name, i.why]));
+  const SET = 'The settings of the server name it, so something may need it.';
+  assert.deepEqual(why, {
+    engine: SET, tool: SET, swapfile: SET, web: SET, 'my job': SET, run: SET, site2: SET, 'old-site': SET,
+    stands: 'node uses it right now.', linked: 'A link from elsewhere leads to it.', old: 'A link from elsewhere leads to it.', hung: 'Another disk or folder is hung in there.',
+  });
+  const film = at(items, 'film.mp4');
+  assert.deepEqual([film.can, film.why, film.folder, film.sizeBytes, Math.round((Date.now() - Date.parse(film.changedAt)) / 86_400_000)], [true, null, false, 300 * KB, 9]);
+  assert.ok(at(items, 'old').folder && at(items, 'old').sizeBytes >= MB);
+  assert.equal(new Set(items.map((i) => i.key)).size, items.length);
+  assert.ok(items.every((i) => /^[0-9a-f]{24}$/.test(i.key)));
+
+  // who uses it can't be looked at: then nothing may go
+  b.tool('sudo', '[[ $1 == -n ]] && shift\nif [[ "$*" == *find*-lname* ]]; then exit 124; fi\nexec "$@"');
+  assert.ok(home(b).items.every((i) => !i.can && /could not be looked at/.test(i.why)));
+});
+
+test('into the trash, back again, and gone for good only when it is emptied', async () => {
+  const b = server();
+  const before = b.all();
+  const { items } = home(b);
+  const went = [];
+  for (const n of ['old', ...WILD]) {
+    const job = await b.job('trash', at(items, n).key);      // eslint-disable-line no-await-in-loop
+    assert.deepEqual([job.end, job.freedBytes], ['done', null], `${n}: ${job.say}`);
+    went.push(job);
+    assert.ok(!b.there(`${b.home}/${n}`));
+  }
+  const now = home(b);
+  assert.deepEqual(now.trash.map((t) => t.name).sort(), ['old', ...WILD].sort());
+  assert.ok(now.items.every((i) => i.name !== 'old') && now.trash.every((t) => Math.abs(Date.now() - Date.parse(t.at)) < 120_000));
+  assert.ok(at(now.trash, 'old').sizeBytes >= MB);
+  for (const job of went) assert.ok(!/old|touch|lines|home/.test(fs.readFileSync(b.file(job.id), 'utf8').replaceAll('the home folder', '')), 'no name in the log');
+
+  // the same order again: it isn't there any more
+  const twice = await b.job('trash', at(items, 'old').key);
+  assert.deepEqual([twice.end, twice.code], ['failed', 'GONE']);
+  // something of that name is there again: nothing is written over
+  b.put(`${b.home}/old/new`, 'new');
+  const no = await b.job('untrash', at(now.trash, 'old').key);
+  assert.deepEqual([no.end, no.code], ['failed', 'REFUSED']);
+  assert.equal(b.sh('cat "$R/home/ubuntu/old/new"'), 'new');
+  b.sh('rm -r "$R/home/ubuntu/old"');
+  for (const t of now.trash) assert.equal((await b.job('untrash', t.key)).end, 'done', t.name);      // eslint-disable-line no-await-in-loop
+  assert.deepEqual(b.all().filter((l) => !l.endsWith('.care-trash')), before);
+
+  const film = at(home(b).items, 'film.mp4');
+  await b.job('trash', film.key);
+  const empty = await b.job('empty-trash');
+  assert.deepEqual([empty.end, empty.freedBytes >= 300 * KB, /^30\d KB got free\.$/.test(empty.say)], ['done', true, true], empty.say);
+  assert.deepEqual(b.all(), before.filter((l) => !l.endsWith('film.mp4')));
+  assert.equal((await b.job('empty-trash')).say, 'The trash is empty already.');
+});
+
+test('a key that fits nothing any more, and a trash that is not ours', async () => {
+  const b = server();
+  const { items } = home(b);
+  b.sh('cd "$R/home/ubuntu"; cp film.mp4 other; rm film.mp4; mv other film.mp4');      // the same name, another file
+  const before = b.all();
+  for (const key of [at(items, 'film.mp4').key, '0'.repeat(24)]) {
+    const job = await b.job('trash', key);      // eslint-disable-line no-await-in-loop
+    assert.deepEqual([job.end, job.code], ['failed', 'GONE']);
+  }
+  assert.equal((await b.job('untrash', '0'.repeat(24))).code, 'GONE');
+  for (const args of [['trash'], ['trash', '../old'], ['trash', 'old'], ['untrash', '-rf'], ['empty-trash', 'all'], ['trash', at(items, 'old').key, at(items, '-rf').key]]) assert.equal(b.start(...args).code, 64, args.join(' '));
+  assert.deepEqual(b.all(), before);
+
+  b.sh('mkdir "$R/else"; echo keep >"$R/else/keep"');
+  b.link('/home/ubuntu/.care-trash', `${b.R}/else`);
+  const linked = b.all();
+  assert.deepEqual(home(b).trash, []);
+  for (const args of [['trash', at(items, 'old').key], ['empty-trash']]) assert.equal((await b.job(...args)).code, 'REFUSED', args[0]);      // eslint-disable-line no-await-in-loop
+  assert.deepEqual(b.all(), linked);
+});
