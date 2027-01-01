@@ -1,0 +1,49 @@
+name: How the programs start, on Linux
+
+# Runs on the kind of computer the server has, for branches of this name only. It deploys nothing, knows no secret and
+# asks nobody: the three programs of PM2 are started again and again, the release before the loader (e94c423c) and the
+# one with it (5d1ed2a5) in turns, and each step of every start is written down. 200 starts of each program.
+on:
+  push:
+    branches: ['linux-drain-start*']
+
+permissions:
+  contents: read
+
+jobs:
+  starts:
+    name: ${{ matrix.part.name }}
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 14
+    strategy:
+      fail-fast: false
+      matrix:
+        part:
+          - { name: Starts 1 }
+          - { name: Starts 2 }
+          - { name: Starts 3 }
+          - { name: Starts 4 }
+          - { name: 'Starts with files read from the disk', cold: 'yes' }
+    env:
+      RABBITMQ_REAL: amqp://127.0.0.1:5672
+      COLD: ${{ matrix.part.cold }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - name: RabbitMQ and ffmpeg
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq rabbitmq-server ffmpeg > /dev/null
+          sudo systemctl start rabbitmq-server
+          sudo rabbitmqctl await_startup --timeout 60
+      - run: npm ci --no-audit --no-fund
+      - name: The two versions, each in a folder of its own
+        run: |
+          for id in e94c423c 5d1ed2a5; do git worktree add --detach "/tmp/$id" "$id"; git diff --quiet "$id" HEAD -- package-lock.json; cp -r node_modules "/tmp/$id/"; done
+      # The server has two processors, this computer four.
+      - name: ${{ matrix.part.name }}
+        run: taskset -c 0,1 node tests/drain/starts.mjs 20 /tmp/e94c423c /tmp/5d1ed2a5
