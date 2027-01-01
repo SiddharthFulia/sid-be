@@ -13,10 +13,10 @@ import {
 import { getWorkerStatus, isWorkerOnline } from '../../services/aiVideo/jobStore.js';
 import { tryWakeWorker } from '../../services/aiVideo/wakeWorker.js';
 import { isUsable as zskyUsable, isConfigured as zskyConfigured } from '../../services/aiVideo/zskyAuth.js';
-import { checkOutside, publicImage } from '../../services/swarm/safeFetch.js';
+import { checkOutside } from '../../services/swarm/safeFetch.js';
 import logger from '../../helpers/logger.js';
 import { publishJob, publishImageJob } from '../../services/aiVideo/messageQueue.js';
-import { enhanceImageGemini } from '../../services/gemini.js';
+import { startPicture } from '../../services/aiVideo/cloudPicture.js';
 import { generateMusicViaHF } from '../../services/aiVideo/musicGen.js';
 import { transcribeViaHF } from '../../services/aiVideo/speechToText.js';
 import {
@@ -678,14 +678,7 @@ export const postImageEnhance = async (req, res) => {
     noteMaker(req, 'image', job.imageId);
 
     if (eng === 'cloud') {
-      // Fire-and-forget; FE polls /status. Errors recorded into the SQLite row.
-      runCloudEnhance(job).catch((err) => {
-        logger.error(`Cloud enhance ${job.imageId} failed: ${err.message}`);
-        updateImage(job.imageId, {
-          status: 'failed', error: err.message.slice(0, 800),
-          completedAt: new Date().toISOString(),
-        });
-      });
+      startPicture(job.imageId);          // the page asks /status how far it is
     } else {
       // Atelier — push trigger to RabbitMQ (worker fallback to HTTP polling on broker outages)
       publishImageJob({ imageId: job.imageId, type, engine: eng, presetId })
@@ -705,46 +698,6 @@ export const postImageEnhance = async (req, res) => {
     return error(res, err.message, 502);
   }
 };
-
-// Background processor for cloud (Gemini) jobs. Runs out-of-band; status is
-// the only way the FE knows we're working on it.
-//
-// Auto-retry strategy: Gemini often refuses heavy identity-preservation
-// prompts (especially on portraits) with `IMAGE_OTHER` or `SAFETY`. When that
-// happens we retry once with a stripped-down generic enhancement prompt that
-// the model accepts. The user still gets *an* enhancement, just less
-// instruction-heavy than the preset they picked.
-const FALLBACK_PROMPT = (
-  'Enhance the image quality. Improve sharpness, lighting, contrast, and ' +
-  'fine details. Keep the same composition, colors, and overall scene.'
-);
-
-async function runCloudEnhance(job) {
-  // Fetch source as base64 for Gemini
-  const { type: mime, buffer: buf } = await publicImage(job.sourceUrl);
-  const inputBase64 = `data:${mime};base64,${buf.toString('base64')}`;
-
-  let out;
-  try {
-    out = await enhanceImageGemini(inputBase64, job.prompt);
-  } catch (e) {
-    const msg = e.message || '';
-    const refused = /IMAGE_OTHER|SAFETY|RECITATION|blockReason/i.test(msg);
-    if (!refused) throw e;
-    logger.warn(`Gemini refused first try (${msg.slice(0, 120)}) — retrying with softened prompt`);
-    out = await enhanceImageGemini(inputBase64, FALLBACK_PROMPT);
-  }
-
-  const enhancedDataUrl = `data:${out.mimeType};base64,${out.base64}`;
-  const upload = await cdnUpload(enhancedDataUrl);
-
-  updateImage(job.imageId, {
-    status: 'completed',
-    outputUrl: upload.url,
-    bytes: upload.bytes || out.base64.length,
-    completedAt: new Date().toISOString(),
-  });
-}
 
 // The library is open for the finished pictures. The photo somebody uploaded and the
 // words they wrote are not part of that. The ids stand in the open list, so asking for one
