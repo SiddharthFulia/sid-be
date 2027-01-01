@@ -17,7 +17,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const SHARED = fileURLToPath(new URL('../services/judge/shared/', import.meta.url));
-const ROOTS = ['code/tests.js', 'code/languages.js', 'code/programs.js', 'run/limits.js'];
+const ROOTS = ['code/judged.js', 'code/mistakes.js', 'code/tests.js', 'code/languages.js', 'code/programs.js', 'run/limits.js'];
 /** Of a problem. Of its approaches only the last one stays, with its JavaScript: that gives the right answers. */
 const KEEP = new Set(['call', 'examples', 'cases', 'large', 'random', 'worst', 'hidden', 'same', 'time', 'memory', 'level', 'sections']);
 const text = (file) => fs.readFileSync(file, 'utf8').replaceAll('\r\n', '\n');

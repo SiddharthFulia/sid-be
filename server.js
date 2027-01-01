@@ -11,6 +11,8 @@ import { closeStreams } from './controllers/swarm/index.js';
 import { closeStreams as closeMlStreams } from './controllers/ml/index.js';
 import { startMl, stopMl } from './services/ml/index.js';
 import { startAlgo, stopAlgo } from './services/algo/index.js';
+import { closeStreams as closeJudgeStreams } from './controllers/judge/index.js';
+import { startJudgeLine, stopJudgeLine } from './services/judge/index.js';
 import { startEditor, stopEditor } from './services/editor/devWorker.js';
 import { initRooms, startRooms, stopRooms } from './services/rooms/handover.js';
 import { startCopies, stopCopies } from './services/dbCopies/index.js';
@@ -44,6 +46,8 @@ server.listen(PORT, () => {
   startMl();
   // Stars and history of the algorithms section: opens its tables.
   startAlgo();
+  // The line of the programs that visitors run. A process of its own works it off.
+  startJudgeLine();
   // Copies of the database, made by a process of their own.
   startCopies();
   // Keep-alive consumer lives in its own PM2 process now — see
@@ -79,6 +83,8 @@ async function shutdown(signal) {
   closeRelay();      // and so would the live video sockets
   const roomsEnded = stopRooms();
   const mlEnded = stopMl().finally(closeMlStreams);   // a run with a file keeps what it has learned
+  closeJudgeStreams(); // the page comes back to the next API and hears everything again
+  const judgeLineEnded = stopJudgeLine();
 
   try {
     await new Promise((resolve) => server.close((err) => {
@@ -87,6 +93,7 @@ async function shutdown(signal) {
     }));
     logger.info('HTTP server closed');
     await mlEnded;
+    await judgeLineEnded;
     await stopAlgo();  // every answer was on the disk before it went out, so this only closes the file
     await roomsEnded;  // the next API starts its own rooms, and those read what these write down
     await Promise.race([flushMetrics(), new Promise((r) => { setTimeout(r, 2000); })]);

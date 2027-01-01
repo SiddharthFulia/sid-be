@@ -47,6 +47,7 @@ import labRoutes           from './lab/index.js';
 import playerRoutes        from './player/index.js';
 import mlRoutes            from './ml/index.js';
 import algoRoutes          from './algo/index.js';
+import judgeRoutes         from './judge/index.js';
 
 const router = Router();
 
@@ -90,5 +91,6 @@ router.use('/', labRoutes);
 router.use('/', playerRoutes);
 router.use('/', mlRoutes);
 router.use('/', algoRoutes);
+router.use('/', judgeRoutes);
 
 export default router;
