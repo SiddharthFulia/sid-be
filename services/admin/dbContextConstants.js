@@ -188,6 +188,28 @@ export const TABLE_CONTEXT = {
     purpose: 'How often the code of a Lab demo was copied, per day and framework.',
     notes: ['day is YYYY-MM-DD in UTC; count adds up, one row per day, demo and framework', 'days older than 104 weeks are removed'],
   },
+  algo_questions: {
+    purpose: 'Questions of the algorithms section with their numbers of all time.',
+    notes: ['tried = people with a run, done = those of them who solved it, so tried - done are stuck', 'stars and solved are the numbers everybody sees; solved counts only what our own judge has checked'],
+  },
+  algo_runs: {
+    purpose: 'Runs of code in the algorithms section that are still kept. Who it was and the code are not shown.',
+    notes: ['verdict ∈ {accepted, wrong-answer, time-limit, memory-limit, runtime-error, compile-error, output-limit}', 'kind ∈ {run, submit}; by ∈ {browser, judge}; ms is the time of the code, memory is bytes', 'can have millions of rows without an index for this, so prefer algo_days and algo_counts for sums'],
+  },
+  algo_marks: {
+    purpose: 'One row per person and question: when it was starred, solved and run last.',
+    notes: ['a column is NULL when that never happened', 'counted = 1 when it stands in the solved number for everybody'],
+  },
+  algo_days: {
+    purpose: 'Runs, stars and solved questions per day (UTC) and question, for 400 days.',
+  },
+  algo_counts: {
+    purpose: 'Other sums per day (UTC) in the algorithms section.',
+    notes: ['part ∈ {lang, verdict, by, kind, people, new}; n adds up', 'part people: name guest or account, how many of them had a run that day; part new: who came for the first time'],
+  },
+  algo_totals: {
+    purpose: 'One row: how many people, marks, runs and texts the algorithms section keeps now.',
+  },
 };
 
 export function getTableContext(name) {
