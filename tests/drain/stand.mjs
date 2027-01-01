@@ -29,7 +29,7 @@ export async function startStand({ port, name = `run-${process.pid}`, say = () =
   const broker = rabbit ? null : await startBroker(port + 2);
   const url = rabbit || `amqp://127.0.0.1:${broker.port}`;
   const env = {
-    PORT: String(port), NODE_ENV: 'development', CRONS: 'off', EDITOR_WORKER: 'off', RABBITMQ_URL: url, ...(rabbit && { RABBITMQ_REAL: rabbit }),
+    PORT: String(port), NODE_ENV: 'development', CRONS: 'off', EDITOR_WORKER: 'off', ROOMS_PORT: '0', RABBITMQ_URL: url, ...(rabbit && { RABBITMQ_REAL: rabbit }),
     VAULT_JWT_SECRET: 'a secret of the tests', VAULT_PASSWORD: PASS, GPU_WORKER_TOKEN: TOKEN, KEEP_ALIVE_BASE: `http://127.0.0.1:${port}`,
     GROQ_API_KEY: 'x', GEMINI_API_KEY: 'x', GEMINI_ENABLED: '1', CF_ACCOUNT_ID: 'x', CF_API_TOKEN: 'x', CLOUDINARY_CLOUD_NAME: 'x', CLOUDINARY_API_KEY: 'x', CLOUDINARY_API_SECRET: 'x', FACE_SERVICE_URL: 'http://face.test:5000', TELEGRAM_BOT_TOKEN: 'x', TELEGRAM_CHAT_ID: 'x',
     ML_TEST_MODELS: path.resolve(import.meta.dirname, '../ml/models'), ML_GIVES_WAY: 'no',
@@ -37,7 +37,7 @@ export async function startStand({ port, name = `run-${process.pid}`, say = () =
     SWARM_QUEUE_DEPTH: '500', EDITOR_RENDER_QUEUE: '200', TOOLBOX_JOB_QUEUE: '200', ML_ALL_RUNS_PER_MINUTE: '1000', EDITOR_POLL_MS: '300',
     ...more,
   };
-  const S = { base: `http://127.0.0.1:${port}`, run, home: '', tmp: path.join(run, 'look'), clips, outside, broker, log, gaps: [], restarts: [] };
+  const S = { pass: PASS, token: TOKEN, base: `http://127.0.0.1:${port}`, run, home: '', tmp: path.join(run, 'look'), clips, outside, broker, log, gaps: [], restarts: [] };
   fs.mkdirSync(S.tmp, { recursive: true });
   let base = null;
   /** The database, read by the test beside the server. */

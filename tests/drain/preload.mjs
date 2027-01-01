@@ -34,7 +34,7 @@ const poison = path.join(run, 'poison');
 let dying = false;
 const taste = (...things) => {
   let words; try { words = fs.readFileSync(poison, 'utf8').split('\n').filter(Boolean); } catch { return; }
-  const text = things.map(String).join(' '), word = words.find((w) => text.includes(w));
+  const text = things.map(String).join(' '), word = words.find((w) => new RegExp(`${w}(?![0-9])`).test(text));
   if (!word) return;
   if (dying) return;
   dying = true;
@@ -87,7 +87,8 @@ if (isMainThread) {
   childProcess.spawn = (...args) => { taste(args[0], args[1]); return note(spawn(...args), /ff(mpeg|probe)/.test(String(args[0])) ? 'tool' : 'other'); };
   childProcess.fork = (file, ...rest) => note(fork(file, ...rest), /mlRun/.test(String(file)) ? 'deaf' : 'node');
   // What the button for a restart by force does in the API before the script kills everything: writing down what is at work.
-  if (app === 'sid-be') {
+  // Its children have this file too, and it isn't meant for them.
+  if (app === 'sid-be' && !/(rooms|mlRun|videoEditor)\.js$/.test(process.argv[1] ?? '')) {
     const wish = path.join(run, 'before-force.json');
     setInterval(async () => {
       let job; try { job = JSON.parse(fs.readFileSync(wish, 'utf8')); fs.rmSync(wish, { force: true }); } catch { return; }

@@ -82,8 +82,8 @@ function sheet({ rows = 3000, d = 2, size = 500 } = {}) {
   } };
 }
 
-/** How many cards with this title lie in a library on the disk. */
-const inLibrary = (S, folder, mark) => { const at = path.join(S.home, 'data', folder); try { return fs.readdirSync(at).filter((f) => f.endsWith('.json') && fs.readFileSync(path.join(at, f), 'utf8').includes(mark)).length; } catch { return 0; } };
+/** How many cards with exactly this title (…-1 is not …-10) lie in a library on the disk. */
+const inLibrary = (S, folder, mark) => { const at = path.join(S.home, 'data', folder), ends = new RegExp(`${mark}(?![0-9])`); try { return fs.readdirSync(at).filter((f) => f.endsWith('.json') && ends.test(fs.readFileSync(path.join(at, f), 'utf8'))).length; } catch { return 0; } };
 const form = (fields) => { const f = new FormData(); for (const [k, x] of Object.entries(fields)) if (x instanceof Blob) f.append(k, x, `clip.${x.type.split('/')[1]}`); else f.append(k, x); return f; };
 const ENDS = { completed: 'done', done: 'done', ready: 'done', analyzed: 'done', failed: 'failed', error: 'failed', cancelled: 'failed', stopped: 'failed' };
 /** What a page reads at an address that gives a row with `status` and `error`. */

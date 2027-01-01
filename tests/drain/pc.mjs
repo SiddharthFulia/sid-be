@@ -97,6 +97,10 @@ export function makePc({ base, token, url, amqplib, keep, clip, ms = 1500 }) {
   };
   /** Pulled out of the wall: nothing is said to anybody, the line to the broker just ends. */
   pc.cut = async () => { pc.on = false; stop?.abort(new Error('cut')); const was = conn; conn = null; was?.socket?.destroy?.(); was?.connection?.stream?.destroy?.(); await Promise.allSettled(loops); };
+  /** Jobs that were begun and have not ended, since this moment. */
+  pc.busy = (since = 0) => pc.did.filter((d) => d.from >= since && !d.to).length;
+  /** How often a job was begun. */
+  pc.begun = (id) => pc.did.filter((d) => d.id === String(id)).length;
   /** How often a job was worked on to the end. */
   pc.times = (id) => pc.did.filter((d) => d.id === String(id) && d.to).length;
   return pc;

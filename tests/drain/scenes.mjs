@@ -155,6 +155,45 @@ export const scenes = {
     return bad;
   },
 
+  /**
+   * All programs on the PC are ended by force in the middle of their jobs, three times: every job comes again and is done
+   * exactly once. Where the server has the button, the order goes that way: the owner presses, the PC takes
+   * it, says step by step what it did, and the log of the press has to end well.
+   */
+  async pc(S, t) {
+    const wrong = [], b = t.book('pc'), owner = S.visitor(), vault = owner.vault(), button = (await owner.ask('GET', '/api/admin/care/pc', undefined, vault)).http === 200;
+    S.calm();
+    let pc = null, key = null;
+    if (button) {
+      pc = (await import('../pc/fakePc.mjs')).fakePc(S.base, S.token);
+      key = (await owner.say('POST', '/api/admin/care/open', { password: S.pass }, vault)).key;
+    } else t.say('  this version has no button for the PC yet, so its programs are ended without one');
+    for (let round = 1; round <= 3; round += 1) {
+      const from = Date.now();
+      for (const k of ['video', 'picture', 'lipsync', 'audio', 'mesh', 'download']) b.give(k);
+      for (const end = Date.now() + 8000; S.pc.busy(from) < 4 && Date.now() < end;) await sleep(20);
+      const caught = S.pc.busy(from);
+      if (caught < 3) wrong.push(`  round ${round}: only ${caught} jobs were at work, so this proved little`);
+      if (!button) { await S.pc.cut(); await sleep(500); await S.pc.start(); await sleep(2500); continue; }
+      await pc.say();
+      const coming = pc.ask(), { job } = await owner.say('POST', '/api/admin/care/pc', { do: 'restart', program: 'all', mode: 'force' }, { headers: { ...vault.headers, 'x-care-key': key } });
+      const order = (await coming).orders?.[0];
+      if (!order || order.do !== 'restart' || order.mode !== 'force') { wrong.push(`  round ${round}: the PC was given ${JSON.stringify(order)}`); break; }
+      await pc.step(order, 'asked'); await S.pc.cut(); await pc.step(order, 'cut');
+      if ((await pc.ask({ signal: AbortSignal.timeout(1200) }).catch(() => ({ orders: [] }))).orders?.length) wrong.push(`  round ${round}: the same order came a second time`);
+      await sleep(300); await S.pc.start(); await pc.step(order, 'started'); await pc.step(order, 'done');
+      const log = await owner.ask('GET', `/api/admin/care/jobs/${job.id ?? job}/events?after=0`, undefined, { ...vault, ms: 10_000 }).catch((err) => ({ text: err.message }));
+      if (!/"(state|how|step)":"?(done|end)/.test(log.text ?? '')) wrong.push(`  round ${round}: the log of the press does not end well: ${(log.text ?? '').slice(-160)}`);
+      await sleep(2500);
+    }
+    await b.settle(75_000, t.say);
+    await b.close();
+    const again = b.orders.filter((o) => S.pc.begun(o.what?.id) > 1).length;
+    t.say(`  ${b.orders.length} jobs, ${again} of them were begun a second time after their program was ended`);
+    if (!again) wrong.push('  no job was caught in the middle, so this proved nothing');
+    return [...wrong, ...t.faults(b.orders).map(t.tellFault)];
+  },
+
   /** A file half sent: the page goes on with the next piece after a restart of each kind. */
   async half(S, t) {
     const wrong = [], bytes = fs.readFileSync(S.clips.one);
