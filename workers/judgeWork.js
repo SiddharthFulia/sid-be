@@ -15,7 +15,7 @@ const { LANGUAGES } = TEST_ROOM ? rooms : await import('../services/judge/langua
 
 const judge = startJudge({ rooms, languages: LANGUAGES });
 // Before the room is looked at: a deploy asks whether this process is there, not whether programs can run.
-takePart(judge);
+const part = takePart(judge);
 await rooms.sweep();
 await judge.ready;
 logger.info(`[judge] at work, process ${process.pid}`);
@@ -27,7 +27,7 @@ async function end(signal) {
   logger.info(`[judge] ${signal}: nothing new, and what is at work gets a moment`);
   // PM2 gives 12 seconds (ecosystem.config.cjs), stop() needs up to 10.5.
   setTimeout(() => process.exit(1), 11_500).unref();
-  try { await judge.stop(); } catch (err) { logger.error('[judge] the end was not orderly', err.code ?? err.message); }
+  try { await judge.stop(); part.left(); } catch (err) { logger.error('[judge] the end was not orderly', err.code ?? err.message); }
   process.exit(0);
 }
 process.on('SIGTERM', () => end('SIGTERM'));
