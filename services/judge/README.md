@@ -71,7 +71,8 @@ Stops it. The stream ends with `done`, `verdict: 'stopped'`.
 
 - `verdict`: `accepted` `wrong` `time` `memory` `error` `compile` `output` `stopped`, and `unknown` when nobody can say what is right.
 - `status`: `right` `wrong` `slow` `memory` `error` `loud` `skipped` `unknown`.
-- `ms` is the time of the solution itself, without starting, reading and comparing. `memory` is in bytes.
+- `ms` is the time of the solution itself, without starting, reading and comparing. Of a whole program it is the processor's
+  time of all of it, the start of its language too. `memory` is in bytes.
 - `got` and `want` are values. What is longer than 2,000 letters comes as `gotCut`, `wantCut`: `{ text, long }`.
 - `fault`: `{ fault, text?, line?, code?, signal? }`. `fault` is `deep` `memory` `error` `unread` `missing` `loud` from the program,
   or `slow`, `idle` (it waited), `ended` (it went away in the middle), `whole` (all tests together took too long).

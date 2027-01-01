@@ -1,10 +1,13 @@
 // Who is next, and the file that says what is true. Only arithmetic and SQLite, no process.
 import '../ownFolder.mjs';
 import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import path from 'node:path';
 import test, { after } from 'node:test';
+import { Worker } from 'node:worker_threads';
 
 process.env.NODE_ENV = 'test';
-const { ADDRESS_ROUND, AGED_MS, KEEP } = await import('../../services/judge/config.js');
+const { ADDRESS_ROUND, AGED_MS, DATA_DIR, KEEP } = await import('../../services/judge/config.js');
 const { order, waits } = await import('../../services/judge/order.js');
 const store = await import('../../services/judge/store.js');
 const { numbered, retold } = await import('../../services/judge/events.js');
@@ -61,6 +64,21 @@ test('what was cut off comes again with its old place; what we ended ourselves d
   const { attempt, turn, cpuMs } = store.runOf(id);
   assert.deepEqual([attempt, turn, cpuMs], [1, 2, 7], 'the turn goes up every time, so no event has the number of another');
   store.endWaiting(id, 'failed', 'LEFT');
+});
+test('the line is looked at in one moment, although the judge takes a press out of it meanwhile', () => {
+  const ids = Array.from({ length: 30 }, () => add()), judge = new Worker(`
+    const { workerData: { file, url, ids } } = require('node:worker_threads'), db = new (require(file))(url);
+    const claim = db.prepare("UPDATE runs SET status = 'running', startedAt = 1, judge = 'j' WHERE id = ?"), back = db.prepare("UPDATE runs SET status = 'queued', startedAt = NULL WHERE id = ?");
+    require('node:worker_threads').parentPort.postMessage('here');
+    for (;;) for (const id of ids) { claim.run(id); back.run(id); }`, { eval: true, workerData: { file: createRequire(import.meta.url).resolve('better-sqlite3'), url: path.join(DATA_DIR, 'judge.db'), ids } });
+  return new Promise((done, fail) => {
+    judge.once('error', fail);
+    judge.once('message', () => setTimeout(() => {
+      let twice = 0;
+      for (const end = Date.now() + 1500; Date.now() < end;) { const { waiting, running } = store.line(), at = new Set(running.map((r) => r.id)); twice += waiting.filter((r) => at.has(r.id)).length; }
+      judge.terminate().then(() => { assert.equal(twice, 0); for (const id of ids) store.endWaiting(id, 'failed', 'LEFT'); done(); }).catch(fail);
+    }, 20));
+  });
 });
 test('the same question has an answer for a while, unless its time was the trouble', () => {
   const a = add({ same: 'same' }), now = Date.now();
