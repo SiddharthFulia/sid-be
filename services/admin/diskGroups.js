@@ -14,6 +14,7 @@ import path from 'path';
 import { DATA_DIR as EDITOR, LIMITS } from '../editor/config.js';
 import { DATA_DIR as TOOLBOX, LIMITS as TOOLS } from '../toolbox/config.js';
 import { DATA_DIR as ML } from '../ml/config.js';
+import { DATA_DIR as ALGO } from '../algo/config.js';
 import { DATA_DIR as JUDGE } from '../judge/config.js';
 
 export function diskGroups({ app, home }) {
