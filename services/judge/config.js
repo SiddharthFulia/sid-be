@@ -50,7 +50,10 @@ export const PRESS = {
   // The fence around a test: its limit, half of it on top, and time to start and to read the input. A program is only slow when
   // its own time says so (the reader of the website) or when it runs into the fence.
   fence:          { part: 0.5, ms: int('JUDGE_FENCE_MS', 700), startMs: int('JUDGE_START_MS', 4 * SECOND), perMb: 250, wall: 3, most: 60 * SECOND },
+  // These start within a few ms. So each test has a process of its own, and its memory is its own. All others keep one for all tests.
+  apart:          new Set(['c', 'cpp', 'rust', 'go']),
   makeMs:         int('JUDGE_MAKE_MS', 20 * SECOND),                     // our own part of one test: making the input, or the right answer
+  ownMs:          { one: int('JUDGE_OWN_MS', SECOND), all: int('JUDGE_OWN_ALL_MS', 3 * SECOND) },   // and to check inputs of a visitor and answer them. It counts as their time
   shown:          2000,                                                  // letters of an input or an answer that go to the page
   printed:        4000,
   errorChars:     2000,
