@@ -35,7 +35,9 @@ export async function start({ root = path.resolve(HERE, '../..'), full = 1, data
   const films = (name) => fs.readdirSync(path.join(home, 'data', name)).filter((f) => f.endsWith('.json')).map((f) => JSON.parse(fs.readFileSync(path.join(home, 'data', name, f), 'utf8'))).filter((f) => !f.vault).map((f) => f.id);
   const has = { ...JSON.parse(fs.readFileSync(path.join(home, 'made.json'), 'utf8')), edit: films('edit-library'), realism: films('realism-library') };
   const port = await freePort(), made = pathToFileURL(path.join(HERE, 'inside.mjs')).href;
-  const child = spawn(process.execPath, ['--import', made, path.resolve(root, 'server.js')], {
+  // CORES=0,1 (Linux): the server on these two, as on the live machine. Start this one with taskset on the others.
+  const words = ['--import', made, path.resolve(root, 'server.js')], [file, args] = process.env.CORES ? ['taskset', ['-c', process.env.CORES, process.execPath, ...words]] : [process.execPath, words];
+  const child = spawn(file, args, {
     cwd: home, stdio: ['ignore', log ? 'inherit' : 'ignore', 'pipe', 'ipc'],
     env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: os.tmpdir(), HOME: os.homedir(), DOTENV_CONFIG_PATH: 'none.env', PORT: String(port), NODE_ENV: 'development', CRONS: 'off', ROOMS: 'off', COPIES: 'off', GROQ_API_KEY: 'made-up', NASA_API_KEY: 'made-up', CF_ACCOUNT_ID: 'made-up', CF_API_TOKEN: 'made-up', GOOGLE_TTS_KEY: 'made-up', HF_TOKEN: 'made-up', CLOUDINARY_CLOUD_NAME: 'test', CLOUDINARY_API_KEY: 'made-up', CLOUDINARY_API_SECRET: 'made-up', FFMPEG_PATH: process.execPath, FFPROBE_PATH: process.execPath, ...SECRETS, ...(process.env.OUTSIDE && { OUTSIDE: process.env.OUTSIDE }) },
   });
@@ -80,6 +82,9 @@ async function catalogOf(root) {
 }
 
 let address = 0;
+// A stream has no end, or one that takes a while. It is read until `stream` stands in it, or until it has been silent for
+// half a second, and for 10 s at most. (Cut 300 ms after its headers, it was sometimes empty and sometimes not.)
+const SILENT = 500, STREAM = 10_000;
 /** One request. Each comes from an address of its own, so that no limit of an address is in the way. */
 export async function ask(server, { method, path: where, json, body, form, type, headers = {}, call, stream, who }) {
   let bytes = body ?? null, kind = type;
@@ -96,11 +101,16 @@ export async function ask(server, { method, path: where, json, body, form, type,
   return new Promise((done, fail) => {
     const from = performance.now();
     const req = http.request({ host: '127.0.0.1', port: server.port, method, path: where, agent: server.agent, headers: all }, (res) => {
-      const parts = [];
-      res.on('data', (d) => parts.push(d));
-      const end = () => { const raw = Buffer.concat(parts); done({ status: res.statusCode, headers: res.headers, raw, ms: performance.now() - from, get text() { return raw.toString(); } }); };
+      const parts = []; let over, quiet;
+      res.on('data', (d) => {
+        parts.push(d); if (!stream) return;
+        clearTimeout(quiet);
+        if (stream === true) quiet = setTimeout(cut, SILENT); else if (Buffer.concat(parts).includes(stream)) cut();
+      });
+      const end = () => { clearTimeout(over); clearTimeout(quiet); const raw = Buffer.concat(parts); done({ status: res.statusCode, headers: res.headers, raw, ms: performance.now() - from, get text() { return raw.toString(); } }); };
       res.on('end', end); res.on('error', fail); res.on('aborted', end);
-      if (stream) setTimeout(() => { res.destroy(); end(); }, 300);
+      const cut = () => { res.destroy(); end(); };
+      if (stream) over = setTimeout(cut, STREAM);
     });
     req.on('error', fail);
     req.setTimeout(60_000, () => req.destroy(new Error(`no answer to ${method} ${where}`)));
