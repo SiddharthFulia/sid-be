@@ -2,6 +2,7 @@
 // Only for a computer that is thrown away afterwards (JUDGE_TEST_BREAK=1), never on the server.
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { copyFileSync, mkdtempSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -36,6 +37,18 @@ test('without gVisor: refused', { skip: no }, async () => {
   const runsc = join(home, 'gvisor/runsc')
   renameSync(runsc, runsc + '.away'); copyFileSync(join(home, 'room/inner'), runsc)
   try { await refused('no gVisor') } finally { renameSync(runsc + '.away', runsc) }
+})
+
+test('other options for gVisor: only the three that are measured, and only while the room is set to measuring', { skip: no }, async () => {
+  const wanted = ['--directfs=true', '--network=host', '--network=sandbox', '--platform=ptrace', '--TESTONLY-unsafe-nonroot=true', '--host-uds=all', '--host-settings=adjust']
+  const call = async () => { const room = await _openRaw({ socket: there.socket, v: findVersion('python'), files, flags: wanted, talk: true }); await room.close(); return room.ready.call }
+  const setup = () => spawnSync('bash', ['scripts/judge-setup.sh', 'check'], { encoding: 'utf8' })
+  const plain = await call(); for (const w of wanted) assert.ok(!plain.includes(w), w)
+  writeFileSync(join(home, 'measure'), '')
+  try {
+    const measured = await call(); assert.ok(measured.includes(wanted[0])); for (const w of wanted.slice(1)) assert.ok(!measured.includes(w), w)
+    const r = setup(); assert.equal(r.status, 1); assert.match(r.stderr, /set to measuring/)
+  } finally { rmSync(join(home, 'measure')) }
 })
 
 test('without the service: refused', { skip: no }, async () => {
