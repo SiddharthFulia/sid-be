@@ -39,6 +39,9 @@ for (const l of LANGUAGES) {
       const shown = Math.max(...hello.map((x) => x.how.memory)) / 1048576; if (shown > 4) wrong('an empty program shows memory', hello.map((x) => mb(x.how.whole)))
       const hold = async (n) => once(room, { input: `hold ${n}\n`, cpuMs: 10000, wallMs: 20000 }), h50 = await hold(50), h200 = await hold(200), h300 = await hold(300)
       if (h50.out.trim() !== '50' || h50.how.memory < 45 << 20 || h50.how.memory > 75 << 20) wrong('50 MB', h50)
+      // The same when the program has started long ago and then gets its test, as the judge does it.
+      const later = room.start({ memory: 256, cpuMs: 10000, wallMs: 20000 }); await new Promise((yes) => setTimeout(yes, 400)); await later.lap({ cpuMs: 10000, wallMs: 20000 })
+      const idle = (await later.usage()).memory; later.write('hold 50\n'); later.end(); const l50 = await later.done; if (idle > 4 << 20 || l50.memory < 45 << 20 || l50.memory > 75 << 20) wrong('50 MB in a later lap', { idle, l50 })
       if (h200.how.end !== 'exit' || h200.out.trim() !== '200') wrong('200 MB of 256', h200)
       if (h300.how.end !== 'memory') wrong('300 MB of 256', h300)
       // The program after one whose memory was full must not be told that its own is.
