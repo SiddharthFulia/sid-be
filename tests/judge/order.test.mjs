@@ -8,8 +8,11 @@ import test, { after } from 'node:test';
 import { Worker } from 'node:worker_threads';
 
 process.env.NODE_ENV = 'test';
-const { ADDRESS_ROUND, AGED_MS, DATA_DIR, KEEP, QUICK } = await import('../../services/judge/config.js');
-const { order, waits } = await import('../../services/judge/order.js');
+const { ADDRESS_ROUND, AGED_MS, DATA_DIR, HAD, KEEP, LIMITS, QUICK } = await import('../../services/judge/config.js');
+const { careful, order, waits } = await import('../../services/judge/order.js');
+const { Built } = await import('../../services/judge/built.js');
+const { countBytes, takeCall } = await import('../../services/judge/limits.js');
+const { inTurn } = await import('../../services/judge/turns.js');
 const store = await import('../../services/judge/store.js');
 const { ending, passedOn, seqOf } = await import('../../services/judge/events.js');
 const { atWork } = await import('../../services/judge/atWork.js');
@@ -43,6 +46,13 @@ test('one address never has two turns in a row while somebody else waits', () =>
   assert.equal(ids(order(rows, { last: 'other', now })), 'a2 z a3 y');
   assert.equal(ids(order([row('a2', 'a2', T, 'one')], { running: [{ owner: 'a1', ip: 'one' }], now: T + 1000 })), 'a2', 'alone it may have both');
 });
+test('what counts is how long an address had the place, not how often', () => {
+  const rows = [row('b1', 'b1', T, 'busy'), row('b2', 'b2', T, 'busy'), row('y', 'y', T + 900), row('z1', 'z1', T + 901, 'z'), row('z2', 'z2', T + 902, 'z')], now = T + 1000;
+  assert.equal(ids(order(rows, { spent: new Map([['busy', HAD.round]]), now })), 'y z1 z2 b1 b2', 'nobody lets it in between');
+  assert.equal(ids(order(rows, { spent: new Map([['busy', HAD.round - 1]]), now })), 'b1 y b2 z1 z2');
+  assert.equal(ids(order(rows, { spent: new Map([['busy', 5 * HAD.round]]), last: 'z', now: T + AGED_MS * 9 })), 'y z1 z2 b1 b2', 'waiting does not make it good');
+  assert.equal(ids(order(rows.slice(0, 2), { spent: new Map([['busy', 5 * HAD.round]]), last: 'busy', now })), 'b1 b2', 'alone it has the place');
+});
 test('nobody is overtaken for ever', () => {
   const now = T + AGED_MS * 3 + 5, rows = [row('old1', 'a', T), row('old2', 'a', T + 1), row('old3', 'a', T + 2), ...Array.from({ length: 50 }, (_, i) => row(`n${i}`, `n${i}`, now - 10))];
   assert.equal(ids(order(rows, { now }).slice(0, 5)), 'old1 n0 old2 n1 old3', 'every second turn is theirs');
@@ -58,7 +68,64 @@ test('waiting times add up', () => {
   assert.deepEqual([...waits(list, { slots: 1, now: T }).values()], [0, 1000, 3000]);
   assert.deepEqual([...waits(list, { slots: 2, now: T }).values()], [0, 0, 1000]);
   assert.deepEqual([...waits(list, { running: [{ guess: 4000, startedAt: T - 1000 }], slots: 1, now: T }).values()], [3000, 4000, 6000]);
+  assert.deepEqual([...waits(list, { running: [{ guess: 4000, startedAt: T - 1000 }, { guess: 500, startedAt: T - 10 }], slots: 1, now: T }).values()], [3500, 4500, 6500], 'one that is prepared comes before them');
   assert.ok([...waits(list, { running: [{ guess: 1000, startedAt: T - 9000 }], slots: 1, now: T }).values()][0] >= 100, 'longer than it was guessed: soon, not now');
+});
+
+test('the first figure already has what usually comes and goes before a slow one', () => {
+  const list = [{ id: 'quick', guess: 500, queuedAt: T }, ...Array.from({ length: 30 }, (_, i) => ({ id: `q${i}`, guess: 1000, queuedAt: T })), { id: 'slow', guess: 4000, queuedAt: T }], plain = waits(list, { now: T }), told = careful(list, plain, T);
+  assert.equal(told.get('quick'), 0);
+  assert.ok(told.get('q29') >= plain.get('q29') && told.get('q29') < plain.get('q29') * 1.1, 'a quick one is hardly overtaken');
+  assert.ok(told.get('slow') > plain.get('slow') * 1.3, `${told.get('slow')} of ${plain.get('slow')}`);
+  assert.equal(careful(list, plain, T + 120_000).get('slow'), plain.get('slow'), 'nobody came lately');
+  assert.deepEqual([...careful([list.at(-1)], new Map([['slow', 0]]), T).values()], [0]);
+});
+
+test('no more than so many requests of one address in a minute, and the next one begins anew', () => {
+  const now = Date.now(), refused = { code: 'RATE_MINUTE', status: 429 };
+  for (let i = 0; i < LIMITS.ipCalls; i++) takeCall('many', {}, now);
+  assert.throws(() => takeCall('many', {}, now + 59_000), { ...refused, more: { retryAfterMs: 1000 } });
+  takeCall('somebody else', {}, now);
+  takeCall('many', {}, now + 60_000);
+  for (let i = 0; i < LIMITS.ipTold; i++) takeCall('streams', { told: true }, now);
+  assert.throws(() => takeCall('streams', { told: true }, now), refused);
+  takeCall('streams', {}, now);
+  takeCall('large', { press: true, bytes: LIMITS.ipBytes - 10 }, now);
+  assert.throws(() => takeCall('large', { press: true, bytes: 11 }, now), refused);
+  countBytes('large', 11, now);
+  assert.throws(() => takeCall('large', { told: true }, now), refused, 'what was sent counts too');
+  takeCall('large', {}, now);
+});
+
+test('between two presses everybody else has their turn', async () => {
+  const said = [], say = (what) => () => said.push(what);
+  for (const n of [1, 2, 3]) inTurn(say(`press ${n}`), { press: true });
+  inTurn(say('read 1'));
+  setImmediate(() => { said.push('the rest of the site'); inTurn(say('read 2')); });
+  await new Promise((ok) => setTimeout(ok, 50));
+  assert.deepEqual(said, ['read 1', 'the rest of the site', 'read 2', 'press 1', 'press 2', 'press 3']);
+});
+
+test('what a compiler made is for the visitor it was made for, for a while, and never too much of it', () => {
+  const gone = new Set(), built = new Built({ alive: (id) => !gone.has(id), most: 100, ms: 1000 }), key = (all) => JSON.stringify(all), files = { 'main.cpp': 'text' };
+  const of = (owner, id = owner, more = {}) => built.of({ id, owner, lang: 'cpp', version: 'v', ...more }, key), bytes = Buffer.alloc(40);
+  of('a').keep(files, bytes, 0);
+  assert.equal(of('a', 'later').get(files, 999), bytes);
+  assert.equal(of('b').get(files, 1), null, 'somebody else with the same text');
+  assert.equal(of('a').get({ 'main.cpp': 'other' }, 1), null);
+  assert.equal(of('a', 'a', { version: 'w' }).get(files, 1), null);
+  assert.equal(of('a').get(files, 1000), null, 'counted from when it was made, however often it was used');
+  assert.equal(built.size, 0);
+  of('a').keep(files, bytes, 0); of('b').keep(files, bytes, 0); of('c').keep(files, bytes, 0);
+  assert.deepEqual([of('a').get(files, 1), built.size], [null, 80], 'the oldest goes');
+  gone.add('b');
+  built.tidy(1);
+  assert.deepEqual([of('b').get(files, 1), of('c').get(files, 1), built.size], [null, bytes, 40]);
+  of('c').drop(files);
+  of('d').keep(files, Buffer.alloc(101), 1);
+  of('d').keep(files, null, 1);
+  assert.equal(built.size, 0);
+  assert.deepEqual([built.of({ id: 'x', owner: '', lang: 'cpp', version: 'v' }, key), built.of({ id: 'x', owner: 'a' }, undefined)], [null, null], 'nobody, or a room that cannot');
 });
 
 const add = (more = {}) => { const id = store.newId(); store.add({ id, owner: 'k:a', ip: 'x', kind: 'run', lang: 'js', version: '24', slug: 's', same: `h${id}`, guess: 100, queuedAt: Date.now(), ...more }, { code: 'x' }, more.result); return id; };
@@ -80,8 +147,26 @@ test('what was cut off comes again with its old place; what we ended ourselves d
   store.claim(id, 'new');
   assert.equal(store.giveBack(id, 'new', { free: true, cpuMs: 7 }), true);
   const { attempt, turn, cpuMs } = store.runOf(id);
-  assert.deepEqual([attempt, turn, cpuMs], [1, 2, 7], 'the turn goes up every time, so no event has the number of another');
+  assert.deepEqual([attempt, turn, cpuMs], [1, 1, 7], 'one that was only prepared never began');
+  store.claim(id, 'new');
+  store.begin(id, 'new');
+  store.giveBack(id, 'new', { free: true });
+  assert.deepEqual([store.runOf(id).attempt, store.runOf(id).turn, store.runOf(id).startedAt], [1, 2, null], 'the turn goes up every time, so no event has the number of another');
   store.endWaiting(id, 'failed', 'LEFT');
+});
+test('the line knows how long each address had the place in the last ten minutes', () => {
+  const now = Date.now(), had = (ip, from, to) => { const id = add({ ip }); store.claim(id, 'j'); store.begin(id, 'j', from); if (to) store.end(id, 'j', {}, to); return id; }, ids = [add({ ip: 'waits' })];
+  had('a', now - 50_000, now - 20_000);
+  had('a', now - 20_000, now - 15_000);
+  had('b', now - HAD.ms - 30_000, now - HAD.ms + 1000);
+  had('c', now - HAD.ms - 30_000, now - HAD.ms - 1000);
+  ids.push(had('d', now - 4000), add({ ip: 'e' }));
+  store.claim(ids.at(-1), 'j');
+  const { spent, running, last } = store.line(now);
+  assert.deepEqual([...spent].sort(), [['a', 35_000], ['b', 1000], ['d', 4000]]);
+  assert.deepEqual([running.length, last, atWork().running.length, store.counts()], [2, 'd', 1, { waiting: 2, running: 1 }], 'one that is only prepared still waits');
+  store.takeBack('nobody');
+  for (const id of ids) store.endWaiting(id, 'failed', 'LEFT');
 });
 test('the line is looked at in one moment, although the judge takes a press out of it meanwhile', () => {
   const ids = Array.from({ length: 30 }, () => add()), judge = new Worker(`
@@ -100,7 +185,8 @@ test('the line is looked at in one moment, although the judge takes a press out 
 });
 test('the owner sees how many programs run and wait, and nothing of whose they are', () => {
   const [a, b] = [add({ owner: 'k:secret' }), add()];
-  store.claim(a, 'j', Date.now() - 50);
+  store.claim(a, 'j');
+  store.begin(a, 'j', Date.now() - 50);
   const { running, waiting } = atWork();
   assert.equal(waiting, 1);
   assert.deepEqual(Object.keys(running[0]), ['ref', 'at', 'progress']);

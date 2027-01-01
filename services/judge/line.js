@@ -9,7 +9,7 @@ import { JudgeError, notFound, notReady } from './errors.js';
 import { ending, passedOn, said, stoppedResult } from './events.js';
 import { orderIn } from './input.js';
 import { countTime, limitsFor, takePress } from './limits.js';
-import { order as inOrder, waits } from './order.js';
+import { careful, order as inOrder, waits } from './order.js';
 import * as store from './store.js';
 import { listenForJudge } from './wire.js';
 
@@ -32,8 +32,10 @@ function judge(now = Date.now()) { const at = store.judgeNow(); return at && now
 
 /** id → { position, estimateMs }: how many are to be begun until it is its turn, itself counted, and when that will be. */
 function places(now = Date.now()) {
-  const { waiting, running, served, last } = store.line(now), list = inOrder(waiting, { running, served, last, now });
-  const ms = waits(list, { running: running.map((r) => ({ guess: r.guess, startedAt: r.startedAt })), slots: judge(now)?.slots || 1, now });
+  const { waiting, ...more } = store.line(now), { running } = more;
+  // One that is prepared already, while the one before it still runs, is the first of them.
+  const list = [...running.filter((r) => !r.startedAt), ...inOrder(waiting, { ...more, now })];
+  const ms = careful(list, waits(list, { running: running.filter((r) => r.startedAt), slots: judge(now)?.slots || 1, now }), now);
   newest = { all: new Map(list.map((run, i) => [run.id, { position: i + 1, estimateMs: ms.get(run.id) }])), waiting, running, at: now };
   return newest;
 }
@@ -42,7 +44,7 @@ let newest = null;
 const placeOf = (id) => (newest && Date.now() - newest.at < 100 && newest.all.get(id)) || places().all.get(id);
 const told = new Map();                                // id → what its listeners were told last
 /** Tells a listener the place, or all of them. */
-const sayPlace = (id, place, more = {}, hear = (event) => tell(id, event)) => { told.set(id, place); hear(said(null, 'queued', { ...place, ...more }), false); };
+const sayPlace = (id, place, more = {}, hear = (event) => tell(id, event)) => { if (!place) return; told.set(id, place); hear(said(null, 'queued', { ...place, ...more }), false); };
 function tellPlaces(now = places()) {
   for (const id of told.keys()) if (!now.all.has(id) || !ears.has(id)) told.delete(id);
   for (const id of ears.keys()) {
@@ -190,6 +192,7 @@ export function create(who, body) {
   if (place.estimateMs > LIMITS.doorMs && store.endWaiting(run.id, 'failed', 'WAITED')) throw full();
   wire?.send({ type: 'look' });
   publish(run.id);
+  placesSoon();                                        // the others hear at once that somebody goes before them
   return { id: run.id, ...place };
 }
 
@@ -202,7 +205,7 @@ export function follow(who, id, hear) {
   if (!ears.has(id)) ears.set(id, new Set());
   ears.get(id).add(hear);
   left.delete(id);
-  if (row.status === 'queued') sayPlace(id, placeOf(id), {}, hear); else for (const event of live.get(id) ?? []) hear(event, false);
+  if (!row.startedAt) sayPlace(id, placeOf(id), {}, hear); else for (const event of live.get(id) ?? []) hear(event, false);
   return () => {
     const all = ears.get(id);
     if (!all?.delete(hear) || all.size) return;

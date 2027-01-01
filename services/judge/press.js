@@ -21,6 +21,9 @@ const VERDICTS = { wrong: 'wrong', slow: 'time', memory: 'memory', error: 'error
 const FINAL = new Set(['slow', 'memory', 'loud']);
 const round = (ms) => Math.round(ms * 10) / 10;
 const tail = (text, most = 2048) => (text.length <= most ? text : text.slice(-most)).trim();
+/** What comes of it within so many ms, null when it fails, undefined when nothing comes. */
+const soon = (promise, ms) => { let timer; return Promise.race([Promise.resolve(promise ?? null).catch(() => null), new Promise((ok) => { timer = setTimeout(ok, ms); })]).finally(() => clearTimeout(timer)); };
+const compiled = ({ ms }) => (ms === null ? null : Math.round(ms));
 const largest = (list) => (list.length ? Math.max(...list) : null);
 
 /** The first test that isn't right says it. Without any right or wrong it is 'unknown': nobody can say what the answer is. */
@@ -37,7 +40,7 @@ function resultOf({ slug = null, kind, lang, version }, { tests = [], ...more })
   };
 }
 const noCompile = (order, { ms, end, text, line, ours }, more) => ({
-  ...resultOf(order, more), verdict: 'compile', compileMs: Math.round(ms), ...(line && { line }), ...(ours && { ours }), ...(end && { why: end }),
+  ...resultOf(order, more), verdict: 'compile', compileMs: compiled({ ms }), ...(line && { line }), ...(ours && { ours }), ...(end && { why: end }),
   error: end === 'time' ? 'The compiler took too long and was stopped.' : end === 'memory' ? 'The compiler needed more memory than there is for it.' : short(String(text ?? ''), PRESS.result.compiler),
 });
 
@@ -95,27 +98,47 @@ function mailbox(maker, order, spent) {
 
 /**
  * order: what stands in the line, see README.md. rooms: room.js. tell(event) gets { type: 'compiling' } and { type: 'test', … } as it
- * goes. → { result, cpuMs }. Throws Stopped, Refused or Broken, each with cpuMs.
+ * goes. gate() is the moment from which it may use the processor: until then its room is opened and nothing runs in it.
+ * keeper: get, keep and drop for what the compiler made (built.js), or null.
+ * → { result, cpuMs }. Throws Stopped, Refused or Broken, each with cpuMs.
  */
-export async function press({ order, rooms, maker, tell, signal }) {
-  const begun = Date.now();
+export async function press({ order, rooms, maker, tell, signal, gate = async () => {}, keeper = null }) {
+  let begun = Date.now();
   const budget = new Budget();
-  let cpuMs = 0, room = null, proc = null, late = false;
+  let cpuMs = 0, room = null, proc = null, late = false, highest = null;
   const kill = () => proc?.kill();
   signal.addEventListener('abort', kill);
   let whole = null;
   const check = () => { if (signal.aborted) throw new Stopped(); };
 
-  async function compile(files) {
+  async function compile(files, total) {
     check();
-    try { room = await rooms.open({ lang: order.lang, version: order.version, files, signal }); } catch (err) { check(); throw new Broken(err.code ?? err.message, err.detail); }
+    let built = keeper?.get(files) ?? null;
+    const open = async () => { room = await rooms.open({ lang: order.lang, version: order.version, files, signal, ...(built && { built }) }); };
+    /** What was kept doesn't fit any more: away with it, and the program is compiled. */
+    const anew = async () => { keeper.drop(files); built = null; await room?.close(); room = null; await open(); };
+    const broken = (err) => { check(); throw new Broken(err.code ?? err.message, err.detail); };
+    await open().catch((err) => (built ? anew() : Promise.reject(err))).catch(broken);
+    const ready = Date.now();
+    await gate();
+    begun += Date.now() - ready;                       // what the one before needed isn't time of this one
     check();
-    const from = performance.now(), c = await room.compile();
+    tell({ type: 'compiling', total });
+    let from = performance.now(), c = await room.compile();
     cpuMs += counted(c, from);
+    const again = async () => { await anew().catch(broken); from = performance.now(); c = await room.compile(); cpuMs += counted(c, from); };
+    if (built && !c.ok && !signal.aborted) await again();
     check();
     if (c.end === 'broken') throw new Broken('the room broke while it compiled', c.detail);
     // It mostly waited for the processor, so others were in the way and not the code.
     if (c.end === 'time' && c.cpuMs < c.ms / 2) throw new Broken('the compiler had to wait too long');
+    if (built) c = { ...c, ms: null };                 // nothing was compiled
+    else if (c.ok && keeper) {
+      const bytes = await soon(room.built?.(), PRESS.builtMs);
+      check();
+      // No answer: this room waits for it and starts nothing.
+      if (bytes === undefined) { await again(); if (!c.ok) throw new Broken('the program could not be compiled once more', c.detail); } else keeper.keep(files, bytes);
+    }
     whole = setTimeout(() => { late = true; kill(); }, PRESS.wholeMs);
     return c;
   }
@@ -128,6 +151,7 @@ export async function press({ order, rooms, maker, tell, signal }) {
   const ended = async (p) => {
     const d = await p.done;
     proc = null;
+    highest = largest([highest, d.memory].filter((m) => m != null));
     cpuMs += counted(d, startedAt, PRESS.clock);
     check();
     if (d.end === 'broken') throw new Broken('the room broke', d.detail);
@@ -152,8 +176,7 @@ export async function press({ order, rooms, maker, tell, signal }) {
 
   async function programs() {
     const { code, file, tests: given, time, memory } = order, tests = [];
-    tell({ type: 'compiling', total: given.length });
-    const c = await compile({ [file]: code });
+    const c = await compile({ [file]: code }, given.length);
     if (!c.ok) return noCompile(order, c, { total: given.length });
     for (const [n, { input }] of given.entries()) {
       const about = { name: `Input ${n + 1}`, group: 'own' };
@@ -170,7 +193,7 @@ export async function press({ order, rooms, maker, tell, signal }) {
       tests.push(test);
       tell({ type: 'test', n, ...test });
     }
-    return resultOf(order, { tests, compileMs: Math.round(c.ms) });
+    return resultOf(order, { tests, compileMs: compiled(c) });
   }
 
   // ── The function of a problem ──
@@ -181,8 +204,7 @@ export async function press({ order, rooms, maker, tell, signal }) {
       const planned = mail.next('plan', PRESS.makeMs);
       mail.begin();
       const plan = await planned, total = plan.tests.length, limit = plan.limits.time, submit = order.kind === 'submit', apart = PRESS.apart.has(order.lang), tests = [];
-      tell({ type: 'compiling', total });
-      const c = await compile(plan.files);
+      const c = await compile(plan.files, total);
       const broke = (what) => noCompile(order, { ms: c.ms, ...what }, { total, first: plan.first });
       if (!c.ok) {
         if (c.end === 'time' || c.end === 'memory') return broke({ end: c.end });
@@ -275,7 +297,9 @@ export async function press({ order, rooms, maker, tell, signal }) {
         const { name, group } = plan.tests[n], cut = late && n === at && !tests.some((t) => t.status in VERDICTS);
         tests[n] = { name, group, ...(cut ? { status: 'slow', ms: 0, memory: null, limit, fault: { fault: 'whole' } } : { status: 'skipped' }) };
       }
-      return resultOf(order, { tests, compileMs: Math.round(c.ms) });
+      const result = resultOf(order, { tests, compileMs: compiled(c) });
+      // The look after each test can miss a few ms, the end of a process knows its highest.
+      return { ...result, memory: largest([result.memory, highest].filter((m) => m != null)) };
     } catch (err) { check(); throw err instanceof MakerError ? new Broken(err.message) : err; } finally { mail.end(); }
   }
 

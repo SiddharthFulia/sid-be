@@ -1,6 +1,8 @@
 // From the press to the last event, over HTTP, with an API and a judge in processes of their own. Most programs are of straw
 // (room.mjs): what real ones do is tested in press.test.mjs.
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import test, { after, before } from 'node:test';
 import '../ownFolder.mjs';
 import * as code from './code.mjs';
@@ -111,16 +113,76 @@ test('only our own page comes in', async () => {
   assert.equal((await me.call('POST', '/runs', order, { 'x-client-key': 'short' })).http, 400);
 });
 
+test('with one place nobody runs beside somebody else, and the next one is ready at once', async () => {
+  const own = await startStack({ env: { JUDGE_SLOTS: '1' } });
+  try {
+    const all = await Promise.all([1, 2, 3].map(async () => (await own.person().press(run(code.straw(700), { only: ['Only the 0', 'Only the 1'] }))).filter((e) => e.seq)));
+    const turns = all.map((events) => [events[0].at, events.at(-2).at, events.map((e) => e.type).join()]).sort((a, b) => a[0] - b[0]);
+    for (const [i, [begun, , told]] of turns.entries()) { assert.equal(told, 'compiling,test,test,done'); if (i) assert.ok(begun >= turns[i - 1][1], 'one after the other'); }
+    assert.equal(own.ask('SELECT id FROM runs WHERE turn > 1').length, 0);
+  } finally { await own.close(); }
+});
+
+test('too many requests are told no before anything of them is read', async () => {
+  const own = await startStack({ judge: false, env: { JUDGE_IP_CALLS_PER_MINUTE: '4' } });
+  try {
+    const me = own.person({ ip: '203.0.113.30' }), said = [];
+    for (let i = 0; i < 10; i++) said.push((await me.call('GET', '/languages')).http);
+    // The minute may end in between, once.
+    assert.ok(said.includes(200) && said.filter((s) => s === 429).length >= 2, said.join());
+    await own.until('no', async () => (await me.call('GET', '/languages')).http === 429);
+    const no = await fetch(`${own.base}/runs`, { method: 'POST', headers: { origin: 'http://localhost:3170', 'x-player': '1', 'content-type': 'application/json', 'x-real-ip': '203.0.113.30' }, body: '{ this is no JSON' });
+    assert.deepEqual([no.status, (await no.json()).code, Number(no.headers.get('retry-after')) > 0], [429, 'RATE_MINUTE', true]);
+    assert.equal((await own.person().call('GET', '/languages')).http, 200, 'somebody else');
+  } finally { await own.close(); }
+});
+
+test('one that was only prepared lets somebody go first who had less of the place', async () => {
+  const own = await startStack({ env: { JUDGE_SLOTS: '1', JUDGE_ROUND_MS: '300' } });
+  try {
+    const ip = '203.0.113.20', busy = Array.from({ length: 3 }, () => own.person({ ip })), began = [];
+    const long = busy.map((p, i) => p.press(run(code.straw(2500), { only: ['Only the 0'] })).then((events) => { began.push([`busy ${i}`, events.find((e) => e.type === 'compiling').at]); return events; }));
+    await own.until('prepared', () => own.ask("SELECT id FROM runs WHERE status = 'running'").length === 2);
+    await sleep(400);
+    const other = await own.person().press(run(code.straw(50), { only: ['Only the 0'] }));
+    const all = await Promise.all(long);
+    const second = began.sort((a, b) => a[1] - b[1])[1][1];
+    assert.ok(other.find((e) => e.type === 'compiling').at < second, 'the other one goes before the second of them');
+    for (const events of [...all, other]) { assert.equal(events.at(-1).verdict, 'accepted'); assert.ok(!events.some((e) => e.type === 'compiling' && e.again), 'nobody hears of a second beginning that was none'); }
+  } finally { await own.close(); }
+});
+
+test('with the switch on, a Submit uses what the compiler made for the Run, until its visitor deletes what they have here', async () => {
+  const own = await startStack({ env: { JUDGE_KEEP_BUILT: '1' } });
+  try {
+    const me = own.person(), text = code.straw(5), times = () => fs.readFileSync(path.join(own.cwd, 'data', 'judge', 'compiled.txt'), 'utf8').split('\n').length - 1;
+    const first = await me.post(run(text, { only: ['Only the 0'] }));
+    await me.watch(first.id);
+    assert.equal(times(), 1);
+    assert.equal((await me.press(submit(text))).find((e) => e.type === 'done').verdict, 'accepted');
+    assert.equal(times(), 1);
+    await own.person().press(run(text, { only: ['Only the 1'] }));
+    assert.equal(times(), 2, 'another visitor');
+    own.api.send({ forget: first.id });
+    await own.until('deleted', () => !own.ask('SELECT id FROM runs WHERE id = ?', first.id).length);
+    await me.press(run(text, { only: ['Sample 1'] }));
+    assert.equal(times(), 3);
+  } finally { await own.close(); }
+});
+
 test('whoever leaves a run gives up the place, a submit goes on', async () => {
   const own = await startStack({ env: { JUDGE_AWAY_MS: '1200', JUDGE_SLOTS: '1' } });
   try {
     const [busy, leaves, stays] = [own.person(), own.person(), own.person()];
-    const long = busy.press(run(code.straw(4000), { only: ['Only the 0'] }));
+    const long = busy.press(run(code.straw(6000), { only: ['Only the 0'] }));
     await own.until('at work', () => own.ask("SELECT id FROM runs WHERE status = 'running'").length === 1);
+    // The next one is prepared already, so it is the one behind that waits.
+    const second = own.person().press(run(code.straw(1000), { only: ['Only the 0'] }));
+    await own.until('prepared', () => own.ask("SELECT id FROM runs WHERE status = 'running'").length === 2);
     const gone = await leaves.post(run(code.straw())), kept = await stays.post(submit(code.straw()));
-    await long;
+    await Promise.all([long, second]);
     await own.until('the submit is done', () => own.ask("SELECT status FROM runs WHERE id = ? AND status = 'done'", kept.id).length);
-    assert.deepEqual(own.ask('SELECT status, code FROM runs WHERE id = ?', gone.id), [{ status: 'failed', code: 'LEFT' }]);
+    assert.deepEqual(own.ask('SELECT status, code FROM runs WHERE id = ?', gone.id), [{ status: 'failed', code: 'LEFT' }], JSON.stringify(own.ask('SELECT status, code, turn, guess, queuedAt, startedAt, finishedAt FROM runs ORDER BY queuedAt')));
     const end = (await leaves.watch(gone.id)).at(-1);
     assert.deepEqual([end.type, end.code], ['failed', 'LEFT']);
   } finally { await own.close(); }
