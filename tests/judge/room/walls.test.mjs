@@ -79,8 +79,9 @@ def tries(f):
     except OSError: return "refused"
 print(os.getuid() != 0, tries(lambda: os.setuid(0)), tries(lambda: libc.mount(b"none", b"/tmp", b"tmpfs", 0, None)), tries(lambda: os.kill(1, signal.SIGKILL)),
       tries(lambda: libc.ptrace(16, 1, 0, 0)), tries(lambda: os.chroot("/tmp")), tries(lambda: socket.sethostname("x")), tries(lambda: open("/dev/mem").close()))
-print([l.split()[1] for l in open("/proc/self/status") if l.startswith("CapEff")])`)
-  assert.equal(out, 'True refused refused refused refused refused refused refused\n[\'0000000000000000\']')
+caps = {l.split(":")[0]: int(l.split()[1], 16) for l in open("/proc/self/status") if l.startswith("Cap")}
+print(sorted(k for k in ("CapInh", "CapPrm", "CapEff", "CapBnd") if caps[k] != 0), any(caps.values()))`)
+  assert.equal(out, 'True refused refused refused refused refused refused refused\n[] False')
 })
 
 test('starts 500 processes: stopped at the limit, and the room goes on', { skip }, async () => {

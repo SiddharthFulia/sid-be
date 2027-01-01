@@ -10,7 +10,7 @@
 // when the connection ends. That is also what happens when this process dies. How the room is locked stands at the top of warden.py,
 // why it is built like that in room/README.md. If a wall is missing nothing runs: open() fails with the code NO_ROOM, never "without it for now".
 import { connect } from 'node:net'
-import { readFileSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import { homedir, cpus } from 'node:os'
 import { join } from 'node:path'
 import { LANGUAGES, findVersion, commandsOf } from './languages.js'
@@ -42,6 +42,7 @@ export function state() {
   for (const home of PLACES()) {
     const path = join(home, 'installed.json')
     try {
+      if (existsSync(join(home, 'measure'))) { kept.value = null; return no('The room is being measured. No program runs meanwhile.') }
       const at = statSync(path).mtimeMs
       let looked = at; try { looked = statSync(join(home, 'looked')).mtimeMs } catch { /* set up just now */ }
       if (kept.value && kept.path === path && kept.at === at && kept.value.looked === looked && Date.now() - looked < OLD) return kept.value
