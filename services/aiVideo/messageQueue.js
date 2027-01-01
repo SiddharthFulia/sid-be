@@ -93,7 +93,7 @@ async function ensureChannel() {
   connecting = (async () => {
     let line = null;
     try {
-      line = await amqplib.connect(RABBITMQ_URL, { heartbeat: 30 });
+      line = await amqplib.connect(RABBITMQ_URL, { heartbeat: 30, timeout: 15_000 });      // a broker that takes the call and says nothing
       connection = line;
       connection.on('error', (err) => logger.error('RabbitMQ connection error', err.message));
       connection.on('close', () => {
