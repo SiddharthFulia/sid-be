@@ -230,11 +230,16 @@ export class Job {
     this.hand?.kill?.();
     return true;
   }
+  /**
+   * How much of its work is still there: all of it, or what was kept before the PC went away. The time of the rest doesn't
+   * count as its own, and the wait of everybody behind it isn't reckoned from it.
+   */
+  keptPart(why) { if (why !== 'restart' || !this.window?.next) return 1; const { run, window } = this; return Math.min(1, (run.pass * run.parts + run.part) / window.next); }
   /** Back into the line, or a pause. What was kept last is what it goes on with. */
   letGo(why = this.leaving ?? 'slice') {
     if (this.stopping) { this.stopped(); return; }                       // told to stop while it was already giving back: it doesn't go on later
     if (!this.over(this.file)) return;
-    const { q } = tables(), { id } = this.run, at = Date.now(), [step, ms] = this.file ? [this.step, Math.round(this.before)] : [0, 0];
+    const { q } = tables(), { id } = this.run, at = Date.now(), [step, ms] = this.file ? [this.step, Math.round(this.before * this.keptPart(why))] : [0, 0];
     q.progress.run({ id, phase: null, step, steps: this.run.steps, ms, memory: Math.round(this.memory ?? 0), temperature: this.temperature ?? null });
     const late = why === 'late' ? this.lates + 1 : this.lates, said = why === 'slow' ? 'late' : why, { slow } = this.lane;
     // Somebody with a slow line makes room again and again. All of that together is one turn.

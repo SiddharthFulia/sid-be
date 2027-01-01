@@ -7,7 +7,7 @@ import { AGED_MS, DAY, PIECES, SERVER, SETTINGS } from './config.js';
 import { logLine } from './facts.js';
 import { close } from './job.js';
 import { closeServer, restServer } from './lane.js';
-import { closeLanes, lanes, look } from './line.js';
+import { closeLanes, knewFiles, lanes, look, setLearning } from './line.js';
 import { restorePlaces } from './ownerActs.js';
 import { makeOwnerTables } from './ownerTables.js';
 import { stepsOf } from './plan.js';
@@ -39,10 +39,11 @@ export async function learnPace() {
   for (const run of runs) steps.push(await stepsOf(run).catch(() => 0));
   runs.forEach(({ lane, model, ms }, i) => lanes[lane].pace.learn(model, steps[i], ms));
 }
-/** Who was served last decides where everybody stands, so a restart must not forget it. */
+/** Who was served last, and how fast files came in: both decide where everybody stands and what wait they hear, so a restart must not forget them. */
 function remember() {
   const { q } = tables(), now = Date.now(), served = q.servedLately.all({ from: now - AGED_MS });
   for (const lane of Object.values(lanes)) lane.knew(served.filter((run) => run.lane === lane.name));
+  knewFiles(q.filesLately.all({ from: now - 7 * DAY }));
 }
 /**
  * Without a good copy of the database the section stays off at the start, and comes with one of the next requests. What the
@@ -52,7 +53,8 @@ function takeUp() {
   try {
     restorePlaces();
     remember();
-    learnPace().catch((err) => logger.error('Machine learning: how long the last runs took could not be read', err.code ?? err.message));
+    setLearning(true);
+    learnPace().catch((err) => logger.error('Machine learning: how long the last runs took could not be read', err.code ?? err.message)).finally(() => setLearning(false));
     recover();
     clear();
     // The last process may have ended before it came to that.

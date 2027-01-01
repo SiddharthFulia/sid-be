@@ -60,10 +60,11 @@ export class Pace {
 /**
  * How fast the numbers of files came in lately, over whatever lines the visitors had. Until one did it is a guess: a
  * million a second, that is 20 Mbit of a home line. It counts for one second of sending, so the first file corrects it.
+ * The guess is good enough to compare two places with, but nobody is told a wait that comes from it (`known`).
  */
 export class Arrivals {
-  constructor() { Object.assign(this, { numbers: 1e6, ms: 1000 }); }
-  learn(numbers, ms) { if (numbers > 0 && ms > 0) Object.assign(this, { numbers: this.numbers * 0.5 + numbers, ms: this.ms * 0.5 + ms }); }
+  constructor() { Object.assign(this, { numbers: 1e6, ms: 1000, known: false }); }
+  learn(numbers, ms) { if (numbers > 0 && ms > 0) Object.assign(this, { known: true, numbers: this.numbers * 0.5 + numbers, ms: this.ms * 0.5 + ms }); }
   /** ms for so many. */
   guess(numbers) { return (numbers * this.ms) / this.numbers; }
 }

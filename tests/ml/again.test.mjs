@@ -65,6 +65,25 @@ test('whoever comes back later, or cannot send yet, is passed over: not late, no
   await server.stop();
 });
 
+test('a wait is told as soon as it is known: from the files of before, and without any nobody hears a number', async () => {
+  const people = [1, 2, 3].map(() => browser()), [ada, ben, cat] = people, file = madeFile({ rows: 40_000 });
+  let server = await second(); for (const me of people) me.base = server.base;
+  // Ada's table is at work, so Ben's file can be told its wait. Behind a file nobody knows: none was ever here.
+  const long = await ada.slow({ steps: 2000, ms: 30 }); await ada.runs(long.id);
+  const first = (await ben.order(order(file))).id;
+  const next = await cat.slow({ steps: 2 });
+  const told = async () => [(await ben.run(first)).estimateMs, (await cat.run(next.id)).estimateMs, (await cat.get('/status')).data.server.estimateMs];
+  const before = await told(); assert.ok(before[0] > 0 && before[1] === null && before[2] === null, JSON.stringify(before));
+  // Ten million rows with nine features and a target in ten seconds: ten million numbers a second. Without them it would guess a million.
+  await server.in(`const add = db.prepare("INSERT INTO ml_runs (id, owner, model, params, seed, lane, kind, rows, columns, parts, passes, status, queuedAt, startedAt, finishedAt, ms, bytes, createdAt, endsAt) VALUES (?, 'k:x', 'pca', '{}', 1, 'server', 'file', 10000000, 9, 160, 1, 'done', 1, 1, ?, 10000, 0, 1, 9e12)");
+    for (let i = 0; i < 6; i++) add.run('f'.repeat(21) + i, Date.now() - 60000 * i); return true`);
+  server = await again(server, people);
+  const ms = await server.in(`return lanes.server.rest({ id: 'x', model: 'pca', kind: 'file', ops: 0, ms: 0, pass: 0, part: 0, passes: 1, parts: 160, rows: 10000000, columns: 9 })`);
+  assert.ok(ms > 8000 && ms < 14_000, `${ms} ms for a file that took 10 s before`);
+  await until('everybody hears a wait', async () => (await told()).every((wait) => wait > 0));
+  await server.stop();
+});
+
 test('a run at work on the card whose page is not back: somebody else goes first, and it keeps its turn', async () => {
   const env = { ML_PIECE_FIRST_MS: '700', ML_PIECE_LATE_MS: '1500', ML_AWAY_MS: '700', ML_GPU_POLL_MS: '5000' }, people = [browser(), browser()], [ada, ben] = people, file = madeFile({ rows: 40_000 });
   let server = await second({ env }), pc = worker(undefined, undefined, server.base); for (const me of people) me.base = server.base;
@@ -88,4 +107,21 @@ test('a run at work on the card whose page is not back: somebody else goes first
   await until('it is asked for its pieces again', async () => (await ada.run(one)).status === 'feeding');
   again2.stop(); back.stop();
   await server.stop();
+});
+
+test('the PC goes away: the time of what is lost does not count, or everybody behind would hear a far too long wait', async () => {
+  const ada = browser(), pc = worker(), file = madeFile({ rows: 40_000 }); await pc.beat();
+  const { id } = await ada.order(order(file, {}, { where: 'gpu' })), f = feeder(ada, id, file);
+  await until('it can begin', async () => (await pc.get('/ml-next')).data?.runId === id);
+  await pc.get(`/ml-job/${id}`);
+  const piece = (part) => until('a piece', async () => (await pc.get(`/ml-piece/${id}/0/${part}`)).http === 200);
+  await piece(0); await pc.post('/ml-keep', { runId: id, at: [0, 1], keep: { w: [1] } });
+  for (const part of [1, 2, 3]) await piece(part);
+  await sleep(1500);
+  const was = (await ada.run(id)).ms; assert.ok(was > 1500, `${was}`);
+  await pc.post('/ml-failed', { runId: id, code: 'CLOSED' });
+  const run = await ada.run(id);
+  same([run.status === 'queued' || run.status === 'feeding', run.feed.part], [true, 1]);
+  assert.ok(run.ms < was / 2, `${run.ms} of ${was} ms, one piece of four is still there`);
+  f.stop(); await ada.del(`/runs/${id}`);
 });
