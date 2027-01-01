@@ -41,3 +41,6 @@ jobs:
       - name: Where the rooms were
         if: always()
         run: systemctl show sidjudge.slice -p AllowedCPUs -p EffectiveCPUs
+      - name: What the door and the rooms said
+        if: always()
+        run: sudo journalctl --no-pager -o cat -u 'sid-judge*' | sed -E 's/@[0-9][^ ]*//; s/[0-9]+/N/g' | sort | uniq -c | sort -rn | head -30
