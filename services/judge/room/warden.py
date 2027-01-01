@@ -366,7 +366,7 @@ class Program:
         self.peak = self.top = 0
         self.first_cpu = box.cpu()
         self.lap(job)
-        box.order(b'run %d %d %d %d %d %d\n' % (slot, uid, int(job['processes']), int(job.get('fileBytes', 64 << 20)), len(job['argv']), len(block)) + block)
+        box.order(b'run %d %d %d %d %d %d %d\n' % (slot, uid, int(job['processes']), int(job.get('fileBytes', 64 << 20)), int(job['stack']) << 20, len(job['argv']), len(block)) + block)
 
     def lap(self, limits):
         self.cpu0, self.at0, self.peak, self.out = self.box.cpu(), time.monotonic(), 0, 0
