@@ -36,7 +36,7 @@ import { program } from "../../services/care/work/programs.js";
 import { mayReadFile, signFileLink } from "../../services/auth/vault.js";
 import { listFor } from "../../services/auth/vaultOnly.js";
 import { probeClip } from "../../services/ffmpeg/probe.js";
-import { inTurn } from "../../services/ffmpeg/turn.js";
+import { endWhenStuck, inTurn } from "../../services/ffmpeg/turn.js";
 import { forgetOrder, place } from "../../services/queues/keys.js";
 import { ipHash } from "../../services/swarm/workspace.js";
 
@@ -360,13 +360,14 @@ function croppedSize(info, aspect, custom) {
 
 function ffmpegRun(args, label, room) {
   return new Promise((resolve, reject) => {
-    const proc = program("ffmpeg", args, { stdio: ["ignore", "ignore", "pipe"] });
+    const proc = program("ffmpeg", args, { stdio: ["ignore", "ignore", "pipe"] }), is = endWhenStuck(proc);
     room.watch(proc);
     let err = "";
     proc.stderr.on("data", (d) => { err += d.toString(); });
     proc.on("error", (e) => reject(new Error(`${label} spawn failed: ${e.message}`)));
     proc.on("close", (code) => {
       if (room.low) return reject(room.low);
+      if (is.stuck) return reject(is.stuck);
       if (code !== 0) return reject(new Error(`${label} exit ${code}: ${err.slice(-400)}`));
       resolve();
     });
