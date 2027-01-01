@@ -122,7 +122,7 @@ export function startJudge({ rooms, languages, slots: many = PRESS.slots, exitMs
       if (err instanceof Stopped && at.why === 'visitor') {
         done(stoppedResult(run, at.tests, at.total), { cpuMs });
       } else if (err instanceof Stopped) store.giveBack(id, name, { free: true, cpuMs });
-      else if (err instanceof Refused) over({ status: 'failed', code: 'INPUT', result: { code: 'INPUT', message: err.message }, cpuMs });
+      else if (err instanceof Refused) over({ status: 'failed', code: err.code, ...(err.code === 'INPUT' && { result: { code: err.code, message: err.message } }), cpuMs });
       else {
         logger.error('[judge] a press broke', err instanceof Broken ? `${err.message} ${String(err.detail ?? '').slice(0, 300)}` : err.stack);
         broke += 1;
@@ -202,7 +202,7 @@ export function startJudge({ rooms, languages, slots: many = PRESS.slots, exitMs
         const { fine, missing, state } = await lookedAt();
         fit = fine;
         why = state.why ?? (missing.length ? 'The place where programs run is not ready.' : null);
-        if (!fit) logger.error(`[judge] no room, nothing runs: ${missing.map((m) => `${m.wall} ${String(m.detail ?? '').slice(0, 300)}`).join(', ') || state.why}`);
+        if (!fit) logger.error(`[judge] no room, nothing runs: ${missing.map((m) => `${m.wall} ${String(m.detail ?? m.why ?? '').slice(0, 300)}`).join(', ') || state.why}`);
         broke = 0;
       } catch (err) { fit = false; why = 'The place where programs run is not ready.'; logger.error('[judge] the room could not be checked', err.code ?? err.message); }
       clearTimeout(again);

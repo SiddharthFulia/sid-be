@@ -12,8 +12,8 @@ import { Budget, short } from './short.js';
 
 /** Our trouble. It is tried again, and never counts against the program. `detail` is what the room says about it, for our log only. */
 export class Broken extends Error { constructor(message, detail) { super(message); this.name = 'Broken'; this.detail = detail; } }
-/** The order itself can't be done. The message is for whoever sent it. */
-export class Refused extends Error { constructor(message) { super(message); this.name = 'Refused'; } }
+/** The order itself can't be done. INPUT: the message is for whoever sent it. QUESTION: it was meant for another version of the question. */
+export class Refused extends Error { constructor(message, code = 'INPUT') { super(message); Object.assign(this, { name: 'Refused', code }); } }
 export class Stopped extends Error { constructor() { super('stopped'); this.name = 'Stopped'; } }
 
 const VERDICTS = { wrong: 'wrong', slow: 'time', memory: 'memory', error: 'error', loud: 'output' };
@@ -68,7 +68,7 @@ function mailbox(maker, order, spent) {
   const fail = (err) => { trouble ??= err; for (const w of waiting.values()) { clearTimeout(w.timer); w.no(err); } waiting.clear(); };
   const hear = (m) => {
     if (m.t === 'spent') return spent(m.ms);
-    if (m.t === 'refused') return fail(new Refused(m.text));
+    if (m.t === 'refused') return fail(new Refused(m.text, m.code));
     if (m.t === 'trouble') return fail(new MakerError(m.text));
     const w = waiting.get(m.t);
     if (!w) { here.set(m.t, [...(here.get(m.t) ?? []), m]); return undefined; }
