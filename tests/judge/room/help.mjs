@@ -1,0 +1,46 @@
+// What the tests of the room share. They need the room itself (scripts/judge-setup.sh install) and a Linux: elsewhere they are skipped.
+// Where the room has to be there (JUDGE_TEST_MUST=1, as on GitHub) nothing is skipped: without a room every test is red.
+import { execFileSync } from 'node:child_process'
+import { readFileSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { open, state } from '../../../services/judge/room.js'
+
+export const there = state()
+export const skip = there.ok || process.env.JUDGE_TEST_MUST ? false : there.why
+export const wait = (ms) => new Promise((yes) => setTimeout(yes, ms))
+
+/** One program from its text to its end. */
+export async function run({ lang = 'python', version, code, files = {}, input = '', memory = 256, cpuMs = 5000, wallMs = 15000, outputBytes = 1 << 20, again = 0, signal }) {
+  const { LANGUAGES } = await import('../../../services/judge/languages.js')
+  const room = await open({ lang, version, files: { [LANGUAGES.find((l) => l.id === lang).file]: code, ...files }, signal })
+  try {
+    const made = await room.compile()
+    if (!made.ok) return { made, how: null, out: '', room }
+    const ends = []
+    for (let i = 0; i <= again; i++) ends.push(await once(room, { input, memory, cpuMs, wallMs, outputBytes }))
+    return { made, ...ends[0], ends, ready: room.ready }
+  } finally { await room.close() }
+}
+
+/** One more run in an open room. */
+export async function once(room, { input = '', memory = 256, cpuMs = 5000, wallMs = 15000, outputBytes = 1 << 20 } = {}) {
+  const parts = []
+  const proc = room.start({ memory, cpuMs, wallMs, outputBytes, onOut: (b) => parts.push(Buffer.from(b)) })
+  proc.write(input); proc.end()
+  const how = await proc.done
+  return { how, out: Buffer.concat(parts).toString('utf8') }
+}
+
+/** Processes of rooms on this computer: everything in the group that systemd keeps for them, whatever it calls itself, and what looks like one elsewhere. */
+export function left() {
+  const all = []
+  const look = (dir) => {
+    let names; try { names = readdirSync(dir, { withFileTypes: true }) } catch { return }
+    for (const pid of readFileSync(join(dir, 'cgroup.procs'), 'utf8').split('\n').filter(Boolean)) all.push(`${pid} in ${dir}`)
+    for (const d of names) if (d.isDirectory()) look(join(dir, d.name))
+  }
+  const uid = process.getuid()
+  for (const dir of ['/sys/fs/cgroup/sidjudge.slice', `/sys/fs/cgroup/user.slice/user-${uid}.slice/user@${uid}.service/sidjudge.slice`]) try { look(dir) } catch (e) { if (e.code !== 'ENOENT' && e.code !== 'ENODEV') all.push(e.message) }      // gone while it was read
+  try { return [...all, ...execFileSync('ps', ['-eo', 'pid=,args='], { encoding: 'utf8' }).split('\n').filter((l) => /gvisor\/runsc|runsc-sandbox|runsc-gofer|gvisor_sentry|bin\/warden\.py|bwrap --unshare/.test(l))] } catch { return ['ps does not work'] }
+}
+export async function empty(ms = 4000) { const until = Date.now() + ms; while (left().length && Date.now() < until) await wait(50); return left() }
