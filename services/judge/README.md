@@ -117,8 +117,8 @@ Stops it. The stream ends with `done`, `verdict: 'stopped'`.
   and the API isn't late. With one, the room of the next press is opened while the one before still runs.
   Until then it only waits, and it gives way to somebody who stands before it by now.
   The judge and everything it starts have the lowest priority.
-- **What the compiler made** for a Run can start again for the Submit of the same program (`built.js`, `JUDGE_KEEP_BUILT=1`, off
-  until then). Only for the same visitor, 20 minutes, 64 MB together, in the memory of the judge and nowhere else. `compileMs` is
+- **What the compiler made** for a Run can start again for the Submit of the same program (`built.js`, `JUDGE_KEEP_BUILT=0`
+  turns it off). Only for the same visitor, 20 minutes, 64 MB together, in the memory of the judge and nowhere else. `compileMs` is
   `null` then. Whoever deletes what they have here deletes that too.
 - **The judge ends at any time.** What was at work comes again with its old place, at most three times. So does a press whose end
   could not be written down, because the file was out of reach for a while. On a deploy it gets
