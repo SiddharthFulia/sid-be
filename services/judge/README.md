@@ -55,8 +55,10 @@ presses like this one took until now.
 | `failed` | T999 | `{ code, message }`, our trouble or an input that doesn't fit: `BROKEN`, `WAITED`, `LEFT`, `AWAY`, `INPUT` |
 | `saved` | none | `{ id }` in the history of the visitor, `null` when it couldn't be kept |
 
-T is the turn. `again: true`, at either of them: it was cut off and begins anew, so forget the tests told so far. `?after=<id>` gives only what is newer, without it everything comes again. The stream ends after `saved`, or
-after `done` or `failed` when nothing goes into the history. Results are kept for an hour.
+T is the turn. `again: true`, at either of them: it was cut off and begins anew, so forget the tests told so far. `?after=<id>`
+gives only what is newer, without it everything comes again. Of a run that is over only its end is told, because `done` has all
+tests in it. The stream ends after `saved`, or after `done` or `failed` when nothing goes into the history. Results are kept
+for an hour, and less when very many come.
 
 ### `DELETE /api/judge/runs/:id`
 
@@ -65,17 +67,22 @@ Stops it. The stream ends with `done`, `verdict: 'stopped'`.
 ## The result
 
     { kind: 'run' | 'submit' | 'program', slug, lang, version, verdict, passed, total, ms, memory, compileMs, took, stopped,
-      same?, error?, line?,
+      same?, error?, line?, why?, ours?, short?,
       tests: [{ name, group: 'sample' | 'hidden' | 'own', status, ms, memory, limit,
-                got?, want?, gotCut?, wantCut?, output?, changed?, breaks?, fault? }] }
+                got?, want?, gotCut?, wantCut?, output?, stderr?, changed?, breaks?, fault?, short? }] }
 
 - `verdict`: `accepted` `wrong` `time` `memory` `error` `compile` `output` `stopped`, and `unknown` when nobody can say what is right.
 - `status`: `right` `wrong` `slow` `memory` `error` `loud` `skipped` `unknown`.
 - `ms` is the time of the solution itself, without starting, reading and comparing. Of a whole program it is the processor's
   time of all of it, the start of its language too. `memory` is in bytes.
 - `got` and `want` are values. What is longer than 2,000 letters comes as `gotCut`, `wantCut`: `{ text, long }`.
+- **A result is small by rule** (`short.js`): what all tests printed and answered has 64 KB together, as JSON. The first test
+  that isn't right has up to 16 KB of it, each other one 3 KB. What is no letter is one sign. A test that lost something says
+  `short: true`.
+- `why` of a program that doesn't compile: `time` `memory` `output`, when that ended the compiler.
 - `fault`: `{ fault, text?, line?, code?, signal? }`. `fault` is `deep` `memory` `error` `unread` `missing` `loud` from the program,
-  or `slow`, `idle` (it waited), `ended` (it went away in the middle), `whole` (all tests together took too long).
+  or `slow`, `idle` (it had its input and did nothing for two seconds), `ended` (it went away in the middle), `whole` (all tests together took too long).
+- A test that is less than half over its time is done a second time, and the better time counts.
 - A submit ends with the first test that is too slow, too large, too loud or has no answer. The rest is `skipped`.
 
 ## How it is built
@@ -92,9 +99,17 @@ Stops it. The stream ends with `done`, `verdict: 'stopped'`.
 - **What is true stands in `data/judge/judge.db`**, which both processes open: who waits, who works on what, and the results of
   the last hour. A message in RabbitMQ (`code_runs`) carries only the id and wakes the judge. A short way between the two
   processes (`wire.js`) carries what is live. Either may be away: then it takes a second longer and nothing is lost.
-- **Fair:** first one press of everybody, then the second one of everybody (`order.js`). Somebody who waits for two minutes
-  isn't overtaken by new people any more.
-- **Two slots.** The second one is used only while there is memory, nothing else needs the processor, and the API isn't late.
+- **Fair:** first one press of everybody, then the second one of everybody (`order.js`). In the same round a quick one goes
+  before a slow one that came up to eight times the difference earlier, so a place can also go back by one. Somebody who waits
+  for two minutes isn't overtaken by new people any more. One address never has two turns in a row while somebody else waits.
+- **The API only passes bytes on.** The judge makes the text of every event and every result once, and the API neither reads
+  nor builds it again. The same program with the same tests gets the same row of the file. The judge deletes what is old, in
+  steps of some ms. Between two requests of this section everybody else has their turn.
+- **What it costs:** the time of the processor, or a tenth of the time it had the slot when that is more. A program
+  that does nothing for two seconds is ended, and its press with it.
+- **One press at a time** on two or three cores, two from four cores on (`JUDGE_SLOTS`). Two at once on two cores are both ready
+  later, and the times they show jump. A second slot is used only while there is memory, nothing else needs the processor,
+  and the API isn't late. With one, the room of the next press is opened while the one before still runs.
   The judge and everything it starts have the lowest priority.
 - **The judge ends at any time.** What was at work comes again with its old place, at most three times. On a deploy it gets
   eight seconds to finish.

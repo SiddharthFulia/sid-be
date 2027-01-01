@@ -12,6 +12,7 @@ process.env.JUDGE_START_MS ??= '12000';
 const { DATA_DIR, PRESS } = await import('../../services/judge/config.js');
 const { Maker } = await import('../../services/judge/maker.js');
 const { Broken, Refused, Stopped, press } = await import('../../services/judge/press.js');
+const { Budget, finished, short } = await import('../../services/judge/short.js');
 const rooms = await import('./room.mjs');
 const code = await import('./code.mjs');
 
@@ -71,6 +72,36 @@ test('a right answer that comes after the limit is too slow, and a submit ends t
   assert.ok(result.tests.slice(1).every((t) => t.status === 'skipped'));
 });
 
+test('a test that is only a little too slow gets a second try, and the better time counts', async () => {
+  // The first process takes 2.3 s, and the second one doesn't: it finds a sign of the first.
+  const sign = path.join(DATA_DIR, 'second-try'), once = code.GOOD.replace('{', `{ const fs = require('fs'); if (!fs.existsSync(${JSON.stringify(sign)})) { fs.writeFileSync(${JSON.stringify(sign)}, ''); for (const end = Date.now() + 2300; Date.now() < end;); }`);
+  const { result, events } = await go({ kind: 'run', code: once, only: ['Only the 0', 'Only the 1'] });
+  assert.ok(fs.existsSync(sign));
+  assert.deepEqual([result.verdict, ...statuses({ result })], ['accepted', 'right', 'right'], JSON.stringify(result.tests));
+  assert.equal(events.length, 3, 'nobody hears of the first try');
+});
+
+test('however much a program prints, its result stays small', async () => {
+  const zeros = "process.stdout.write('\\0'.repeat(60000)); process.stderr.write('\\0'.repeat(5000))";
+  const { result } = await go({ kind: 'program', slug: undefined, code: zeros, tests: Array(3).fill({ input: '' }), time: 9000, memory: 64 });
+  const bytes = (v) => Buffer.byteLength(JSON.stringify(v)), { first, other, all, most } = PRESS.result;
+  assert.ok(result.tests[0].output.length > 3000 && bytes(result.tests[0]) < first + 3000 && result.tests.slice(1).every((t) => t.output.length > 500 && bytes(t) < other + 3000), result.tests.map(bytes).join());
+  // However many tests, and whatever a program says about itself.
+  const evil = '\0'.repeat(60_000), test = (status) => ({ name: 'a', group: 'own', status, ms: 1, memory: 1, limit: 1, output: evil, stderr: evil, got: 'g'.repeat(1900), want: 'w'.repeat(1900), changed: evil, fault: { fault: evil, text: evil, line: 3 } });
+  for (const list of [Array(40).fill('wrong'), [...Array(39).fill('right'), 'wrong']]) {
+    const budget = new Budget(), tests = list.map((s) => budget.take(test(s))), worst = tests[list.indexOf('wrong')];
+    assert.ok(bytes(tests) < all + 40 * 600, `${bytes(tests)}`);
+    assert.ok(worst.output.length > 3000 && worst.got && worst.fault.text, 'the first wrong one always has room');
+    assert.ok(tests.every((t) => t.name && t.status && (t.output || t.short)));
+    assert.ok(finished({ verdict: 'wrong', tests }).length < most);
+  }
+  assert.ok(finished({ verdict: 'wrong', error: evil, tests: Array(300).fill({ ...test('wrong'), output: evil.slice(0, 3000), stderr: '' }) }).length < 1.5 * most, 'also when somebody forgot the limits');
+  for (const text of ['', 'grüße', '\0'.repeat(500), 'a\ud83d\ude00'.repeat(200), '"'.repeat(900)]) {
+    const is = short(text, 600);
+    assert.ok(Buffer.byteLength(JSON.stringify(is)) <= 606 && !is.includes('\0') && is.isWellFormed() && (is === text || is.endsWith('…')));
+  }
+});
+
 test('a program that ends by itself in the middle', async () => {
   const { result } = await go({ kind: 'run', code: code.untilMany("process.stderr.write('I am going\\n'); process.exit(7)"), only: undefined, own: [{ [ARG]: MANY }, { [ARG]: [1] }] });
   const [bad, good] = result.tests.slice(-2);
@@ -94,7 +125,7 @@ test('a program that prints for ever', async () => {
   const from = Date.now(), { result } = await go({ code: code.LOUD });
   assert.equal(result.verdict, 'output');
   assert.equal(result.tests[0].status, 'loud');
-  assert.ok((result.tests[0].output?.length ?? 0) < 5000);
+  assert.ok(result.tests[0].output.length <= PRESS.result.first);
   assert.ok(Date.now() - from < 12_000);
 });
 
@@ -152,7 +183,7 @@ test('our own work for inputs of somebody has an end, and counts as their time',
   const said = [], heavy = { begin: (o, hear, fail) => theirs.begin(o, (m) => { if (m.t === 'spent') said.push(m.ms); hear(m.t === 'spent' ? { ...m, ms: 1000 } : m); }, fail), send: (m) => theirs.send(m), out: (b) => theirs.out(b), end: () => theirs.end(), drop: () => theirs.drop() };
   const { result, cpuMs } = await go(order, undefined, heavy);
   assert.equal(result.verdict, 'accepted');
-  assert.ok(said.length === 8 && said.every((ms) => ms >= 0), 'four to check, four to answer');
+  assert.ok(said.length >= 8 && said.every((ms) => ms >= 0), 'four to check, four to answer');
   assert.ok(cpuMs > 8000);
 });
 
@@ -160,6 +191,14 @@ test('when our part of a test takes long, nobody is too slow for that', async ()
   const late = { begin: (o, hear, fail) => theirs.begin(o, (m) => { if (m.t === 'input' && m.n === 1) setTimeout(() => hear(m), 6000); else hear(m); }, fail), send: (m) => theirs.send(m), out: (b) => theirs.out(b), end: () => theirs.end(), drop: () => theirs.drop() };
   const { result } = await go({ kind: 'run', code: code.GOOD, only: ['Only the 0', 'Only the 1'] }, undefined, late);
   assert.deepEqual(statuses({ result }), ['right', 'right']);
+});
+
+test('a program that does nothing is ended soon, and the slot it had counts', async () => {
+  const { result, cpuMs } = await go({ kind: 'run', code: code.straw(30_000, 'asleep'), only: ['Only the 0', 'Only the 1', 'Sample 1'] });
+  assert.deepEqual(result.tests.map((t) => [t.status, t.fault?.fault]), [['slow', 'idle'], ['skipped', undefined], ['skipped', undefined]]);
+  assert.equal(result.tests[0].fault.text, 'Your program waited for 2 seconds without doing anything.');
+  assert.ok(result.took < 10_000 && cpuMs >= PRESS.idle.ms * PRESS.clock, `${cpuMs} of ${result.took}`);
+  assert.equal((await go({ kind: 'run', code: code.straw(4000), only: ['Only the 0'] })).result.verdict, 'accepted', 'one that works may take its time');
 });
 
 test('a whole program with inputs of its own', async () => {
