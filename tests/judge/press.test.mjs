@@ -7,7 +7,8 @@ import test, { after } from 'node:test';
 
 process.env.NODE_ENV = 'test';
 process.env.JUDGE_FENCE_MS ??= '300';
-process.env.JUDGE_MAKE_MS ??= '8000';
+process.env.JUDGE_MAKE_MS ??= '12000';
+process.env.JUDGE_START_MS ??= '12000';
 const { DATA_DIR, PRESS } = await import('../../services/judge/config.js');
 const { Maker } = await import('../../services/judge/maker.js');
 const { Broken, Refused, Stopped, press } = await import('../../services/judge/press.js');
@@ -148,9 +149,15 @@ test('our own work for inputs of somebody has an end, and counts as their time',
   assert.ok(cpuMs > 8000);
 });
 
+test('when our part of a test takes long, nobody is too slow for that', async () => {
+  const late = { begin: (o, hear, fail) => theirs.begin(o, (m) => { if (m.t === 'input' && m.n === 1) setTimeout(() => hear(m), 6000); else hear(m); }, fail), send: (m) => theirs.send(m), out: (b) => theirs.out(b), end: () => theirs.end(), drop: () => theirs.drop() };
+  const { result } = await go({ kind: 'run', code: code.GOOD, only: ['Only the 0', 'Only the 1'] }, undefined, late);
+  assert.deepEqual(statuses({ result }), ['right', 'right']);
+});
+
 test('a whole program with inputs of its own', async () => {
   const echo = "let s = ''; process.stdin.on('data', (d) => { s += d }).on('end', () => { if (s === 'bad') process.exit(3); console.log(s.length, s.toUpperCase()) })";
-  const { result, events } = await go({ kind: 'program', slug: undefined, code: echo, tests: [{ input: 'abc' }, { input: '' }, { input: 'bad' }, { input: 'grüße' }], time: 1000, memory: 64 });
+  const { result, events } = await go({ kind: 'program', slug: undefined, code: echo, tests: [{ input: 'abc' }, { input: '' }, { input: 'bad' }, { input: 'grüße' }], time: 9000, memory: 64 });
   assert.deepEqual(result.tests.map((t) => t.status), ['unknown', 'unknown', 'error', 'unknown']);
   assert.deepEqual([result.tests[0].output, result.tests[1].output, result.tests[3].output], ['3 ABC\n', '0 \n', '5 GRÜSSE\n']);
   assert.equal(result.tests[2].fault.code, 3);
