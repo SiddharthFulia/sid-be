@@ -97,6 +97,27 @@ test('all: one order, the programs tick off one by one, and what is switched off
   assert.equal(logs[0].job.end, 'done');
 });
 
+test('this server ends: every open job says what is known, and nothing new begins', async () => {
+  const { pc, logs, press, say } = made();
+  say(A);
+  const waits = pc.orders({ ...A, after: 0 });
+  press('stop', 'learning');
+  const [order] = await waits;
+  press('stop', 'sound');                                // nobody asks at the moment, so this one is still here
+  const died = (log) => log.lines.findLast((l) => l.died).died;
+  const before = logs.map(died);                         // what the next server finds when this one is ended by force
+  pc.close();
+  assert.deepEqual(logs.map((l) => [l.job.end, l.job.code]), [['failed', 'RESTARTED'], ['failed', 'RESTARTED']]);
+  assert.match(logs[0].job.say, /after the order had gone out.*never heard how it ended/);
+  assert.match(logs[1].job.say, /before the order went out.*nothing was done.*press again/);
+  assert.deepEqual(before, logs.map((l) => l.job.say), 'by force it says the same');
+  assert.deepEqual(await pc.orders({ ...A, after: order.n }), [], 'and what it says is not done does not go out any more');
+  say(A, { log: [{ n: order.n, step: 'done' }] });
+  assert.equal(logs[0].job.end, 'failed', 'a word that comes too late changes nothing');
+  assert.throws(() => press('start', 'sound'), refused(503, 'RESTARTING'));
+  assert.equal(logs.length, 2);
+});
+
 test('nobody fetches it: nothing was done, and the log says so', () => {
   const { logs, press, say } = made();
   say(A);
