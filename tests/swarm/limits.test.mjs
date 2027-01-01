@@ -16,7 +16,7 @@ const runs = await import(new URL('runs.js', S));
 const documents = await import(new URL('documents.js', S));
 const memory = await import(new URL('memory.js', S));
 const { db } = await import(new URL('schema.js', S));
-test.after(async () => { await (await import('../../services/database/threads.js')).looking.end(); process.chdir(os.tmpdir()); db.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+test.after(async () => { await (await import('../../services/database/threads.js')).looking.end(); process.chdir(os.tmpdir()); db.close(); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
 
 test('every spelling of one IPv6 network counts as one address', () => {
   const same = ['2600:3c00::1', '2600:3c00:0:0:ffff::2', '2600:3c00:0:00ff:1:2:3:4', '2600:3C00::abcd:1:2'];
