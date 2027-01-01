@@ -112,6 +112,7 @@ db.exec(`
     count     INTEGER NOT NULL,
     expiresAt INTEGER NOT NULL
   );
+  CREATE INDEX IF NOT EXISTS idx_swarm_rate_expires ON swarm_rate(expiresAt);
 
   CREATE VIRTUAL TABLE IF NOT EXISTS swarm_memory_fts USING fts5(
     workspaceId, text, tokenize = 'porter unicode61');

@@ -157,7 +157,7 @@ export function startSwarm() {
       for (const runId of publish) publishRun(runId);
       channel().catch(() => {});       // after a reconnect, listen for replies again
       sweepRates();
-      if (Date.now() - prunedAt > 10 * 60_000) { prunedAt = Date.now(); pruneOld(); }
+      if (Date.now() - prunedAt > 10 * 60_000) { prunedAt = Date.now(); pruneOld().catch((err) => logger.warn(`[swarm] old traces: ${err.code ?? err.message}`)); }
       const old = Date.now() - 15 * 60_000;
       for (const [id, v] of liveText) if (v.at < old) liveText.delete(id);
     } catch (err) { logger.warn(`[swarm] sweep: ${err.message}`); }

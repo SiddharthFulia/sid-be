@@ -16,7 +16,7 @@ const runs = await import(new URL('runs.js', S));
 const documents = await import(new URL('documents.js', S));
 const memory = await import(new URL('memory.js', S));
 const { db } = await import(new URL('schema.js', S));
-test.after(() => { process.chdir(os.tmpdir()); db.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+test.after(async () => { await (await import('../../services/database/threads.js')).looking.end(); process.chdir(os.tmpdir()); db.close(); fs.rmSync(dir, { recursive: true, force: true }); });
 
 test('every spelling of one IPv6 network counts as one address', () => {
   const same = ['2600:3c00::1', '2600:3c00:0:0:ffff::2', '2600:3c00:0:00ff:1:2:3:4', '2600:3C00::abcd:1:2'];
@@ -74,18 +74,18 @@ test('a free place goes to whoever has the fewest at work, then to who waits lon
   for (const id of [...a, b, chat.run.runId, behind]) runs.finishRun(id, { status: 'done', content: 'ok' });
 });
 
-test('old traces go away, all of them; documents of real people stay', () => {
+test('old traces go away, all of them; documents of real people stay', async () => {
   const ids = Array.from({ length: 700 }, (_, i) => { const id = start('x', i % 5 ? { workspaceId: String(i % 5).repeat(40), ipHash: 'ip' } : who); runs.finishRun(id, { status: 'done', content: 'ok' }); return id; });
   const month = Date.now() - 31 * 86_400_000;
   db.prepare('UPDATE swarm_runs SET finishedAt = ?').run(month);
-  for (let i = 0; i < 4; i++) runs.pruneOld();
+  for (let i = 0; i < 16; i++) await runs.pruneOld();
   assert.equal(db.prepare('SELECT count(*) n FROM swarm_events').get().n, 0); assert.ok(runs.getRunRow(ids[0]));
 
   const make = (workspaceId) => { documents.createDocument({ workspaceId, title: 'T', content: 'kept words', by: 'person' }); memory.addMemory({ workspaceId, text: 'a note', source: 'person' }); };
   make('a'.repeat(40)); make(who.workspaceId);
   db.prepare('UPDATE swarm_documents SET updatedAt = 1').run(); db.prepare('UPDATE swarm_memories SET updatedAt = 1').run();
   make('b'.repeat(40));
-  assert.equal(runs.pruneOld().workspaces, 1);
+  assert.equal((await runs.pruneOld()).workspaces, 1);
   assert.equal(documents.searchDocuments('a'.repeat(40), 'words').length, 0);
   for (const w of [who.workspaceId, 'b'.repeat(40)]) { assert.equal(documents.searchDocuments(w, 'words').length, 1); assert.equal(memory.searchMemories(w, 'note').length, 1); }
   assert.equal(db.prepare('SELECT count(*) n FROM swarm_doc_fts').get().n, 2);

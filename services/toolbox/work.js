@@ -1,6 +1,7 @@
 // Saved work: what a visitor made in a tool, as JSON the page understands. The
 // server keeps it as text and never looks inside.
 
+import { setImmediate as breathe } from 'node:timers/promises';
 import { db } from './schema.js';
 import { LIMITS } from './config.js';
 import { EditorError, invalid, notFound } from '../editor/errors.js';
@@ -63,4 +64,10 @@ export function deleteWork({ ownerId }, id) {
   if (!db.prepare('DELETE FROM toolbox_work WHERE ownerId = ? AND workId = ?').run(ownerId, id).changes) throw notFound('That work');
 }
 export const deleteAllWork = ({ ownerId }) => db.prepare('DELETE FROM toolbox_work WHERE ownerId = ?').run(ownerId);
-export const sweepWork = (now) => db.prepare('DELETE FROM toolbox_work WHERE updatedAt < ?').run(now - LIMITS.workKeepDays * DAY).changes;
+/** A few at a time: each can have 256 KB, and everybody waits meanwhile. */
+export async function sweepWork(now) {
+  const some = db.prepare('DELETE FROM toolbox_work WHERE rowid IN (SELECT rowid FROM toolbox_work WHERE updatedAt < ? LIMIT 20)');
+  let n = 0;
+  for (let gone = -1; gone; n += gone) { gone = some.run(now - LIMITS.workKeepDays * DAY).changes; if (gone) await breathe(); }
+  return n;
+}
