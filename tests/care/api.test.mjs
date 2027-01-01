@@ -47,7 +47,7 @@ const events = async (id, after_ = '') => {
 let key;
 
 test('nothing of it without the login of the vault', async () => {
-  for (const [path, body] of [[''], ['/jobs'], ['/jobs/x/events'], ['/open', { password: 'the password' }], ['/home'], ['/jobs', { kind: 'clean', ids: ['pip-cache'] }]]) {
+  for (const [path, body] of [[''], ['/jobs'], ['/jobs/x/events'], ['/open', { password: 'the password' }], ['/home'], ['/judge'], ['/jobs', { kind: 'clean', ids: ['pip-cache'] }]]) {
     assert.equal((await call(path, { body, login: null })).status, 401, path);
   }
 });
@@ -262,6 +262,20 @@ test('a job that only listens to what was interrupted is still at work, and what
   assert.deepEqual([(await now()).end, (await call()).data.busy], [null, null]);
   write({ end: 'done', freedBytes: null, code: null, say: 'Everything runs again.' }, { step: 'item', id: 'late', state: 'done' });
   assert.deepEqual([(await now()).end, (await events(id)).lines.length], ['done', 3]);
+});
+
+test('the room for programs: not in every version, and then with its state and its tools', async () => {
+  const none = (await call('/judge')).data;
+  assert.deepEqual([none.supported, none.why, none.state, none.tools], [false, 'This version of the site has no room for programs yet.', null, []]);
+  const refused = await call('/jobs', { body: { kind: 'judge', ids: ['plan'] }, key });
+  assert.deepEqual([refused.status < 500, refused.message], [true, none.why]);
+  b.put(`${b.app}/scripts/judge-setup.sh`, "TOOLS='\ngcc15|small all|C and C++: GCC 15.2|640|ubuntu|see below|66\nx y|all|no|1|a|b|2\n'\n[[ $1 != state ]] || echo '{\"ready\":false,\"why\":null}'\n");
+  const { data } = await call('/judge');
+  assert.deepEqual([data.supported, data.root, data.state, data.busy], [true, true, { ready: false, why: null }, null]);
+  assert.deepEqual(data.tools, [{ id: 'gcc15', label: 'C and C++: GCC 15.2', sets: ['small', 'all'], bytes: 640 * 1_048_576, loadBytes: 66 * 1_048_576 }]);
+  assert.ok(data.disk.freeBytes > 0);
+  assert.equal((await call('/jobs', { body: { kind: 'judge', ids: ['plan'] } })).status, 403);
+  assert.equal((await call('/jobs', { body: { kind: 'judge', ids: ['clock'] }, key })).status, 400);
 });
 
 test('the stream of a job that says nothing more ends with its folder, and all of them with the process', async () => {
