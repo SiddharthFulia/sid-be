@@ -52,7 +52,8 @@ if (process.env.JUDGE_TEST_PART === 'visitor') {
   process.once('message', async (what) => { process.send(await visitor(what), () => process.exit(0)); });
 } else {
   // On the cores of the server there is one place, whatever this computer has.
-  const env = real ? { ...Object.fromEntries(['JUDGE_TEST_ROOM', 'JUDGE_SLOTS', 'JUDGE_FREE_MB', 'JUDGE_OTHERS_BUSY', 'JUDGE_API_LAG_MS', 'JUDGE_FENCE_MS', 'JUDGE_START_MS', 'JUDGE_BEAT_MS'].map((k) => [k, ''])), JUDGE_SLOTS: '1' } : {};
+  const held = { JUDGE_TEST_HELD: process.env.JUDGE_TEST_HELD || '40' };
+  const env = real ? { ...held, ...Object.fromEntries(['JUDGE_TEST_ROOM', 'JUDGE_SLOTS', 'JUDGE_FREE_MB', 'JUDGE_OTHERS_BUSY', 'JUDGE_API_LAG_MS', 'JUDGE_FENCE_MS', 'JUDGE_START_MS', 'JUDGE_BEAT_MS'].map((k) => [k, ''])), JUDGE_SLOTS: '1' } : held;
   for (const key of ['XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS', 'USER', 'LOGNAME']) if (real && process.env[key]) env[key] = process.env[key];
   const stack = await startStack({ env }), file = path.join(stack.cwd, 'data', 'judge'), at = (list, part) => [...list].sort((a, b) => a - b)[Math.min(list.length - 1, Math.floor(list.length * part))] ?? NaN;
   const pids = [stack.api.pid, stack.judge.pid], mb = () => fs.readdirSync(file).reduce((n, f) => n + (fs.statSync(path.join(file, f), { throwIfNoEntry: false })?.size ?? 0), 0) / 2 ** 20;
@@ -83,8 +84,10 @@ if (process.env.JUDGE_TEST_PART === 'visitor') {
   the rest of the site before: ${show(quiet)}
   the rest of the site then:   ${show(busy)} (${busy.length} asked)
   a small press from somewhere else has its result after ${at(other, 0.5)} ms in the middle, at most ${at(other, 1)} (${other.length} pressed)
+  slower than 25, 50, 100 and 200 ms: ${[25, 50, 100, 200].map((ms) => busy.filter((b) => b > ms).length).join(', ')}
   the processor: the API ${used[0].toFixed(1)} s, the judge ${used[1].toFixed(1)} s of ${SECONDS}
   the files of the judge: at most ${largest.toFixed(0)} MB`);
+    for (const [who, { log }] of [['the API', stack.api], ['the judge', stack.judge]]) { const lines = log.split('\n').filter((l) => l.startsWith('[held]')); console.log(`\nwhat held ${who} up for longer than ${held.JUDGE_TEST_HELD} ms: ${lines.length} lines, the longest\n${lines.sort((a, b) => parseFloat(/ ([\d.]+) ms/.exec(b)[1]) - parseFloat(/ ([\d.]+) ms/.exec(a)[1])).slice(0, 25).join('\n')}`); }
     if (/Error|broke|could not/i.test(stack.judge.log + stack.api.log.split('\n').filter((l) => /judge/.test(l)).join('\n'))) console.log(`what was said\n${stack.judge.log.slice(-1500)}`);
     await quit(stack.judge);
   } finally { await stack.close(); }
