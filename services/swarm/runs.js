@@ -2,6 +2,7 @@
 // the queue next. All of it is shared by the API and the consumer through SQLite.
 
 import { randomUUID } from 'crypto';
+import { look } from '../database/threads.js';
 import { db, assertStorage } from './schema.js';
 import { LIMITS, RUN } from './config.js';
 import { SwarmError, notFound } from './errors.js';
@@ -337,16 +338,20 @@ const sweepTx = db.transaction((now) => {
 export const sweepRuns = (now = Date.now()) => sweepTx.immediate(now);
 
 const DAY = 86_400_000;
-// Runs now and then. Traces are kept for 30 days; the answers stay in the chat.
+// Runs every ten minutes. A thread looks for what is old, and a few at a time go. Traces are kept for 30 days; the answers stay in the chat.
 // Notes and documents stay too, except in a workspace that never had a chat and
 // has not been touched for months: those are leftovers of scripts.
-const pruneTx = db.transaction((now) => {
-  const events = db.prepare(`DELETE FROM swarm_events WHERE runId IN (
-    SELECT runId FROM swarm_runs r WHERE finishedAt < ? AND EXISTS (SELECT 1 FROM swarm_events e WHERE e.runId = r.runId) LIMIT 300)`).run(now - 30 * DAY).changes;
-  const idle = db.prepare(`
-    SELECT workspaceId FROM (SELECT workspaceId, updatedAt FROM swarm_documents UNION ALL SELECT workspaceId, updatedAt FROM swarm_memories) w
-     GROUP BY workspaceId HAVING max(updatedAt) < ? AND NOT EXISTS (SELECT 1 FROM chat_conversations c WHERE c.workspaceId = w.workspaceId) LIMIT 20`)
-    .all(now - LIMITS.idleDays * DAY);
+const OLD = `SELECT runId FROM swarm_runs r WHERE finishedAt < ? AND EXISTS (SELECT 1 FROM swarm_events e WHERE e.runId = r.runId) LIMIT 50`;
+const IDLE = `
+  SELECT workspaceId FROM (SELECT workspaceId, updatedAt FROM swarm_documents UNION ALL SELECT workspaceId, updatedAt FROM swarm_memories) w
+   GROUP BY workspaceId HAVING max(updatedAt) < ? AND NOT EXISTS (SELECT 1 FROM chat_conversations c WHERE c.workspaceId = w.workspaceId) LIMIT 20`;
+const pruneTx = db.transaction((runs, workspaces, before) => {
+  let events = 0;
+  for (const { runId } of runs) events += db.prepare('DELETE FROM swarm_events WHERE runId = ?').run(runId).changes;
+  // Somebody may have come back to one while the thread was looking.
+  const back = db.prepare(`SELECT 1 FROM swarm_documents WHERE workspaceId = @id AND updatedAt >= @before UNION ALL SELECT 1 FROM swarm_memories WHERE workspaceId = @id AND updatedAt >= @before
+    UNION ALL SELECT 1 FROM chat_conversations WHERE workspaceId = @id LIMIT 1`);
+  const idle = workspaces.filter(({ workspaceId: id }) => !back.get({ id, before }));
   for (const { workspaceId } of idle) {
     for (const [table, fts] of [['swarm_documents', 'swarm_doc_fts'], ['swarm_memories', 'swarm_memory_fts']]) {
       db.prepare(`DELETE FROM ${fts} WHERE rowid IN (SELECT id FROM ${table} WHERE workspaceId = ?)`).run(workspaceId);
@@ -355,4 +360,7 @@ const pruneTx = db.transaction((now) => {
   }
   return { events, workspaces: idle.length };
 });
-export const pruneOld = (now = Date.now()) => pruneTx.immediate(now);
+export async function pruneOld(now = Date.now()) {
+  const before = now - LIMITS.idleDays * DAY, [runs, workspaces] = await look([OLD, [now - 30 * DAY]], [IDLE, [before]]);
+  return pruneTx.immediate(runs, workspaces, before);
+}

@@ -8,10 +8,11 @@
 // each other during midnight).
 
 import fs from 'fs';
+import { setImmediate as breathe } from 'node:timers/promises';
 import logger from '../helpers/logger.js';
 import { listExpiredJobs, deleteJob } from '../services/ytdl/store.js';
 
-function run() {
+async function run() {
   try {
     const expired = listExpiredJobs(48);
     let unlinked = 0;
@@ -20,6 +21,7 @@ function run() {
         try { fs.unlinkSync(row.filePath); unlinked++; } catch {}
       }
       deleteJob(row.id);
+      await breathe();          // others are answered between two of them
     }
     logger.info(`yt_jobs sweep: rows=${expired.length}, files=${unlinked}`);
   } catch (err) {

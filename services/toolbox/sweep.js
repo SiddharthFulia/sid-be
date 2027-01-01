@@ -27,7 +27,7 @@ async function orphans(now) {
 
 /** Everything that has outlived its time. Returns what was removed. */
 export async function sweep(now = Date.now()) {
-  const done = { work: sweepWork(now), uploads: 0, jobs: 0, folders: 0 };
+  const done = { work: await sweepWork(now), uploads: 0, jobs: 0, folders: 0 };
   const drop = async (rows) => { for (const id of rows) await dropJob(id); return rows.length; };
   done.uploads = await drop(db.prepare("SELECT jobId FROM toolbox_jobs WHERE status = 'uploading' AND aliveUntil < ?").pluck().all(now));
   done.jobs = await drop(db.prepare('SELECT jobId FROM toolbox_jobs WHERE finishedAt < ?').pluck().all(now - LIMITS.resultHours * HOUR));
