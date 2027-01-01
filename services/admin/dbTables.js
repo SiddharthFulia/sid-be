@@ -6,6 +6,7 @@
 import { asAnswer } from '../../helpers/asBytes.js';
 import logger from '../../helpers/logger.js';
 import { readonly } from '../database/readonly.js';
+import * as algo from '../algo/forOwner.js';
 import { HIDDEN_COLUMNS } from './dbContextConstants.js';
 
 // ── Schema cache ────────────────────────────────────────────────
@@ -24,9 +25,15 @@ const SAMPLED = new Set(['chess_puzzles', 'city_places', 'lab_copies']);
 // way to name a table without writing its name, so looking for the text is enough.
 // The tables of the machine learning section hold the names and settings visitors gave their
 // work. What the owner may know of them is counted in services/ml/owner.js.
-const HIDDEN = ['player_secrets', 'player_sessions', 'ml_datasets', 'ml_runs', 'ml_models', 'ml_room', 'ml_gone'];
+const HIDDEN = ['player_secrets', 'player_sessions', 'ml_datasets', 'ml_runs', 'ml_models', 'ml_room', 'ml_gone', ...algo.HIDDEN];
 export const HIDDEN_RE = new RegExp(HIDDEN.join('|'), 'i');
-export const HIDDEN_REASON = 'The logins of players can\'t be looked at here.';
+const HIDDEN_REASON = 'The logins of players can\'t be looked at here.', ALGO_RE = new RegExp(algo.HIDDEN.join('|'), 'i');
+export const hiddenReason = (sql) => (ALGO_RE.test(sql) ? algo.REASON : HIDDEN_REASON);
+
+// The algorithms section has a file of its own. Without it everything else is there as always.
+function withAlgo(ro) {
+  try { return algo.attach(ro) ? Object.keys(algo.VIEWS) : []; } catch (e) { logger.warn(`dbExplorer: the tables of the algorithms section are missing: ${e.code ?? e.message}`); return []; }
+}
 
 // Counting millions of lines takes a second or two. The accounts of the players keep
 // count themselves.
@@ -35,6 +42,7 @@ function countRows(ro, name) {
   if (Object.hasOwn(COUNTED, name)) {
     try { return Number(ro.prepare(`SELECT ${COUNTED[name]} AS n FROM player_totals WHERE id = 1`).get().n); } catch { /* no counter, so it has to be counted */ }
   }
+  if (Object.hasOwn(algo.COUNTED, name)) return Number(ro.prepare(`SELECT ${algo.COUNTED[name]} AS n FROM algo_totals`).get().n);
   return Number(ro.prepare(`SELECT COUNT(*) AS n FROM ${quoteIdent(name)}`).get()?.n || 0);
 }
 
@@ -48,7 +56,7 @@ function buildSchema() {
     `SELECT name FROM sqlite_master
        WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '%\\_fts%' ESCAPE '\\'
        ORDER BY name ASC`,
-  ).all().filter((t) => !HIDDEN.includes(t.name.toLowerCase()));
+  ).all().filter((t) => !HIDDEN.includes(t.name.toLowerCase())).concat(withAlgo(ro).map((name) => ({ name }))).sort((a, b) => (a.name < b.name ? -1 : 1));
 
   const tables = [];
   for (const t of rawTables) {
@@ -172,7 +180,7 @@ export function browseTable(name, { limit = 50, offset = 0, orderBy = '', order 
 // us nothing). There is no time limit in here: who asks ends the thread.
 export function runSelect(sql) {
   if (HIDDEN_RE.test(String(sql))) {
-    const err = new Error(HIDDEN_REASON);
+    const err = new Error(hiddenReason(String(sql)));
     err.status = 403;
     throw err;
   }

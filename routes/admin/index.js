@@ -24,6 +24,7 @@ import { getRooms, getRoomMatches, searchRoomMatches, getRoomDays, deleteRoom, p
 import { getBoards, getBoardLines, deleteBoardLine } from '../../controllers/admin/scoreboards.js';
 import { getPlayCounts, getPlayCountsOf } from '../../controllers/admin/playCounts.js';
 import { getMl } from '../../controllers/admin/ml.js';
+import { getAlgo, getAlgoQuestions, getAlgoRuns, getAlgoTables } from '../../controllers/admin/algo.js';
 import careRoutes from './care.js';
 import { getWork, getWorkLive } from '../../controllers/admin/careWork.js';
 import pcRoutes from './pc.js';
@@ -42,6 +43,12 @@ router.get( '/admin/mesh-stats',   requireVault, getMeshStats);
 router.get( '/admin/queues',       requireVault, getQueueStats);
 router.get( '/admin/workers',      requireVault, getWorkers);
 router.get( '/admin/ml',           requireVault, getMl);
+
+// Algorithms: runs, stars and solved questions of everybody in numbers, and the sizes of its tables.
+router.get( '/admin/algo',           requireVault, getAlgo);
+router.get( '/admin/algo/questions', requireVault, getAlgoQuestions);
+router.get( '/admin/algo/runs',      requireVault, getAlgoRuns);
+router.get( '/admin/algo/tables',    requireVault, getAlgoTables);
 router.get( '/admin/activity',     requireVault, getActivityTimeseries);
 router.post('/admin/queues/purge', requireVault, postPurgeQueue);
 

@@ -146,7 +146,7 @@ test('no text of the guide holds a long dash', async () => {
 });
 
 test('the sections and the way of a match', () => {
-  assert.ok(sections.length >= 12 && sections.length <= 17, `${sections.length} sections`);
+  assert.ok(sections.length >= 12 && sections.length <= 18, `${sections.length} sections`);
   assert.equal(new Set(sections.map((s) => s.id)).size, sections.length);
   assert.deepEqual(sections.map((s) => s.order), sections.map((_, i) => i + 1));
   for (const s of sections) {

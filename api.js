@@ -10,6 +10,8 @@ import { startCrons } from './master_cron_server.js';
 import { initSentinelRelay } from './services/sentinel/relay.js';
 import { startSwarm } from './services/swarm/queue.js';
 import { startMl } from './services/ml/index.js';
+import { startAlgo } from './services/algo/index.js';
+import { startJudgeLine } from './services/judge/index.js';
 import { startEditor } from './services/editor/devWorker.js';
 import { initRooms, startRooms } from './services/rooms/handover.js';
 import { startCopies } from './services/dbCopies/index.js';
@@ -41,6 +43,10 @@ server.listen(PORT, () => {
   startRooms();
   // Training: takes up the line where the last process left it.
   startMl();
+  // Stars and history of the algorithms section: opens its tables.
+  startAlgo();
+  // The line of the programs that visitors run. A process of its own works it off.
+  startJudgeLine();
   // Copies of the database, made by a process of their own.
   startCopies();
   // Takes up what the last process could not end, and knows how this one ends.

@@ -26,7 +26,7 @@
 import { chatGroq } from '../groq.js';
 import { owning } from '../database/threads.js';
 import { HIDDEN_COLUMNS, getTableContext } from './dbContextConstants.js';
-import { HIDDEN_RE, HIDDEN_REASON } from './dbTables.js';
+import { HIDDEN_RE, hiddenReason } from './dbTables.js';
 
 // ── The thread ──────────────────────────────────────────────────
 const LONGEST = 60_000;       // ms for one question, then its thread is ended
@@ -79,7 +79,7 @@ export function vetSql(rawSql) {
   if (!head.startsWith('SELECT') && !head.startsWith('WITH')) {
     return { ok: false, reason: 'Only SELECT (or WITH … SELECT) queries are allowed.' };
   }
-  if (HIDDEN_RE.test(sql)) return { ok: false, reason: HIDDEN_REASON };
+  if (HIDDEN_RE.test(sql)) return { ok: false, reason: hiddenReason(sql) };
   // Deny-list any write keyword anywhere in the query.
   const m = sql.match(DENY_RE);
   if (m) {

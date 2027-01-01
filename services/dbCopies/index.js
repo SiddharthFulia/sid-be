@@ -16,20 +16,29 @@
 // whole server is lost: they lie on the same disk. And what is deleted on the site stays in them
 // until they have gone, usually three days.
 //
+// Only sid.db is copied here. These lie in files of their own, and no deploy waits for a copy of them:
+//   data/algo/algo.db      stars, solved questions and runs of /algorithms: two copies of its own, db/schema/algo.md
+//   data/ml/private.db     what belongs to trainings: no copy on purpose, db/schema/ml.md
+//   data/judge/judge.db    programs that wait or run: no copy on purpose, all of it goes within the hour, db/schema/judge.md
+//
 // ── Going back to a copy ──
 //
 // Everything written since the copy is lost, so look first whether a few rows out of it will do:
 //   sqlite3 data/copies/<copy>.db "SELECT …"
 // Else, on the server, and while nobody deploys:
 //
-//   pm2 stop sid-be sid-be-consumer sid-be-editor     all three have the database open. The rooms of
+//   pm2 stop sid-be sid-be-consumer sid-be-editor sid-be-judge
+//                                                     the first three have the database open. The rooms of
 //                                                     /play belong to sid-be. face-service may run on
 //   cd /home/ubuntu/sid-be/data
 //   mkdir set-aside
 //   mv sid.db sid.db-wal sid.db-shm set-aside/        all that there are of the three. An old -wal beside
 //                                                     another sid.db would be written into it and ruin it
+//   mv judge/judge.db* set-aside/                     the judge knows accounts by their number, and a copy
+//                                                     gives the numbers after it out again. algo.db stays:
+//                                                     it also knows when an account was made
 //   cp copies/<copy>.db sid.db                        copied, not moved. There is no -wal or -shm to it
-//   pm2 restart sid-be sid-be-consumer sid-be-editor
+//   pm2 restart sid-be sid-be-consumer sid-be-editor sid-be-judge
 //
 // What was set aside can go when all is well. tests/dbCopies/back.test.mjs does exactly this.
 //

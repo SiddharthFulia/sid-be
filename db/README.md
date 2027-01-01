@@ -25,6 +25,7 @@ db/
 │   ├── lab.md                ← lab_copies (which Lab code is copied, per day)
 │   ├── toolbox.md            ← toolbox_* (Tools section: saved work, ffmpeg jobs)
 │   ├── ml.md                 ← ml_* (machine learning: data sets, runs, models) and data/ml/private.db
+│   ├── judge.md              ← data/judge/judge.db (programs of visitors that wait or run, for an hour)
 │   └── chess.md              ← chess_games, chess_matches, chess_puzzles, users, attempts
 ├── indexes/
 │   ├── apply-indexes.js      ← idempotent CREATE INDEX IF NOT EXISTS
@@ -37,7 +38,8 @@ db/
 
 The server keeps up to three in `data/copies`: one every night, and one before a
 version with new tables starts. How they are made, what they don't help against,
-and how to go back to one is at the top of `services/dbCopies/index.js`.
+and how to go back to one is at the top of `services/dbCopies/index.js`. They are
+copies of `sid.db` alone; the same place says what becomes of the other files.
 
 ## When to touch what
 

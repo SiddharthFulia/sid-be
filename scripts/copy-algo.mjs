@@ -1,0 +1,160 @@
+// What the judge needs of the problems at /algorithms comes from the website. This copies it from there:
+//
+//   services/judge/shared/code, run, scene    the wrappers, the tests and the limits, unchanged: what ROOTS import
+//   services/judge/shared/problems            every problem, cut down to what judging needs (KEEP). The drawings and the
+//                                             explanations are nine tenths of a file and stay where they are
+//   services/judge/shared/list.json           { slugs: { slug: { section, level, sections? } } }: which problems there are.
+//                                             sections: the other topics it belongs to, besides its home
+//   services/judge/shared/shared.json         the hashes of all of it
+//
+//   node scripts/copy-algo.mjs <folder of the website>            copies, and proves that each cut problem has the same tests
+//   node scripts/copy-algo.mjs <folder of the website> --check    only compares. Ends with 1 when something differs
+//   node scripts/copy-algo.mjs --check                            is the copy still what shared.json says?
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+export const SHARED = fileURLToPath(new URL('../services/judge/shared/', import.meta.url));
+const ROOTS = ['code/judged.js', 'code/mistakes.js', 'code/tests.js', 'code/languages.js', 'code/programs.js', 'run/limits.js'];
+/** Of a problem. Of its approaches only the last one stays, with its JavaScript: that gives the right answers. */
+const KEEP = new Set(['call', 'examples', 'cases', 'large', 'random', 'worst', 'hidden', 'same', 'time', 'memory', 'level', 'sections']);
+const text = (file) => fs.readFileSync(file, 'utf8').replaceAll('\r\n', '\n');
+const hash = (what) => crypto.createHash('sha256').update(what).digest('hex').slice(0, 16);
+const IMPORT = /(?:\bfrom\s*|\bimport\s*\(?\s*)(['"])(\.{1,2}\/[^'"]+)\1/g;
+const FIRST = '// Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.\n';
+
+/** Name → text of the code that ROOTS need, found by following the imports. */
+export function codeOf(dir) {
+  const found = new Map(), open = ROOTS.filter((f) => fs.existsSync(path.join(dir, f)));
+  while (open.length) {
+    const name = open.pop();
+    if (found.has(name)) continue;
+    const source = text(path.join(dir, name));
+    found.set(name, source);
+    for (const [, , to] of source.matchAll(IMPORT)) {
+      const next = path.posix.join(path.posix.dirname(name), to);
+      if (next.startsWith('..')) throw new Error(`${name} imports ${to}, which lies outside of src/algorithms`);
+      open.push(next);
+    }
+  }
+  return found;
+}
+
+// ── Cutting a problem ───────────────────────────────────────────
+
+const nameOf = (p) => p.key?.name ?? p.key?.value;
+/** Every name that stands somewhere in a piece of the tree. More than are really used, never fewer. */
+function namesIn(node, into = new Set()) {
+  if (Array.isArray(node)) { for (const n of node) namesIn(n, into); return into; }
+  if (!node || typeof node !== 'object') return into;
+  if (node.type === 'Identifier') into.add(node.name);
+  for (const [key, value] of Object.entries(node)) if (key !== 'type') namesIn(value, into);
+  return into;
+}
+/** The names that a statement at the top of a file makes, or null when it does something else. */
+function makes(node) {
+  if (node.type === 'FunctionDeclaration' || node.type === 'ClassDeclaration') return [node.id.name];
+  return node.type === 'VariableDeclaration' ? [...namesIn(node.declarations.map((d) => d.id))] : null;
+}
+
+/** The same problem without what only a reader needs. The pieces that stay are the text of the website, letter by letter. */
+export function cut(source, acorn) {
+  const { body } = acorn.parse(source, { ecmaVersion: 'latest', sourceType: 'module' }), of = (n) => source.slice(n.start, n.end);
+  const main = body.find((n) => n.type === 'ExportDefaultDeclaration')?.declaration;
+  if (main?.type !== 'ObjectExpression') throw new Error('has no plain object as its default export');
+  if (body.some((n) => n.type === 'ImportDeclaration')) throw new Error('imports something');
+  const used = [], lines = [];
+  for (const p of main.properties) {
+    if (p.type === 'SpreadElement') throw new Error('spreads something into the problem');
+    if (KEEP.has(nameOf(p))) { used.push(p); lines.push(`  ${of(p)},`); }
+    if (nameOf(p) !== 'approaches') continue;
+    const last = p.value.elements?.at(-1), code = last?.properties?.find((q) => nameOf(q) === 'code')?.value, js = code?.properties?.find((q) => nameOf(q) === 'js');
+    if (!js) throw new Error('has no JavaScript in its last approach');
+    used.push(js);
+    lines.push(`  approaches: [{ code: { ${of(js)} } }],`);
+  }
+  // What the kept pieces need from the top of the file, and what that needs.
+  const wanted = namesIn(used), tops = body.filter((n) => n.type !== 'ExportDefaultDeclaration').map((node) => ({ node, names: makes(node) }));
+  const kept = new Set(tops.filter((t) => t.names === null));
+  for (let more = true; more;) {
+    more = false;
+    for (const t of tops) if (!kept.has(t) && t.names.some((n) => wanted.has(n))) { kept.add(t); namesIn(t.node, wanted); more = true; }
+  }
+  const top = tops.filter((t) => kept.has(t)).map((t) => of(t.node)).join('\n');
+  return `${FIRST}${top}${top ? '\n' : ''}export default {\n${lines.join('\n')}\n}\n`;
+}
+
+/** [{ slug, section, file }] of a folder like src/algorithms. */
+const problemsIn = (dir) => fs.readdirSync(path.join(dir, 'problems'), { withFileTypes: true }).filter((d) => d.isDirectory())
+  .flatMap((d) => fs.readdirSync(path.join(dir, 'problems', d.name)).filter((f) => /^[a-z0-9][a-z0-9-]*\.js$/.test(f)).map((f) => ({ slug: f.slice(0, -3), section: d.name, file: `problems/${d.name}/${f}` })))
+  .sort((a, b) => (a.slug < b.slug ? -1 : 1));
+
+/** Everything that is needed from a folder like src/algorithms: name → text. */
+export function needed(dir) {
+  const acorn = createRequire(path.join(path.resolve(dir), '../../package.json'))('acorn'), files = codeOf(dir);
+  for (const { file } of problemsIn(dir)) try { files.set(file, cut(text(path.join(dir, file)), acorn)); } catch (err) { throw new Error(`${file} ${err.message}`); }
+  return new Map([...files].sort(([a], [b]) => (a < b ? -1 : 1)));
+}
+
+// ── What is there ───────────────────────────────────────────────
+
+const filesIn = (dir, under = '') => (fs.existsSync(path.join(dir, under)) ? fs.readdirSync(path.join(dir, under), { withFileTypes: true }) : [])
+  .flatMap((e) => (e.isDirectory() ? filesIn(dir, `${under}${e.name}/`) : e.name.endsWith('.js') ? [`${under}${e.name}`] : [])).sort();
+export const listOf = (files) => Object.fromEntries([...files].map(([name, source]) => [name, hash(source)]));
+export const there = () => listOf(filesIn(SHARED).map((name) => [name, text(path.join(SHARED, name))]));
+export const said = () => JSON.parse(fs.readFileSync(path.join(SHARED, 'shared.json'), 'utf8')).files;
+/** What differs between two lists: [name, 'missing' | 'not needed' | 'different']. */
+export const differences = (should, is) => [
+  ...Object.keys(should).filter((f) => should[f] !== is[f]).map((f) => [f, f in is ? 'different' : 'missing']),
+  ...Object.keys(is).filter((f) => !(f in should)).map((f) => [f, 'not needed']),
+];
+
+/** A function as it is written. Windows may have ended its lines in its own way. */
+const plain = (fn) => String(fn).replaceAll('\r\n', '\n');
+const load = async (dir, file) => import(`${pathToFileURL(path.join(dir, file)).href}?${Date.now()}`);
+/** The tests, what is called and where the answers come from, of one problem in both places. Gives the slugs that are not the same. */
+async function notTheSame(from) {
+  const here = await load(SHARED, 'code/tests.js'), site = await load(from, 'code/tests.js'), wrong = [];
+  const shown = ({ testsOf }, p) => {
+    const all = testsOf(p).map((t) => ({ name: t.name, group: t.group, want: t.want, input: t.input ?? t.make() }));
+    return hash(JSON.stringify([all, p.call, p.level, p.sections, p.time, p.memory, plain(p.same), plain(p.call.valid), p.approaches.at(-1).code.js]));
+  };
+  for (const { slug, file } of problemsIn(from)) {
+    const [a, b] = await Promise.all([load(SHARED, file), load(from, file)]);
+    let same = false;
+    try { same = shown(here, a.default) === shown(site, b.default); } catch (err) { console.log(`${slug}: ${err.message}`); }
+    if (!same) wrong.push(slug);
+  }
+  return wrong;
+}
+async function slugs(from) {
+  const all = {};
+  for (const { slug, section, file } of problemsIn(from)) {
+    const { default: p } = await load(SHARED, file);
+    if (all[slug]) throw new Error(`${slug} is there twice`);
+    all[slug] = { section, level: p.level, ...(p.sections?.length && { sections: p.sections }) };
+  }
+  return all;
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
+  const check = process.argv.includes('--check'), site = process.argv.slice(2).find((a) => !a.startsWith('--'));
+  if (!check && !site) throw new Error('Which folder is the website in?');
+  const from = site && path.join(path.resolve(site), 'src/algorithms'), files = site && needed(from);
+  if (!check) {
+    for (const name of filesIn(SHARED)) if (!files.has(name)) fs.rmSync(path.join(SHARED, name));
+    for (const [name, source] of files) { fs.mkdirSync(path.dirname(path.join(SHARED, name)), { recursive: true }); fs.writeFileSync(path.join(SHARED, name), source); }
+    // One line for each problem, so that a change shows which one it was.
+    const lines = Object.entries(await slugs(from)).map(([slug, v]) => `  ${JSON.stringify(slug)}: ${JSON.stringify(v)}`);
+    fs.writeFileSync(path.join(SHARED, 'list.json'), `{ "slugs": {\n${lines.join(',\n')}\n} }\n`);
+    fs.writeFileSync(path.join(SHARED, 'shared.json'), `${JSON.stringify({ files: listOf(files) }, null, 1)}\n`);
+  }
+  const wrong = differences(files ? listOf(files) : said(), there());
+  for (const [name, what] of wrong) console.log(`${what}: ${name}`);
+  const other = site && !wrong.length ? await notTheSame(from) : [];
+  for (const slug of other) console.log(`${slug} has other tests than on the website`);
+  console.log(wrong.length + other.length ? `${wrong.length + other.length} files are not as they should be` : `${Object.keys(there()).length} files, all equal`);
+  process.exitCode = wrong.length + other.length ? 1 : 0;
+}
