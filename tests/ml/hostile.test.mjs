@@ -84,17 +84,19 @@ test('JSON that is broken, deep, wide or too large', async () => {
   assert.equal((await me.get(`/datasets/${set}`)).data.dataset.rows, 20);
 });
 
-test('packed bodies that grow, lie, or are packed twice', async () => {
+test('packed bodies that grow, lie, or are packed twice', async (t) => {
   const zip = (body, headers = {}) => me.ask('POST', '/ml/datasets', body, { headers: { 'content-encoding': 'gzip', ...headers } });
   assert.equal((await zip(zlib.gzipSync(good))).http, 201);
-  const before = process.memoryUsage.rss(), bomb = zlib.gzipSync(Buffer.alloc(400 * 1024 * 1024), { level: 9 });
+  // 400 MB, made of 25 parts so that this process itself never had them.
+  const bomb = Buffer.concat(Array(25).fill(zlib.gzipSync(Buffer.alloc(16 * 1024 * 1024), { level: 9 }))), before = process.memoryUsage.rss();
   assert.ok(bomb.length < 500_000);
   let most = 0; const watch = setInterval(() => { most = Math.max(most, process.memoryUsage.rss()); }, 10);
   for (let i = 0; i < 4; i++) fine(await zip(bomb), 'a bomb');
   await Promise.all(Array.from({ length: 8 }, async () => fine(await zip(bomb), 'eight at once', [413, 429, 503])));
   clearInterval(watch);
   const grew = (most - before) / 1024 ** 2;
-  assert.ok(grew < 400, `${Math.round(grew)} MB`);
+  t.diagnostic(`${Math.round(grew)} MB more at the most`);
+  assert.ok(grew < 250, `${Math.round(grew)} MB`);
   fine(await zip(zlib.gzipSync(zlib.gzipSync(good))), 'twice'); fine(await zip(good), 'not packed'); fine(await zip(zlib.gzipSync(good).subarray(0, 60)), 'cut off');
   fine(await zip(zlib.brotliCompressSync(good), { 'content-encoding': 'br' }), 'another kind'); fine(await zip(zlib.gzipSync(good), { 'content-encoding': 'gzip, gzip' }), 'a list of kinds');
 });
