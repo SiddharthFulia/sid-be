@@ -5,6 +5,7 @@
 #   bash scripts/judge-setup.sh install [set]     puts it there. Sets: small, all, or names of single tools (see plan). May be stopped
 #                                                 at any time and started again: it goes on where it was
 #   bash scripts/judge-setup.sh check             tries every wall and every language once more
+#   bash scripts/judge-setup.sh look              opens one room and says everything gVisor says when it does not open
 #   bash scripts/judge-setup.sh renew             the newest gVisor, signed by its makers; kept only when every wall still holds
 #   bash scripts/judge-setup.sh switch on         lets "clock" renew. Off after the setup, and only the owner of the server turns it on
 #   bash scripts/judge-setup.sh clock             for a clock, once a day: renews when the switch is on, else it does nothing
@@ -442,6 +443,7 @@ case $verb in
   plan) m=$(missing_here); [ -z "$m" ] || printf 'Missing: %s\n' "$m"; plan "${@:-small}" ;;
   install) install "${@:-small}" ;;
   check) prove ;;
+  look) prove look ;;
   renew) renew ;;
   clock) if [ -e "$J/daily" ]; then renew; else say 'Renewing by the clock is switched off.'; fi ;;
   state) if [ -e "$J/installed.json" ]; then
@@ -452,5 +454,5 @@ case $verb in
         "$([ -e "$J/daily" ] && echo true || echo false)" "$(tail -n 20 "$J/renewals.jsonl" 2>/dev/null | paste -sd, || true)"
     else echo '{"ready":false,"why":"The room is not set up yet."}'; fi ;;
   undo) undo ;;
-  *) sed -n '2,16p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
+  *) sed -n '2,17p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
 esac
