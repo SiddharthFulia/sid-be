@@ -1,6 +1,7 @@
 // Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
 export default {
   level: 'medium',
+  sections: ['hashing'],
   call: {
     name: 'byPopularity',
     takes: { nums: { type: 'int[]', label: 'Numbers', min: -1000000, max: 1000000, least: 0, upTo: 100000, most: 10 } },

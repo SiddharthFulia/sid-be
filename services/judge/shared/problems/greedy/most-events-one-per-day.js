@@ -1,6 +1,7 @@
 // Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
 export default {
   level: 'medium',
+  sections: ['heaps'],
   call: {
     name: 'mostVisits',
     takes: { shows: { type: 'int[][]', label: 'Exhibitions', min: 1, max: 100000, least: 1, upTo: 20000, most: 8 } },

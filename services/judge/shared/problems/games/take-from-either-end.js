@@ -2,6 +2,7 @@
 const upTo = (n) => Array.from({ length: n }, (_, i) => i)
 export default {
   level: 'medium',
+  sections: ['dp-grids'],
   call: {
     name: 'bestLead',
     takes: { values: { type: 'int[]', label: 'Values of the books', min: 1, max: 1000000, least: 1, upTo: 1000, most: 6 } },

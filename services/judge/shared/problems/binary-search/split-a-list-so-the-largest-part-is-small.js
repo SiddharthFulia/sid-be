@@ -6,6 +6,7 @@ const fill = (chapters, limit) => {
 }
 export default {
   level: 'medium',
+  sections: ['dp-grids'],
   call: {
     name: 'playingTime',
     takes: {

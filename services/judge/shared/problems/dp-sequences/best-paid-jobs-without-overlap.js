@@ -2,6 +2,7 @@
 const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + i)
 export default {
   level: 'hard',
+  sections: ['sorting', 'binary-search'],
   call: {
     name: 'bestPay',
     takes: { jobs: { type: 'int[][]', label: 'Jobs as [start, end, pay]', min: 0, max: 100000, least: 1, upTo: 5000, most: 6 } },

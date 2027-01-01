@@ -11,6 +11,7 @@ function fewestBits(counts) {
 }
 export default {
   level: 'medium',
+  sections: ['heaps'],
   call: {
     name: 'shortestCodes',
     takes: { counts: { type: 'int[]', label: 'How often each sign occurs', min: 1, max: 100000, least: 1, upTo: 10000, most: 6 } },

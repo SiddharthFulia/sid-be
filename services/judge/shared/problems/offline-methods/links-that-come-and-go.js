@@ -12,7 +12,8 @@ function map(n, gondolas, there, more = {}) {
   return { nodes: range(0, n), edges: [...lines].map(([key, list]) => [...key.split(',').map(Number), list.map(letter).join('')]), pos: SPOTS.slice(0, n), paths: { now: on, pair: blue, gone: off }, tone: more.tone ?? {} }
 }
 export default {
-  level: 'hard',
+  level: 'very hard',
+  sections: ['graph-search'],
   call: {
     name: 'canRide',
     takes: {

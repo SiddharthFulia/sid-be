@@ -1,6 +1,7 @@
 // Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
 export default {
   level: 'easy',
+  sections: ['arrays'],
   call: {
     name: 'handshakes',
     takes: { shirts: { type: 'int[]', label: 'Shirt numbers', min: 0, max: 1000000, least: 1, upTo: 100000, most: 9 } },

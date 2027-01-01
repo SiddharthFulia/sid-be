@@ -1,7 +1,7 @@
 // Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
 const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + i)
 export default {
-  level: 'hard',
+  level: 'very hard',
   call: {
     name: 'longestShared',
     takes: { texts: { type: 'string[]', label: 'Texts', least: 2, upTo: 10, most: 3 } },

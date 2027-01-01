@@ -5,6 +5,7 @@ const same = (text) => text === turned(text)
 const code = (i) => [...i.toString(2).padStart(12, '0')].map((x) => 'bc'[x]).join('')
 export default {
   level: 'hard',
+  sections: ['hashing', 'advanced-strings'],
   call: {
     name: 'mirrorPairs',
     takes: { words: { type: 'string[]', label: 'Words', least: 1, upTo: 2000, most: 5 } },

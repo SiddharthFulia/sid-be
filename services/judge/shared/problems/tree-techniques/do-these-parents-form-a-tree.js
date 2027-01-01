@@ -2,6 +2,7 @@
 const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + i)
 export default {
   level: 'easy',
+  sections: ['graph-search'],
   call: {
     name: 'oneAnswersAll',
     takes: { passesTo: { type: 'int[]', label: 'Passes questions on to', min: -1, max: 49999, least: 1, upTo: 50000, most: 8 } },

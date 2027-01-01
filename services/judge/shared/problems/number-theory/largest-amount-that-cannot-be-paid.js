@@ -2,6 +2,7 @@
 const common = (a, b) => (b ? common(b, a % b) : a)
 export default {
   level: 'medium',
+  sections: ['numbers'],
   call: {
     name: 'lastGap',
     takes: {

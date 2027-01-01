@@ -16,6 +16,7 @@ function* why(n, onward, letter, draw) {
 }
 export default {
   level: 'hard',
+  sections: ['graph-search'],
   call: {
     name: 'whoWinsWhere',
     takes: {

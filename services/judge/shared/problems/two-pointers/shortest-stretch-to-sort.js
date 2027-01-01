@@ -3,6 +3,7 @@ const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a +
 const inOrder = (xs) => [...xs].sort((a, b) => a - b)
 export default {
   level: 'medium',
+  sections: ['arrays'],
   call: {
     name: 'stretchToSort',
     takes: { pipes: { type: 'int[]', label: 'Lengths of the pipes', min: 1, max: 1000000, least: 1, upTo: 100000, most: 9 } },

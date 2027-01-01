@@ -3,6 +3,7 @@ const LETTERS = 'abcdefghijklmnopqrstuvwxyz'
 const list = (letters) => [...letters].join(', ')
 export default {
   level: 'medium',
+  sections: ['advanced-strings', 'design'],
   call: {
     kind: 'class',
     name: 'WordStore',

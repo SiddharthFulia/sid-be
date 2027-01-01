@@ -17,6 +17,7 @@ function root(m) {
 }
 export default {
   level: 'hard',
+  sections: ['numbers'],
   call: {
     name: 'hopsToSlab',
     takes: {

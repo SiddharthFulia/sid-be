@@ -3,6 +3,7 @@ const upTo = (n) => Array.from({ length: n }, (_, i) => i)
 const everyPair = (from, to) => { const out = []; for (let a = from; a < to; a++) for (let b = a + 1; b < to; b++) out.push([a, b]); return out }
 export default {
   level: 'medium',
+  sections: ['advanced-graphs'],
   call: {
     name: 'canBePrinted',
     takes: {

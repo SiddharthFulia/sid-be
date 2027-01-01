@@ -4,6 +4,7 @@ const list = (letters) => [...letters].join(', ')
 const LETTERS = 'abcdefghijklmnopqrstuvwxyz'
 export default {
   level: 'easy',
+  sections: ['advanced-strings'],
   call: {
     name: 'countBeginnings',
     takes: {

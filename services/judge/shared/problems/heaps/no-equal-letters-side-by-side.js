@@ -3,6 +3,7 @@ const countsOf = (text) => { const counts = new Map(); for (const c of [...text]
 const sorted = (text) => [...text].sort().join('')
 export default {
   level: 'medium',
+  sections: ['greedy'],
   call: {
     name: 'threadBeads',
     takes: { word: { type: 'string', label: 'Beads', least: 1, upTo: 100000, most: 9, letters: 'a-z', lettersSay: 'only small letters from a to z' } },

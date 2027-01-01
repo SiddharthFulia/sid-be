@@ -20,6 +20,7 @@ function sumsOf(cells) {
 const ends = (cells) => { const kids = kidsOf(cells); return cells.map((_, i) => i).filter((i) => cells[i] !== null && kids[i].every((k) => k === null)) }
 export default {
   level: 'medium',
+  sections: ['backtracking'],
   call: {
     name: 'readingsOfLength',
     takes: {

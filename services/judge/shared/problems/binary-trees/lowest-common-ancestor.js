@@ -8,6 +8,7 @@ function deep(n) {
 }
 export default {
   level: 'medium',
+  sections: ['tree-techniques'],
   call: {
     name: 'commonAncestor',
     takes: {

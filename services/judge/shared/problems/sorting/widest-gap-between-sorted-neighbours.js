@@ -2,6 +2,7 @@
 const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + i)
 export default {
   level: 'hard',
+  sections: ['arrays'],
   call: {
     name: 'widestGap',
     takes: { lamps: { type: 'int[]', label: 'Lamps', min: 0, max: 1000000000, least: 2, upTo: 50000, most: 8 } },

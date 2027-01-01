@@ -1,6 +1,7 @@
 // Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
 export default {
   level: 'easy',
+  sections: ['strings'],
   call: {
     name: 'closeUp',
     takes: { text: { type: 'string', label: 'Beads', least: 0, upTo: 100000, most: 14, letters: 'a-z', lettersSay: 'only small letters from a to z' } },

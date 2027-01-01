@@ -2,6 +2,7 @@
 const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + i)
 export default {
   level: 'medium',
+  sections: ['dp-sequences'],
   call: {
     name: 'mostFun',
     takes: { fun: { type: 'int[]', label: 'Fun per episode', min: -10000, max: 10000, least: 1, upTo: 50000, most: 8 } },

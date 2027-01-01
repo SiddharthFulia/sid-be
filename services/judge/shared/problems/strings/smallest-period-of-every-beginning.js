@@ -1,6 +1,7 @@
 // Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
 export default {
   level: 'medium',
+  sections: ['advanced-strings'],
   call: {
     name: 'smallestPeriods',
     takes: { row: { type: 'string', label: 'Row of tiles', least: 1, upTo: 40000, most: 10, letters: 'a-z', lettersSay: 'only small letters from a to z' } },

@@ -2,6 +2,7 @@
 const range = (a, b) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + i)
 export default {
   level: 'hard',
+  sections: ['hashing'],
   call: {
     name: 'smallestFree',
     takes: { tags: { type: 'int[]', label: 'Numbers in use', min: -1000000000, max: 1000000000, least: 1, upTo: 200000, most: 8 } },

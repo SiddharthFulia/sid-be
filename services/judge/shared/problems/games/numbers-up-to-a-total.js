@@ -2,6 +2,7 @@
 const allOf = (largest) => (largest * (largest + 1)) / 2
 export default {
   level: 'medium',
+  sections: ['dp-advanced'],
   call: {
     name: 'canWinThePumpkin',
     takes: {

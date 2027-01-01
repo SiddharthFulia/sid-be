@@ -1,6 +1,7 @@
 // Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
 export default {
   level: 'medium',
+  sections: ['sliding-window'],
   call: {
     name: 'dishesInARow',
     takes: { dishes: { type: 'int[]', label: 'Dishes', min: 0, max: 1000000000, least: 1, upTo: 100000, most: 7 } },

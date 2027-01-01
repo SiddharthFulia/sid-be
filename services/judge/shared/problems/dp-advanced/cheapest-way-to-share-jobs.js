@@ -1,7 +1,8 @@
 // Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
 const upTo = (n) => Array.from({ length: Math.max(0, n) }, (_, i) => i)
 export default {
-  level: 'hard',
+  level: 'very hard',
+  sections: ['advanced-graphs'],
   call: {
     name: 'cheapestShare',
     takes: { prices: { type: 'int[][]', label: 'Prices, a row for each helper', min: 0, max: 1000, least: 1, upTo: 100, most: 4 } },

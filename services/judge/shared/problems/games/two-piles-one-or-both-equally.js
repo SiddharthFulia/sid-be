@@ -1,7 +1,7 @@
 // Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
 const lostPair = (k) => { const a = Math.floor((k * (1 + Math.sqrt(5))) / 2); return [a, a + k] }
 export default {
-  level: 'hard',
+  level: 'very hard',
   call: {
     name: 'firstOneWins',
     takes: {

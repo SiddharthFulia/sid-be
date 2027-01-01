@@ -1,6 +1,7 @@
 // Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
 export default {
   level: 'hard',
+  sections: ['graph-search', 'matrices'],
   call: {
     name: 'fewestWalls',
     takes: { cheese: { type: 'string[]', label: 'Rows of the cheese', least: 1, upTo: 300, most: 7 } },

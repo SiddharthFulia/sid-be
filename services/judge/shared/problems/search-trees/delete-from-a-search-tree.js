@@ -28,6 +28,7 @@ const misplaced = (cells) => {
 }
 export default {
   level: 'medium',
+  sections: ['binary-trees'],
   call: {
     name: 'removeValue',
     takes: {
