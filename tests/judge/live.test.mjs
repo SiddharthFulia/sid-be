@@ -111,14 +111,27 @@ test('only our own page comes in', async () => {
   assert.equal((await me.call('POST', '/runs', order, { 'x-client-key': 'short' })).http, 400);
 });
 
+test('with one place nobody runs beside somebody else, and the next one is ready at once', async () => {
+  const own = await startStack({ env: { JUDGE_SLOTS: '1' } });
+  try {
+    const all = await Promise.all([1, 2, 3].map(async () => (await own.person().press(run(code.straw(700), { only: ['Only the 0', 'Only the 1'] }))).filter((e) => e.seq)));
+    const turns = all.map((events) => [events[0].at, events.at(-2).at, events.map((e) => e.type).join()]).sort((a, b) => a[0] - b[0]);
+    for (const [i, [begun, , told]] of turns.entries()) { assert.equal(told, 'compiling,test,test,done'); if (i) assert.ok(begun >= turns[i - 1][1], 'one after the other'); }
+    assert.equal(own.ask('SELECT id FROM runs WHERE turn > 1').length, 0);
+  } finally { await own.close(); }
+});
+
 test('whoever leaves a run gives up the place, a submit goes on', async () => {
   const own = await startStack({ env: { JUDGE_AWAY_MS: '1200', JUDGE_SLOTS: '1' } });
   try {
     const [busy, leaves, stays] = [own.person(), own.person(), own.person()];
     const long = busy.press(run(code.straw(4000), { only: ['Only the 0'] }));
     await own.until('at work', () => own.ask("SELECT id FROM runs WHERE status = 'running'").length === 1);
+    // The next one is prepared already, so it is the one behind that waits.
+    const second = own.person().press(run(code.straw(1000), { only: ['Only the 0'] }));
+    await own.until('prepared', () => own.ask("SELECT id FROM runs WHERE status = 'running'").length === 2);
     const gone = await leaves.post(run(code.straw())), kept = await stays.post(submit(code.straw()));
-    await long;
+    await Promise.all([long, second]);
     await own.until('the submit is done', () => own.ask("SELECT status FROM runs WHERE id = ? AND status = 'done'", kept.id).length);
     assert.deepEqual(own.ask('SELECT status, code FROM runs WHERE id = ?', gone.id), [{ status: 'failed', code: 'LEFT' }]);
     const end = (await leaves.watch(gone.id)).at(-1);

@@ -109,7 +109,7 @@ Stops it. The stream ends with `done`, `verdict: 'stopped'`.
   that does nothing for two seconds is ended, and its press with it.
 - **One press at a time** on two or three cores, two from four cores on (`JUDGE_SLOTS`). Two at once on two cores are both ready
   later, and the times they show jump. A second slot is used only while there is memory, nothing else needs the processor,
-  and the API isn't late.
+  and the API isn't late. With one, the room of the next press is opened while the one before still runs.
   The judge and everything it starts have the lowest priority.
 - **The judge ends at any time.** What was at work comes again with its old place, at most three times. On a deploy it gets
   eight seconds to finish.
