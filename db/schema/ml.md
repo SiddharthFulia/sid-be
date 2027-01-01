@@ -47,7 +47,7 @@ something new it comes last. What is left without a line stands in `ml_gone` and
 next sweep (every hour), which also looks for files and numbers without a line and lines without their file.
 
 **Why `secure_delete` and not `VACUUM`.** A `VACUUM` writes the whole file anew, up to 768 MB, and nobody is answered
-while it runs. `secure_delete` overwrites the pages with zeros in the moment of the delete, then a thread (`workers/mlDisk.js`)
+while it runs. `secure_delete` overwrites the pages with zeros in the moment of the delete, then a thread (`helpers/dbLog.js`)
 writes the write-ahead log into the file and cuts it off, and gives the empty pages back to the disk a few at a time
 (`auto_vacuum = INCREMENTAL`). A file is filled with zeros before it goes.
 In a trial with 300 people of whom 150 deleted everything, none of their names, column names or numbers was found in the

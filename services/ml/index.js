@@ -1,6 +1,7 @@
 // The beginning and the end of this section, for server.js.
 
 import logger from '../../helpers/logger.js';
+import { emptyLog } from '../overwriting.js';
 import { adoptRunning } from './card.js';
 import { DAY, PIECES, SERVER } from './config.js';
 import { close } from './job.js';
@@ -27,6 +28,8 @@ export function startMl() {
     for (const { lane, model, ops, ms } of tables().q.lately.all({ from: Date.now() - 7 * DAY }).reverse()) lanes[lane]?.pace.learn(model, ops, ms);
     recover();
     clear();
+    // The last process may have ended before it came to that.
+    tables().log.empty(); emptyLog();
     look();
   } catch (err) { logger.error('Machine learning: the line could not be taken up again', err.code ?? err.message); }
 }

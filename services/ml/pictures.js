@@ -5,14 +5,14 @@
 import logger from '../../helpers/logger.js';
 import { LIMITS } from './config.js';
 import { available, tables } from './schema.js';
-import { roomOf, sizeOf, totalCap } from './store.js';
+import { dropEvents, roomOf, sizeOf, totalCap } from './store.js';
 
 const breathe = () => new Promise(setImmediate);
 
 /** Gives the bytes that are free now. Should the server end in between, the next one to look puts the size right. */
-function drop({ id, bytes }) {
-  const { q, p } = tables();
-  p.drop_events.run({ id });
+async function drop({ id, bytes }) {
+  const { q } = tables();
+  await dropEvents(id);
   const left = sizeOf(id);
   if (left !== bytes) q.setBytes.run({ id, bytes: left });
   return bytes - left;
@@ -21,7 +21,7 @@ function drop({ id, bytes }) {
 export async function dropEnded(until, { enough = () => false } = {}) {
   let n = 0;
   for (let from = until - 3 * 86_400_000, rows; (rows = tables().q.quietRuns.all({ from, now: until })).length; from = rows.at(-1).finishedAt) {
-    for (const run of rows) { if (enough()) return n; if (drop(run) > 0) { n += 1; await breathe(); } }
+    for (const run of rows) { if (enough()) return n; if (await drop(run) > 0) n += 1; }
     await breathe();
   }
   return n;
@@ -39,7 +39,7 @@ export function afterRun(owner) {
   setImmediate(async () => {
     try {
       if (!available()) return;
-      for (const run of tables().q.watchedRuns.all({ owner, from: LIMITS.replays })) if (run.finishedAt && drop(run) > 0) await breathe();
+      for (const run of tables().q.watchedRuns.all({ owner, from: LIMITS.replays })) if (run.finishedAt) await drop(run);
       await ease();
     } catch (err) { said(err); }
   });

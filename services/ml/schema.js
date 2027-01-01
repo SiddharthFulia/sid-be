@@ -17,12 +17,13 @@
 // here says 503, and the rest of the server doesn't notice.
 
 import fs from 'fs';
+import path from 'path';
 import Database from 'better-sqlite3';
+import { DbLog } from '../../helpers/dbLog.js';
 import logger from '../../helpers/logger.js';
 import { db } from '../aiVideo/db.js';
 import { mayAddTables } from '../dbCopies/index.js';
-import { DATA_DIR } from './config.js';
-import { FILE } from './disk.js';
+import { DATA_DIR, MB } from './config.js';
 import { notYet } from './errors.js';
 import { QUERIES } from './queries.js';
 import { PRIVATE } from './private.js';
@@ -193,11 +194,11 @@ const SHAPES = {
 /**
  * secure_delete: a deleted page is filled with zeros. VACUUM would do that too, but it writes the whole file anew, needs
  * the room twice, and nobody is answered meanwhile. The empty pages are given back to the disk in small steps instead
- * (auto_vacuum = INCREMENTAL). The log is written into the file by a thread, never by this connection: disk.js.
+ * (auto_vacuum = INCREMENTAL). The log is written into the file by a thread, never by this connection: helpers/dbLog.js.
  */
 function openPrivate() {
   fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
-  const own = new Database(FILE);
+  const own = new Database(path.join(DATA_DIR, 'private.db'));
   own.pragma('page_size = 8192');
   own.pragma('auto_vacuum = INCREMENTAL');      // both count only before the first table
   own.pragma('journal_mode = WAL');
@@ -224,7 +225,7 @@ export function available() {
     }
     questions ??= ready(db, QUERIES);
     own = openPrivate();
-    open = { q: questions, p: ready(own, PRIVATE), own };
+    open = { q: questions, p: ready(own, PRIVATE), own, log: new DbLog(own, { most: 16 * MB }) };
   } catch (err) {
     own?.close();
     if (failed?.message !== err.message) logger.error('The tables of the machine learning section could not be made or opened, it stays off', err.message);
@@ -232,7 +233,7 @@ export function available() {
   }
   return open !== null;
 }
-/** { q: the questions to sid.db, p: those to private.db, own: that file }, or a refusal. */
+/** { q: the questions to sid.db, p: those to private.db, own: that file, log: its log }, or a refusal. */
 export function tables() {
   if (!available()) throw notYet();
   return open;

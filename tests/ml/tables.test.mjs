@@ -152,7 +152,7 @@ test('the room for everybody: a cap, and never more than a part of what is free 
   assert.match(last.message, /browser works/);
   assert.ok(store.roomOf('').bytes <= 50 * 1024 * 1024);
   // A run still works: it just has no place for its model.
-  const me = browser(), fill = db.prepare("UPDATE ml_room SET bytes = bytes + ? WHERE owner = ''"), free = 50 * 1024 * 1024 - store.roomOf('').bytes;
+  const me = browser(), fill = db.prepare("UPDATE ml_room SET bytes = bytes + ? WHERE owner = ''"), free = 70 * 1024 * 1024 - store.roomOf('').bytes;             // over it, since the pictures of old runs are going right now
   const { id } = await me.slow({ steps: 30, ms: 20 }), ears = me.listen(id);
   fill.run(free);
   const run = await me.ends(id); await ears.done;

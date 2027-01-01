@@ -16,7 +16,7 @@ import { db } from '../aiVideo/db.js';
 import logger from '../../helpers/logger.js';
 import { mayAddTables } from '../dbCopies/index.js';
 import { assertRoom } from '../diskRoom.js';
-import { overwriting } from '../overwriting.js';
+import { emptyLog, overwriting } from '../overwriting.js';
 import { forgetPlayer, likedBy, whoHash } from '../games/likes.js';
 import { accountHasWork, forgetAccount } from '../ml/account.js';
 import { PlayerError } from './errors.js';
@@ -294,17 +294,9 @@ const dropAny = change((id) => {
   return account !== undefined;
 });
 
-// What was deleted still stands in the write-ahead log until that is written into
-// the file and cut off. Whoever is reading at that moment is waited for later.
-function emptyLog(tries = 10) {
-  const usual = db.pragma('busy_timeout', { simple: true });
-  let busy = 1;
-  try { db.pragma('busy_timeout = 50'); [{ busy }] = db.pragma('wal_checkpoint(TRUNCATE)'); } catch { /* the next checkpoint does it */ } finally { db.pragma(`busy_timeout = ${usual}`); }
-  if (busy && tries > 1) setTimeout(emptyLog, 60_000, tries - 1).unref();
-}
 /** The first two of three places where an account ends: by the player, and by the owner. Everything that belongs to it goes with it. */
-export const removeAccount = (account) => { const gone = dropChecked(account); if (gone) setImmediate(emptyLog); return gone; };
-export const removeByOwner = (id) => { const gone = dropAny(id); if (gone) setImmediate(emptyLog); return gone; };
+export const removeAccount = (account) => { const gone = dropChecked(account); if (gone) emptyLog(); return gone; };
+export const removeByOwner = (id) => { const gone = dropAny(id); if (gone) emptyLog(); return gone; };
 
 const before = (now) => new Date(now - LIMITS.unusedDays * DAY).toISOString();
 // A like stands under a hash of the number, which SQL can't work out, so each one is asked
@@ -330,7 +322,7 @@ export function makePlace(now = Date.now()) {
     if (!q.unused.pluck().get(before(now))) return;
     const many = dropUnused(now);
     if (!many) return;
-    setImmediate(emptyLog);
+    emptyLog();
     logger.info(`Players: every place was taken, ${many} accounts that were never used gave up theirs`);
   } catch (err) { logger.warn('Players: no place could be made', err.message); }
 }

@@ -9,7 +9,7 @@ import { ENDS } from './errors.js';
 import { addTime, roomLeft, timeLeft } from './limits.js';
 import { afterRun } from './pictures.js';
 import { tables } from './schema.js';
-import { Diary, addModel, dropGiven, endsAt, eventsAfter, inOne, modelIdOf, newId, showRun, sizeOf, wipeSoon, withLarge } from './store.js';
+import { Diary, addModel, dropEvents, dropGiven, endsAt, eventsAfter, inOne, modelIdOf, newId, showRun, sizeOf, wipeSoon, withLarge } from './store.js';
 import { write } from './large.js';
 import { note, quietFor, say } from './stream.js';
 import { asJson } from './thin.js';
@@ -56,7 +56,7 @@ export class Job {
 
   /** After a pause or a restart the curves go on: their points stand in the events. One that begins anew leaves them behind. */
   remember(goesOn) {
-    if (!goesOn) { tables().p.dropProgress.run({ id: this.run.id }); return; }
+    if (!goesOn) { const { diary } = this, { bytes } = diary; diary.bytes = 0; dropEvents(this.run.id, diary.seq).catch((err) => { diary.bytes += bytes; logger.warn('Machine learning: the events of a run that begins anew could not be cleared', err.code ?? err.message); }); return; }
     for (let after = 0, list; (list = eventsAfter(this.run.id, after)).length; after = list.at(-1).seq) for (const e of list) if (e.type === 'run.progress') { try { this.curves.add(JSON.parse(e.body).points); } catch { /* one picture less */ } }
   }
   started({ rows = this.run.rows, features = this.run.columns } = {}) {

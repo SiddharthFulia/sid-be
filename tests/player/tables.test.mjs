@@ -109,7 +109,7 @@ test('no question and no change reads a whole table', async () => {
   assert.match(plans['owner countHandles'][0], /COVERING INDEX/); assert.match(plans['owner countNames'][0], /COVERING INDEX/);
 });
 
-test('what was deleted is not in the files any more, also when somebody was just reading', async (t) => {
+test('what was deleted is not in the files any more, also when somebody was just reading', async () => {
   const store = await import('../../services/player/store.js');
   const { bare } = await import('../../services/rooms/shared/names.js');
   const files = () => ['data/sid.db', 'data/sid.db-wal'].filter((f) => fs.existsSync(f)).map((f) => fs.readFileSync(f));
@@ -124,18 +124,17 @@ test('what was deleted is not in the files any more, also when somebody was just
   const one = make(1), two = make(2);
   for (const mark of [...one.marks, ...two.marks]) assert.ok(holds(mark), `${mark} should be there first`);
   assert.equal(store.removeAccount({ id: one.account.id, passHash: Buffer.alloc(32, 61) }), true);
-  await new Promise((r) => { setTimeout(r, 50); });
-  assert.deepEqual(one.marks.filter(holds), []);
+  // A thread writes the log into the file, so that nobody waits for the disk: a moment later it is gone.
+  const gone = async (marks) => { for (const end = Date.now() + 20_000; marks.some(holds) && Date.now() < end;) await new Promise((r) => { setTimeout(r, 30); }); return marks.filter(holds); };
+  assert.deepEqual(await gone(one.marks), []);
   assert.deepEqual(two.marks.filter((m) => !holds(m)), [], 'the other one is still there');
 
-  t.mock.timers.enable({ apis: ['setTimeout'] });
   const reader = new Database('data/sid.db', { readonly: true }); reader.exec('BEGIN'); reader.prepare('SELECT COUNT(*) FROM player_accounts').get();
   assert.equal(store.removeByOwner(two.account.id), true);
-  await new Promise((r) => { setImmediate(() => setImmediate(r)); });
+  await new Promise((r) => { setTimeout(r, 3000); });
   assert.ok(two.marks.some(holds), 'the reader still needs the old pages');
   reader.exec('COMMIT'); reader.close();
-  t.mock.timers.tick(60_000);
-  assert.deepEqual(two.marks.filter(holds), []);
+  assert.deepEqual(await gone(two.marks), []);
 });
 
 test('the likes of an account are not in the file any more either, also when many have filled their pages', async () => {

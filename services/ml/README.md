@@ -350,7 +350,10 @@ What is large is a file of its own because files can be read and written beside 
 Nothing in `data/ml` is reached except through its line in `sid.db`, where the owner stands. What happens when the process dies between the two
 is at the top of `schema.js`: afterwards nobody can open what was being deleted, and the next start or the sweep clears the rest.
 
-A deleted name of a data set or a run can also be read in `data/sid.db-wal` for a while, until SQLite writes over that place: like in the copies, it is the name only, never a column, a row or a result.
+**How soon deleted means gone.** When the answer "deleted" goes out nobody can open it any more, and its files are being wiped. From `private.db` and its log, and a deleted name from `sid.db` and its log, it is gone
+about a second later, and within ten when much is deleted at once. Should somebody read an old state of the file at that moment it is tried again until he is done, with half a minute between two tries at most. When
+the server ends before that, the next start does it first. One thread does this at a time (`helpers/dbLog.js`): writing a log into its file waits for the disk, and that must never hold up the API. For the same
+reason the events of a run go a few at a time. Only the nightly copies of `sid.db` keep a name longer: up to three days.
 
 ## For the owner
 
@@ -376,7 +379,7 @@ only. The view of the database in the settings doesn't open the tables of this s
 | `config.js`, `errors.js`, `index.js` | every number, the refusals, start and end |
 | `who.js`, `account.js` | account or browser; taking a guest's work along, deleting and copying an account's |
 | `schema.js`, `queries.js`, `private.js`, `store.js` | the tables and every question to them. Those of visitors have the owner in them |
-| `large.js`, `disk.js`, `../../workers/mlDisk.js` | the large files; the log of `private.db`, emptied by a thread |
+| `large.js`, `../../helpers/dbLog.js`, `../../workers/dbLog.js` | the large files; the logs of the two databases, emptied by a thread |
 | `pack.js`, `body.js`, `input.js`, `limits.js` | the bytes, reading them, every check of what was sent, counters |
 | `thin.js`, `frames.js`, `curves.js`, `stream.js`, `pictures.js` | large results, what an event holds, the curves, the event stream, how long events stay |
 | `models.js`, `plan.js`, `helper.js` | which models there are; what an order will cost, asked of the model in a short child process |

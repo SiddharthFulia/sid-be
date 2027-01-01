@@ -41,9 +41,8 @@ of them:
 - Only a `VACUUM` of the whole database clears all of this (nothing was found after one),
   and nobody is answered while it runs. The server never does that by itself.
 - The write-ahead log holds what was written last, all of an account if it is new. It is
-  emptied right after an account was deleted. When somebody is reading at that moment it is
-  tried again every minute, ten times. If the server is started anew before that, the log
-  keeps it until so much is written that it begins again from the front.
+  emptied about a second after an account was deleted, by a thread (`helpers/dbLog.js`), because
+  that waits for the disk. When somebody is reading at that moment it is tried again until he is done.
 - Copies of the database are made page by page, so they have the same scraps, and those from
   before hold the whole account as long as they are kept.
 

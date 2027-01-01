@@ -4,9 +4,8 @@
 import crypto from 'crypto';
 import logger from '../../helpers/logger.js';
 import { FLOOR, diskLeft } from '../diskRoom.js';
-import { overwriting } from '../overwriting.js';
+import { emptyLog, overwriting } from '../overwriting.js';
 import { DAY, LIMITS } from './config.js';
-import { tidy, wrote } from './disk.js';
 import { ENDS, MlError, notFound } from './errors.js';
 import { wipe, write } from './large.js';
 import { TABLES } from './private.js';
@@ -68,15 +67,25 @@ export const addModel = (id, runId, bytes) => make(id, () => {}, (q) => q.addMod
 async function clearThese(ids) {
   const { q, p, own } = tables();
   await Promise.all(ids.map(async (id) => { const keep = p.keep.get({ id }); for (const [kind, name] of [['rows', id], ['inputs', id], ['states', id], ...(keep ? [['keeps', keep.file]] : [])]) await wipe(kind, name); }));
-  const drop = own.transaction((id) => { for (const table of TABLES) p[`drop_${table}`].run({ id }); });
-  for (const id of ids) { drop.immediate(id); await new Promise(setImmediate); }          // one can have a diary of some MB
+  for (const id of ids) await dropEvents(id);
+  own.transaction(() => { for (const id of ids) for (const table of TABLES) p[`drop_${table}`].run({ id }); }).immediate();
   inOne(() => { for (const id of ids) q.forgetGone.run({ id }); });
+}
+/** Takes the events of a run out, a few at a time: the 4 MB of one that was watched would hold up everybody for 160 ms. upTo: only what was drawn up to this event. */
+export async function dropEvents(id, upTo = null) {
+  const { p, log } = tables(), ask = upTo === null ? p.dropSome : p.dropProgress;
+  for (let many = 1, all = 0; ;) {
+    const t = performance.now(), { changes } = ask.run({ id, many, ...(upTo !== null && { upTo }) }), took = performance.now() - t;
+    all += changes;
+    if (changes < many) { if (all) log.empty(); return; }
+    many = took < 2 ? Math.min(64, many * 2) : took > 5 ? Math.max(1, many >> 1) : many;
+    await new Promise(setImmediate);
+  }
 }
 /** What a run was given and what its pause needs, when they have done their work. Should the server end before the files are gone, the sweep finds them. */
 export function dropGiven(id, all = true) {
-  const { p } = tables(), keep = p.keep.get({ id }), input = all && p.input.get({ id });
-  p.drop_keeps.run({ id });
-  if (all) p.drop_inputs.run({ id });
+  const { p, log } = tables(), keep = p.keep.get({ id }), input = all && p.input.get({ id });
+  if (p.drop_keeps.run({ id }).changes + (all ? p.drop_inputs.run({ id }).changes : 0)) log.empty();
   wipeSoon([keep && ['keeps', keep.file], input?.bytes && ['inputs', id]]);
 }
 export const wipeSoon = (list) => { Promise.all(list.filter(Boolean).map(([kind, name]) => wipe(kind, name))).catch((err) => logger.warn('Machine learning: a file could not be removed, the next sweep does it', err.code ?? err.message)); };
@@ -92,7 +101,7 @@ export function clear() {
         for (let list = tables().q.gone.all({ now: Date.now() }); list.length; list = tables().q.gone.all({ now: Date.now() })) {
           await clearThese(list.map((r) => r.id)); n += list.length;
         }
-        if (n) await tidy({ empty: true });           // what was deleted still stands in the log
+        if (n) { tables().log.empty(); emptyLog(); }  // what was deleted still stands in both logs; nobody waits for them
       } while (again);
     } catch (err) { logger.error('Machine learning: what was deleted could not be cleared, the next sweep does it', err.code ?? err.message); }
     return n;
@@ -118,7 +127,7 @@ export class Diary {
     try { p.addEvent.run({ id: this.id, ...line }); } catch (err) { logger.warn('Machine learning: an event could not be kept', err.code ?? err.message); return null; }
     this.seq += 1;
     this.bytes += body.length;
-    wrote(body.length);
+    tables().log.wrote(body.length);
     return line;
   }
 }
