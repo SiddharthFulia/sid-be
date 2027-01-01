@@ -3,7 +3,10 @@
 //   bash scripts/judge-setup.sh install small && node tests/judge/measure.mjs
 //
 // JUDGE_TEST_PEOPLE  how many press at the same moment (100)      JUDGE_TEST_TIMES  how often each language runs alone (5)
+// JUDGE_TEST_CORES   the API and the judge stay on these cores, like 0,1 (Linux). The rooms do what their slice says:
+//                    systemctl set-property --runtime sidjudge.slice AllowedCPUs=0-1
 
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import { performance } from 'node:perf_hooks';
 import os from 'node:os';
@@ -11,7 +14,7 @@ import * as code from './code.mjs';
 import { quit, sleep, startStack } from './stack.mjs';
 
 const PEOPLE = Number(process.env.JUDGE_TEST_PEOPLE) || 100, TIMES = Number(process.env.JUDGE_TEST_TIMES) || 5;
-const real = { JUDGE_KEEP_BUILT: '1', JUDGE_TEST_ROOM: '', JUDGE_SLOTS: '', JUDGE_FREE_MB: '', JUDGE_OTHERS_BUSY: '', JUDGE_API_LAG_MS: '', JUDGE_FENCE_MS: '', JUDGE_START_MS: '', JUDGE_BEAT_MS: '' };
+const CORES = process.env.JUDGE_TEST_CORES, real = { JUDGE_TEST_ROOM: '', JUDGE_SLOTS: '', JUDGE_FREE_MB: '', JUDGE_OTHERS_BUSY: '', JUDGE_API_LAG_MS: '', JUDGE_FENCE_MS: '', JUDGE_START_MS: '', JUDGE_BEAT_MS: '' };
 for (const key of ['XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS', 'USER', 'LOGNAME', 'JUDGE_SLOTS']) if (process.env[key]) real[key] = process.env[key];
 const PROGRAMS = { js: code.GOOD, ts: code.GOOD_TS, python: code.GOOD_PY, java: code.GOOD_JAVA, cpp: code.GOOD_CPP };
 const mark = { python: '#' };
@@ -25,10 +28,11 @@ const show = (list) => `${at(list, 0.5).toFixed(1)} ms, 99 of 100 in ${at(list, 
 const last = (events) => events.findLast((e) => e.type === 'done' || e.type === 'failed');
 
 const stack = await startStack({ env: real });
+if (CORES) for (const { pid } of [stack.api, stack.judge]) execFileSync('taskset', ['-a', '-cp', CORES, String(pid)]);
 let bad = 0;
 try {
   const info = (await stack.person().call('GET', '/languages')).data, ready = info.languages.filter((l) => l.ready && PROGRAMS[l.id]).map((l) => l.id);
-  console.log(`${os.cpus().length} cores, ${Math.round(os.totalmem() / 2 ** 30)} GB, ${info.queue.slots} slots now, languages: ${ready.join(' ')}`);
+  console.log(`${CORES ? `cores ${CORES} of ${os.cpus().length}` : `${os.cpus().length} cores`}, ${Math.round(os.totalmem() / 2 ** 30)} GB, ${info.queue.slots} slots now, languages: ${ready.join(' ')}`);
   /** One press, and when what came. */
   async function one(person, body) {
     const from = Date.now(), { id, position, estimateMs } = await person.post(body), took = Date.now() - from, events = await person.watch(id), end = last(events), tests = events.filter((e) => e.type === 'test');
