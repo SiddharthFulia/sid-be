@@ -25,6 +25,7 @@
 // PASS:  2xx.
 // Writes test-endpoints-results.json in cwd for the full detail dump.
 
+import './byHand.mjs';
 import 'dotenv/config';
 import fs from 'node:fs/promises';
 import path from 'node:path';
