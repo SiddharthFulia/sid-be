@@ -87,10 +87,12 @@ test('an account that went while nobody heard it goes with the next clean-up, an
   right();
 });
 
-test('guests after their time: the runs after 90 days, the rest after a year, and accounts stay', async () => {
-  const old = browser(), back = browser(), player = browser(), code = word();
+test('guests after their time: the runs after 90 days, after a year whoever has nothing, and a star and a solved question stay for good', async () => {
+  const old = browser(), back = browser(), player = browser(), empty = browser(), solver = browser(), code = word();
   await player.join('stayshere');
   for (const me of [old, back, player]) { await me.star(SLUGS[7]); await me.run(SLUGS[7], { code: me === old ? code : 'pass' }); }
+  await empty.run(SLUGS[7], { verdict: 'wrong-answer', passed: 1 }); await empty.star(SLUGS[7]); await empty.star(SLUGS[7], false);
+  await keep(judged({ owner: guestOwner(solver.key), from: solver.from }, SLUGS[7]));
   const here = (me) => one('SELECT COUNT(*) FROM algo_people WHERE who = ?', guestOwner(me.key));
   later(60 * DAY); await back.get('/mine');
   await until('the visit is known', () => one('SELECT seen FROM algo_people WHERE who = ?', guestOwner(back.key)) === config.dayNo(Date.now()));
@@ -99,19 +101,21 @@ test('guests after their time: the runs after 90 days, the rest after a year, an
   assert.equal(here(old), 1, 'the star is still there');
   assert.equal((await back.get('/runs')).data.total, 1, 'who was here in between keeps the runs');
   await until('the visit is known', () => one('SELECT seen FROM algo_people WHERE who = ?', guestOwner(back.key)) === config.dayNo(Date.now()));
-  later(300 * DAY); await algo.sweep();
-  assert.deepEqual([here(old), here(back)], [0, 1]);
-  later(70 * DAY); await algo.sweep();
-  assert.equal(here(back), 0);
+  later(275 * DAY); await algo.sweep();
+  assert.deepEqual([old, back, empty, solver].map(here), [1, 1, 0, 1]);
+  for (let i = 0; i < 4; i++) { later(100 * DAY); await algo.sweep(); }
+  assert.deepEqual([old, back, solver].map(here), [1, 1, 1]);
+  assert.deepEqual([(await old.get('/mine')).data.stars.length, (await solver.get('/mine')).data.solved.length, (await old.get('/runs')).data.total], [1, 1, 0]);
   await player.login('stayshere');                              // a login ends after half a year, the account doesn't
   assert.equal((await player.get('/runs')).data.total, 1);
-  assert.equal((await player.get('/counts')).data.stars[SLUGS[7]], 1);
+  const all = (await player.get('/counts')).data;
+  assert.deepEqual([all.stars[SLUGS[7]], all.solved[SLUGS[7]]], [3, 1]);
   assert.equal(one('SELECT COUNT(*) FROM algo_used'), 0);
   assert.equal(one('SELECT COUNT(*) FROM algo_judged'), 0);
   right();
 });
 
-test('when the file is full, the history of who was away longest goes, and nobody who was here yesterday loses anything', async () => {
+test('when the file is full, the codes of who was away longest go, never a run or a star, and nobody who was here yesterday loses anything', async () => {
   const many = Array.from({ length: 6 }, () => browser());
   const fill = async (me) => { await me.star(SLUGS[8]); for (let i = 0; i < 8; i++) await me.run(SLUGS[i], { code: crypto.randomBytes(18_000).toString('base64') }); };
   for (const me of many) { await fill(me); later(2 * DAY); }
@@ -120,13 +124,30 @@ test('when the file is full, the history of who was away longest goes, and nobod
   const used = () => (one('PRAGMA page_count') - one('PRAGMA freelist_count')) * one('PRAGMA page_size');
   assert.ok(used() > most, `${used()} bytes are not more than ${most}`);
   const done = await algo.sweep();
-  assert.ok(done.histories >= 1, JSON.stringify(done));
-  const totals = []; for (const me of [...many, today]) totals.push((await me.get('/runs')).data.total);
-  assert.equal(totals.at(-1), 8);
-  assert.equal(totals[0], 0);
-  assert.deepEqual([...totals].sort((a, b) => a - b), totals, 'the oldest first');
+  assert.ok(done.codes >= 1 && !done.histories, JSON.stringify(done));
+  const codes = []; for (const me of [...many, today]) { const { runs, total } = (await me.get('/runs')).data; assert.equal(total, 8, 'every run stays'); codes.push(runs.filter((r) => r.hasCode).length); }
+  assert.deepEqual([codes[0], codes.at(-1)], [0, 8]);
+  assert.deepEqual([...codes].sort((a, b) => a - b), codes, 'the oldest first');
+  const first = (await many[0].get('/runs')).data.runs[0], one1 = (await many[0].get(`/runs/${first.id}`)).data.run;
+  assert.deepEqual([one1.code, one1.verdict, first.hasCode], [null, first.verdict, false]);
   assert.equal((await many[0].get('/mine')).data.stars.length, 1, 'the star stays');
-  assert.ok(used() < most || totals.slice(0, -1).every((n) => n === 0));
+  assert.ok(used() < most || codes.slice(0, -1).every((n) => n === 0));
+  right();
+});
+
+test('full, and only people are left who were here just now: new runs are written down without their code, until there is room again', async () => {
+  const people = Array.from({ length: 5 }, () => browser()), runs = async (me, n) => { for (let i = 0; i < n; i++) assert.equal((await me.run(SLUGS[i], { code: crypto.randomBytes(18_000).toString('base64') })).http, 201); };
+  const account = browser(); await account.join('longago'); await runs(account, 8); later(40 * DAY);
+  for (const me of people) await runs(me, 9);
+  await algo.sweep();
+  const withCode = async (me) => (await me.get('/runs')).data.runs.filter((r) => r.hasCode).length;
+  assert.equal(await withCode(people[0]), 9);
+  assert.equal(await withCode(account), 8, 'an account that was here in the last months keeps its codes');
+  const id = (await people[0].run(SLUGS[20])).data.id, now = (await people[0].get(`/runs/${id}`)).data.run;
+  assert.deepEqual([now.code, now.verdict], [null, 'accepted']);
+  assert.equal((await people[0].star(SLUGS[20])).data.starred, true);
+  later(60 * DAY); await algo.sweep();                          // the guests have been away meanwhile, and the account for 100 days
+  assert.equal((await people[0].get(`/runs/${(await people[0].run(SLUGS[21])).data.id}`)).data.run.code.length > 0, true);
   right();
 });
 

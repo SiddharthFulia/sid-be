@@ -53,7 +53,7 @@ Times are ms since 1970. Verdicts: `accepted`, `wrong-answer`, `time-limit`, `me
 | `DELETE /mine` `{ sure: true, what?: ['runs', 'solved', 'stars'] }` | `{ deleted: { runs, solved, stars } }` |
 
 A run: `{ id, slug, kind, lang, version, verdict, passed, total, ms, memory, failed: { name, group } or null, hasError, hasCode,
-by: 'judge' or 'browser', at }`.
+by: 'judge' or 'browser', at }`. `ms` is the time in ms, `memory` is in bytes. `hasCode: false`: the code is no longer kept.
 
 For the owner (vault): `GET /api/admin/algo?days=30`, `/questions?days=`, `/runs?before&limit&verdict&lang&slug&by`,
 `/tables?sizes=yes`.
