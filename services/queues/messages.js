@@ -65,6 +65,7 @@ function follow(queue, key, now) {
   if (!lane.own) return m;
   const own = lane.own(key);
   if (!own) { if (m && !OVER.has(m.state)) set(m, ended(m, 'stopped', null, now, lane)); return null; }
+  if (!m && lane.ours && !lane.ours(key)) return null;
   if (!m) return insert(queue, key, { state: own, now, due: own === 'queued' && lane.again ? now : null, body: own === 'queued' ? lane.body(key) : null });
   if (m.state === own || (m.state === 'stopped' && own === 'failed')) return m;
   if (own === 'queued') return set(m, { ...waiting(m, lane, now), body: m.body ?? (lane.body(key) && JSON.stringify(lane.body(key))) });
