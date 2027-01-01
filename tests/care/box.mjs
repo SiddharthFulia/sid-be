@@ -9,6 +9,8 @@ import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const WINDOWS = process.platform === 'win32';
+/** How long a test waits for a job. Git Bash needs many times as long as Linux for each program it starts. */
+export const JOB_MS = WINDOWS ? 240_000 : 60_000;
 export const BASH = WINDOWS ? ['C:/Program Files/Git/usr/bin/bash.exe', 'C:/Program Files/Git/bin/bash.exe'].find((f) => fs.existsSync(f)) : 'bash';
 const SCRIPT = fileURLToPath(new URL('../../scripts/care.sh', import.meta.url));
 const FAKE = (name) => fileURLToPath(new URL(`./${name}`, import.meta.url));
@@ -142,7 +144,7 @@ exec perl -MFcntl=:flock -e 'my ($fd, $wait) = @ARGV; open(my $f, "<&=", $fd) or
   const job = async (...args) => {
     const { job: id, ...other } = start(...args);
     if (!id) throw new Error(`not started: ${JSON.stringify(other)}`);
-    for (const until = Date.now() + 240_000; Date.now() < until;) {
+    for (const until = Date.now() + JOB_MS; Date.now() < until;) {
       const all = fs.readFileSync(file(id), 'utf8').split('\n').filter(Boolean);
       const last = all.length && JSON.parse(all.at(-1));
       if (last?.end) {

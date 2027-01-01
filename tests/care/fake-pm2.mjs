@@ -11,6 +11,7 @@
 //
 // With a file <root>/takes-part, or where the version has services/care/restart.js, the three programs tell
 // who they are, as that one does, and after a SIGUSR2 that so many things are still at work as <root>/left says ('silent': nothing).
+// Once it is there again a program takes its list affected-<name>.json away, unless <root>/listens names it.
 //
 // A program with the status 'waiting restart' comes by itself after so many looks as its `wait` says.
 // Until then PM2 answers a restart with a fault, and leaves out the programs behind it.
@@ -37,6 +38,7 @@ function start(p) {
   const revision = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: app, encoding: 'utf8', env: { ...process.env, PATH: read(path.join(root, 'git-path')) || process.env.PATH } }).stdout?.trim();
   Object.assign(p, { status: bad ? 'errored' : 'online', pid: bad ? 0 : Math.max(1000, ...list.flatMap((x) => [x.pid, x.had ?? 0])) + 1, restarts: (p.restarts ?? 0) + 1, before: p.since, since: Date.now(), how, revision });
   takesPart(p);
+  if (!bad && read(path.join(root, 'listens')) !== p.name) fs.rmSync(path.join(app, 'data/care', `affected-${p.name}.json`), { force: true });
 }
 
 const falls = (p) => { Object.assign(p, { status: 'waiting restart', wait: 2 }); };      // its old number stays in the list

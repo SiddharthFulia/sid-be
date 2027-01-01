@@ -222,7 +222,7 @@ if [[ "$*" == *cache/pip* ]]; then rmdir "${b.R}/home/ubuntu/sid-be/data/care/"*
   assert.equal(`${id}.jsonl`, file);
   for (let i = 0; i < 300 && !(fs.statSync(b.file(id), { throwIfNoEntry: false })?.isFile() && b.lines(id).at(-1)?.end); i++) await sleep(100);      // eslint-disable-line no-await-in-loop
   assert.deepEqual(b.lines(id).map((l) => [l.step ?? l.end, l.ok]), [['start', undefined], ['pip-cache', undefined], ['pip-cache', true], ['apt-cache', undefined], ['apt-cache', true], ['done', undefined]]);
-  await sleep(300);
+  for (let i = 0; i < 200 && fs.statSync(b.at(`${care}/room`), { throwIfNoEntry: false })?.size !== MB; i++) await sleep(100);      // eslint-disable-line no-await-in-loop
   assert.deepEqual([fs.readFileSync(b.at('/order'), 'utf8').split('\n')[0], fs.statSync(b.at(`${care}/room`)).size], ['room', MB]);      // given away first, and set aside again
 });
 
