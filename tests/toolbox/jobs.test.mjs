@@ -119,7 +119,9 @@ test('somebody else can not see, stop, change or fetch a job', async () => {
 
 test('names are shown, never used', async () => {
   for (const name of ['../../../etc/passwd', '..\\..\\x.mp4', 'a\u0000b\r\nSet-Cookie: x', '<img src=x onerror=alert(1)>.wav', "'; rm -rf / #", '-i', '%00', '💥'.repeat(200), '.', '']) {
-    const me = S.visitor(); const j = await me.run(tone, 'audio-convert', { to: 'mp3' }, name); assert.equal(j.status, 'done', j.error || j.message); assert.deepEqual(S.files(j.id), ['out.mp3']);
+    const me = S.visitor(); const j = await me.run(tone, 'audio-convert', { to: 'mp3' }, name); assert.equal(j.status, 'done', j.error || j.message);
+    for (let n = 0; n < 100 && S.files(j.id).length > 1; n += 1) await new Promise((r) => { setTimeout(r, 20); });      // what was sent goes right after the job is done
+    assert.deepEqual(S.files(j.id), ['out.mp3']);
     assert.ok(j.name.length >= 1 && j.name.length <= 200 && !/[\u0000-\u001f]/.test(j.name) && j.outName.endsWith('.mp3') && !/[\\/<>]/.test(j.outName), j.outName);       // eslint-disable-line no-control-regex
     const r = await fetch(`${S.root}${j.url}&download=1`); assert.equal(r.status, 200); assert.equal(r.headers.get('set-cookie'), null); assert.match(r.headers.get('content-disposition'), /^attachment; filename="[^"\\\r\n]*"; filename\*=UTF-8''[\w.%~!$&+^`|-]*$/);
   }
