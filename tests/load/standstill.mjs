@@ -192,7 +192,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const answers = {};
   const keep = given.keep ? (k, r, got) => {
     const raw = got.headers['content-encoding'] === 'gzip' && got.raw.length ? zlib.gunzipSync(got.raw) : got.raw, text = /json|text/.test(got.headers['content-type'] ?? '') ? calm(raw.toString()) : null;
-    answers[`${k} ${r.name}`] = { path: r.path, status: got.status, headers: got.headers, hash: crypto.createHash('sha256').update(text ?? raw).digest('hex'), text: text?.length < 200_000 ? text : null };
+    answers[`${k} ${r.name}`] = { path: r.path, status: got.status, headers: got.headers, hash: crypto.createHash('sha256').update(text ?? raw).digest('hex'), text: text?.length < 4_000_000 ? text : null };
   } : null;
   const found = [...(await measure(server, { rounds: Number(given.rounds ?? 3), words, keep })).entries()].sort(([, a], [, b]) => b.least.ms - a.least.ms);
   console.log(`\n${'ms'.padStart(8)}  ${'all rounds'.padEnd(24)} ${'route'.padEnd(64)} status  where`);
