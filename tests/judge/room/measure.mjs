@@ -116,11 +116,11 @@ if (server) {
 }
 
 say('where the time of the C++ compiler goes (middle of three, ms on the clock)')
-for (const [name, change] of [['as it is', (x) => x], ['with -H: which headers it reads', (x) => [...x, '-H', '-Winvalid-pch']], ['does not link', (x) => [...x, '-c']], ['only reads it', (x) => [...x, '-fsyntax-only']], ['without the optimizer', (x) => x.map((w) => w === '-O2' ? '-O0' : w)], ['without the prepared header', (x) => [...x, '-DOTHER']]]) {
+for (const [name, change] of [['as it is', (x) => x], ['with -H: which headers it reads', (x) => [...x, '-H', '-Winvalid-pch']], ['does not link', (x) => [...x, '-c']], ['only reads it', (x) => [...x, '-fsyntax-only']], ['without the optimizer, nor the prepared header', (x) => x.map((w) => w === '-O2' ? '-O0' : w)], ['less optimizer, so without the prepared header', (x) => x.map((w) => w === '-O2' ? '-O1' : w)], ['not static, so less to link', (x) => x.filter((w) => w !== '-static')]]) {
   const found = findVersion('cpp'), v = { ...found, compile: change(found.compile), base: there.base[`cpp/${found.id}`] }, all = []
   for (let i = 0; i < 3; i++) { const room = await _openRaw({ socket: there.socket, v, files: { 'main.cpp': PROGRAMS.cpp }, flags: [] }); all.push(await room.compile()); await room.close() }
   const a = all.map((m) => m.ms).sort((x, y) => x - y), said = all[0].text.split('\n').filter((l) => /^[!x] |gch/.test(l)).slice(0, 3).join(' | ')
-  console.log(`  ${name.padEnd(32)} ${a[1].toFixed(0)} ms, ${mb(all[0].memory)} MB ${all[0].end} ${all[0].code ?? ''} ${said}`)
+  console.log(`  ${name.padEnd(48)} ${a[1].toFixed(0)} ms, ${mb(all[0].memory)} MB ${all[0].end} ${all[0].code ?? ''} ${said}`)
 }
 
 say('memory: what the program takes, and what is measured (the kernel of the server / the program itself)')
