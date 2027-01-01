@@ -1,9 +1,11 @@
 import { success } from '../../helpers/res_helper.js';
 import { roomsFigures } from '../../services/rooms/handover.js';
 import { publicFigures } from '../../services/dbCopies/index.js';
+import { keepsKeys } from '../../services/queues/keys.js';
 
 export const getHealth = (req, res) => {
-  success(res, { uptime: process.uptime(), timestamp: new Date().toISOString() }, 'OK');
+  // orderKeys: a page may send an order again when it doesn't know whether it arrived (services/queues/keys.js).
+  success(res, { uptime: process.uptime(), timestamp: new Date().toISOString(), ...(keepsKeys() && { orderKeys: true }) }, 'OK');
 };
 
 export const getStats = (req, res) => {

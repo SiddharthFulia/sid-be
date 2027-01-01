@@ -11,6 +11,7 @@ import { isTangled } from '../../helpers/jsonShape.js';
 import { isWorker } from '../auth/workerKey.js';
 import { LIMITS as CHESS } from '../chess/gameInput.js';
 import { LIMITS as TRAINING } from '../ml/config.js';
+import { sameOrder } from '../queues/keys.js';
 import { LIMITS as CHAT } from '../swarm/config.js';
 import { holdMemory } from './atOnce.js';
 import { readLarge } from './readLarge.js';
@@ -79,13 +80,13 @@ export const readsItself = (req) => FROM_WORKER.test(req.baseUrl + req.path) || 
 /** For app.js: every body that no route reads for itself. A route that is missed here only gets the small limit. */
 export const smallBodies = [(req, res, next) => (readsItself(req) ? next() : readSmall(req, res, next)), readForm, sayTooMuch];
 
-/** The steps of a route in LARGE. `at` is the route as it stands there. */
+/** The steps of a route in LARGE. `at` is the route as it stands there. Now what was ordered is known: the same one again ends here (orderKey). */
 export function largeBody(at) {
   const { limit, says, trusted, files } = LARGE[at];
   const [small, refuse] = jsonBody(limit, says, undefined, trusted ? undefined : fewBrackets);
   const read = readLarge(small, { limit, files, shape: trusted ? undefined : SHAPE });
   const own = Object.assign((req, res, next) => read(req, res, next), { body: at });
-  return trusted ? [own, refuse] : [holdMemory(limit, { line: true }), own, refuse];
+  return trusted ? [own, refuse] : [holdMemory(limit, { line: true }), own, refuse, sameOrder];
 }
 
 // The PC signs each request in its header, so that is known before the body is read.
