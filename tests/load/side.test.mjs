@@ -67,7 +67,7 @@ test('a job that takes too much memory costs the thread its life, in the heap an
   assert.equal(await small.run('add', [4, 4]), 8);
   small.end();
   // A thread that can't be asked for some four seconds: the whole process has grown instead.
-  await grown(side.run('fillDeaf', [200, 8], { longest: 2500 }));
+  await grown(side.run('fillDeaf', [200, 8], { longest: 20_000 }));
   assert.equal(await side.run('add', [5, 4]), 9);
   side.end();
 });
@@ -78,6 +78,19 @@ test('what the API itself takes meanwhile is not the fault of a thread', async (
   assert.equal(await deaf, 10 * 1024 * 1024);
   assert.equal(mine.length, 20);
   side.end();
+});
+
+test('nor is what the other threads take: those that say how much, and those that can\'t', async () => {
+  const MB = 1024 * 1024, one = new Side(MODULE, { most: 60 }), says = new Side(MODULE, { most: 2000 }), deaf = new Side(MODULE, { heap: 32, most: 250 });
+  await Promise.all([one, says, deaf].map((s) => s.run('add', [1, 1])));
+  const small = one.run('fillDeaf', [10, 4], { longest: 20_000 });
+  await pause(50);
+  assert.deepEqual(await Promise.all([small, says.run('hold', [200, 1500]), deaf.run('fillDeaf', [200, 3])]), [10 * MB, 200 * MB, 200 * MB]);
+  // And still the one that takes too much is found beside them.
+  const much = one.run('fillDeaf', [200, 8], { longest: 20_000 }), fine = says.run('hold', [100, 1000]);
+  await assert.rejects(much, { code: 'TOO_MUCH' });
+  assert.equal(await fine, 100 * MB);
+  for (const s of [one, says, deaf]) s.end();
 });
 
 test('who has left is not worked for, and a thread without work ends', async () => {

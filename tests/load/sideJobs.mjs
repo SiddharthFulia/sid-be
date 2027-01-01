@@ -16,4 +16,6 @@ export const fill = (mb) => { for (let all = 0; all < 700; all += mb) { kept.pus
 export const fillHeap = () => { for (let i = 0; i < 10_000; i++) kept.push(Array.from({ length: 1000 }, (_, i) => `${i} ${kept.length}`)); };
 /** Holds `mb` during one long call that isn't JavaScript, as a question to the database: nobody can ask the thread meanwhile. `long` 2: about a second. */
 export const fillDeaf = (mb, long) => { const all = new Uint8Array(mb * 1024 * 1024).fill(1); pbkdf2Sync('a', 'b', long * 1_000_000, 64, 'sha512'); return all.length; };
+/** Holds `mb` for so long, and can be asked. */
+export const hold = async (mb, ms) => { const all = Buffer.alloc(mb * 1024 * 1024, 1); await pause(ms); return all.length; };
 export const die = () => process.exit(3);

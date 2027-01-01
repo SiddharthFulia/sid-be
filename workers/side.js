@@ -31,9 +31,10 @@ parentPort.on('message', async (job) => {
   if (!job) { await jobs.end?.(); process.exit(); }
   try {
     const value = await jobs[job.what](...job.args);
-    parentPort.postMessage({ id: job.id, value }, [...new Set(whole(value))]);
+    const give = [...new Set(whole(value))];
+    parentPort.postMessage({ id: job.id, value, holds: filled() - give.reduce((n, b) => n + b.byteLength, 0) }, give);
   } catch (err) {
-    parentPort.postMessage({ id: job.id, error: { message: err.message, name: err.name, code: err.code, status: err.status, data: err.data } });
+    parentPort.postMessage({ id: job.id, holds: filled(), error: { message: err.message, name: err.name, code: err.code, status: err.status, data: err.data } });
   }
   timer = setTimeout(quiet, 1000);
 });
