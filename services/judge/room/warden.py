@@ -30,6 +30,7 @@ HOME = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SLOTS = 24            # programs one after the other in one sandbox; after that a new one is made
 TICK = 0.01           # how often time and memory are looked at
 PACKED = 96 << 20     # what a compiler may leave behind
+MEASURED = ('--directfs=true', '--overlay2=all:memory', '--file-access=shared')     # other ways to read files, only for tests/judge/room/measure.mjs
 SPARE = 16            # MB above the limit before the kernel ends the room: what gVisor itself needs more with a large program
 NAME = re.compile(r'^(?!.*\.\.)[A-Za-z0-9_.$-][A-Za-z0-9_.$/-]{0,199}$')
 GROUP = '/sys/fs/cgroup' + open('/proc/self/cgroup').read().strip().split(':')[-1]
@@ -169,6 +170,8 @@ class Sandbox:
             'run', '--bundle', '/bundle', *[x for m, n in passed for x in ('--pass-fd', '%d:%d' % (m, n))], 'room',
         ]
 
+        self.call = ' '.join(args)
+
         def first():
             write(ROOM + '/cgroup.procs', os.getpid())
             if core is not None:
@@ -183,13 +186,13 @@ class Sandbox:
         except Broken as e:
             self.end()
             if talk:
-                e.log = self.told(args)
+                e.log = self.told()
             raise
         self.base, self.fixed = self.memory(), self.held()
 
-    def told(self, args):
+    def told(self):
         """Everything gVisor wrote down about a room that did not open, with the exact call. Only when somebody asks (judge-setup.sh look)."""
-        parts = ['the call: ' + ' '.join(args)]
+        parts = ['the call: ' + self.call]
         for name in sorted(os.listdir(self.talk)):
             rows = [x[:500] for x in open(os.path.join(self.talk, name), errors='replace').read().splitlines()]
             parts.append('== %s, %d lines' % (name, len(rows)))
@@ -569,7 +572,7 @@ class Warden:
             raise Broken('the room is of another version than the server: run the setup again')
         cores = sorted(os.sched_getaffinity(0))
         self.core = cores[job['core'] % len(cores)] if isinstance(job.get('core'), int) else None
-        self.extra = [x for x in job.get('flags', []) if re.match(r'^--[a-z0-9-]+=[a-z0-9]+$', x)] if os.path.exists(HOME + '/measure') else []
+        self.extra = [x for x in MEASURED if x in job.get('flags', [])] if os.path.exists(HOME + '/measure') else []
         self.talk = job.get('talk') is True
         self.files = {}
         for name, text in job['files'].items():
@@ -577,7 +580,7 @@ class Warden:
                 raise Broken('a file with that name is not taken')
             self.files[name] = (0o644, text.encode())
         box = self.sandbox()
-        self.line.send('r', {'v': VERSION, 'walls': box.walls, 'own': os.getuid(), 'base': box.base, 'core': self.core, **({'seen': box.seen} if self.talk else {})})
+        self.line.send('r', {'v': VERSION, 'walls': box.walls, 'own': os.getuid(), 'base': box.base, 'core': self.core, **({'seen': box.seen, 'call': box.call} if self.talk else {})})
 
     def compile(self, job):
         words = []
