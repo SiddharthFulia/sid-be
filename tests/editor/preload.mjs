@@ -2,6 +2,9 @@
 
 import fs from 'node:fs';
 import os from 'node:os';
+import { listen } from '../limits/rates.mjs';
+
+listen();
 
 // Tests can say how much disk is free: { freeBytes } over IPC, or TEST_FREE_BYTES.
 let free = process.env.TEST_FREE_BYTES ? Number(process.env.TEST_FREE_BYTES) : null;

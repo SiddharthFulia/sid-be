@@ -3,7 +3,10 @@
 // fake-models.mjs, so tests cost nothing and touch nothing outside.
 
 import { registerHooks } from 'node:module';
+import { listen } from '../limits/rates.mjs';
 import { fakeFetch } from './fake-models.mjs';
+
+listen();
 
 const swap = { amqplib: './fake-amqplib.mjs', cloudinary: './fake-cloudinary.mjs' };
 registerHooks({

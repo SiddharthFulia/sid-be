@@ -4,12 +4,13 @@
 import test, { after, before, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { sleep, startStack } from '../editor/stack.mjs';
+import { inTable } from './rates.mjs';
 
 let S; let people = 0;
 before(async () => { S = await startStack({ worker: false }); });
 after(() => S?.close());
 // The counters run by the clock's minute. A test begins with an empty table and time enough to end in the same one.
-beforeEach(async () => { const left = 60_000 - (Date.now() % 60_000); if (left < 15_000) await sleep(left + 50); S.db.prepare('DELETE FROM swarm_rate').run(); });
+beforeEach(async () => { const left = 60_000 - (Date.now() % 60_000); if (left < 15_000) await sleep(left + 50); await inTable(S.api); S.db.prepare('DELETE FROM swarm_rate').run(); });
 
 const visitor = () => `198.18.9.${++people}`;
 const send = async (url, body, ip, headers = {}) => {
