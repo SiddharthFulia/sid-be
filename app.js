@@ -12,6 +12,7 @@ import { readBody as codeBody } from './controllers/codeRun/index.js';
 import { readBody as boardBody } from './controllers/games/board.js';
 import { readLike, readPlayed } from './controllers/games/counts.js';
 import { readers as playerReaders } from './controllers/player/index.js';
+import { readers as algoReaders } from './controllers/algo/index.js';
 import { smallBodies } from './services/limits/bodies.js';
 import { door, playerDoor } from './services/player/door.js';
 
@@ -28,6 +29,8 @@ const siteCors = cors(corsOptions);
 app.use('/api/player', playerDoor);
 // Training on the server knows the same accounts. It also takes numbers as bytes, and pieces with a checksum.
 app.use('/api/ml', door({ types: /^application\/(json|octet-stream)\s*(;|$)/i, headers: ', Content-Encoding, X-Request-Id, X-Piece-Sum' }));
+// Stars, solved questions and runs of the algorithms section, for the same accounts.
+app.use('/api/algo', playerDoor);
 app.use((req, res, next) => (res.locals.ownCors ? next() : siteCors(req, res, next)));
 
 // Gzip / deflate response compression. Browsers send `Accept-Encoding: gzip,
@@ -88,6 +91,7 @@ app.use('/api/games/board', boardBody);
 app.use('/api/games/like', readLike);
 app.use('/api/games/played', readPlayed);
 for (const [where, readers] of playerReaders) app.use(where, readers);
+app.use('/api/algo', algoReaders);
 app.use(smallBodies);
 
 // Static — generated AI videos (supports byte-range for <video> tag)
