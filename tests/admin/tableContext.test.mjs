@@ -3,6 +3,7 @@ import '../ownFolder.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { TABLE_CONTEXT, getTableContext } from '../../services/admin/dbContextConstants.js';
+import { attach } from '../../services/algo/forOwner.js';
 import { db } from '../../services/aiVideo/db.js';
 import '../../services/swarm/runs.js';
 import '../../services/chess/puzzleStore.js';
@@ -14,8 +15,12 @@ import '../../services/player/store.js';
 import { playTables } from '../../services/rooms/tables.js';
 
 playTables(db);
+// Those of the algorithms section are in a file of their own, and shown as views.
+const algo = await import('../../services/algo/store.js'); await algo.ready();
+attach(db);
+test.after(() => algo.close());
 
-const tables = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((r) => r.name));
+const tables = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' UNION ALL SELECT name FROM sqlite_temp_master").all().map((r) => r.name));
 
 test('every table with a hint exists', () => {
   assert.deepEqual(Object.keys(TABLE_CONTEXT).filter((name) => !tables.has(name)), []);
