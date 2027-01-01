@@ -1,0 +1,76 @@
+name: Pieces on Linux
+
+# Two questions about taking in the pieces of a file, each with two versions by turns on the same machine, the kind the server has.
+# It deploys nothing and asks nobody outside. BEFORE is a commit in the history of this branch, the version after is the branch itself.
+on:
+  push:
+    branches: ['linux-pieces*']
+
+permissions:
+  contents: read
+
+jobs:
+  pieces:
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 35
+    env:
+      BEFORE: 249a2ad
+      ROUNDS: '3'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - run: npm ci --no-audit --no-fund
+      - name: The versions beside each other
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/before" "$BEFORE"
+          git worktree add --detach "$RUNNER_TEMP/after" HEAD
+          git worktree add --detach "$RUNNER_TEMP/loop" HEAD
+          for v in before after loop; do ln -s "$PWD/node_modules" "$RUNNER_TEMP/$v/node_modules"; done
+          # The same version, only that pieces are looked through on the loop of the API. Whole tables still go to the thread
+          sed -i 's/^  if (body.length < SMALL) {/  if (what === "piece" || body.length < SMALL) {/' "$RUNNER_TEMP/loop/services/ml/check.js"
+          grep -n 'what === "piece" ||' "$RUNNER_TEMP/loop/services/ml/check.js"
+          echo "$(git log -1 --format=%h HEAD^), but pieces are looked through on the loop" > "$RUNNER_TEMP/loop/VERSION"
+      - name: The limit of before against the limit of now
+        run: node tests/ml/stress/pieces.mjs "$RUNNER_TEMP/before" "$RUNNER_TEMP/after"
+        env:
+          PIECES_KEEP: ${{ runner.temp }}/pieces/limit
+      - name: Without the thread against with it, the same limit
+        if: always()
+        run: node tests/ml/stress/pieces.mjs "$RUNNER_TEMP/loop" "$RUNNER_TEMP/after"
+        env:
+          SAME_MB: '60'
+          PIECES_KEEP: ${{ runner.temp }}/pieces/thread
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pieces
+          path: ${{ runner.temp }}/pieces
+  # Two hundred people with their files on the whole API, without the thread, with it, with it, without it.
+  crowd:
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - run: npm ci --no-audit --no-fund
+      - name: The same version twice, once without the thread for pieces
+        run: |
+          for v in thread loop; do git worktree add --detach "$RUNNER_TEMP/$v" HEAD; ln -s "$PWD/node_modules" "$RUNNER_TEMP/$v/node_modules"; done
+          sed -i 's/^  if (body.length < SMALL) {/  if (what === "piece" || body.length < SMALL) {/' "$RUNNER_TEMP/loop/services/ml/check.js"
+          grep -n 'what === "piece" ||' "$RUNNER_TEMP/loop/services/ml/check.js"
+      - name: Four times two hundred
+        run: |
+          bad=0
+          for v in loop thread thread loop; do
+            echo "======== $v"
+            STRESS_ROOT="$RUNNER_TEMP/$v" taskset -c 2,3 node tests/ml/stress/hundred.mjs || bad=1
+          done
+          exit $bad
