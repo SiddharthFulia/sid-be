@@ -103,6 +103,13 @@ const orderAll = async (names = Object.keys(PC)) => Object.fromEntries(await Pro
 })));
 const sent = (name, id) => S.broker.messages(PC[name].queue).filter((m) => (m.imageId ?? m.jobId) === id).length;
 
+/** The broker goes, and the API has noticed it. Before that a message is on its way and gets its error later. */
+const away = async () => {
+  const from = S.logs['sid-be'].length, back = await S.broker.away();
+  await S.until('the API has noticed', () => /RabbitMQ connect(ion closed| failed)/.test(S.logs['sid-be'].slice(from)));
+  return back;
+};
+
 test('an order for the PC has a line until the broker has it', async () => {
   const ids = await orderAll();
   for (const [name, id] of Object.entries(ids)) await S.until(name, () => sent(name, id) === 1);
@@ -131,6 +138,7 @@ test('ordered while the broker is away, and the server is ended before it comes 
     await S.until('written down', () => lines().length === 2);
     await S[end]();
     await S.start();
+    await S.until('both on the list of the next one', async () => (await S.work()).items.filter((i) => i.kind === 'order').length === 2);
     await back();
     for (const [name, id] of Object.entries(ids)) await S.until(`${name} after ${end}`, () => sent(name, id) === 1);
     await S.until('no line is left', () => !lines().length);
@@ -150,7 +158,7 @@ test('what its visitor has deleted or the PC has begun meanwhile is not sent any
 });
 
 test('a download for the PC that can not be sent says so at once, and is not sent later', async () => {
-  const back = await S.broker.away();
+  const back = await away();
   const r = await S.call('POST', '/yt-dl', { url: 'https://www.youtube.com/watch?v=aaaaaaaaaaa', format: 'mp3', quality: '192', worker: 'home' });
   assert.notEqual(r.http, 200, JSON.stringify(r));
   assert.deepEqual(lines(), []);
@@ -158,7 +166,7 @@ test('a download for the PC that can not be sent says so at once, and is not sen
 });
 
 test('a chat that came without a broker is not forgotten by the restart', async () => {
-  const back = await S.broker.away();
+  const back = await away();
   const id = await say('slow please');
   await S.until('written by the API itself', () => run(id).status === 'running', 15_000);
   await S.stop();
