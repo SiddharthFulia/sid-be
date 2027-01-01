@@ -50,10 +50,11 @@ export const INDEXES = {
 
 export function openToWrite() {
   fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
-  const db = new Database(FILE);
+  const db = new Database(FILE, { timeout: 500 });
   db.pragma('auto_vacuum = INCREMENTAL');                     // counts only before the first table
   db.pragma('journal_mode = WAL');
   db.pragma('synchronous = FULL');
+  db.pragma('wal_autocheckpoint = 0');                        // settle.js does it, so that nobody waits for it
   db.pragma('secure_delete = ON');
   db.pragma('cache_size = -32768');
   db.transaction(() => make(db)).immediate();

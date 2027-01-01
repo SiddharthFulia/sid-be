@@ -14,6 +14,7 @@ import { pack, printOf } from './pack.js';
 import { idOf } from './shown.js';
 
 const SUBMIT = KINDS.indexOf('submit'), JUDGE = BY.indexOf('judge');
+const SPARE = 1.2;
 const NONE = { star: null, solved: null, lang: null, langs: 0, ms: null, tried: null, runs: 0, counted: 0 };
 
 export function deeds(q) {
@@ -87,12 +88,12 @@ export function deeds(q) {
     if (loose.length) { wiped = true; add({ texts: -loose.length, bytes: -loose.reduce((n, t) => n + t.bytes, 0) }); }
   }
   /**
-   * Nobody keeps more than LIMITS says. The oldest runs go, and the oldest texts before them. It begins a little above
-   * the limit and ends a little below, so that it isn't work with every run.
+   * Nobody keeps more than LIMITS says for long. The oldest runs go, and the oldest texts before them. It begins a fifth
+   * above the limit, so that it isn't work with every run.
    */
   function trim(p) {
     const kind = p.guest ? 'guest' : 'account', most = { runs: LIMITS.runs[kind], texts: LIMITS.texts[kind], bytes: LIMITS.bytes[kind] };
-    if (p.runs <= most.runs * 1.05 && p.texts <= most.texts * 1.05 && p.bytes <= most.bytes) return;
+    if (p.runs <= most.runs * SPARE && p.texts <= most.texts * SPARE && p.bytes <= most.bytes) return;
     let rows = q.refs.all({ person: p.id });
     for (const { at } of rows.slice(most.runs)) { q.dropRun.run({ person: p.id, at }); q.dropNewest.run({ person: p.id, at }); p.runs -= 1; add({ runs: -1 }); wiped = true; }
     rows = rows.slice(0, most.runs);
