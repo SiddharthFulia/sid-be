@@ -1,0 +1,26 @@
+name: Tests on Linux
+
+# Runs on the kind of computer the server has. It deploys nothing.
+on:
+  push:
+    branches: [linux-check]
+
+permissions:
+  contents: read
+
+jobs:
+  ml:
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - run: npm ci --no-audit --no-fund
+      - run: nice --version | head -1; node -v; free -m | head -2; nproc
+      - name: Machine learning
+        run: node --test --test-concurrency=2 "tests/ml/*.test.mjs"
+      - name: Accounts
+        if: always()
+        run: node --test --test-concurrency=2 "tests/player/*.test.mjs"
