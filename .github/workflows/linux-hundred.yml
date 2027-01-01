@@ -1,0 +1,22 @@
+name: A hundred at once on Linux
+
+# Runs on the kind of computer the server has. It deploys nothing and asks nobody outside.
+on:
+  push:
+    branches: ['linux-hundred*']
+
+permissions:
+  contents: read
+
+jobs:
+  hundred:
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - run: npm ci --no-audit --no-fund
+      - name: A hundred people with files of 100 to 200 MB
+        run: taskset -c 2,3 node tests/ml/stress/hundred.mjs
