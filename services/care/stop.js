@@ -20,6 +20,7 @@ import { stopSwarm } from '../swarm/queue.js';
 import { scheduleNext } from '../ytdl/runner.js';
 import { takePart } from './restart.js';
 import { beginClosing, beginEnd, ending } from './work/atwork.js';
+import { startCleaning } from './work/leftovers.js';
 import { resume } from './work/long.js';
 import { endPrograms } from './work/programs.js';
 import { endAll, endStreams, openWork } from './work/requests.js';
@@ -44,6 +45,7 @@ export function beginAndEnd(server) {
   part.follow();
   setTimeout(takeUp, RESUME_MS).unref();
   startOrders();
+  startCleaning();
 
   let stopping = false;
   async function stop(signal) {

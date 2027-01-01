@@ -79,6 +79,59 @@ test('restyling a picture: asked again, and the result has one place in the stor
   await quiet();
 });
 
+test('restyling a picture: once it is painted it is only uploaded again, not painted and paid twice', async () => {
+  const painted = S.out('gemini').length;
+  S.hold('upload');
+  const r = await S.call('POST', '/image-enhance', { imageUrl: 'https://example.com/a.png', prompt: 'make it dark', engine: 'cloud' });
+  const { imageId } = r.data, kept = () => fs.readdirSync(path.join(S.home, 'data', 'open-pictures'));
+  await S.until('on its way into the store', () => S.out('upload').some((u) => u.id === imageId));
+  assert.deepEqual(kept(), [`${imageId}.json`]);
+  await again();
+  await S.until('made', () => one('SELECT * FROM enhanced_images WHERE imageId = ?', imageId).status === 'completed');
+  assert.equal(S.out('gemini').length, painted + 1);
+  await quiet();
+  assert.deepEqual(kept(), []);
+});
+
+test('a picture and a room that are done already, but their line is still there: nothing is asked or sent again', async () => {
+  const picture = one("SELECT * FROM enhanced_images WHERE status = 'completed'"), form = new FormData();
+  form.append('video', new Blob([Buffer.alloc(4000, 3)], { type: 'video/mp4' }), 'my room.mp4');
+  const { data: { jobId } } = await S.call('POST', '/room/analyze', form), room = () => one('SELECT * FROM room_jobs WHERE jobId = ?', jobId);
+  await S.until('seen', () => room().status === 'analyzed');
+  await quiet();
+  const was = room(), out = S.out().length, file = path.join(S.home, 'data', 'room-uploads', 'room_0123456789ab.mp4');
+  await S.kill();
+  const add = S.db.prepare("INSERT INTO open_work VALUES (?, ?, ?, 1, ?)");
+  add.run('picture', picture.imageId, null, Date.now());
+  add.run('room', jobId, JSON.stringify({ file, originalName: 'my room.mp4' }), Date.now());
+  fs.writeFileSync(file, 'its upload, which the last process did not get to remove');
+  await S.start();
+  await quiet();
+  assert.equal(S.out().length, out);
+  assert.deepEqual([one('SELECT * FROM enhanced_images WHERE imageId = ?', picture.imageId), room()], [picture, was]);
+  await S.until('its upload is gone', () => !fs.existsSync(file));
+});
+
+test('the half of an upload does not stay on the disk, and nothing else goes with it', async () => {
+  const uploads = path.join(S.home, 'data', 'combine-uploads'), whole = fs.readdirSync(uploads);
+  let go = true;
+  const head = '--x\r\nContent-Disposition: form-data; name="file"; filename="clip.mp4"\r\nContent-Type: video/mp4\r\n\r\n';
+  const body = new ReadableStream({ start(c) { c.enqueue(Buffer.from(head)); }, async pull(c) { if (!go) { c.close(); return; } c.enqueue(Buffer.alloc(20_000, 1)); await sleep(50); } });
+  const sent = fetch(`${S.base}/combine/upload`, { method: 'POST', body, duplex: 'half', headers: { 'content-type': 'multipart/form-data; boundary=x' } }).catch(() => 'cut');
+  await S.until('half of it', () => fs.readdirSync(uploads).some((f) => f.endsWith('.tmp')));
+  await S.kill();
+  go = false;
+  assert.equal(await sent, 'cut');
+  const tmp = path.join(S.home, 'tmp'), put = (name, hours) => { fs.mkdirSync(path.join(tmp, name), { recursive: true }); const at = new Date(Date.now() - hours * 3_600_000); fs.utimesSync(path.join(tmp, name), at, at); };
+  put('edit_0123456789ab', 7); put('cinema-frame-a1B2c3', 7); put('edit_0123456789ac', 1); put('edit_of_somebody', 7);
+  await sleep(50);
+  await S.start();
+  await S.until('gone', () => !fs.readdirSync(uploads).some((f) => f.endsWith('.tmp')));
+  await S.until('the folders', () => !fs.existsSync(path.join(tmp, 'edit_0123456789ab')) && !fs.existsSync(path.join(tmp, 'cinema-frame-a1B2c3')));
+  assert.deepEqual(fs.readdirSync(uploads), whole);
+  assert.ok(fs.existsSync(path.join(tmp, 'edit_0123456789ac')) && fs.existsSync(path.join(tmp, 'edit_of_somebody')));
+});
+
 test('the video of a room: the upload is still there, and its copy in the store is not sent twice', async () => {
   S.hold('look');
   const form = new FormData(); form.append('video', new Blob([Buffer.alloc(4000, 3)], { type: 'video/mp4' }), 'my room.mp4');
