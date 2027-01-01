@@ -83,6 +83,22 @@ test('without room there is one clear line, the word for the owner, and the copi
   assert.deepEqual(F.names(), old.sort()); await S.stop();
 });
 
+test('there was no room, and then there is: the copy comes by itself, and with it what waited for it', async () => {
+  const F = newFolder('room', 4), free = path.join(F.cwd, 'free');
+  fs.writeFileSync(free, '3.1e9');
+  const S = await serve(F, { COPIES_SOON_SECONDS: '0', COPIES_AGAIN_SECONDS: '1', TEST_FREE_FILE: free });
+  const learning = async () => { await S.get('/api/ml/runs', { 'x-client-key': 'a'.repeat(32), origin: 'https://www.siddharthfulia.com' }); return contents(F.db).objects.some((o) => o.name === 'ml_runs'); };
+  await until('the line', () => /database NOT copied: no room/.test(S.log));
+  await sleep(3500);
+  assert.equal(S.log.match(/NOT copied/g).length, 1, 'without room it is not tried again');
+  assert.equal(await learning(), false);
+  fs.writeFileSync(free, '9e9');
+  await until('the copy', () => /database copied/.test(S.log));
+  assert.equal(await learning(), true);
+  await sleep(2500); assert.equal(F.names().length, 1, 'and no second one');
+  await S.stop();
+});
+
 test('new tables wait for a good copy from the last day, and only where copies are made', async () => {
   const F = newFolder('wait', 1), says = (env) => {
     const file = path.join(root, 'services/dbCopies/index.js').replace(/\\/g, '/');
