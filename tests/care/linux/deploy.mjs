@@ -2,7 +2,7 @@
 // that are broken in every way we could think of. Whatever comes, the version before has to be back by itself,
 // with its packages, its processes and not one file more or less.
 //
-//   node deploy.mjs <good|github|start|late|answer|install|files|both>
+//   node deploy.mjs <good|github|start|late|answer|install|files|middle|both>
 
 import fs from 'node:fs';
 import { spawn } from 'node:child_process';
@@ -31,10 +31,14 @@ async function wentBack(what, was, r, { quiet = false } = {}) {
   savedIsWhole(what);
 }
 const before = async () => { await ready(); return { sha: sha(), pids: pids(), saved: saved(), answers: await answers(), picture: picture() }; };
+/** What npm does at the end of an installation takes longer. */
+const slower = (words) => edit('package.json', (s) => s.replace('"postinstall": "', `"postinstall": "${words} `));
+/** Waits until npm is at that point. */
+const installing = async () => { for (let i = 0; i < 400; i += 1) { if (!user("pgrep -f '[s]leep 21'").code) return; await sleep(300); } throw new Error('npm did not get that far'); };
 /** A broken version comes, and the one before has to be back. */
-async function broken(name, change, { quiet, ms, code } = {}) {
+async function broken(name, change, { quiet, ms, code, during } = {}) {
   const was = await before(), to = release(name, change);
-  const watch = watchHealth(), r = await job('deploy', [], { wants: 'failed', ms }), seen = await watch.stop();
+  const watch = watchHealth(), [r] = await Promise.all([job('deploy', [], { wants: 'failed', ms }), during?.()]), seen = await watch.stop();
   say(`the API was away for ${seen.away.join(', ') || 'no'} ms, it said ${JSON.stringify(seen.said)}`);
   if (code) check(r.code === code, `${name}: the code is ${code}`, r.last);
   check(to !== was.sha, 'there was another version');
@@ -145,6 +149,9 @@ const parts = {
     ['npm breaks off and leaves half of the packages, still no network', async () => {
       await broken('half-packages', () => edit('package.json', (s) => s.replace(/"postinstall": "[^"]*"/, '"postinstall": "rm -rf node_modules/express node_modules/ws node_modules/better-sqlite3; echo half > node_modules/cors/package.json; exit 1"')), { quiet: true });
     }],
+    ['The API ends while npm is at work, PM2 starts it with the new files, and then npm fails', async () => {
+      await broken('started-too-early', () => slower('sleep 21; exit 1;'), { code: 'WENT_BACK', during: async () => { await installing(); const was = pids()['sid-be']; user(`kill -9 ${was}`); await sleep(6000); say('it runs again as', pids()['sid-be'], 'instead of', was, 'and says', await answers()); } });
+    }],
     ['npm seems to end well, and packages are missing', async () => {
       await broken('less-packages', () => edit('package.json', (s) => s.replace(/"postinstall": "[^"]*"/, '"postinstall": "rm -rf node_modules/express"')), { code: 'WENT_BACK' });
     }],
@@ -153,6 +160,19 @@ const parts = {
   files: [
     ['A file for PM2 that can not be read', async () => { await ready(); env = environments(); await broken('no-list', () => edit('ecosystem.config.cjs', (s) => `${s}\n}{ broken`)); }],
     ['A version without our script, and that does not start', async () => { await broken('no-script', () => { edit('app.js', (s) => `import './not-there.js';\n${s}`); fs.rmSync(`${WORK}/scripts/care.sh`, { force: true }); fs.writeFileSync(`${WORK}/scripts/other.sh`, ''); }, { code: 'WENT_BACK' }); await job('restart', ['sid-be-consumer']); }],
+  ],
+  middle: [
+    ['The script is ended hard while npm is at work', async () => {
+      await ready(); env = environments(); const was = await before(); release('B', () => slower('sleep 21;'));
+      const r = await press('deploy'); await installing(); root("pkill -9 -f '[c]are.*work .*-deploy-'"); const end = await follow(r.data.job.id, { ms: 120_000 });
+      check(end.end === 'failed' && end.code === 'DIED', 'the page hears that it has ended, and not well', end.last); check(await answers() === was.answers && same(was.pids, pids()), 'the version before still runs', await answers());
+      await sleep(1500); await ready(); await good('C', undefined, 'pressed again');
+    }],
+    ['Once more, then GitHub brings a good one, and then comes a broken one', async () => {
+      release('D', () => slower('sleep 21;')); await ready(); const r = await press('deploy'); await installing(); root("pkill -9 -f '[c]are.*work .*-deploy-'"); await follow(r.data.job.id, { ms: 120_000 }); await sleep(1500);
+      const to = release('E'), g = await deployOfGithub().ends; check(g.code === 0 && await healthy() && await answers() === 'E' && sha() === to, 'the one of GitHub runs', [g.code, g.out.slice(-600)]);
+      await broken('no-start', () => edit('server.js', first("throw new Error('made to fail');")), { code: 'WENT_BACK' });      // back to that one, not to the one before it
+    }],
   ],
   both: [
     ['Neither the new version nor the one before starts', async () => {

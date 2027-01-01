@@ -37,6 +37,7 @@ jobs:
           - { part: a version that answers wrongly, run: deploy.mjs answer, sudo: sudo }
           - { part: packages that fail, run: deploy.mjs install, sudo: sudo }
           - { part: files that are broken, run: deploy.mjs files, sudo: sudo }
+          - { part: ended in the middle, run: deploy.mjs middle, sudo: sudo }
           - { part: no version starts, run: deploy.mjs both, sudo: sudo }
     steps:
       - uses: actions/checkout@v4
