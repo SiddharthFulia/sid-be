@@ -132,6 +132,20 @@ test('deleted while it is stopping, by itself or with its account: no five secon
   }
 });
 
+test('too much memory while it is stopping: ended by the limit, not by the five seconds', async () => {
+  // It takes its memory without ever listening. On a full computer the limit can be there before the stop: then once more.
+  for (let i = 0, in_time = false; !in_time; i++) {
+    assert.ok(i < 8, 'the stop never came before the limit');
+    const me = browser(), { id } = await me.order({ model: 'test-bad', way: 'deafBuffers' });
+    await until('it works', () => !lanes.server.working || (lanes.server.working.run.id === id && lanes.server.working.diary.seq > 2));
+    const t = performance.now(), told = await me.post(`/runs/${id}/stop`), run = await me.ends(id);
+    in_time = told.data?.run?.stopping === true;
+    if (!in_time) continue;
+    assert.deepEqual([run.status, run.modelId], ['stopped', null]);
+    assert.ok(performance.now() - t < 3000, `${performance.now() - t} ms`);
+  }
+});
+
 test('deleted while it works: the process ends, the line goes on, nothing is written any more', async () => {
   const me = browser(), { id } = await me.slow({ steps: 100000, ms: 5 });
   await me.runs(id);

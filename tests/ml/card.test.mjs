@@ -77,6 +77,10 @@ test('stop: the PC hears it with its next word', async () => {
   await pc.post('/ml-stopped', { runId: id });
   assert.equal((await me.ends(id)).status, 'stopped');
   assert.ok(performance.now() - t < 1000);
+  // One that was deleted wants nothing any more.
+  const gone = await me.order(set); await fetchNext();
+  await me.post(`/runs/${gone.id}/stop`); await me.del(`/runs/${gone.id}`);
+  assert.equal((await pc.post('/ml-progress', { runId: gone.id, step: 1, of: 9, points: [] })).http, 410);
   // And when the PC says nothing at all it is over after six seconds.
   const two = await me.order(set); await fetchNext();
   await me.post(`/runs/${two.id}/stop`);

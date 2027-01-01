@@ -67,11 +67,13 @@ test('the told wait behind a file knows the line it comes over', async () => {
   const file = madeFile({ rows: 60_000 }), [a, b] = [browser(), browser()], ran = async (slow) => { const id = (await a.order(order(file, { ms: 1 }))).id, g = feeder(a, id, file, { slow, atOnce: 1 }), run = await a.ends(id); g.stop(); return run; };
   await ran(120);                                                        // the files of the tests before came quickly, and they count a little still
   const long = (await ran(120)).ms, { id } = await a.order(order(file, { ms: 1 }));
-  const behind = (await b.slow({ steps: 1 })).id, told = (await b.run(behind)).estimateMs ?? 0, g = feeder(a, id, file, { slow: 120, atOnce: 1 });
-  // Without a file before it, it could begin at once; so this one only waits when the slot is taken already.
-  assert.ok(told === 0 || (told > long / 4 && told < long * 4), `${told} told, ${long} the last time`);
-  const { estimateMs } = (await b.get('/status')).data.server;
-  assert.ok(estimateMs > long / 4 && estimateMs < long * 4, `${estimateMs} told, ${long} the last time`);
+  // The file as a whole takes as long as the last time, give or take.
+  const rest = lanes.server.rest(tables().q.runById.get({ id }));
+  assert.ok(rest > long / 2 && rest < long * 2, `${rest} expected, ${long} the last time`);
+  // Whoever comes now waits for its slice and not for all of it, and for the small run that goes first because no piece is here yet.
+  const slice = config.SERVER.sliceMs, small = lanes.server.pace.start, behind = (await b.slow({ steps: 1 })).id, told = (await b.run(behind)).estimateMs ?? 0, { estimateMs } = (await b.get('/status')).data.server, g = feeder(a, id, file, { slow: 120, atOnce: 1 });
+  assert.ok(told <= slice + 50, `${told} told`);
+  assert.ok(estimateMs >= slice && estimateMs <= slice + Math.max(300, small) + 200, `${estimateMs} told, a slice is ${slice}, a small run ${small}`);
   assert.equal((await a.ends(id)).status, 'done'); g.stop();
 });
 

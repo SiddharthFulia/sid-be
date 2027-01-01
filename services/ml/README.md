@@ -331,7 +331,8 @@ when the message itself can't be read.
   The server makes the numbers, also those of sample sets, so the PC needs no code of DATA. `budget.ms` is time at work, without cooling.
   Sample sets over 40 MB, and those that only the PC has (`sets` of its beat), come without numbers: `data: { kind: 'set', set: { id, rows, seed, noise }, make: true }`, n = rows, `noise` always a number.
 - With a file: n and d of one pass, no numbers, `data: { kind: 'file', rows, parts, passes, stats, resume: { at, keep } | null }`. `giveBack: true` in the answer to a progress means the same as 409 `GIVE_BACK`.
-- `stop: true` is also the answer when the run was deleted meanwhile, or taken from this worker because it was silent for 45 s (the run ends as `GPU_LOST` then; one with a file goes back into the line).
+- `stop: true` means that the visitor stopped it: end the training now, and send `/ml-complete` with what was learned. The server waits six seconds from the visitor's click, and the worker hears of it up to a second later.
+- 410 `OVER`, from any of these, means that nobody wants anything of it any more: the run was deleted, has ended, or was taken from this worker because it was silent for 45 s (it ends as `GPU_LOST` then; one with a file goes back into the line). End the job at once.
 - `result`, `state`, `points` and `views` have the shapes of the browser: what core/worker.js posts and what `model.save()` of the same model gives, so that `model.load(state)` predicts in the page.
 - `frames` in a progress, when `head.look` is true: all frames since the last one, as in the event stream. This server chooses which pictures have room and makes events of them, so leave none of the words out; of the pictures 1 MB in one progress is plenty.
 - No NaN and no Infinity in JSON: null. `memory` and `memoryFree` in bytes, `temperature` in °C. `state` 8 MB, `result` 1 MB after thinning, one progress 256 KB, with `frames` 1 MB.
