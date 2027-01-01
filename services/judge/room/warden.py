@@ -742,7 +742,8 @@ class Warden:
             end, broken = 'broken', 'the server had no memory left for this room' if box.robbed() else broken
         else:
             end = 'signal' if sig else 'exit'
-        last['memory'] = box.last = p.top
+        last['lap'], last['memory'] = last['memory'], p.top
+        box.last = p.top
         try:
             name = signal.Signals(sig).name if sig else None
         except ValueError:
