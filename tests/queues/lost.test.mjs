@@ -36,6 +36,13 @@ test('the broker never says that it has it, and its line breaks: the owner sees 
   await s.until('its line', () => kept() === 1, 5000);
   await back(); await s.until('it is sent again', () => waits(id) === 1, 40_000); await s.until('the line is gone', () => kept() === 0, 5000);
 });
+test('a program that does not claim holds a message while it waits for the card: one more comes at most, with the same bytes, by which it knows that it did this already', async () => {
+  await open('held'); const id = await mesh(); await s.until('sent', () => waits(id) === 1);
+  s.broker.queues.get('mesh_queue').messages.shift();
+  await s.until('sent again', () => waits(id) === 1, 60_000); await sleep(12_000);
+  const all = s.broker.seen.filter((m) => m.name === 'mesh_queue').map((m) => m.content); assert.equal(all.length, 2); assert.equal(new Set(all).size, 1);
+  assert.equal((await s.pc('POST', '/mesh-complete', { jobId: id, glbUrl: 'https://x.test/1.glb' })).code, 200); assert.equal(line(id).state, 'finished');
+}, { timeout: 120_000 });
 test('D6 the broker comes back empty: what is queued in the database is sent again', async () => {
   await open('empty');
   const ids = [await mesh(), await mesh()];
