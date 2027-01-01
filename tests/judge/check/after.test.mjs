@@ -25,6 +25,8 @@ const HOW = {
 for (const [when, [times, work]] of Object.entries(HOW)) test(`a room is closed ${when}, ${times} times: nothing of it stays in the kernel's groups`, { skip }, async () => {
   assert.deepEqual(await empty(), []); await wait(500)
   const old = new Set(folders()), was = [groups(), kernel()]
+  const there = await open({ lang: 'python', files: { 'main.py': '' } })
+  try { assert.equal(folders().filter((x) => !old.has(x)).length, 1, 'a room that is open is seen') } finally { await there.close() }
   for (let i = 0; i < times; i++) await work()
   assert.deepEqual(await empty(), []); await wait(3000)
   const stay = folders().filter((x) => !old.has(x)), now = [groups(), kernel()]
