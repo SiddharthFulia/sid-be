@@ -126,6 +126,7 @@ test('the card: what the PC writes stands between the lines made here, by the cl
   await until('it is called', async () => (await pc.get('/ml-next')).data.runId === id);
   const job = await pc.get(`/ml-job/${id}`), far = 7 * 3_600_000, clock = () => Date.now() - far;
   assert.equal(unpack(job.buf, { rows: 2e6 }).head.runId, id);
+  await sleep(600);
   const begun = clock();
   await pc.post('/ml-progress', { runId: id, phase: 'fit', step: 1, of: 3, points: [{ step: 1, loss: 0.5, accuracy: 0.25 }], memory: 4e8, temperature: 61, now: clock(), log: [
     { at: begun, what: 'loaded', rows: 160, columns: 1, bytes: 2560, ms: 12, name: 'C:/secret' }, { at: clock(), what: 'use', memory: 4e8, temperature: 61, load: 97, speed: 1e6 },
@@ -140,6 +141,7 @@ test('the card: what the PC writes stands between the lines made here, by the cl
   same(loaded, { at: loaded.at, what: 'loaded', rows: 160, columns: 1, bytes: 2560, ms: 12 });
   same({ ...use, at: 0 }, { at: 0, what: 'use', memory: 4e8, temperature: 61, load: 97, speed: 1e6 });
   assert.ok(Math.abs(loaded.at - Date.now()) < 10_000, 'seven hours are not in it');
+  assert.ok(loaded.at - some(lines, 'slot')[0].at >= 500, 'when it really was, and not when the turn began');
   same([some(lines, 'round')[0].loss, some(lines, 'round')[0].score], [0.5, 0.25]);
   await pc.beat({ off: true });
 });
