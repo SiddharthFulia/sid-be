@@ -105,11 +105,11 @@ Model    { id, runId, name, model, way, params, data, scores, bytes, createdAt }
 Dataset  { id, name, source, rows, columns: [Column], bytes, createdAt, updatedAt }
 Column   { name, kind: 'number' | 'class', classes?: ['red', …], missing? }            as in src/ml/data/shape.js
 Status   { you: { signedIn, runsLeft, secondsLeft: { server, gpu }, bytesLeft, waiting, bytes, maxBytes, datasets, runs, models, left: null | { datasets, runs, models, bytes } },
-           server: { on, running, slots, waiting, estimateMs, pace, closed? },   estimateMs: how long a new run would wait now, null when nobody can say. running: how many are at work.
+           server: { on, running, slots, waiting, estimateMs, pace, closed },   estimateMs: how long a new run would wait now, null when nobody can say. running: how many are at work.
                                                                        slots: how many may be at work at the same time right now. closed: true when the owner switched the place off (`on` is false then)
            pace: { startMs, stepMs, mostMs, models: { slug: { stepMs, mostMs } } }      how long a run takes there: startMs + cost().ops × stepMs. Above mostMs it is refused (`Limits`).
                                                                        Both numbers from models[slug], when it is there: the models that two runs have shown
-           gpu: { on, busy: null | 'ml' | 'other', running, slots, waiting, estimateMs, pace, closed?, temperature, warm, memoryFree, memoryTotal, models: [slug] | null, seenAt },
+           gpu: { on, busy: null | 'ml' | 'other', running, slots, waiting, estimateMs, pace, closed, temperature, warm, memoryFree, memoryTotal, models: [slug] | null, seenAt },
            limits: { the numbers of the tables below that are yours } }    you is null without key and cookie. warm: it cools down and takes nothing right now
 ```
 

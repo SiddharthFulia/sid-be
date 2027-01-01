@@ -116,7 +116,7 @@ test('a place that is switched off: nobody new, nobody is ended, nobody is throw
   assert.equal(ears.of('place').at(-1).estimateMs, null);
   lanes.server.closed = null;
   assert.equal((await waits.ends(id)).status, 'done');
-  assert.equal((await me.get('/status')).data.server.closed, undefined);
+  assert.equal((await me.get('/status')).data.server.closed, false);
 });
 
 test('before a restart: who is at work goes on, who waits keeps the turn, new ones still get a place', async () => {

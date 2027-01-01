@@ -13,13 +13,15 @@ import * as datasets from '../../services/ml/datasets.js';
 import { MlError, invalid } from '../../services/ml/errors.js';
 import { idIn, named, runIn, runInPack } from '../../services/ml/input.js';
 import { takeCall, takePieceCall } from '../../services/ml/limits.js';
+import { closeTabs, openTab, status } from '../../services/ml/live.js';
+import { mineOf, removeAll } from '../../services/ml/mine.js';
 import { samples } from '../../services/ml/models.js';
 import { checkNumbers, unpack } from '../../services/ml/pack.js';
 import * as runs from '../../services/ml/runs.js';
 import { shownOf } from '../../services/ml/line.js';
 import { runOf } from '../../services/ml/store.js';
 import { eventsAfter, frame, isEnd, listen, openFor } from '../../services/ml/stream.js';
-import { mustBe, person } from '../../services/ml/who.js';
+import { addressOf, loginOf, mustBe, person } from '../../services/ml/who.js';
 import { tables } from '../../services/ml/schema.js';
 
 const ok = (res, data, status = 200) => res.status(status).json({ status: true, message: 'ok', data });
@@ -70,7 +72,7 @@ const runId = (req) => idIn(req.params.id, 'This run'), dataId = (req) => idIn(r
 
 // ── Status and sample sets: for everybody ───────────────────────
 
-export const getStatus = safely((req, res) => { const who = person(req, res); if (who) takeCall(who); return ok(res, runs.status(who)); });
+export const getStatus = safely((req, res) => { const who = person(req, res); if (who) takeCall(who); return ok(res, status(who)); });
 export const getSets = safely(async (_req, res) => {
   const { SETS } = await samples();
   res.setHeader('Cache-Control', 'private, max-age=3600');
@@ -113,6 +115,14 @@ export const getModel = answer((req, res, who) => runs.model(who, modelId(req), 
 export const patchModel = small((req, res, who, body) => ok(res, { model: runs.nameModel(who, modelId(req), named(body.name)) }));
 export const deleteModel = answer((req, res, who) => { runs.removeModel(who, modelId(req)); return ok(res, { deleted: true }); });
 
+// ── Everything of a visitor ─────────────────────────────────────
+
+export const getMine = answer((req, res, who) => ok(res, mineOf(who.owner)));
+export const deleteMine = small(async (req, res, who, body) => {
+  if (body.sure !== true) throw invalid('sure', 'This deletes all your data sets, runs and models. Say that you are sure.');
+  return ok(res, { deleted: await removeAll(who.owner) });
+});
+
 // ── Data sets ───────────────────────────────────────────────────
 
 export const postDataset = answer(async (req, res, who) => {
@@ -129,18 +139,16 @@ export const deleteDataset = answer((req, res, who) => ok(res, { deleted: true, 
 
 const BEAT_MS = 15_000, STILL_MS = LIMITS.stillMs;
 const streams = new Set();
-export function closeStreams() { for (const end of [...streams]) end(); }
+export function closeStreams() { closeTabs(); for (const end of [...streams]) end(); }
 
-export const getEvents = answer(async (req, res, who) => {
-  const id = runId(req);
-  runOf(who.owner, id);
-  const left = openFor(who);
-  let deaf = null, timer = null;
-  // The end, once. cut: the other side doesn't read, so what waits for it is thrown away and doesn't stay in memory.
+/**
+ * An answer that stays open. left(): gives its place back, gone(): what has to be done when it is over, once, from
+ * whichever side. Gives over(cut). cut: the other side doesn't read, so what waits for it is thrown away and doesn't stay in memory.
+ */
+function keepOpen(res, left, gone) {
   const over = (cut = false) => {
     if (!streams.delete(over)) return;
-    deaf?.();
-    clearInterval(timer);
+    gone();
     if (cut) { res.destroy(); return; }
     res.end();
     const late = setTimeout(() => res.destroy(), STILL_MS);
@@ -152,6 +160,25 @@ export const getEvents = answer(async (req, res, who) => {
   res.on('error', () => over(true));                                   // without this a write that fails would end the whole server
   res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
   res.write(': hello\n\n');
+  return over;
+}
+
+/** How everything is going, for a tab. Also for somebody without a key: then nothing of anybody is in it. */
+export const getLive = safely((req, res) => {
+  const who = person(req, res);
+  if (who) takeCall(who);
+  const left = openFor(who ?? { owner: null, ip: addressOf(req) });
+  let tab = null;
+  const over = keepOpen(res, left, () => tab?.close());
+  tab = openTab(who, { write: (text) => { res.write(text); }, full: () => res.writableNeedDrain, cut: () => over(true), end: () => over() }, who?.signedIn ? loginOf(req) : undefined);
+  res.on('drain', () => tab.drained());
+});
+
+export const getEvents = answer(async (req, res, who) => {
+  const id = runId(req);
+  runOf(who.owner, id);
+  let deaf = null, timer = null;
+  const over = keepOpen(res, openFor(who), () => { deaf?.(); clearInterval(timer); });
 
   let last = Math.max(0, parseInt(req.query.after ?? req.headers['last-event-id'], 10) || 0);
   const here = () => streams.has(over), passing = new Map();
