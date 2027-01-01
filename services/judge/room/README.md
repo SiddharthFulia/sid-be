@@ -46,7 +46,8 @@ the setup). After 90 days without a look at that list, no room opens.
   8 MB and falls again, whatever the program does, so the same program would be told 8 MB more or less from room to room. The limit of the kernel holds both.
 - Counted is everything the room holds, less what the same version held with an empty program when the setup measured it. Counting only from the opening
   looks the same and was wrong in some rooms: 8 MB that stand in every room are sometimes there at that moment already and mostly a little later, and then
-  the program was told 8 MB too little. In four rounds of measurements the two numbers together were the same each time.
+  the program was told 8 MB too little. In three rounds of measurements the two numbers together were the same, but for one
+  room in Java.
 - It is as exact as the pieces of 2 MB in which gVisor and the runtimes take memory. Java, Kotlin, JavaScript and TypeScript really hold more than a program
   asked for until they sweep, 100 MB in JavaScript were 119 to 127. `near` in `tests/judge/room/help.mjs` says how far off is still right.
 - Why the smaller one: every system call of a program goes to gVisor and back. On one processor core that is two changes of process, about 30 µs, and
