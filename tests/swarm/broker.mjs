@@ -65,6 +65,7 @@ export function startBroker(port = 0) {
       assertExchange({ name }) { if (!exchanges.has(name)) exchanges.set(name, new Set()); return {}; },
       bindQueue({ name, exchange }) { exchanges.get(exchange).add(name); return {}; },
       consume({ name, tag, noAck, prefetch }) { queue(name).consumers.push({ tag, noAck, prefetch, client, unacked: new Map() }); setImmediate(() => pump(queue(name))); return {}; },
+      cancel({ tag }) { for (const q of queues.values()) q.consumers = q.consumers.filter((c) => c.tag !== tag); return {}; },
       send: ({ name, content, props }) => enqueue(name, { content, props }),
       ack: ({ tag }) => settle(client, tag, 'ack'),
       nack: ({ tag, requeue }) => settle(client, tag, requeue ? 'requeue' : 'reject'),
