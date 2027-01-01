@@ -38,7 +38,7 @@ async function straw(t, answers) {
   t.after(() => { server.close(); if (process.platform !== 'win32') rmSync(path, { force: true }) })
   return { socket: path, v: findVersion('cpp'), files: { 'main.cpp': '' } }
 }
-const ready = ['r', { v: 1, walls: WALLS, own: 1, base: 0, core: 0 }], bad = ['!', { why: INNER, log: INNER }], limits = { memory: 64, cpuMs: 100, wallMs: 100 }
+const ready = ['r', { v: 1, walls: WALLS, own: 1, base: 0, cores: [] }], bad = ['!', { why: INNER, log: INNER }], limits = { memory: 64, cpuMs: 100, wallMs: 100 }
 const ended = { end: 'exit', code: 0, signal: null, cpuMs: 1, wallMs: 1, totalCpuMs: 1, memory: 1, rss: 1, text: '', stderr: '', stderrCut: false }
 
 test('a room that cannot be locked: the message says so, the reason is for the log only', async (t) => {

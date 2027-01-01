@@ -46,14 +46,24 @@ for (const part of ['net', 'pid', 'ipc', 'uts', 'cgroup']) test(`without a ${par
 test('without a limit for memory: refused', { skip: no }, () => without('no memory limit', /memory/, ["'+memory +pids'", "'+pids'"]))
 test('without a limit for processes: refused', { skip: no }, () => without('no process limit', /pids|limits/, ["'+memory +pids'", "'+memory'"]))
 test('with a system that can be written: refused', { skip: no }, () => without('writable', missing('readonly'), ["'root': {'path': '/base', 'readonly': True}", "'root': {'path': '/state', 'readonly': False}"]))
+// Two layers keep a folder of the server read only: the service, and bubblewrap inside it. When one is away the other still holds, so both are taken out.
+const loose = (text) => own ? text.replace(/^ProtectSystem=.*$/m, `$&\nReadWritePaths=${home}`) : text.replace(/^BindReadOnlyPaths=/m, 'BindPaths=')
 for (const [place, more] of [['/base', "'/base', '--ro-bind'"], ['/lang', "'/lang',"]]) {
-  test(`with ${place} not read only on the server's side: refused`, { skip: no }, () => without(`${place} not read only`, missing('readonly'), [`'--ro-bind', HOME + '${place}', ${more}`, `'--bind', HOME + '${place}', ${more}`]))
+  test(`with ${place} not read only on the server's side: refused`, { skip: no }, async () => {
+    const text = readFileSync(unit, 'utf8'); await opens(); assert.notEqual(loose(text), text)
+    put(loose(text))
+    try { await without(`${place} not read only`, missing('readonly'), 'open already', [`'--ro-bind', HOME + '${place}', ${more}`, `'--bind', HOME + '${place}', ${more}`]) } finally { put(text) }
+  })
 }
+test('the service with the compilers not read only: refused, though bubblewrap still keeps them so', { skip: no }, async () => {
+  const text = readFileSync(unit, 'utf8'); await opens(); put(loose(text))
+  try { await refused('not read only', /a wall is missing: service \(.*around it: files,/) } finally { put(text) }
+})
 test('with processes that are not in the group of the room: refused', { skip: no }, () => without('not in the group', missing('held'), ["write(ROOM + '/cgroup.procs', os.getpid())", 'pass']))
-test('with a way to the network through all three: refused, and the first process inside says so', { skip: no }, async () => {
+test('with a way to the network through all four: refused, and the first process inside says so', { skip: no }, async () => {
   const text = readFileSync(unit, 'utf8'); await opens()
   put(text.replace(/^PrivateNetwork=.*\n/m, ''))
-  try { await without('a network', missing('network'), 'open already', ["'--unshare-net',", ''], ["'--network=none'", "'--network=host'"]) } finally { put(text) }
+  try { await without('a network', missing('network'), 'open already', ["'--unshare-net',", ''], ["'--network=none'", "'--network=host'"], ["('pid', 'network', 'ipc', 'uts', 'mount')", "('pid', 'ipc', 'uts', 'mount')"]) } finally { put(text) }
 })
 test('a part of gVisor without its own list of system calls counts as a missing wall', { skip: no }, () => {
   const row = (filters, more = {}) => ({ NoNewPrivs: '1', Seccomp: '2', Seccomp_filters: String(filters), ...more })
@@ -75,7 +85,8 @@ test('all rooms together without a limit: refused', { skip: no }, async () => {
   await opens()
 })
 test('the service with the network of the server: refused', { skip: no }, () => looser('the network', /^PrivateNetwork=.*\n/m, '', 'network'))
-test('the service as the owner of the compilers: refused', { skip: no || (own ? false : 'only where the setup may use sudo') }, () => looser('the owner', /^DynamicUser=.*$/m, `User=${process.env.USER}`, 'user'))
+test('the service as the owner of the compilers: refused', { skip: no || (own ? false : 'only where the setup may use sudo') }, () => looser('the owner', /^DynamicUser=.*\nUser=.*$/m, `User=${process.env.USER}`, 'user'))
+test('one user for all rooms: refused', { skip: no || (own ? false : 'only where the setup may use sudo') }, () => looser('one user for all', /^User=.*\n/m, '', 'user'))
 
 test('without gVisor: refused', { skip: no }, async () => {
   await opens()
