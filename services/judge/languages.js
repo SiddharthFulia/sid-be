@@ -33,13 +33,15 @@ const cpp = (gcc, std, flag) => ({
   run: () => ['/box/main'],
 })
 
+// A call without an end: on the way back through a full stack the JVM takes up to six times the stack for itself. So the stack is 32 MB (enough for half a
+// million simple calls) and the reserve 256, else it would be chance whether somebody reads "too deep" or "memory". The heap stays at the limit of the task.
 const JVM = ['-XX:+UseSerialGC', '-XX:NewRatio=5', '-Xms32m', '-XX:-UsePerfData', '-Xshare:auto', '-Dfile.encoding=UTF-8']
 const java = (v) => ({
   id: String(v), name: `Java ${v}`, needs: [`jdk${v}`],
   // The compiler is itself a Java program: its first tier is enough for it, and its classes come from an archive where the version has one.
   compile: [`/lang/jdk${v}/bin/javac`, '-J-XX:+UseSerialGC', '-J-XX:TieredStopAtLevel=1', '-J-XX:-UsePerfData', '-J-Xshare:auto', '-J-Xmx512m',
     ...(v >= 17 ? [`-J-XX:SharedArchiveFile=/lang/jdk${v}/javac.jsa`] : []), '-encoding', 'UTF-8', '-nowarn', '-proc:none', '-d', '/box', 'Main.java'],
-  run: (memory) => [`/lang/jdk${v}/bin/java`, ...JVM, '-Xss64m', `-Xmx${memory}m`, '-cp', '/box', 'Main'],
+  run: (memory) => [`/lang/jdk${v}/bin/java`, ...JVM, '-Xss32m', `-Xmx${memory}m`, '-cp', '/box', 'Main'],
 })
 
 const python = (v) => ({
@@ -89,7 +91,7 @@ const kotlin = {
   compile: ['/lang/jdk21/bin/java', '-Xmx768m', '-XX:+UseSerialGC', '-XX:TieredStopAtLevel=1', '-XX:-UsePerfData', '-Xshare:auto', '-XX:SharedArchiveFile=/lang/kotlin/kotlinc.jsa',
     '-cp', '/lang/kotlin/lib/kotlin-compiler.jar:/lang/kotlin/lib/kotlin-stdlib.jar:/lang/kotlin/lib/kotlin-script-runtime.jar:/lang/kotlin/lib/kotlin-reflect.jar:/lang/kotlin/lib/kotlinx-coroutines-core-jvm.jar:/lang/kotlin/lib/trove4j.jar:/lang/kotlin/lib/annotations-13.0.jar',
     'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler', '-kotlin-home', '/lang/kotlin', '-no-reflect', '-nowarn', '-jvm-target', '21', '-d', '/box', 'Main.kt'],
-  run: (memory) => ['/lang/jdk21/bin/java', ...JVM, '-Xss64m', `-Xmx${memory}m`, '-cp', '/box:/lang/kotlin/lib/kotlin-stdlib.jar', 'MainKt'],
+  run: (memory) => ['/lang/jdk21/bin/java', ...JVM, '-Xss32m', `-Xmx${memory}m`, '-cp', '/box:/lang/kotlin/lib/kotlin-stdlib.jar', 'MainKt'],
 }
 
 const JAVA_FULL = /java\.lang\.OutOfMemoryError|insufficient memory for the Java Runtime/
@@ -99,7 +101,7 @@ export const LANGUAGES = [
   { id: 'cpp', name: 'C++', file: 'main.cpp', memory: 1024, timeMs: 15000, processes: 32, reserve: 0, standard: 'gcc15-23',
     versions: [cpp(15, 23), cpp(15, 20), cpp(15, 17), cpp(15, 14), cpp(15, 11), cpp(13, 23), cpp(13, 20), cpp(13, 17), cpp(13, 14), cpp(13, 11), cpp(11, 20), cpp(11, 17), cpp(11, 14), cpp(11, 11)],
     full: /std::bad_alloc/ },
-  { id: 'java', name: 'Java', file: 'Main.java', memory: 768, timeMs: 15000, processes: 100, reserve: 64, standard: '21', versions: [java(25), java(21), java(17), java(11), java(8)], full: JAVA_FULL },
+  { id: 'java', name: 'Java', file: 'Main.java', memory: 768, timeMs: 15000, processes: 100, reserve: 256, standard: '21', versions: [java(25), java(21), java(17), java(11), java(8)], full: JAVA_FULL },
   { id: 'python', name: 'Python', file: 'main.py', memory: 256, timeMs: 5000, processes: 32, reserve: 16, standard: '3.14',
     versions: [python('3.15'), python('3.14'), python('3.13'), python('3.12'), python('3.11'), python('3.10'),
       { id: 'pypy3.12', name: 'PyPy 3.12', needs: ['pypy312'], reserve: 48, compile: ['/lang/pypy312/bin/pypy3', '-I', '-B', '-c', CHECK], run: () => ['/lang/pypy312/bin/pypy3', '-B', '-X', 'int_max_str_digits=0', '/box/main.py'] }],
@@ -110,7 +112,7 @@ export const LANGUAGES = [
   { id: 'rust', name: 'Rust', file: 'main.rs', memory: 1024, timeMs: 20000, processes: 64, reserve: 0, standard: '2024', versions: [rust('2024'), rust('2021')], full: /^memory allocation of \d+ bytes failed/m },
   { id: 'go', name: 'Go', file: 'main.go', memory: 1024, timeMs: 15000, processes: 64, reserve: 16, standard: '1.27', versions: [go('1.27'), go('1.26')], full: /^(fatal error|runtime): out of memory/m },
   { id: 'csharp', name: 'C#', file: 'Main.cs', memory: 768, timeMs: 15000, processes: 64, reserve: 64, standard: '14', versions: [csharp('14'), csharp('13'), csharp('12')], full: /System\.OutOfMemoryException|^Out of memory/m },
-  { id: 'kotlin', name: 'Kotlin', file: 'Main.kt', memory: 1100, timeMs: 30000, processes: 100, reserve: 64, standard: '2.5', versions: [kotlin], full: JAVA_FULL },
+  { id: 'kotlin', name: 'Kotlin', file: 'Main.kt', memory: 1100, timeMs: 30000, processes: 100, reserve: 256, standard: '2.5', versions: [kotlin], full: JAVA_FULL },
 ]
 
 const byId = new Map(LANGUAGES.flatMap((l) => l.versions.map((v) => [`${l.id}/${v.id}`, { ...v, lang: l }])))
