@@ -20,17 +20,18 @@ export default {
     { in: { won: ['010', '001', '100'] }, out: [0, 1, 2], why: 'Everybody has won once, in a circle. So 1, 2, 0 and 2, 0, 1 are right as well.' },
     { in: { won: ['0000', '1000', '1100', '1110'] }, out: [3, 2, 1, 0], why: 'Here 3 has beaten everybody, 2 all but 3, and so on. Then there is only this one row.' },
   ],
-  cases: [
-    { name: 'One person', in: { won: ['0'] } },
-    { name: 'Two people', in: { won: ['00', '10'] } },
-    { name: 'The one with the fewest wins comes first', in: { won: ['0100', '0011', '1001', '1000'] } },
-    { name: 'The number of the person is the rank', in: { won: ['011111', '001111', '000111', '000011', '000001', '000000'] } },
-    { name: 'Everybody has won twice', in: { won: ['01100', '00110', '00011', '10001', '11000'] } },
-    { name: 'Two rings of three', in: { won: ['010111', '001111', '100111', '000010', '000001', '000100'] } },
-    { name: 'The last one belongs into the middle', in: { won: ['01110', '00111', '00010', '00000', '10110'] } },
-    { name: 'The strongest has lost once', in: { won: ['01111', '00011', '01010', '00000', '00110'] } },
+  hidden: [
+    { name: 'One person', in: { won: ['0'] }, breaks: 'Code that takes it for granted that there is more than one. Here there is just one.' },
+    { name: 'Two people', in: { won: ['00', '10'] }, breaks: 'Code that goes on to somebody beaten and never takes anyone back.', catches: ['Goes on to somebody beaten and never takes anyone back', 'Lets everybody stand in front of the one who won'] },
+    { name: 'The one with the fewest wins comes first', in: { won: ['0100', '0011', '1001', '1000'] }, breaks: 'Code that sorts by the number of wins.', catches: ['Sorts by the number of wins', 'Lets everybody stand in front of the one who won'] },
+    { name: 'The number of the person is the rank', in: { won: ['011111', '001111', '000111', '000011', '000001', '000000'] }, breaks: 'Code that lets everybody stand in front of the one who won.', catches: ['Lets everybody stand in front of the one who won'] },
+    { name: 'Everybody has won twice', in: { won: ['01100', '00110', '00011', '10001', '11000'] }, breaks: 'Code that lets everybody stand in front of the one who won.', catches: ['Lets everybody stand in front of the one who won'] },
+    { name: 'Two rings of three', in: { won: ['010111', '001111', '100111', '000010', '000001', '000100'] }, breaks: 'Code that lets everybody stand in front of the one who won.', catches: ['Lets everybody stand in front of the one who won'] },
+    { name: 'The last one belongs into the middle', in: { won: ['01110', '00111', '00010', '00000', '10110'] }, breaks: 'Code that goes on to somebody beaten and never takes anyone back, or that lets everybody stand in front of the one who won.', catches: ['Goes on to somebody beaten and never takes anyone back', 'Lets everybody stand in front of the one who won'] },
+    { name: 'The strongest has lost once', in: { won: ['01111', '00011', '01010', '00000', '00110'] }, breaks: 'Code that looks only at the front of the row, otherwise goes to the end.', catches: ['Sorts by the number of wins', 'Looks only at the front of the row, otherwise goes to the end', 'Goes on to somebody beaten and never takes anyone back', 'Lets everybody stand in front of the one who won'] },
+    { name: 'Random, size 400', size: 400, make: 'random', breaks: 'Code that looks only at the front of the row, otherwise goes to the end.', catches: ['Sorts by the number of wins', 'Looks only at the front of the row, otherwise goes to the end', 'Goes on to somebody beaten and never takes anyone back', 'Lets everybody stand in front of the one who won'] },
+    { name: 'Hardest, size 400', size: 400, make: 'worst', breaks: 'Code that lets everybody stand in front of the one who won.', catches: ['Lets everybody stand in front of the one who won'] },
   ],
-  large: [30, 400],
   random(r, n) {
     const size = n || r.int(1, 6), power = r.shuffle(upTo(size)), upset = r.pick([0.1, 0.3, 0.5]), table = upTo(size).map(() => Array(size).fill('0'))
     for (let a = 0; a < size; a++) for (let b = a + 1; b < size; b++) { if ((power[a] > power[b]) !== r.chance(upset)) table[a][b] = '1'; else table[b][a] = '1' }
