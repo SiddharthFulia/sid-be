@@ -9,6 +9,7 @@ const { default: app } = await import('../../app.js');
 const { db } = await import('../../services/aiVideo/db.js');
 const ml = await import('../../services/ml/index.js'), { lanes } = await import('../../services/ml/line.js'), { tables } = await import('../../services/ml/schema.js'), window = await import('../../services/ml/window.js');
 const { closeStreams } = await import('../../controllers/ml/index.js');
+ml.prepareMl();
 const server = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
 ml.startMl();
 process.on('message', async ({ code, stop }) => {

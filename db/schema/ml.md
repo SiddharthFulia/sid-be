@@ -32,7 +32,7 @@ against the indexes).
 Indexes: `(owner, createdAt, id)` for lists in pages, `(owner, model, …)` and `(datasetId, …)` for the filters, and small ones
 over the few runs that wait, work or pause (partial, `WHERE status IN …`).
 
-For the owner's lists (`OWNERS` in `schema.js`), made one by one after the start so that nobody waits for them: runs by time, state, model,
+For the owner's lists (`OWNERS` in `schema.js`), made once before the port opens so that nobody waits for them: runs by time, state, model,
 place, size, duration and name; data sets and models by time, size and name, models also by model; `ml_room` by size, number of runs and kind of person.
 All of them begin with the filter and end with `(value, id)`, the key of a page.
 

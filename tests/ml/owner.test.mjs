@@ -7,12 +7,11 @@ const { base, browser, bytes, close, config: { DAY }, db, lanes, lieIn, log, rem
 const { madeFile, order } = await import('./file.mjs');
 const { default: adminRoutes } = await import('../../routes/admin/index.js');
 const store = await import('../../services/ml/store.js');
-const { makeOwnerTables } = await import('../../services/ml/ownerTables.js'), { ACTS } = await import('../../services/ml/ownerActs.js'), { LIVE } = await import('../../services/ml/ownerLive.js');
+const { ACTS } = await import('../../services/ml/ownerActs.js'), { LIVE } = await import('../../services/ml/ownerLive.js');
 const { SQL, WALK, list, waysFor } = await import('../../services/ml/ownerLists.js'), { numberOf } = await import('../../services/ml/ownerPeople.js');
 const { LISTS_TO_TRY } = await import('./ownerAsks.mjs');
 
 after(close);
-await makeOwnerTables();
 const boss = browser(), key = { ...vault(), origin: 'http://localhost:3170' };
 key.headers['x-client-key'] = null;
 const ask = async (method, url, body, { headers = key.headers } = {}) => boss.ask(method, `/admin/ml${url}`, body, { headers });
@@ -332,18 +331,21 @@ test('live: both places, who works and who waits, the card, the pieces and what 
 
 test('as long as the indexes are not there, the lists say so and visitors notice nothing', async () => {
   const env = { ML_PORT: '' }, one = await second({ env }), me = browser({ base: one.base }), runs = (who) => who.ask('GET', '/admin/ml/runs', undefined, { headers: key.headers });
-  await until('the lists are there', async () => (await runs(me)).http === 200);
+  assert.equal((await runs(me)).http, 200);
   await one.in("db.exec('DROP INDEX idx_ml_runs_bytes'); return 1");
   await one.stop();
   // A version with one more index, and no good copy of the database from the last day: nothing may be added now.
   const two = await second({ folder: one.folder, env: { ...env, COPIES: 'on' } }), you = browser({ base: two.base });
-  await sleep(1500);
   const no = await runs(you);
-  assert.deepEqual([no.http, no.code, no.message], [503, 'NOT_READY', 'The lists are being prepared. Try again in a moment.']);
+  assert.deepEqual([no.http, no.code, no.message], [503, 'NOT_READY', 'The lists are not ready yet. The server makes them the next time it starts.']);
   assert.equal(await two.in("return db.prepare(\"SELECT COUNT(*) FROM sqlite_master WHERE name = 'idx_ml_runs_bytes'\").pluck().get()"), 0);
   assert.equal((await you.ends((await you.slow({ steps: 1 })).id)).status, 'done');
   assert.equal((await you.ask('GET', '/admin/ml', undefined, { headers: key.headers })).http, 200, 'the counts need none of them');
   await two.stop();
+  // And the next start that may do it does it.
+  const three = await second({ folder: one.folder, env });
+  assert.equal((await runs(browser({ base: three.base }))).http, 200);
+  await three.stop();
 });
 
 test('nothing odd was logged', async () => {

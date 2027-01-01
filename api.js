@@ -9,7 +9,7 @@ import { up } from './helpers/start.js';
 import { startCrons } from './master_cron_server.js';
 import { initSentinelRelay } from './services/sentinel/relay.js';
 import { startSwarm } from './services/swarm/queue.js';
-import { startMl } from './services/ml/index.js';
+import { prepareMl, startMl } from './services/ml/index.js';
 import { startEditor } from './services/editor/devWorker.js';
 import { initRooms, startRooms } from './services/rooms/handover.js';
 import { startCopies } from './services/dbCopies/index.js';
@@ -22,6 +22,7 @@ initSentinelRelay(server);
 initRooms(server);
 server.on('upgrade', countLine);
 
+prepareMl();   // new columns and indexes, while nobody is waiting for an answer
 server.listen(PORT, () => {
   logger.info(`Server running on port ${PORT}`);
   logger.info(`Health: http://localhost:${PORT}/api/health`);
