@@ -59,8 +59,8 @@ export function deeds(q) {
     const a = worth(was), b = worth(is), by = Object.fromEntries(Object.keys(a).map((k) => [k, b[k] - a[k]]));
     if (Object.values(by).some(Boolean)) { q.count.run({ question, runs: 0, accepted: 0, ...by }); if (by.stars || by.solved) changed.add(question); }
     // By day a star stands on the day it was given, and goes from there when it is taken back.
-    for (const [one, when] of [['stars', 'star'], ['solved', 'solved']]) {
-      const old = a[one] && dayNo(was[when]), day = b[one] && dayNo(is[when]);
+    for (const [one, when] of [['stars', (m) => dayNo(m.star)], ['solved', (m) => m.counted]]) {
+      const old = a[one] && when(was), day = b[one] && when(is);
       if (old === day) continue;
       if (a[one]) q.takeDay.run({ day: old, question, stars: 0, solved: 0, [one]: 1 });
       if (b[one]) q.addDay.run({ day, question, runs: 0, accepted: 0, stars: 0, solved: 0, [one]: 1 });
@@ -172,7 +172,7 @@ export function deeds(q) {
         Object.assign(mark, { solved: mark.solved ?? at, lang: run.lang, langs: withLang(mark.langs, run.lang), ms: run.ms });
         // In the number for everybody stands only what our own judge has seen, and of one address not more than a few.
         if (judge && !mark.counted && (!ip || used(day, `solved:${question}:${ip}`) < LIMITS.ipSamePerDay)) {
-          mark.counted = 1;
+          mark.counted = day;
           if (ip) use(day, `solved:${question}:${ip}`, 1);
         }
       }
@@ -213,7 +213,7 @@ export function deeds(q) {
         setMark(g.id, question, mark, null);
         setMark(p.id, question, mine, !mine ? mark : {
           star: first(mine.star, mark.star), solved: first(mine.solved, mark.solved), lang: mine.lang ?? mark.lang, langs: bothLangs(mine.langs, mark.langs), ms: mine.lang === null ? mark.ms : mine.ms,
-          tried: Math.max(mine.tried ?? 0, mark.tried ?? 0) || null, runs: mine.runs + mark.runs, counted: mine.counted || mark.counted ? 1 : 0,
+          tried: Math.max(mine.tried ?? 0, mark.tried ?? 0) || null, runs: mine.runs + mark.runs, counted: first(mine.counted, mark.counted) ?? 0,
         });
       }
       // Two runs in the same millisecond: one of them moves on by one.

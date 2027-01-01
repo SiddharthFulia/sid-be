@@ -57,7 +57,7 @@ export const WRITES = {
 
   addDay: `INSERT INTO algo_days (day, question, runs, accepted, stars, solved) VALUES (@day, @question, @runs, @accepted, @stars, @solved)
     ON CONFLICT (day, question) DO UPDATE SET runs = runs + @runs, accepted = accepted + @accepted, stars = stars + @stars, solved = solved + @solved`,
-  takeDay: 'UPDATE algo_days SET stars = stars - @stars, solved = solved - @solved WHERE day = @day AND question = @question',
+  takeDay: 'UPDATE algo_days SET stars = MAX(0, stars - @stars), solved = MAX(0, solved - @solved) WHERE day = @day AND question = @question',
   addCount: 'INSERT INTO algo_counts (day, part, name, n) VALUES (@day, @part, @name, @n) ON CONFLICT (day, part, name) DO UPDATE SET n = n + @n',
   oldDays: 'DELETE FROM algo_days WHERE day < ?',
   oldCounts: 'DELETE FROM algo_counts WHERE day < ?',
