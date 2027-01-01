@@ -113,4 +113,3 @@ export async function removeInflightJobs(ids) {
   });
   return tx(ids);
 }
-export const getNextQueuedForRole = async (role) => nextQueuedNow(role);
