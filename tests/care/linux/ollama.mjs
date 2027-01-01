@@ -45,9 +45,9 @@ await run([
     caller.destroy(); await sleep(500);
   }],
   ['Somebody talks to it in a terminal', async () => {
-    root(`cp /bin/sleep /tmp/ollama-ui; (cd /tmp && setsid sudo -u ubuntu python3 -c "import socket,time; s=socket.create_connection(('127.0.0.1',11434)); time.sleep(300)" run >/dev/null 2>&1 &)`); await sleep(1200);
+    root(`(setsid sudo -u ubuntu python3 -c "import socket,time; s=socket.create_connection(('127.0.0.1',11434)); time.sleep(300)" run >/dev/null 2>&1 &)`); await sleep(1200);
     await refuses('in a terminal'); check(active() === 'active', 'in a terminal: it still runs');
-    root("pkill -f 'create_connection' ; rm -f /tmp/ollama-ui"); await sleep(500);
+    root("pkill -f 'create_connection'"); await sleep(500);
   }],
   ['A program runs out of its folder', async () => {
     root('cp /bin/sleep /usr/share/ollama/helper; (setsid /usr/share/ollama/helper 300 >/dev/null 2>&1 &)'); await sleep(500);
@@ -66,10 +66,10 @@ await run([
     if (!FILES.every(there)) root(`bash ${PLANT}`);
   }],
   ['Its service can not be stopped', async () => {
-    root('systemctl edit --full --runtime ollama >/dev/null 2>&1; printf "[Unit]\\nRefuseManualStop=yes\\n" > /etc/systemd/system/ollama.service.d/stay.conf; systemctl daemon-reload');
-    const r = await job('clean', ['ollama'], { wants: null });
+    root('printf "[Unit]\\nRefuseManualStop=yes\\n" > /etc/systemd/system/ollama.service.d/stay.conf; systemctl daemon-reload');
+    let r;
+    try { r = await job('clean', ['ollama'], { wants: null }); } finally { root('rm -f /etc/systemd/system/ollama.service.d/stay.conf; systemctl daemon-reload'); }
     check(r.end !== 'done', 'not stopped: it says that it failed', r.words); untouched('not stopped');
-    root('rm -f /etc/systemd/system/ollama.service.d/stay.conf; systemctl daemon-reload');
     if (!FILES.every(there)) root(`bash ${PLANT}`);
   }],
   ['Its user has the home folder of the site', async () => {

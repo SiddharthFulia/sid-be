@@ -43,7 +43,7 @@ await run([
     const open = [follow(id), follow(id), follow(id)], all = await Promise.all(open);
     check(all.every((a) => a.end === 'done' && !a.faults.length), 'three pages at once read the same lines', all.map((a) => [a.end, a.lines.length, a.faults.slice(0, 2)]));
     check(same(all[0].lines, all[2].lines), 'word for word');
-    const log = fs.readFileSync(`${H}/.pm2/logs/sid-be-error.log`, 'utf8') + fs.readFileSync(`${H}/.pm2/logs/sid-be-out.log`, 'utf8');
+    const { out, err } = processes().find((p) => p.name === 'sid-be'), log = fs.readFileSync(out, 'utf8') + fs.readFileSync(err, 'utf8');
     check(!/timed out after 8s/.test(log), 'the API ended by itself and was not forced');
   }],
   ...['sid-be-consumer', 'sid-be-editor', 'face-service'].map((n) => [`Only ${n}`, async () => { const before = pids(); await job('restart', [n]); onlyNew(`restart ${n}`, before, [n]); }]),

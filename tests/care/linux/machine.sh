@@ -124,7 +124,8 @@ fill 1000 "$l/made-up/open.log.1"; ln -s /etc/hostname "$l/made-up/link.1"; ln -
 mkdir -p "$l/journal"; systemctl restart systemd-journald
 head -c 300000000 /dev/urandom | base64 -w 40000 | systemd-cat -t made-up || true
 journalctl --sync; du -sh /var/log/journal 2>/dev/null || true
-head -c 3000000 /dev/urandom | base64 >> "$H/.pm2/logs/sid-be-out.log"
+# PM2 adds the number of the process to the name, sid-be-out-0.log. The other one is from a program it no longer knows.
+for f in "$H"/.pm2/logs/sid-be-out*.log "$H/.pm2/logs/long-gone-out.log"; do head -c 3000000 /dev/urandom | base64 >> "$f"; chown "$U:$U" "$f"; done; ls -la "$H/.pm2/logs"
 
 if [ "$size" != small ]; then
   step 'A made-up Ollama'
