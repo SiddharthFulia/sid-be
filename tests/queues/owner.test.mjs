@@ -67,6 +67,10 @@ test('N5 what he sees: what was ordered, and no addresses, no keys and no files'
   assert.match(message.error, /the card was full/); assert.deepEqual(message.can, ['again']); assert.ok(message.tookMs >= 0);
   const mine = (await s.call('GET', '/api/admin/queues/lines', undefined, vault())).data.lines.find((l) => l.queue === 'mesh');
   assert.deepEqual(mine.at, ['mesh_queue']); assert.ok(mine.failedToday >= 1); assert.match(mine.lastError.text, /the card was full/); assert.equal(mine.broker, null);
+  const { pc } = (await s.call('GET', '/api/admin/queues/lines', undefined, vault())).data;
+  assert.deepEqual([mine.kind, pc.on, pc.runs[mine.kind], pc.runs.sound], ['model3d', true, true, false], 'who claims a 3D model is the program for pictures');
+  await s.pc('POST', '/claim', { queue: 'audio_queue', jobId: 'none', worker: 'w' });
+  assert.equal((await s.call('GET', '/api/admin/queues/lines', undefined, vault())).data.pc.runs.sound, true);
 });
 test('the pages of the list: each message once, the newest first, also when many came in the same moment', async () => {
   const one = s.db.prepare("INSERT INTO messages (queue, key, state, most, queued_at, finished_at) VALUES ('audio', ?, ?, 3, ?, ?)");
