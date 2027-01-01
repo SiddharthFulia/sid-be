@@ -18,6 +18,7 @@ import { NoRoom, holdRoom } from '../diskRoom.js';
 import { sizeOf } from '../editor/storage.js';
 import { downloadPublic } from '../swarm/safeFetch.js';
 import { program } from '../care/work/programs.js';
+import { inTurn, isFree } from './turn.js';
 
 export const NO_ROOM = 'The server has no room for new videos right now. Your film was not joined.';
 
@@ -86,7 +87,8 @@ async function probeDuration(filePath) {
 //
 // onLog(line)       — emits high-level progress messages
 // onProgress(pct)   — emits 0..100 as the concat advances
-export async function combineVideos(jobId, sources, { onLog, onProgress } = {}) {
+// who               — whose film it is, for sharing the two places (turn.js)
+export async function combineVideos(jobId, sources, { onLog, onProgress, who = `film:${jobId}` } = {}) {
   if (!Array.isArray(sources) || sources.length < 2) {
     throw new Error('combineVideos needs at least 2 sources');
   }
@@ -98,7 +100,7 @@ export async function combineVideos(jobId, sources, { onLog, onProgress } = {}) 
   try {
     const localPaths = await fetchSources(sources, { tmpDir, onLog });
     room = holdRoom(localPaths.reduce((n, p) => n + sizeOf(p), 0), { message: NO_ROOM });   // the film is about as large as its parts
-    const made = await join(localPaths, { tmpDir, outputPath: partPath, room, onLog, onProgress });
+    const made = await join(localPaths, { tmpDir, outputPath: partPath, room, onLog, onProgress, who });
     await fs.promises.rename(partPath, outputPath);
     return { ...made, outputPath };
   } catch (err) {
@@ -130,7 +132,7 @@ async function fetchSources(sources, { tmpDir, onLog }) {
   return localPaths;
 }
 
-async function join(localPaths, { tmpDir, outputPath, room, onLog, onProgress }) {
+async function join(localPaths, { tmpDir, outputPath, room, onLog, onProgress, who }) {
   // ── Step 2: measure total duration for progress ────────────────────
   onLog?.('Probing durations…');
   const durations = [];
@@ -177,7 +179,8 @@ async function join(localPaths, { tmpDir, outputPath, room, onLog, onProgress })
     filterParts.push(`[${i}:v][${i}:a]`);
   }
   const filter = `${filterParts.join('')}concat=n=${localPaths.length}:v=1:a=1[v][a]`;
-  await runFfmpeg([
+  if (!isFree()) onLog?.('Other films are being made right now. This one waits for its turn');
+  await inTurn(who, () => runFfmpeg([
     '-y',
     ...inputs,
     '-filter_complex', filter,
@@ -191,7 +194,7 @@ async function join(localPaths, { tmpDir, outputPath, room, onLog, onProgress })
     onProgress: (seconds) => {
       if (totalSeconds > 0) onProgress?.(Math.min(100, Math.floor((seconds / totalSeconds) * 100)));
     },
-  });
+  }));
   const size = fs.statSync(outputPath).size;
   onLog?.(`Done · ${(size / 1024 / 1024).toFixed(1)} MB · re-encode path`);
   return { outputPath, sizeBytes: size, strategy: 'reencode' };
