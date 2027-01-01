@@ -39,12 +39,14 @@ export async function learnPace() {
   for (const run of runs) steps.push(await stepsOf(run).catch(() => 0));
   runs.forEach(({ lane, model, ms }, i) => lanes[lane].pace.learn(model, steps[i], ms));
 }
+/** Before the port opens: new columns, tables and indexes. That can hold up everything for a moment, and here nobody waits yet. */
+export const prepareMl = () => makeOwnerTables();
+/** Once the server listens. */
 export function startMl() {
   if (SETTINGS.length) logger.info(`Machine learning: the environment sets ${SETTINGS.map((s) => `${s.name} to ${s.value} (standard ${s.standard})`).join(', ')}`);
   try {
     restorePlaces();
     if (!available()) return;
-    setTimeout(makeOwnerTables, 1000).unref();
     learnPace().catch((err) => logger.error('Machine learning: how long the last runs took could not be read', err.code ?? err.message));
     recover();
     clear();

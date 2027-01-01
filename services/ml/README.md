@@ -485,8 +485,34 @@ table. On a PC that was full with other work half of them took under 0.1 ms, the
 
 ## For the owner
 
-`GET /api/admin/ml` (vault): what runs and waits, runs by model, place and end for 30 days, time at work, the most memory, the highest temperature, room taken, `watching: { open, tabs, most, mostTabs, turnedAway }` (streams),
-`settings: [{ name, value, standard }]` (what the environment sets otherwise than `config.js`; the log says it too when the server begins). Counts and sizes only. The view of the database in the settings doesn't open the tables of this section.
+All of it behind the vault, for the tab "Machine learning" in the settings. The owner sees names, sizes, models, times, states and whose something is: the name of an account, or
+"Guest 1a2b3c" after the first signs of the hash of their key. **Never rows, names of columns, recipes, settings or results: there is no route for them, and `tests/ml/owner.test.mjs` holds that.**
+The view of the database in the settings doesn't open the tables of this section either.
+
+| | | |
+|---|---|---|
+| GET | `/admin/ml?days=30` | counts by model, place and end, time at work, the most memory, the highest temperature, room taken, `watching: { open, tabs, most, mostTabs, turnedAway }` (streams), `settings: [{ name, value, standard }]` (what the environment sets otherwise than `config.js`; the log says it too when the server begins) |
+| GET | `/admin/ml/live` | events, see below. 20 pages at once, an hour each, then the page asks again |
+| GET | `/admin/ml/runs` · `/datasets` · `/models` · `/people` | `{ items, next, total }`. `order=new·old·big·long` (people: `big·many`), `status where model person who`, `after=<next>`, `limit` up to 100. `total` is null where it would have to be counted |
+| POST | `/admin/ml/search` | `{ kind, q, … }`: the same lists by the beginning of a name, in the body because web servers write down addresses. `{ kind, ids }`: how these stand now |
+| POST | `/admin/ml/runs/:id/stop` | as the visitor's own button → `{ run }` |
+| DELETE | `/admin/ml/runs·datasets·models/:id`, `/admin/ml/people/:no` | → `{ deleted: { runs, datasets, models, bytes } }`, everything that went with it. `people`: all of one visitor, their account stays |
+| POST | `/admin/ml/delete` | `{ kind, ids }`, up to 200 → also `missing`: so many were gone already |
+| POST | `/admin/ml/places/server·gpu` | `{ on, why }`. Off: new runs get 503 `PLACE_OFF` (`data.where`: the other place, if it is open), those at work go on, those in the line keep their place. It stays off after a restart. `why` is for the owner alone |
+| GET | `/admin/ml/log` | the last 12 presses: when, what, how many. No names |
+
+**Deleting** goes through the functions of the visitor's own buttons, with the person it belongs to: a run at work is ended first, the files are filled with zeros, the sums are right.
+
+**Live.** `live.now` once a second: both places with their slots and who is at work with what, the card, the pieces a second, memory and room. `live.line` (who waits) and `live.failed` (the last 12 that
+went wrong) only when they changed, and whole each time, so a page that missed some needs nothing but the next one. One picture is made for everybody who looks, and none while nobody does. It reads what
+stands in memory and small indexes: 0.3 ms with a million runs in the table.
+
+**Lists.** Every page goes down one index by key, never by offset, so the thousandth page is as fast as the first. A second filter has no index: its lines are looked at in steps of a few
+milliseconds with a pause in between, at most 40,000 or 250 ms for one answer. Then the page is shorter than asked for, or empty, and `next` says where to go on. `node tests/ml/ownerMillion.mjs` measures
+that with a million runs: a page takes 1 to 11 ms, with two filters up to 260 ms in pieces. New filter? Give it an index in `OWNERS` (`schema.js`) and a way in `ownerLists.js`.
+
+**The indexes** are made once, before the port opens (`prepareMl()` in `server.js`), because making one holds up everybody. With 20,000 runs in a database of 355 MB that is 0.4 s, 0.3 s of it for one.
+With a million runs that are there already it would be 18 s. A start that finds them makes nothing. Without a good copy of the database from the last day none are made: the owner's lists say 503 `NOT_READY` until a start that may, and visitors notice nothing.
 
 ## Before this goes live
 
