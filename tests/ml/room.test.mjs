@@ -89,3 +89,18 @@ test('up to four at work, as many as the PC says, and never more than two on the
   await result(ids[0]); await people[0].ends(ids[0]); await sleep(300); same((await pc.get('/ml-next')).data.runId, null);
   await pc.beat({ slots: 4, running: ids.slice(1, 4) }); await takes(ids[4]);
 });
+
+test('a run that was lost to us and is still trained there takes its place until the PC has heard of it, or its result is here', async () => {
+  const [ada, ben, cleo] = [browser(), browser(), browser()], lose = async (id) => { await until('it is lost', () => !lanes.gpu.jobOf(id), 20_000); };
+  const a = await ada.order(set); await pc.beat({ slots: 1, running: [] }); await takes(a.id); await word(a.id, { attempt: 1 }); await lose(a.id);
+  const b = await ben.order({ ...set, seed: 31 });
+  // The PC is back, counts the run among its places, and its training is over already: there is no room for another one.
+  await pc.beat({ slots: 1, running: [a.id] }); await sleep(300); same([(await pc.get('/ml-next')).data.runId, (await now()).slots], [null, 0]);
+  same((await result(a.id, { attempt: 1 })).http, 200); same((await ada.run(a.id)).status, 'done');
+  await takes(b.id); await word(b.id, { attempt: 1 }); await lose(b.id);
+  // This one still trains, and asks first. From then on the PC counts without it.
+  const c = await cleo.order({ ...set, seed: 32 }); await pc.beat({ slots: 1, running: [b.id] }); same((await now()).slots, 0);
+  same((await word(b.id, { attempt: 1 })).code, 'LOST'); await pc.beat({ slots: 1, running: [b.id] }); same((await now()).slots, 1);
+  await takes(c.id); await word(c.id); same((await result(b.id, { attempt: 1 })).http, 200); same((await ben.run(b.id)).status, 'done');
+  same(lanes.gpu.jobs.map((job) => job.run.id), [c.id]);
+});

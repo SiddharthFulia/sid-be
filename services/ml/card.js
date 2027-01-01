@@ -27,6 +27,8 @@ const gpu = new Lane('gpu', CARD);
 gpu.resends = true;
 const begun = Date.now();
 const pc = { at: 0, known: false, workerId: null, temperature: null, memoryFree: null, memoryTotal: null, busy: null, waits: null, warm: false, models: null, sets: [], running: [], slots: 1 };
+/** Runs that were lost to us while the PC goes on with them, and that it doesn't know of yet: they still take one of the places it speaks of. told: those it has heard of. */
+let apart = 0; const told = new Set();
 const rooms = new Map();                                  // run with a file → how often in a row it was given back without having learned anything that was kept
 const isOn = () => pc.at > 0 && Date.now() - pc.at < CARD.onMs;
 /** What a visitor and the owner see of the PC. */
@@ -35,7 +37,7 @@ export const card = () => (isOn() ? { on: true, busy: gpu.jobs.length ? 'ml' : p
 
 gpu.work = {
   free: () => (!isOn() ? 'off' : pc.busy === 'other' || pc.waits ? 'busy' : pc.warm ? 'warm' : null),
-  slots: () => pc.slots,
+  slots: () => Math.max(0, pc.slots - apart),
   /** It was lost to us, but the PC says that it still works on it: then nobody else gets it, and the next one goes first. */
   holds: (run) => run.workerId !== null && run.workerId === pc.workerId && pc.running.includes(run.id),
   /** It has said nothing since this server began: is it off, or does its next word come in a moment? */
@@ -66,8 +68,14 @@ export function beat(body) {
   // A worker that was started anew knows nothing of the runs of before. One it names is alive, however long its step takes.
   const running = names(body.running);
   if (running) for (const job of [...gpu.jobs]) if (job.workerId === workerId) { if (running.includes(job.run.id)) job.heard = Math.max(job.heard, now); else if (now - job.heard > CARD.lostMs) lost(job); }
-  if (before !== gpu.work.free() || slots !== pc.slots) lookSoon();
+  const was = apart; countApart();
+  if (before !== gpu.work.free() || slots !== pc.slots || was !== apart) lookSoon();
   return { ok: true, knows: ['ROOM'] };
+}
+/** The PC names a run that isn't at work here any more, and hasn't heard of it. */
+function countApart() {
+  for (const id of told) if (!pc.running.includes(id)) told.delete(id);
+  apart = pc.running.filter((runId) => !told.has(runId) && !gpu.jobOf(runId) && tables().q.runById.get({ id: runId })?.workerId === pc.workerId).length;
 }
 /** The one whose turn it is, for a PC without the broker. */
 export function nextRun() {
@@ -197,7 +205,7 @@ function awaited({ runId, workerId, attempt }) {
 const words = (v) => (typeof v === 'string' ? v.slice(0, 2000) : v && typeof v === 'object' ? plain(v) : undefined);
 const object = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
 export function progress(body) {
-  if (awaited(body)) throw new MlError(410, 'LOST', 'You were away for too long. Train on, its result still counts.');
+  if (awaited(body)) { told.add(body.runId); countApart(); throw new MlError(410, 'LOST', 'You were away for too long. Train on, its result still counts.'); }
   const job = heardFrom(body), step = number(body.step) ?? 0, of = number(body.of) ?? 0, memory = number(body.memory) ?? 0, temperature = number(body.temperature);
   const { parts, left } = framesIn(job.run.look ? body.frames : null, LIMITS.eventBytes / 2, job.framesLeft);
   job.framesLeft = left;
@@ -245,6 +253,7 @@ async function late(run, body) {
   if (run.finishedAt) job.before = ms; else Object.assign(job, { before: 0, since: Date.now() - ms });
   await finish(job, body, { isStill: () => { if (!awaited(body)) return false; gpu.forget(run.id); return true; } });
   if (!ended(body)) throw over();
+  pc.running = pc.running.filter((id) => id !== run.id); countApart(); lookSoon();
   return { ok: true };
 }
 export const complete = async (body) => { who(body.workerId); const run = awaited(body); return run ? late(run, body) : inTime(body); };
