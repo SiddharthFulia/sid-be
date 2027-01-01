@@ -26,7 +26,7 @@
 import { db } from '../aiVideo/db.js';
 import logger from '../../helpers/logger.js';
 import { UNKNOWN, endpointOf } from '../apiCatalog/names.js';
-import { writing } from '../database/threads.js';
+import { answering, writing } from '../database/threads.js';
 import { counted } from './live.js';
 
 // ── Schema (created lazily on first import) ────────────────────────
@@ -104,9 +104,11 @@ export function apiMetricsMiddleware(req, res, next) {
   if (!req.originalUrl?.startsWith('/api/')) return next();
 
   const start = Date.now();
+  answering();
   // For the last 60 minutes (live.js), also when the visitor left before the end. A stream
   // stays open as long as somebody listens, so its time says nothing about the server.
   res.on('close', () => {
+    answering();
     try {
       const isStream = String(res.getHeader('Content-Type') || '').startsWith('text/event-stream');
       counted(req.method, endpointOf(req), res.statusCode, isStream ? null : Date.now() - start);

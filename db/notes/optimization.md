@@ -15,6 +15,7 @@ Set in `services/aiVideo/db.js`:
 |---|---|---|
 | `journal_mode` | `WAL` | readers don't block writers (FE polls `/status` while worker writes `/job-progress` every second) |
 | `synchronous` | `NORMAL` | pairs safely with WAL — full-fsync every checkpoint is enough |
+| `wal_autocheckpoint` | `60000` everywhere, `0` in the API | only one thread of the API puts the log into the file (`services/database/write.js`), at a moment when nobody is being answered. Whoever empties the log leaves it to the next writer to wait for the disk, and all others wait for him. Every process that opens `sid.db` to write has to set it; `tests/load/log.test.mjs` looks |
 | `foreign_keys` | `ON` | CASCADE from `chat_conversations` needs it |
 
 ## Rules for query authors
