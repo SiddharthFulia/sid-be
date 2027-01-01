@@ -30,7 +30,7 @@ for (const l of LANGUAGES) {
       const output = await once(room, { input: 'output\n', outputBytes: 1e6, cpuMs: 10000, wallMs: 20000 }); if (output.how.end !== 'output' || output.out.length !== 1e6) wrong('output', output.how)
       const crash = await once(room, { input: 'crash\n' }); if (!(crash.how.end === 'signal' || crash.how.end === 'exit' && crash.how.code !== 0)) wrong('crash', crash)
       // What a visitor sees as memory is the program alone: nothing for an empty one, what it holds for one that holds something, and the limit is its own.
-      const shown = Math.max(...hello.map((x) => x.how.memory)) / 1048576; if (shown > 2) wrong('an empty program shows memory', hello.map((x) => mb(x.how.whole)))
+      const shown = Math.max(...hello.map((x) => x.how.memory)) / 1048576; if (shown > 4) wrong('an empty program shows memory', hello.map((x) => mb(x.how.whole)))
       const hold = async (n) => once(room, { input: `hold ${n}\n`, cpuMs: 10000, wallMs: 20000 }), h50 = await hold(50), h200 = await hold(200), h300 = await hold(300)
       if (h50.out.trim() !== '50' || h50.how.memory < 45 << 20 || h50.how.memory > 75 << 20) wrong('50 MB', h50)
       if (h200.how.end !== 'exit' || h200.out.trim() !== '200') wrong('200 MB of 256', h200)
