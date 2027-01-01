@@ -13,6 +13,7 @@ import { UNKNOWN } from '../apiCatalog/names.js';
 const MINUTES = 60, SECONDS = 300;
 const MOST = 600;                    // endpoints. There are about 350; more would be a mistake somewhere
 const FULL = 52 * 1024;              // bytes for the list of endpoints, so that the whole answer stays under 60 KB
+const CURVES = 4 * 1024;             // of them for the minutes of the busiest ones, however many endpoints there are
 
 const ELSE = `ANY ${UNKNOWN}`;       // addresses that aren't there, whatever was wanted of them
 
@@ -84,8 +85,9 @@ export function live({ sections, sectionOf, owner }, now = Date.now()) {
   }
   rows.sort((a, b) => b.row.calls60 - a.row.calls60);
   // Should everything be busy at once, the least used ones go without their minutes, and the last ones aren't told.
-  let room = FULL - rows.reduce((sum, { row }) => sum + JSON.stringify(row).length + 1, 0);
+  let room = FULL - CURVES - rows.reduce((sum, { row }) => sum + JSON.stringify(row).length + 1, 0);
   while (room < 0) room += JSON.stringify(rows.pop().row).length + 1;
+  room += CURVES;
   for (const { row, calls } of rows) {
     room -= JSON.stringify(calls).length + 11;
     if (room < 0) break;
