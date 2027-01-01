@@ -129,8 +129,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22.22.2
-      - run: bash scripts/judge-setup.sh install small
-      - run: timeout 420 node tests/judge/room/measure.mjs
+      - run: bash scripts/judge-setup.sh install small go127
+      - run: timeout 480 node tests/judge/room/measure.mjs
+      # The server has two cores for everything: the rooms, their wardens and the judge itself.
+      - name: The same on two cores, as on the server
+        if: always()
+        run: |
+          sudo systemctl set-property --runtime sidjudge.slice AllowedCPUs=2-3
+          timeout 300 taskset -c 2,3 node tests/judge/room/measure.mjs server
 
   languages:
     name: ${{ matrix.of }}
@@ -141,6 +147,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # C++ compiles for a second or three, in fourteen versions: the longest of all.
           - { of: C and C++, tools: gcc15 gcc13 gcc11, run: c cpp }
           - { of: Java and Kotlin, tools: jdk8 jdk11 jdk17 jdk21 jdk25 kotlin, run: java kotlin }
           - { of: Python, tools: py310 py311 py312 py313 py314 py315 pypy312, run: python }
@@ -151,15 +158,19 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22.22.2
+      - name: Which computer it is
+        run: |
+          uname -r; lscpu | grep -iE 'model name|vendor|mhz|^cpu\(s\)'; cat /sys/kernel/mm/transparent_hugepage/enabled
+          grep . /sys/devices/system/cpu/vulnerabilities/{meltdown,spectre_v1,spectre_v2,spec_store_bypass}
       - run: bash scripts/judge-setup.sh install ${{ matrix.tools }}
       - name: Every version does the same things
         run: timeout 900 node tests/judge/room/languages.mjs ${{ matrix.run }}
       - name: The judge's own programs
         if: always() && hashFiles('tests/judge/programs.mjs') != ''
         env: { ROOM: services/judge/room.js, STARTERS: tests/judge/shapes.json, LANES: '2', RUN: '${{ matrix.run }}' }
-        run: timeout 500 node tests/judge/programs.mjs "${RUN// /,}" --versions
+        run: timeout 900 node tests/judge/programs.mjs "${RUN// /,}" --versions
       - name: How large
         if: always()
         run: |
-          for d in /opt/sid-judge /opt/sid-judge/base /opt/sid-judge/gvisor /opt/sid-judge/lang/*; do du -sm "$d"; done
+          for d in /opt/sid-judge /opt/sid-judge/base /opt/sid-judge/gvisor /opt/sid-judge/lang/*; do [ ! -e "$d" ] || du -sm "$d"; done
           find /opt/sid-judge/base -name '*.gch' -type f -exec du -m {} +
