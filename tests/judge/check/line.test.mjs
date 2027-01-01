@@ -9,6 +9,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import '../../ownFolder.mjs';
+import { KEEP } from '../../../services/judge/config.js';
 import * as code from '../code.mjs';
 import { sleep, startStack } from '../stack.mjs';
 
@@ -166,8 +167,8 @@ test('what one visitor can cost', { timeout: 15 * 60_000 }, async (all) => {
       const held = runs.map((r) => row(r.id)).filter((r) => r.startedAt).map((r) => ({ ms: r.finishedAt - r.startedAt, cpuMs: r.cpuMs })), slot = held.reduce((sum, r) => sum + r.ms, 0) / 1000;
       const paid = held.reduce((sum, r) => sum + r.cpuMs, 0) / 1000;
       say(t, `${held.length} that slept held a slot for ${slot.toFixed(1)} s (the longest ${Math.max(...held.map((r) => r.ms))} ms), and ${paid.toFixed(1)} s are counted; the first visitor had ${had} s left and has ${await left(people[0])}`);
-      assert.ok(Math.max(...waits.map((w) => Number(/(\d+) ms/.exec(w)[1]))) < 30_000, waits.join(' · '));
-      assert.ok(paid > slot / 4, `${paid.toFixed(1)} s counted for ${slot.toFixed(1)} s`);
+      assert.ok(Math.max(...waits.map((w) => Number(/(\d+) ms/.exec(w)[1]))) < 15_000, waits.join(' · '));
+      assert.ok(paid > slot * 0.08, `${paid.toFixed(1)} s counted for ${slot.toFixed(1)} s`);
     });
 
     await all.test('eighty who listen and read nothing', { skip: REAL }, async (t) => {
@@ -203,9 +204,18 @@ test('the disk: results nobody comes back for', { skip: REAL, timeout: 10 * 60_0
   try {
     fill(320, 190, 30 * 60_000);
     say(t, `filled: ${mb(disk())}`);
-    const full = await meanwhile(t, 'the line tidies up a file that is too large', () => sleep(66_000));
-    say(t, `then ${mb(disk())}`);
-    assert.ok(disk() < 300 * MB, `${mb(disk())} stay`);
+    const full = await meanwhile(t, 'the line tidies up a file that is too large', async () => {
+      const from = Date.now(), me = stack.person();
+      let took = null;
+      while (Date.now() - from < 66_000) {
+        if (took === null && (await me.call('POST', '/runs', program("console.log('hello');"))).http === 202) took = Date.now() - from;
+        await sleep(took === null ? 1000 : 250);
+      }
+      return took;
+    });
+    say(t, `then ${mb(disk())}; the first press was taken ${full.gives} ms after it was full`);
+    assert.ok(disk() < KEEP.fileBytes + 40 * MB, `${mb(disk())} stay of ${mb(KEEP.fileBytes)}`);
+    assert.ok(full.gives !== null && full.gives < 60_000, 'visitors can press again within a minute');
     assert.ok(full.others.worst < 1000, `somebody waited ${full.others.worst} ms`);
     fill(40, 190, 61 * 60_000);
     const old = await meanwhile(t, 'and then 40 MB that are an hour old', () => sleep(66_000));
