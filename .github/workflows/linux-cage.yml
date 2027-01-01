@@ -185,9 +185,12 @@ jobs:
         run: |
           uname -r; lscpu | grep -iE 'model name|vendor|mhz|^cpu\(s\)'; cat /sys/kernel/mm/transparent_hugepage/enabled
           bash scripts/judge-setup.sh plan
-      - run: bash scripts/judge-setup.sh install ${{ matrix.tools }}
+      - run: time bash scripts/judge-setup.sh install ${{ matrix.tools }}
       - name: Every version does the same things
         run: timeout 900 node tests/judge/room/languages.mjs ${{ matrix.run }}
+      - name: What a visitor reads as memory, counted in three ways
+        if: always()
+        run: timeout 400 node tests/judge/room/memory.mjs ${{ matrix.run }}
       - name: The judge's own programs
         if: always() && hashFiles('tests/judge/programs.mjs') != ''
         env: { ROOM: services/judge/room.js, STARTERS: tests/judge/shapes.json, LANES: '2', RUN: '${{ matrix.run }}' }
