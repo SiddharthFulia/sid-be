@@ -180,6 +180,17 @@ const SCHEMA = `
 const OWN = JSON.stringify([...SCHEMA.matchAll(/CREATE (?:TABLE|INDEX|TRIGGER) IF NOT EXISTS (\w+)/g)].map(([, name]) => name));
 const missing = db.prepare('SELECT COUNT(*) FROM json_each(?) WHERE value NOT IN (SELECT name FROM sqlite_master)').pluck();
 
+/** Goes up with every change to the line of a run, but not with the progress of one at work: whoever has read who waits knows whether that is still true. */
+let changes = 0;
+export const runsChanged = () => changes;
+function counted(questions, sql) {
+  for (const [name, ask] of Object.entries(questions)) {
+    if (name === 'progress' || !/^\s*(INSERT INTO|UPDATE|DELETE FROM) ml_runs\b/.test(sql[name])) continue;
+    const { run } = ask;
+    ask.run = (...given) => { changes += 1; return run.apply(ask, given); };
+  }
+  return questions;
+}
 const ready = (where, sql) => Object.fromEntries(Object.entries(sql).map(([name, text]) => [name, where.prepare(text)]));
 
 // Apart from the words CREATE TABLE, because services/dbCopies reads the tables of sid.db out of the source, and looks
@@ -224,7 +235,7 @@ export function available() {
       db.transaction(() => db.exec(SCHEMA)).immediate();
       logger.info('Machine learning: the tables could be made after a good copy');
     }
-    questions ??= ready(db, QUERIES);
+    questions ??= counted(ready(db, QUERIES), QUERIES);
     own = openPrivate();
     open = { q: questions, p: ready(own, PRIVATE), own, log: new DbLog(own, { most: 16 * MB }) };
   } catch (err) {
