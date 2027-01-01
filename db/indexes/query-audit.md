@@ -59,7 +59,7 @@ index after a refactor.
 |---|---|---|---|
 | Library | `vault=0` | `createdAt DESC` | **`idx_cinema_projects_vault_created`** (new) |
 | Attempts per project | `projectId=?` | `createdAt DESC` | `idx_cinema_renders_project` |
-| Timeline logs | `cinemaRenderId=?` | `ts ASC` | **`idx_job_logs_render`** (new) |
+| Timeline logs | `cinemaRenderId=?` | `ts ASC` | `idx_job_logs_render`, made when the server starts |
 
 ## Chess
 

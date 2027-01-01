@@ -934,6 +934,9 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_job_logs_job ON job_logs(jobId, lane, ts DESC);
   CREATE INDEX IF NOT EXISTS idx_job_logs_ts  ON job_logs(ts DESC);
 `);
+// The timeline of a film is asked for every 1.5 s. Without this, all logs of all jobs were read for it.
+addColumnIfMissing('job_logs', 'cinemaRenderId', 'TEXT');
+db.exec('CREATE INDEX IF NOT EXISTS idx_job_logs_render ON job_logs(cinemaRenderId, ts ASC)');
 
 // ─── Cinema mode (Tier 3) ───────────────────────────────────
 // Orchestration on top of the video lane: a master prompt → Groq splits into
