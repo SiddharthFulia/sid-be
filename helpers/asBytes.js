@@ -19,6 +19,8 @@ const fields = (o) => JSON.stringify(o).slice(1, -1);
 const between = (...lists) => lists.filter((l) => l.length).flatMap((l, i) => (i ? [',', l] : [l]));
 /** asAnswer({ ...before, [key]: JSON.parse(json) }), without reading `json`. */
 export const withJson = (before, key, json) => told(`${START}{${[fields(before), JSON.stringify(key)].filter(Boolean).join(',')}:`, json, '}}');
+/** asAnswer({ [key]: […], ...after }), from the JSON of each thing in the list. */
+export const listed = (key, each, after) => told(`${START}{${JSON.stringify(key)}:[`, ...between(...each), '],', fields(after), '}}');
 /** asAnswer({ ...before, ...JSON.parse(json), ...after }), without reading `json`, an object that shares no key with them. */
 export const aroundJson = (before, json, after) => told(`${START}{`, ...between(fields(before), json.subarray(1, -1), fields(after)), '}}');
 

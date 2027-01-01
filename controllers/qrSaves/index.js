@@ -8,6 +8,7 @@ import {
   createSave, getById, getByIdRaw, bumpViews,
   listByOwner, deleteSave, patchSave,
 } from '../../services/qrSaves/store.js';
+import { sendBytes } from '../../helpers/asBytes.js';
 import { success, error } from '../../helpers/res_helper.js';
 import logger from '../../helpers/logger.js';
 
@@ -132,7 +133,7 @@ export const postCreate = (req, res) => {
 };
 
 // GET /api/qr-saves
-export const getList = (req, res) => {
+export const getList = async (req, res) => {
   try {
     const ownerKey = readOwnerKey(req);
     if (!ownerKey) return error(res, 'X-QR-Owner header is required', 400);
@@ -143,8 +144,7 @@ export const getList = (req, res) => {
     const rawKind = String(req.query.source_kind || '').toLowerCase().trim();
     const sourceKind = VALID_SOURCE_KINDS.has(rawKind) ? rawKind : null;
 
-    const result = listByOwner({ ownerKey, limit, offset, sourceKind });
-    return success(res, result);
+    return sendBytes(res, await listByOwner({ ownerKey, limit, offset, sourceKind }));
   } catch (err) {
     logger.error('qr-saves getList failed', err.message);
     return error(res, err.message);
