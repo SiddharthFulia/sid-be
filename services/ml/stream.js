@@ -1,7 +1,9 @@
 // Who listens to which run. What is written down in the diary of a run goes to them as well; what only counts
 // at this moment (the place in the line, the pieces that are wanted) goes to them and is not written down.
 
-import { eventsAfter } from './store.js';
+import { LIMITS } from './config.js';
+import { MlError } from './errors.js';
+import { eventsAfter, kindOf } from './store.js';
 
 const begun = Date.now();
 const ears = new Map();                     // run → Set of functions
@@ -15,10 +17,12 @@ export function listen(id, hear) {
     const all = ears.get(id);
     if (!all?.delete(hear) || all.size) return;
     ears.delete(id);
-    left.set(id, Date.now());
-    if (left.size > 1000) left.delete(left.keys().next().value);
+    wentNow(id);
   };
 }
+const wentNow = (id) => { left.delete(id); left.set(id, Date.now()); if (left.size > 5000) left.delete(left.keys().next().value); };
+/** Somebody is there for this run, and is about to listen. */
+export const isComing = (id) => { if (!ears.has(id)) wentNow(id); };
 /** How long nobody has listened to a run that somebody could listen to since `from`. */
 export const quietFor = (id, from) => (ears.has(id) ? 0 : Date.now() - Math.max(left.get(id) ?? 0, from, begun));
 const tell = (id, event) => { for (const hear of [...(ears.get(id) ?? [])]) hear(event); };
@@ -34,6 +38,17 @@ export const say = (id, type, fields) => { if (ears.has(id)) tell(id, { seq: nul
 /** Runs are somebody else's now, or gone: whoever listens to one for which others(id) is true has to ask again. */
 export const hangUp = (others) => { for (const [id, all] of [...ears]) if (others(id)) for (const hear of [...all]) hear(null); };
 export const openNow = () => { let n = 0; for (const all of ears.values()) n += all.size; return n; };
+
+// ── How many streams are open ───────────────────────────────────
+
+const open = new Map();                     // visitor or address → how many
+/** One more for this person, or a refusal. Gives what has to be called when it is closed. */
+export function openFor({ owner, ip }) {
+  const names = [[owner, LIMITS.streams[kindOf(owner)], 'You have many tabs open here. Close one and try again.'], [`ip:${ip}`, LIMITS.ip.streams, 'Very many people behind your internet connection are watching right now. Try again in a moment.']];
+  for (const [name, most, say] of names) if ((open.get(name) ?? 0) >= most) throw new MlError(429, 'RATE_MINUTE', say, { retryAfterMs: 5000 });
+  for (const [name] of names) open.set(name, (open.get(name) ?? 0) + 1);
+  return () => { for (const [name] of names) { const n = open.get(name) - 1; if (n > 0) open.set(name, n); else open.delete(name); } };
+}
 
 const ENDS = new Set(['run.done', 'run.failed', 'run.stopped']);
 export const isEnd = (type) => ENDS.has(type);

@@ -1,6 +1,7 @@
 // Short work on somebody's numbers that the API itself doesn't do, because nobody would be answered meanwhile: a
 // saved table goes through its recipe, a sample set is made for the PC. The same process as for a training
-// (workers/mlRun.js), with the same walls, for a few seconds. One at a time; the others wait for a moment.
+// (workers/mlRun.js), with the same walls, for a few seconds. One at a time; the others wait, and their numbers are
+// only read when it is their turn.
 
 import { CARD, HELPER, LIMITS, SERVER } from './config.js';
 import { MlError } from './errors.js';
@@ -20,10 +21,10 @@ const turn = () => new Promise((resolve, reject) => {
   one.timer = setTimeout(() => { waiting.splice(waiting.indexOf(one), 1); reject(busy()); }, HELPER.waitMs);
   waiting.push(one);
 });
-/** order: { type: 'plan' | 'make', data, slug? } → what the child answers; for 'make' { body }, a pack. Throws an MlError with a sentence for the visitor. */
+/** order: { type: 'plan' | 'make', data, slug? }, or a function that gives it when it is its turn → what the child answers; for 'make' { body }, a pack. Throws an MlError with a sentence for the visitor. */
 export async function helper(order) {
   await turn();
-  try { return await ask(order); } finally { const next = waiting.shift(); if (next) next.go(); else works = false; }
+  try { return await ask(typeof order === 'function' ? await order() : order); } finally { const next = waiting.shift(); if (next) next.go(); else works = false; }
 }
 const ask = (order) => new Promise((resolve, reject) => {
   const child = startChild(HELPER.heapMb);

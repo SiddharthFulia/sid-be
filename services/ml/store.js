@@ -165,5 +165,11 @@ export const runOf = (owner, id) => found(tables().q.run.get({ owner, id }), 'Th
 export const datasetOf = (owner, id) => found(tables().q.dataset.get({ owner, id }), 'This data set');
 export const modelRowOf = (owner, id) => found(tables().q.model.get({ owner, id }), 'This model');
 export const roomOf = (owner) => tables().q.room.get({ owner }) ?? { owner, bytes: 0, datasets: 0, runs: 0, models: 0 };
-/** What everybody together may have: 768 MB, and never more than a quarter of what is free on the disk above its floor. */
-export const totalCap = () => Math.min(LIMITS.totalBytes, roomOf('').bytes + LIMITS.ofFreeDisk * Math.max(0, diskLeft() - FLOOR));
+// Two rooms for everybody together, and each of them never takes more than a quarter of what is free on the disk above
+// its floor: for what people keep, and for the numbers that came with an order and go when their run is over. So a long
+// line doesn't take the room of those who want to save something, and what is saved doesn't shorten the line.
+const more = () => LIMITS.ofFreeDisk * Math.max(0, diskLeft() - FLOOR);
+export const waitingBytes = () => tables().q.waitingBytes.pluck().get();
+export const waitingCap = () => Math.min(LIMITS.waitingBytes, waitingBytes() + more());
+export const keptBytes = () => Math.max(0, roomOf('').bytes - waitingBytes());
+export const totalCap = () => Math.min(LIMITS.totalBytes, keptBytes() + more());

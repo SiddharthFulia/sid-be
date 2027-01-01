@@ -16,9 +16,9 @@ import { jobOf, lanes, letGoOfDeleted, look, lookSoon, shownOf } from './line.js
 import { aimOf } from './shared/core/run.js';
 import { modelOf } from './models.js';
 import { pack } from './pack.js';
-import { planFor } from './plan.js';
+import { planFor, trainsAt } from './plan.js';
 import { available, tables } from './schema.js';
-import { note } from './stream.js';
+import { isComing, note } from './stream.js';
 
 const WAITS = ['queued', 'feeding'], STATUSES = ['queued', 'feeding', 'running', 'paused', 'done', 'failed', 'stopped'];
 const json = (text) => (text ? JSON.parse(text) : null);
@@ -35,10 +35,17 @@ function full(run) {
 
 // ── Starting ────────────────────────────────────────────────────
 
-const door = (lane, owner) => {
-  const wait = lanes[lane].estimateFor(owner);
-  if (wait !== null && wait > lanes[lane].numbers.doorMs) throw new MlError(503, 'QUEUE_FULL', 'The line is longer than half an hour right now. Training in the browser works as always.', { retryAfterMs: 300_000, data: { estimateMs: wait } });
+const WHERE = { server: 'on the server', gpu: 'on the graphics card' }, hours = (ms) => { const n = Math.max(1, Math.round(ms / 3_600_000)); return n === 1 ? 'an hour' : `${n} hours`; };
+const door = (lane, { owner, ip }) => {
+  const wait = lanes[lane].estimateFor(owner, ip), { doorMs } = lanes[lane].numbers;
+  if (wait !== null && wait > doorMs) throw new MlError(503, 'QUEUE_FULL', `The line ${WHERE[lane]} is longer than ${hours(doorMs)} right now. Training in the browser works as always.`, { retryAfterMs: 300_000, data: { estimateMs: wait } });
 };
+/** The owner of the site can switch a place off. What stands in its line waits until it is on again. */
+async function isOpen(lane, slug) {
+  if (!lanes[lane].closed) return;
+  const other = lane === 'gpu' ? 'server' : 'gpu', found = await modelOf(slug), takes = found && !lanes[other].closed && (other === 'server' || card().on) && trainsAt(found, other, card());
+  throw new MlError(503, 'PLACE_OFF', `Nothing new trains ${WHERE[lane]} right now.${takes ? ` It can train ${WHERE[other]}.` : ''} Training in the browser works as always.`, { retryAfterMs: 600_000, data: { where: takes ? other : null } });
+}
 /** What is kept of an order besides its line: { head, body }, or null. */
 function inputOf(data, recipe) {
   if (data.kind === 'own') return { head: '', body: pack({ n: data.rows, d: data.d, classes: data.classes, columns: data.columns, target: data.target }, data.X, data.y) };
@@ -50,14 +57,15 @@ export async function create(who, order) {
   const same = () => order.request && q.sameRequest.get({ owner, request: order.request });
   const before = same();
   if (before) return shown(before);
-  const may = () => { assertMayRun(who, lane, lanes[lane].nextFreeMs()); door(lane, owner); };
+  const may = () => { assertMayRun(who, lane, lanes[lane].nextFreeMs()); door(lane, who); };
+  await isOpen(lane, order.model);
   may();
-  takeTry(ip);
+  takeTry(who);
   let { data } = order;
   if (data.kind === 'dataset') {
-    const row = datasetOf(owner, data.dataset), rows = p.rows.get({ id: row.id }), body = await read('rows', row.id);
-    if (!rows || !body) throw notFound('This data set');
-    data = { kind: 'dataset', row, body, columns: json(rows.head), recipe: data.recipe ?? rows.recipe, own: data.recipe };
+    const row = datasetOf(owner, data.dataset), rows = p.rows.get({ id: row.id }), body = async () => { const pack = await read('rows', row.id); if (!pack) throw notFound('This data set'); return pack; };
+    if (!rows) throw notFound('This data set');
+    data = { kind: 'dataset', row, read: body, columns: json(rows.head), recipe: data.recipe ?? rows.recipe, own: data.recipe };
   }
   const plan = await planFor(order, data, card());
   const input = inputOf(data, data.own), bytes = input ? input.head.length + input.body.length : 0;
@@ -67,7 +75,7 @@ export async function create(who, order) {
   }
   const room = () => { may(); assertRoom(owner, 'runs', bytes); };
   room();
-  if (bytes) takeBytes(ip, bytes);
+  if (bytes) takeBytes(who, bytes);
   return withLarge('inputs', input?.body, (id) => {
     // Others came in while that was worked out and written, maybe the same order a second time.
     const twin = same();
@@ -126,13 +134,17 @@ export function pause(who, id) {
   else { lanes[run.lane].forget(id); lanes[run.lane].pause(run, 'visitor'); lookSoon(); }
   return again(who, id);
 }
-export function resume(who, id, { print }) {
+export async function resume(who, id, { print }) {
   const run = runOf(who.owner, id);
   if (run.status !== 'paused') throw notNow('This run is not paused.');
   const sum = print?.sum ?? print?.check;
   if (typeof print?.size !== 'number' || typeof sum !== 'string' || printOf({ size: print.size, modified: print.modified, sum }) !== run.print) throw new MlError(409, 'OTHER_FILE', 'This is another file than at the start, or it was changed since. The run can only go on with the same one.');
+  await isOpen(run.lane, run.model);
+  if (runOf(who.owner, id).status !== 'paused') throw notNow('This run is not paused.');
   line(who, run, run.lane);
-  tables().q.again.run({ id, at: Date.now(), late: 0, attempt: 0, pauses: 0 });
+  isComing(id);
+  // Who kept their turn stands where they were (pause() in line.js), anybody else behind all.
+  tables().q.again.run({ id, at: Math.min(Date.now(), run.queuedAt), late: 0, attempt: 0, pauses: 0 });
   note(new Diary(id), 'run.queued', { ...lanes[run.lane].placeOf(id), where: run.lane, why: 'resumed' });
   look();
   return again(who, id);
@@ -151,6 +163,7 @@ export async function move(who, id, where) {
   if (where === run.lane) throw notNow('It is in that line already.');
   const waits = () => { const now = runOf(owner, id); if (!(WAITS.includes(now.status) || now.status === 'paused') || now.lane !== run.lane) throw notNow('Only a run that waits or is paused can change its place.'); return now; };
   waits();
+  await isOpen(where, run.model);
   const input = p.input.get({ id }), given = input?.head ? JSON.parse(input.head) : null, set = run.options && JSON.parse(run.options);
   const order = { model: run.model, where, params: JSON.parse(run.params), way: run.way, look: !!run.look, passes: run.passes || null };
   let data = { kind: 'none' };
@@ -227,7 +240,7 @@ export function removeModel({ owner }, id) { modelRowOf(owner, id); inOne(() => 
 // ── What is going on ────────────────────────────────────────────
 
 export function status(who) {
-  const off = !available(), lane = (one) => ({ waiting: off ? 0 : one.rows().length, estimateMs: off ? null : one.estimateFor(who?.owner ?? ''), running: !!one.working, pace: one.pace.shown() });
+  const off = !available(), lane = (one) => ({ waiting: off ? 0 : one.rows().length, estimateMs: off ? null : one.estimateFor(who?.owner ?? '', who?.ip), running: one.jobs.length, slots: one.slots(), pace: one.pace.shown(), ...(one.closed && { on: false, closed: true }) });
   return {
     you: who && !off ? { signedIn: who.signedIn, ...allowance(who), left: who.left } : null,
     server: { on: !off, ...lane(lanes.server) }, gpu: { ...card(), ...lane(lanes.gpu), ...(off && { on: false }) },

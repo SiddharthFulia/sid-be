@@ -7,7 +7,7 @@ import http from 'node:http';
 import path from 'node:path';
 import zlib from 'node:zlib';
 
-Object.assign(process.env, { ML_PIECE_LATE_MS: '2500', ML_PIECE_FIRST_MS: '1000', ML_PIECE_STILL_MS: '1000', ML_PIECE_END_MS: '4000', ML_AWAY_MS: '1500', ML_KEEP_MS: '100', ML_SERVER_SLICE_MS: '400', ML_FEED_MS: '400' });
+Object.assign(process.env, { ML_PIECE_LATE_MS: '2500', ML_PIECE_FIRST_MS: '1000', ML_PIECE_STILL_MS: '1000', ML_PIECE_END_MS: '4000', ML_AWAY_MS: '1500', ML_KEEP_MS: '100', ML_SERVER_SLICE_MS: '400', ML_FEED_MS: '400', ML_IP_AT_ONCE: '4' });
 const { base, browser, bytes, close, config, lanes, log, sleep, sumOf, tables, until, unpack } = await import('./stand.mjs');
 const { all, feeder, madeFile, order, same } = await import('./file.mjs');
 const { comingNow, heldNow, largest } = await import('../../services/ml/window.js');
@@ -28,7 +28,7 @@ test('three people with files take turns, and each gets the model of an undistur
   const people = [1, 2, 3].map((k) => ({ me: browser(), file: madeFile({ rows: 50_000 + k * 5000, size: 2500, modified: k }) }));
   let most = 0, atWork = 0;
   for (const p of people) { p.id = (await p.me.order(order(p.file, { ms: 25 }))).id; p.f = feeder(p.me, p.id, p.file); }
-  const watch = setInterval(() => { most = Math.max(most, heldNow()); atWork = Math.max(atWork, lanes.server.working ? 1 : 0); }, 5);
+  const watch = setInterval(() => { most = Math.max(most, heldNow()); atWork = Math.max(atWork, lanes.server.jobs[0] ? 1 : 0); }, 5);
   for (const p of people) p.run = await p.me.ends(p.id, 50_000);
   clearInterval(watch);
   for (const p of people) { assert.deepEqual([p.run.status, p.run.code], ['done', null]); await same(p.me, p.id, p.file); }
@@ -74,7 +74,7 @@ test('one address with as many large files as it may have: whoever comes from el
   try {
     for (const me of crowd) for (const modified of [1, 2]) { const file = madeFile({ rows: 250_000, size: 2500, modified }), { id } = await me.order(order(file, { ms: 25 })); runs.push({ me, id, f: feeder(me, id, file) }); }
     const more = await browser({ from }).post('/runs', order(madeFile({ modified: 9 }), {}, { where: 'server' }));
-    assert.deepEqual([more.http, more.code], [429, 'TOO_MANY']);
+    assert.deepEqual([more.http, more.code], [429, 'TOO_MANY'], more.text);
     await until('the address is busy with itself', () => turns.length > 2);
     const [small, large] = [browser(), browser()], at = turns.length, file = madeFile({ rows: 20_000, size: 2500, modified: 5 }), one = (await small.slow({ steps: 2 })).id, two = (await large.order(order(file, { ms: 5 }))).id, f = feeder(large, two, file);
     for (const [me, id, most] of [[small, one, 2], [large, two, 3]]) {
