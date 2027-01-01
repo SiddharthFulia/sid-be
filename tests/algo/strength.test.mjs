@@ -47,18 +47,20 @@ test('while 400 write at once, the API answers others at once', async () => {
 });
 
 test('what is too much for one step is done in the next, and the log does not grow without an end', async () => {
-  const size = () => fs.statSync(`${config.FILE}-wal`).size, slug = SLUGS[60], before = size();
+  const slug = SLUGS[60];
   // Codes that take their time: 300 of them are more than one step.
   const round = (r) => Promise.all(Array.from({ length: 300 }, (_, i) => store.write('run', { who: { owner: `k:much${i}` }, ip: `much${i}`, question: store.idFor(slug), by: 0, now: Date.now(), run: { kind: 1, lang: 1, verdict: 0, passed: 1, total: 1, ms: 1, memory: 1, version: null, failed: null, failedIn: null, error: null, code: Array.from({ length: 6000 }, (_x, k) => (k * 7919 * (i + 1 + r)) % 9973).join(' ') } })));
   const all = await round(0);
   assert.equal(new Set(all.map((r) => r.id)).size > 0 && all.every((r) => r.solved), true);
   assert.equal(one('SELECT runs FROM algo_questions WHERE slug = ?', slug), 300);
-  const grown = size(); assert.ok(grown > before);
-  // At rest all of it goes into the file, and the next one writes at the beginning of the log again: two numbers in its head are new then.
-  const head = () => { const f = fs.openSync(`${config.FILE}-wal`), b = Buffer.alloc(8); fs.readSync(f, b, 0, 8, 16); fs.closeSync(f); return b.toString('hex'); }, old = head(), latest = Date.now() + 20_000;
-  for (let i = 0; head() === old; i++) { assert.ok(Date.now() < latest, 'the log only grows'); await sleep(2200); await browser().star(SLUGS[61]); }
-  await round(400);
-  assert.ok(size() <= grown * 1.4, `${size()} bytes after ${grown}`);
+  // At rest all of it goes into the file, and the next one writes at the beginning of the log again: two numbers in its head
+  // are new then. Its size says nothing, because that can also happen in the middle of a round.
+  const head = () => { const f = fs.openSync(`${config.FILE}-wal`), b = Buffer.alloc(8); fs.readSync(f, b, 0, 8, 16); fs.closeSync(f); return b.toString('hex'); };
+  for (const from of [400, 800]) {
+    const old = head(), latest = Date.now() + 20_000;
+    while (head() === old) { assert.ok(Date.now() < latest, 'the log only grows'); await sleep(2200); await browser().star(SLUGS[61]); }
+    await round(from);
+  }
   right();
 });
 
