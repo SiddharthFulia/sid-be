@@ -38,6 +38,19 @@ if (!server) {
   }
 }
 
+if (!server) {
+  // What an empty program holds is taken off. Is that its highest moment, at the start, or what it goes on holding? After the line the input comes.
+  say('how the memory goes up and down: ms:MB, an empty program and one that takes 50 MB, both wait 100 ms for their input')
+  for (const lang of ['c', 'python', 'js', 'csharp'].filter((l) => there.languages[l])) {
+    const room = await make(lang, PROGRAMS[lang])
+    for (const input of ['hello\n', 'hold 50\n', 'hello\n', 'hold 50\n']) {
+      const proc = room.start({ memory: 256, cpuMs: 5000, wallMs: 15000 }); await new Promise((yes) => setTimeout(yes, 100)); const before = await proc.lap({ cpuMs: 5000, wallMs: 15000 }); proc.write(input); proc.end(); const how = await proc.done
+      console.log(`  ${lang.padEnd(7)} ${input.trim().padEnd(8)} shown before ${mb(before.memory)}, in all ${mb(how.memory)}, whole ${mb(how.whole)}, rested ${how.rested}: ${(how.way || []).map(([t, m]) => `${Math.round(t)}:${mb(m)}`).join(' ')}`)
+    }
+    await room.close()
+  }
+}
+
 // The same text by the compiler of this computer, without any room: what the walls cost. Nothing of a visitor, only the programs of this file.
 const dir = mkdtempSync(join(tmpdir(), 'judge-')); process.on('exit', () => rmSync(dir, { recursive: true, force: true }))
 function outside(lang, code, { input = '' }) {
