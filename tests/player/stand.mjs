@@ -16,11 +16,10 @@ export const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
 // `hashing.before` is waited for before each hash: that is how two requests meet. `all` is
 // what was asked for each time, the cost and the lengths: that is what a hash takes.
 export const hashing = { n: 0, before: null, all: [] };
-const { hasher, derive } = await import('../../services/player/hash.js'), real = hasher.scrypt;
-hasher.scrypt = async (password, salt, length, options) => {
+const real = crypto.scrypt, cheap = process.env.REAL_HASHES === 'yes' ? {} : { N: 16, p: 1 };
+crypto.scrypt = (password, salt, length, options, done) => {
   hashing.n += 1; hashing.all.push({ ...options, salt: salt.length, length });
-  await hashing.before?.();
-  return process.env.REAL_HASHES === 'yes' ? real(password, salt, length, options) : derive(password, salt, length, { ...options, N: 16, p: 1 });
+  Promise.resolve(hashing.before?.()).then(() => real(password, salt, length, { ...options, ...cheap }, done));
 };
 
 Object.assign(process.env, { NODE_ENV: 'test', CRONS: 'off', ROOMS: 'off', VAULT_PASSWORD: 'a test password', VAULT_JWT_SECRET: 'a test session secret' });

@@ -5,12 +5,13 @@
 // Nothing in here may be logged.
 
 import crypto from 'crypto';
+import { promisify } from 'util';
 import { roomsFigures } from '../rooms/handover.js';
 import { bare } from '../rooms/shared/names.js';
 import { busy, hungUp, invalid } from './errors.js';
-import { hasher } from './hash.js';
 import { customerOf, oneHash } from './limits.js';
 
+const scrypt = promisify(crypto.scrypt);
 const COST = { N: 2 ** 15, r: 8, p: 3 };
 const BYTES = 32, SALT = 16;
 const [LEAST, MOST] = [8, 128];
@@ -100,7 +101,7 @@ async function inTurn(work, who) {
 
 const write = ({ N, r, p }) => `scrypt:${N}:${r}:${p}`;
 const read = (cost) => { const [, N, r, p] = cost.split(':').map(Number); return { N, r, p }; };
-const hash = (password, salt, cost, who) => inTurn(() => hasher.scrypt(tidy(password), salt, BYTES, { ...cost, maxmem: 256 * cost.N * cost.r }), who);
+const hash = (password, salt, cost, who) => inTurn(() => scrypt(tidy(password), salt, BYTES, { ...cost, maxmem: 256 * cost.N * cost.r }), who);
 
 /** What is kept of a new password. */
 export async function hashPassword(password, who) {
