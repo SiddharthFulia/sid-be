@@ -17,6 +17,7 @@ import { LIMITS, checkChanges, checkResults } from '../../services/player/rules.
 import { PlayerError } from '../../services/player/errors.js';
 import { BoardError } from '../../services/games/boardStore.js';
 import { bringAlong } from '../../services/ml/who.js';
+import { guestComes } from '../../services/algo/who.js';
 import { likesAs } from '../../services/games/fair.js';
 import { likedBy, moveLikes, whoHash } from '../../services/games/likes.js';
 import { keyOf } from '../games/board.js';
@@ -89,6 +90,7 @@ function bringLikes(req, id) {
 const enter = (req, res, { account, token, code }, status = 200) => {
   bringLikes(req, account.id);
   bringAlong(req, account.id);                                            // the work in the machine learning section
+  guestComes(req, account);                                               // stars and runs of the algorithms section
   setCookie(res, token, LIMITS.sessionDays);
   return success(res, { player: shown(account), ...(code ? { code } : {}) }, 'OK', status);
 };
