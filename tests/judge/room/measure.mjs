@@ -34,7 +34,7 @@ if (!server) {
   for (const lang of ['c', 'python', 'js', 'java', 'csharp', 'go'].filter((l) => there.languages[l])) {
     const all = []; for (let i = 0; i < 10; i++) { const room = await make(lang, PROGRAMS[lang]); all.push((await once(room, { input: 'hello\n' })).how); await room.close() }
     const spread = (f) => { const a = all.map(f).sort((x, y) => x - y); return `${mb(a[0])} … ${mb(a[5])} … ${mb(a.at(-1))}` }, far = Math.max(...all.map((h) => h.whole)) - Math.min(...all.map((h) => h.whole))
-    console.log(`  ${lang.padEnd(8)} ${spread((h) => h.whole).padEnd(22)} gVisor ${spread((h) => h.heap).padEnd(22)} shown ${spread((h) => h.memory)}`); if (far > 4 << 20) { console.log('  WRONG that jumps'); process.exitCode = 1 }
+    console.log(`  ${lang.padEnd(8)} ${spread((h) => h.whole).padEnd(22)} gVisor ${spread((h) => h.heap).padEnd(22)} shown ${spread((h) => h.memory).padEnd(19)} counted from ${spread((h) => h.start[1]).padEnd(19)} at the opening it was ${spread((h) => h.start[0])}`); if (far > 4 << 20) { console.log('  WRONG that jumps'); process.exitCode = 1 }
   }
 }
 
