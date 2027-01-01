@@ -11,8 +11,8 @@ import { Side } from '../../helpers/side.js';
 import logger from '../../helpers/logger.js';
 import { db } from '../aiVideo/db.js';
 
-export const looking = new Side('../services/database/look.js', { idle: 10 * 60_000, heap: 128 });
-export const owning = new Side('../services/database/look.js', { idle: 2 * 60_000, heap: 256, nice: 5 });
+export const looking = new Side('../services/database/look.js', { idle: 5 * 60_000, heap: 128 });
+export const owning = new Side('../services/database/look.js', { idle: 60_000, heap: 256, nice: 5 });
 export const writing = new Side('../services/database/write.js', { idle: Infinity, heap: 64 });
 
 /** Several questions at once: look([sql, [values]], [sql, [values], 'get']) gives their answers in that order. */
