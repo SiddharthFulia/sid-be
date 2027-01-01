@@ -1,0 +1,133 @@
+// From the press to the last event, over HTTP, with an API and a judge in processes of their own. Most programs are of straw
+// (room.mjs): what real ones do is tested in press.test.mjs.
+import assert from 'node:assert/strict';
+import test, { after, before } from 'node:test';
+import '../ownFolder.mjs';
+import * as code from './code.mjs';
+import { sleep, startStack } from './stack.mjs';
+
+const { SLUG } = code;
+const submit = (text, more = {}) => ({ lang: 'js', slug: SLUG, kind: 'submit', code: text, ...more });
+const run = (text, more = {}) => submit(text, { kind: 'run', ...more });
+const types = (events) => events.map((e) => e.type);
+let stack;
+before(async () => { stack = await startStack(); });
+after(() => stack.close());
+
+test('GET /languages says what runs here, and the limits', async () => {
+  const { http, data } = await stack.person().call('GET', '/languages');
+  assert.equal(http, 200);
+  assert.equal(data.ready, true);
+  assert.deepEqual(data.languages.map((l) => [l.id, l.ready, l.versions.filter((v) => v.default).map((v) => v.id).join()]), [['js', true, '24'], ['python', true, '3.14'], ['cpp', false, '']]);
+  assert.deepEqual(Object.keys(data.queue).sort(), ['running', 'slots', 'waiting']);
+  assert.ok(data.limits.perMinute > 0 && data.limits.left.runs === data.limits.perDay && data.limits.left.seconds === data.limits.secondsPerDay);
+});
+
+test('a submit comes live, test by test, and ends with the result', async () => {
+  const me = stack.person(), { id, position, estimateMs } = await me.post(submit(code.straw(5)));
+  assert.match(id, /^[\w-]{22}$/);
+  assert.ok(position >= 1 && estimateMs >= 0);
+  const events = await me.watch(id), told = events.filter((e) => e.seq), end = told.at(-1);
+  assert.ok(events.ended);
+  assert.deepEqual([told[0].type, end.type, end.verdict, events.at(-1).type], ['compiling', 'done', 'accepted', 'saved']);
+  assert.equal(told.filter((e) => e.type === 'test').length, end.total);
+  assert.deepEqual(told.map((e) => e.seq), [...told.map((e) => e.seq)].sort((a, b) => a - b));
+  assert.ok(told[1].came < end.came, 'not everything at once');
+  // Coming back: everything again, or only what is new.
+  const again = await me.watch(id);
+  assert.deepEqual(again.filter((e) => e.seq).map((e) => [e.seq, e.type]), told.map((e) => [e.seq, e.type]));
+  assert.deepEqual(types(await me.watch(id, { after: told[3].seq })).slice(0, 2), ['test', 'test']);
+  assert.deepEqual(types(await me.watch(id, { after: end.seq })), ['saved']);
+});
+
+test('the same program with the same tests is answered from memory', async () => {
+  const text = code.straw(), first = (await stack.person().press(submit(text))).find((e) => e.type === 'done'), me = stack.person(), from = Date.now();
+  const { id, position } = await me.post(submit(text)), events = await me.watch(id);
+  assert.equal(position, 0);
+  assert.ok(Date.now() - from < 3000);
+  const done = events.find((e) => e.type === 'done');
+  assert.deepEqual([done.verdict, done.same, done.ms], [first.verdict, true, first.ms]);
+  assert.equal(types(events).filter((t) => t === 'test').length, done.total);
+  assert.ok(!(await stack.person().press(run(text))).find((e) => e.type === 'done').same, 'other tests are another question');
+  const slow = code.straw(0, 'slow'), order = run(slow, { only: ['Only the 0'] });
+  await stack.person().press(order);
+  assert.ok(!(await stack.person().press(order)).find((e) => e.type === 'done').same, 'who was too slow may try again');
+});
+
+test('a connection that is lost in the middle', async () => {
+  const me = stack.person(), { id } = await me.post(run(code.straw(1000, 'slow'), { only: ['Only the 0', 'Only the 1'] }));
+  const first = await me.watch(id, { stopAt: (e) => e.type === 'test' }), rest = await me.watch(id, { after: first.at(-1).seq });
+  assert.equal(first.ended, false);
+  assert.deepEqual(rest.filter((e) => e.type === 'test').map((e) => e.n), [1]);
+  assert.equal(rest.find((e) => e.type === 'done').verdict, 'time');
+});
+
+test('stopping while it waits and while it runs', async () => {
+  const me = stack.person(), busy = [stack.person(), stack.person()];
+  const held = await Promise.all(busy.map((p) => p.post(run(code.straw(50_000)))));
+  await stack.until('both at work', () => stack.ask("SELECT id FROM runs WHERE status = 'running'").length === 2);
+  const { id, position } = await me.post(submit(code.straw())), watched = me.watch(id);
+  assert.equal(position, 1);
+  assert.equal((await me.call('DELETE', `/runs/${id}`)).data.stopped, true);
+  const done = (await watched).find((e) => e.type === 'done');
+  assert.deepEqual([done.verdict, done.stopped, done.total], ['stopped', true, 0]);
+  const from = Date.now(), last = busy[0].watch(held[0].id);
+  await Promise.all(busy.map((p, i) => p.call('DELETE', `/runs/${held[i].id}`)));
+  const end = (await last).at(-1);
+  assert.deepEqual([end.type, end.verdict, end.stopped], ['done', 'stopped', true]);
+  assert.ok(Date.now() - from < 8000, `stopped after ${Date.now() - from} ms`);
+  await stack.until('nothing at work', () => !stack.ask("SELECT id FROM runs WHERE status IN ('queued', 'running')").length);
+});
+
+test('nobody sees or stops the run of somebody else', async () => {
+  const { id } = await stack.person().post(submit(code.straw())), other = stack.person();
+  assert.equal((await other.watch(id)).http, 404);
+  assert.equal((await other.call('DELETE', `/runs/${id}`)).http, 404);
+  assert.equal((await other.watch('x'.repeat(22))).http, 404);
+  assert.equal((await other.watch('../../etc')).http, 404);
+});
+
+test('orders that make no sense are sent back with a sentence', async () => {
+  const me = stack.person(), good = submit(code.GOOD), bad = [
+    ['lang', { lang: 'cobol' }], ['lang', { lang: 'cpp' }], ['version', { version: '99' }], ['code', { code: '  ' }], ['code', { code: 5 }], ['code', { code: 'x'.repeat(65 * 1024) }], ['slug', { slug: 'no-such-problem' }], ['slug', { slug: '__proto__' }],
+    ['kind', { kind: 'all' }], ['kind', { only: ['Only the 0'] }], ['own', { kind: 'run', own: 'x' }], ['own', { kind: 'run', own: Array(13).fill({}) }], ['only', { kind: 'run', only: [] }],
+    ['tests', { slug: undefined }], ['tests', { slug: undefined, tests: [{}] }], ['time', { slug: undefined, tests: [{ input: '' }], time: 60000 }], ['memory', { slug: undefined, tests: [{ input: '' }], memory: 1 }],
+  ];
+  for (const [field, change] of bad) {
+    const r = await me.call('POST', '/runs', { ...good, ...change });
+    assert.deepEqual([r.http, r.code, r.field], [400, 'VALIDATION', field], JSON.stringify(change).slice(0, 80));
+    assert.match(r.message, /^[A-Z].*\.$/);
+  }
+  const end = (await me.press(run(code.GOOD, { own: [{ [code.ARG]: 'abc' }] }))).at(-1);
+  assert.deepEqual([end.type, end.code], ['failed', 'INPUT']);
+  assert.match(end.message, /^Your input 1: /);
+});
+
+test('only our own page comes in', async () => {
+  const me = stack.person(), order = submit(code.GOOD);
+  assert.equal((await me.call('POST', '/runs', order, { origin: 'https://somewhere.example' })).http, 403);
+  assert.equal((await me.call('POST', '/runs', order, { 'x-player': '' })).http, 403);
+  assert.equal((await me.call('POST', '/runs', order, { 'x-client-key': 'short' })).http, 400);
+});
+
+test('whoever leaves a run gives up the place, a submit goes on', async () => {
+  const own = await startStack({ env: { JUDGE_AWAY_MS: '1200', JUDGE_SLOTS: '1' } });
+  try {
+    const [busy, leaves, stays] = [own.person(), own.person(), own.person()];
+    const long = busy.press(run(code.straw(4000), { only: ['Only the 0'] }));
+    await own.until('at work', () => own.ask("SELECT id FROM runs WHERE status = 'running'").length === 1);
+    const gone = await leaves.post(run(code.straw())), kept = await stays.post(submit(code.straw()));
+    await long;
+    await own.until('the submit is done', () => own.ask("SELECT status FROM runs WHERE id = ? AND status = 'done'", kept.id).length);
+    assert.deepEqual(own.ask('SELECT status, code FROM runs WHERE id = ?', gone.id), [{ status: 'failed', code: 'LEFT' }]);
+    const end = (await leaves.watch(gone.id)).at(-1);
+    assert.deepEqual([end.type, end.code], ['failed', 'LEFT']);
+  } finally { await own.close(); }
+});
+
+test('nothing of a program is in a log', async () => {
+  const me = stack.person(), word = 'a-word-that-is-only-in-my-program';
+  await me.press(run(code.fresh(code.untilMany('') + `\nconsole.log("${word}"); throw new Error("${word}")`)));
+  await sleep(100);
+  for (const { log } of [stack.api, stack.judge]) assert.ok(!log.includes(word) && !log.includes(me.key) && !log.includes(me.ip));
+});
