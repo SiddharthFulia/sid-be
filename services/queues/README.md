@@ -50,6 +50,17 @@ sent, nobody claims, results are taken unless the job is finished.
 waits for the work any more. A worker that doesn't claim goes on as before: its results count as long as nobody has claimed
 by name. `GET /gpu-worker/next-job?worker=` claims by itself.
 
+## The consumer
+
+`consumers/consumer.js` has one line to the broker at a time. Whatever breaks, the whole line is closed and the next one
+opened. What goes wrong is tried again after 1, 2, 4 ... 60 seconds, its place stays taken meanwhile; after eight tries, when
+nobody understands it, or when it finds no end (`mostMs`) it goes into the queue of its failures with the reason.
+
+| queue | places | |
+|---|---|---|
+| `agent_runs` | 3, `SWARM_CONCURRENCY` | answers wait for other services, nearly nothing is for the processor |
+| `keep_alive` | 2, `QUEUE_PLACES_KEEPALIVE` | the same message twice is one check |
+
 ## The log of an order
 
     GET /api/orders/:queue/:job/log?since=   -> { state, lines: [{ n, at, step, say, before?, part? }], end }
