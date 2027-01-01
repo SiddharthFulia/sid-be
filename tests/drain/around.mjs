@@ -72,4 +72,8 @@ childProcess.spawn = (cmd, args = [], options) => {
 };
 syncBuiltinESMExports();
 
-process.on('message', (m) => { if (m?.signal) process.emit(m.signal, m.signal); });
+process.on('message', async (m) => {
+  if (m?.signal) process.emit(m.signal, m.signal);
+  // What the button for a restart by force does in the API before the script begins.
+  if (m?.affected) process.send({ affected: await (await import('../../services/care/restart.js')).affected(m.affected) });
+});
