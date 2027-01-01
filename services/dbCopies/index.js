@@ -41,7 +41,8 @@
 //
 // Yes means: the last try to make a copy went well, was checked, and is from the last 24 hours.
 // Usually the deploy has made the copy already. If its copy failed, the answer is no, also with a good
-// one from last night, until the next one is good: a minute after the start, or in the night.
+// one from last night, until the next one is good: a minute after the start, or in the night, or, when
+// there was no room for it, a quarter of an hour after there is some again.
 // services/chess/owners.js does this for new columns.
 // COPIES=off in .env: no copies at all, and nothing waits for one.
 
@@ -51,17 +52,18 @@ import logger from '../../helpers/logger.js';
 import { db } from '../aiVideo/db.js';
 import { int } from '../editor/config.js';
 import { freeBytes } from '../editor/storage.js';
-import { diskLeft } from '../diskRoom.js';
+import { FLOOR, diskLeft } from '../diskRoom.js';
 import { LONGEST, copies, freshCopy, nameFor, note, tries } from './files.js';
 
 const WORKER = fileURLToPath(new URL('../../workers/databaseCopy.js', import.meta.url));
 // Only where the site runs, not on a developer's machine. COPIES=on or off decides otherwise.
 const ON = process.env.COPIES ? process.env.COPIES === 'on' : process.env.NODE_ENV === 'production';
 const SOON = int('COPIES_SOON_SECONDS', 60) * 1000;
+const AGAIN = int('COPIES_AGAIN_SECONDS', 900) * 1000;
 const KNOWN = 5000;                       // ms a look into the folder counts
 const MB = 1024 * 1024;
 
-let child = null, soon = null, stopping = false;
+let child = null, soon = null, again = null, stopping = false;
 let seen = { until: 0 };
 const now = () => { if (Date.now() > seen.until) { const all = tries(); seen = { all, list: copies(all), until: Date.now() + KNOWN }; } return seen; };
 const mb = (bytes) => Math.round((bytes / MB) * 10) / 10;
@@ -118,6 +120,18 @@ export function makeCopy(why) {
   });
 }
 
+/**
+ * The disk was full, its owner has cleaned it, and new tables still wait for a copy: nobody should have
+ * to restart the server for that, or wait for the night. Whatever else went wrong with a copy isn't
+ * tried over and over.
+ */
+function whenThereIsRoom() {
+  if (child || mayAddTables()) return;
+  const last = tries().at(-1);
+  if (last?.running || (last?.error && last.error !== 'no room')) return;
+  if (diskLeft() - (databaseMb() ?? 0) * MB > FLOOR) makeCopy('start');
+}
+
 /** Once the server listens. */
 export function startCopies() {
   const { copies: count, lastCopyAt } = publicFigures();
@@ -125,11 +139,14 @@ export function startCopies() {
   if (!ON) return;
   soon = setTimeout(() => { if (!mayAddTables()) makeCopy('start'); }, SOON);
   soon.unref();
+  again = setInterval(() => { try { whenThereIsRoom(); } catch (err) { logger.warn(`database copies: ${err.message}`); } }, AGAIN);
+  again.unref();
 }
 
 /** What is unfinished stays unfinished: the next copy clears it away. Nobody waits for it. */
 export function stopCopies() {
   stopping = true;
   clearTimeout(soon);
+  clearInterval(again);
   child?.kill('SIGKILL');
 }
