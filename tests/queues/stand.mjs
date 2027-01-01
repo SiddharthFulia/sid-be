@@ -1,5 +1,5 @@
 // One or more programs of the server on an empty database in a folder of their own, and a made-up broker (rabbit.mjs) or,
-// with RABBITMQ_REAL, a real one. Ends only what it has started, by its own handle. With CHECK_HOMES the folders stay, with the words of the programs.
+// with RABBITMQ_REAL, a real one (real.mjs). Ends only what it has started, by its own handle. With CHECK_HOMES the folders stay, with the words of the programs.
 
 import fs from 'node:fs';
 import net from 'node:net';
@@ -9,6 +9,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { startRabbit } from './rabbit.mjs';
+import { startReal } from './real.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const VERSION = path.resolve(process.env.CHECK_VERSION ?? path.join(here, '../..'));
@@ -29,13 +30,13 @@ export const person = (n) => `${String(n).padStart(4, '0')}${'k'.repeat(36)}`;
 
 export async function stand(name, { env = {}, api = true, consumer = true, home = path.join(HOMES, `sid-be-tests-${process.pid}-${name}-${Date.now()}`) } = {}) {
   fs.mkdirSync(path.join(home, 'data'), { recursive: true });
-  const [PORT, brokers] = await ports(), broker = REAL ? null : await startRabbit(brokers);
+  const [PORT, brokers] = await ports(), broker = REAL ? await startReal(REAL, VERSION) : await startRabbit(brokers);
   const s = { home, broker, base: `http://127.0.0.1:${PORT}`, children: [], all: {
     PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: home, TMP: home, TMPDIR: home, USERPROFILE: home, HOME: home,
     PORT: String(PORT), NODE_ENV: 'development', CRONS: 'off', ROOMS: 'off', EDITOR_WORKER: 'off', DOTENV_CONFIG_PATH: path.join(home, 'none.env'),
-    RABBITMQ_URL: REAL ?? broker.url, GROQ_API_KEY: 'x', CF_ACCOUNT_ID: 'x', CF_API_TOKEN: 'x', VAULT_JWT_SECRET: 'test-secret',
+    RABBITMQ_URL: broker.url, GROQ_API_KEY: 'x', CF_ACCOUNT_ID: 'x', CF_API_TOKEN: 'x', VAULT_JWT_SECRET: 'test-secret',
     KEEP_ALIVE_BASE: `http://127.0.0.1:${PORT}`, GPU_WORKER_TOKEN: TOKEN, CLOUDINARY_CLOUD_NAME: 'test', CLOUDINARY_API_KEY: 'x',
-    CLOUDINARY_API_SECRET: 'x', CHECK_VERSION: VERSION, ...(REAL && { CHECK_REAL_BROKER: '1' }), ...(process.env.CHECK_BREAK && { CHECK_BREAK: process.env.CHECK_BREAK }), ...env,
+    CLOUDINARY_API_SECRET: 'x', CHECK_VERSION: VERSION, ...(REAL && !process.env.CHECK_CLIENT && { CHECK_REAL_BROKER: '1' }), ...(process.env.CHECK_BREAK && { CHECK_BREAK: process.env.CHECK_BREAK }), ...env,
   } };
   const preload = pathToFileURL(path.join(here, 'preload.mjs')).href;
   s.start = (file, extra = {}) => {
