@@ -57,6 +57,21 @@ test('in order: it waits until what is at work has ended, and follows it after t
   assert.equal((await end(job)).say, 'Everything runs again. One thing that was at work is not over yet.');
 });
 
+test('by force, with one that was stopped on purpose: nobody waits for it, and the end names it', async () => {
+  const { b, care, has, until } = await site();
+  fs.writeFileSync(b.at('/pm2.json'), JSON.stringify(b.programs().map((p) => (p.name === 'sid-be-editor' ? { ...p, status: 'stopped', pid: 0 } : p))));
+  const { job } = b.start('restart', 'all', 'force');
+  // Its list, as the API wrote it until now. Only the editor itself would take it away.
+  b.put(`${care}/affected-sid-be-editor.json`, JSON.stringify({ job, mode: 'force', items: [] }));
+  b.put(`${care}/written.${job}`);
+  await until('the end of the job', () => b.lines(job).some((l) => l.step === 'after' || l.end));
+  await sleep(3000);
+  const last = b.lines(job).at(-1);
+  assert.deepEqual([last.end, last.say], ['done', 'Everything runs again. Still stopped, as before: sid-be-editor.']);
+  assert.ok(!has('affected-sid-be-editor.json'));
+  assert.equal(b.programs().find((p) => p.name === 'sid-be-editor').status, 'stopped');
+});
+
 test('a version that does not know the signal never gets it, nor does a number that is not its own', async () => {
   for (const takesPart of [false, true]) {
     const { b, kills, says } = await site({ takesPart });      // eslint-disable-line no-await-in-loop
