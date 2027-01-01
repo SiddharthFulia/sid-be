@@ -7,7 +7,7 @@
 import zlib from 'node:zlib';
 import { Side } from '../../helpers/side.js';
 
-export const reading = new Side('../services/limits/parse.js', { idle: 60_000, heap: 512 });
+export const reading = new Side('../services/limits/parse.js', { idle: 15_000, heap: 512 });
 
 /** From here on a thread reads it. Below that it takes 2 ms. */
 export const LARGE_FROM = 512 * 1024;
@@ -32,11 +32,11 @@ export function fileOf(value) {
 
 const UNPACK = { gzip: zlib.createGunzip, deflate: zlib.createInflate, br: zlib.createBrotliDecompress };
 
-/** The body in pieces of 1 MB, each in a buffer of its own. */
-function gather(req, limit) {
+/** The body in pieces of 1 MB, each in a buffer of its own, or in one piece when its length is known. */
+function gather(req, limit, length = 0) {
   return new Promise((done, fail) => {
     const packed = (req.headers['content-encoding'] || 'identity').toLowerCase(), from = UNPACK[packed]?.() ?? req;
-    let piece = null, at = 0, all = 0;
+    let size = length || PIECE, piece = null, at = 0, all = 0;
     const pieces = [];
     const stop = (err) => {
       from.off('data', take); from.off('end', end);
@@ -52,10 +52,10 @@ function gather(req, limit) {
       all += chunk.length;
       if (all > limit) return stop(wrong(413, 'entity.too.large'));
       for (let i = 0; i < chunk.length;) {
-        if (!piece) { piece = new Uint8Array(PIECE); at = 0; }
-        const n = Math.min(chunk.length - i, PIECE - at);
+        if (!piece) { piece = new Uint8Array(size); at = 0; }
+        const n = Math.min(chunk.length - i, size - at);
         piece.set(chunk.subarray(i, i + n), at); at += n; i += n;
-        if (at === PIECE) { pieces.push(piece); piece = null; }
+        if (at === size) { pieces.push(piece); piece = null; size = PIECE; }
       }
       return undefined;
     };
@@ -83,7 +83,7 @@ export const readLarge = (small, { limit, shape, files }) => async function read
   if ((known && (length <= LARGE_FROM || length > limit)) || (packed !== 'identity' && !UNPACK[packed]) || req.readableEnded || !req.is('application/json')) return small(req, res, next);
   if (!/^utf-?8$/i.test(/charset\s*=\s*"?([^\s;"]+)/i.exec(req.headers['content-type'])?.[1] ?? 'utf-8')) return small(req, res, next);
   try {
-    const pieces = await gather(req, limit);
+    const pieces = await gather(req, limit, known ? length : 0);
     req.body = whole(await reading.run('parse', [pieces, { shape, files }], { give: pieces.map((p) => p.buffer) }));
   } catch (err) { return next(Object.assign(err, { type: err.type ?? err.data?.type })); }
   return next();
