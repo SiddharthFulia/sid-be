@@ -1,12 +1,12 @@
 // How much one request may bring (services/limits/bodies.js), on the site's real app: for each
 // route in the table exactly as much as it may, and one byte more; and for all others 200 KB.
 import { ask, make, root, vault, worker, get } from '../studio/stand.mjs';
-import test from 'node:test';
+import test, { before } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import http from 'node:http';
 import routes from '../../routes/index.js';
-import { AT_ONCE, heldNow } from '../../services/limits/atOnce.js';
+import { AT_ONCE, heldNow, inLine } from '../../services/limits/atOnce.js';
 import { LARGE, SMALL, smallBodies, workerBody } from '../../services/limits/bodies.js';
 
 const MB = 1024 * 1024;
@@ -140,6 +140,9 @@ const begin = (at, bytes, headers) => {
 };
 const until = async (is) => { for (let i = 0; i < 200 && !is(); i += 1) await new Promise((r) => { setTimeout(r, 20); }); assert.ok(is(), `${heldNow() / MB} MB are held`); };
 
+// Somebody who leaves the line unread is only noticed when the turn comes, so here the wait is short.
+before(() => { AT_ONCE.waitMs = 300; });
+
 test('one visitor has 100 MB on the way at most, everybody together 200 MB, and small things never wait', async () => {
   const [ada, ben, cy, dee] = Array.from({ length: 4 }, () => ({ 'x-real-ip': address() })), big = 45 * MB;
   const first = [ada, ada, ben, ben].map((who) => begin('/audio', big, who));
@@ -154,6 +157,26 @@ test('one visitor has 100 MB on the way at most, everybody together 200 MB, and 
   assert.notEqual((await send('POST', '/audio', cy, filled(big))).http, 429, 'there is room again');
   for (const one of first.slice(0, 3)) assert.equal(await one.end(), 400);
   await until(() => heldNow() === 0);
+});
+
+test('two really large ones at a time, one of each visitor, and the others wait for a moment and not longer', async (t) => {
+  const { waitMs } = AT_ONCE; t.after(() => { AT_ONCE.waitMs = waitMs; }); AT_ONCE.waitMs = 60_000;
+  const people = Array.from({ length: 4 }, () => ({ 'x-real-ip': address() })), big = 20 * MB;
+  const [a, a2, b, c, d] = [people[0], people[0], people[1], people[2], people[3]].map((who) => begin('/audio', big, who));
+  await until(() => heldNow() === 5 * big && inLine() === 3);
+  assert.notEqual((await send('POST', '/audio', { 'x-real-ip': address() }, filled(AT_ONCE.large))).http, 429, 'a picture goes past the line');
+  assert.equal(inLine(), 3);
+  assert.equal(await a.end(), 400, 'read, and told what is wrong'); await until(() => inLine() === 2);
+  c.stop(); b.stop();                    // one leaves the line and one its place: that of the first is only seen when its turn comes
+  await until(() => inLine() === 0 && heldNow() === 2 * big);
+  assert.equal(await a2.end(), 400); assert.equal(await d.end(), 400);
+  await until(() => heldNow() === 0);
+  // Two whose last byte doesn't come: the third waits no longer than it is told.
+  AT_ONCE.waitMs = 400;
+  const slow = people.slice(0, 2).map((who) => begin('/audio', big, who)); await until(() => heldNow() === 2 * big);
+  const from = Date.now(); assert.equal((await send('POST', '/audio', people[2], filled(big))).http, 400); assert.ok(Date.now() - from >= 380, 'it did wait');
+  for (const one of slow) one.stop();
+  await until(() => heldNow() === 0); assert.equal(inLine(), 0);
 });
 
 test('a length that nobody announced counts in full', async () => {
