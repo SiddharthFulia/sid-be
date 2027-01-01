@@ -84,7 +84,8 @@ export function copyTo(file) {
       db.exec('UPDATE algo_people SET runs = 0, texts = 0, bytes = 0');
       db.exec('UPDATE algo_totals SET runs = 0, texts = 0, bytes = 0');
     })();
-    if (db.pragma('quick_check(1)', { simple: true }) !== 'ok') throw Object.assign(new Error('the copy is not whole'), { code: 'NOT_WHOLE' });
+    // Without `main` the live file would be read from end to end as well.
+    if (db.pragma('main.quick_check(1)', { simple: true }) !== 'ok') throw Object.assign(new Error('the copy is not whole'), { code: 'NOT_WHOLE' });
   } catch (err) { db.close(); fs.rmSync(fresh, { force: true }); throw err; }
   db.close();
   const to = fs.openSync(fresh, 'r+'); try { fs.fsyncSync(to); } finally { fs.closeSync(to); }
