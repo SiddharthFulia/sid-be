@@ -6,7 +6,7 @@
 #                                                 at any time and started again: it goes on where it was
 #   bash scripts/judge-setup.sh check             tries every wall and every language once more
 #   bash scripts/judge-setup.sh renew             the newest gVisor, signed by its makers; kept only when every wall still holds
-#   bash scripts/judge-setup.sh state             one line of JSON: what is there
+#   bash scripts/judge-setup.sh state             one line of JSON: what is there, when the newest gVisor was last looked for, the last renewals
 #   bash scripts/judge-setup.sh undo              takes everything away again, and only that
 #
 # Everything lies in one folder: /opt/sid-judge when sudo works without a password (then the room gets a user of its own), else ~/.sid-judge.
@@ -138,9 +138,9 @@ missing_here() { # one line for everything that is missing; nothing when all is 
 }
 lasting() { # without sudo the service belongs to the user, and the services of a user need a word from the system to run without a login
   [ "$MODE" = user ] || return 0
-  if [ ! -e "/var/lib/systemd/linger/$ME" ]; then loginctl enable-linger "$ME" 2>/dev/null && touch "$J/lingers" || CODE=3 stop "The services of $ME do not run without a login, and this user may not change that. Once, over SSH: sudo loginctl enable-linger $ME"; fi
+  if [ ! -e "/var/lib/systemd/linger/$ME" ]; then loginctl enable-linger "$ME" 2>/dev/null && touch "$J/lingers" || CODE=3 stop "Services of this user do not run without a login, and it may not change that itself. Once, over SSH: sudo loginctl enable-linger \$USER"; fi
   local i; for i in 1 2 3 4 5 6 7 8 9 10; do [ -S "/run/user/$(id -u)/systemd/private" ] && return 0; sleep 1; done
-  CODE=3 stop "The services of $ME do not start."
+  CODE=3 stop 'The services of this user do not start.'
 }
 
 room_mb() { df -Pm "$1" | awk 'NR==2 {print $4}'; }
@@ -148,13 +148,13 @@ where() { local d=$J; while [ ! -d "$d" ]; do d=$(dirname "$d"); done; echo "$d"
 
 plan() {
   local t sum=0 most=0 mb load left; left=$(room_mb "$(where)")
-  say "Folder: $J ($([ "$MODE" = system ] && echo 'sudo works: the room gets a user of its own' || echo 'without sudo: the room runs under this user, in namespaces'))"
+  [ "$MODE" = system ] && say 'With sudo: the room gets a user of its own.' || say 'Without sudo: the room runs under the user of the server, locked in by namespaces.'
   for t in $(in_set "$@"); do
     mb=$(field "$t" 4); load=$(field "$t" 7)
     if done_with "$t"; then say "  there     $t  $(field "$t" 3)  $(du -sm "$J/lang/$t" 2>/dev/null | cut -f1) MB"; continue; fi
     say "  to come   $t  $(field "$t" 3)  $mb MB, $load MB to load"; sum=$((sum + mb)); [ "$load" -gt "$most" ] && most=$load
   done
-  [ "$MODE" = system ] || [ -e "/var/lib/systemd/linger/$ME" ] || say "  The services of $ME do not run without a login yet. The setup tries to change that; if the system says no, it needs once, over SSH: sudo loginctl enable-linger $ME"
+  [ "$MODE" = system ] || [ -e "/var/lib/systemd/linger/$ME" ] || say "  Services of this user do not run without a login yet. The setup tries to change that; if the system says no, it needs once, over SSH: sudo loginctl enable-linger \$USER"
   NEED=$((sum + most * 3)); say "Together $sum MB more, free are $left MB."
   ROOM_LEFT=$((left - NEED))
 }
@@ -309,6 +309,7 @@ SocketMode=0600
 $set
 Accept=yes
 MaxConnections=4
+RemoveOnStop=yes
 [Install]
 WantedBy=sockets.target
 U
@@ -369,7 +370,7 @@ install() {
   fi
   mkdir -p "$J"/{done,load,lang,bin,work}; echo "$MODE" > "$J/mode"
   exec 9> "$J/lock"; flock -n 9 || CODE=5 stop 'The setup is running already.'
-  lasting
+  lasting; half_renewed
   printf '{"version":1,"ready":false,"why":"The compilers are being put in place. That takes some minutes."}\n' > "$J/installed.new"; [ -e "$J/installed.json" ] || mv "$J/installed.new" "$J/installed.json"
   local t list n=0 all at; list=$(in_set "$@"); all=$(wc -w <<< "$list"); tr '\n' ' ' <<< "$list" > "$J/want"
   for t in $list; do
@@ -381,17 +382,24 @@ install() {
   room; rm -rf "$J/work" "$J/load"; mkdir -p "$J/load" "$J/work"
   say 'Every wall and every language is tried'; prove
   [ -e "$J/looked" ] || touch -d "$(cut -c1-8 "$J/gvisor/version")" "$J/looked"
-  flock -u 9; say 'Is there a newer gVisor?'; (renew) || say 'The newest gVisor could not be taken, the one of the list stays. "renew" tries again.'
-  say "Done. $(du -sm "$J" | cut -f1) MB in $J, $(room_mb "$J") MB stay free."
+  flock -u 9; say 'Is there a newer gVisor?'; JUDGE_MODE=$MODE bash "${BASH_SOURCE[0]}" renew || say 'The newest gVisor could not be taken, the one of the list stays. "renew" tries again.'
+  say "Done. $(du -sm "$J" | cut -f1) MB in all, $(room_mb "$J") MB stay free."
 }
+
+half_renewed() { # a renewal that was cut off: the old one comes back
+  [ ! -d "$J/gvisor.old" ] || { rm -rf "$J/gvisor"; mv "$J/gvisor.old" "$J/gvisor"; }
+}
+renewed() { printf '{"at":"%s","from":"%s","to":"%s","walls":%s}\n' "$(date -u +%FT%TZ)" "$1" "$2" "$3" >> "$J/renewals.jsonl"; }
 
 renew() {
   [ -e "$J/done/gvisor" ] || stop 'The room is not set up yet.'
   exec 9> "$J/lock"; flock -n 9 || CODE=5 stop 'The setup is running already.'
+  half_renewed
   local at=https://storage.googleapis.com/gvisor/releases d=$J/load/renew v have sum; have=$(cat "$J/gvisor/version"); rm -rf "$d"; mkdir -p "$d"; cd "$d"
   get_bwrap
   local key; key=$(fetch "${GVISOR_KEY%%|*}" "${GVISOR_KEY#*|}"); awk '/^-----END/ {p=0} p && !/^=/ {print} /^$/ {p=1}' "$key" | base64 -d > key.gpg
   curl -fsSL -o InRelease "$at/dists/release/InRelease"; gpgv -q --keyring "$d/key.gpg" -o Release InRelease 2> gpg.log || { cat gpg.log; stop 'The list is not signed by the makers of gVisor.'; }
+  [ $(($(date +%s) - $(date -d "$(sed -n 's/^Date: //p' Release)" +%s))) -lt $((30 * 86400)) ] || stop 'The list of gVisor is older than 30 days. That is not the newest one, whoever sent it.'
   curl -fsSL -o Packages "$at/dists/release/main/binary-arm64/Packages"
   sum=$(awk '/^SHA256:/ {p=1; next} /^[^ ]/ {p=0} p && $3=="main/binary-arm64/Packages" {print $1}' Release); printf '%s  Packages\n' "$sum" | sha256sum -c --status || stop 'The list of gVisor differs from its signature.'
   v=$(awk '/^Version:/ {print $2}' Packages)
@@ -400,24 +408,31 @@ renew() {
   printf '%s  runsc.deb\n' "$(awk '/^SHA256:/ {print $2}' Packages)" | sha256sum -c --status || stop 'The file differs from the signed list.'
   rm -rf x "$J/gvisor.new"; dpkg-deb -x runsc.deb x; mkdir "$J/gvisor.new"; cp -r "$(dirname "$(find x -name runsc -type f | head -1)")"/. "$J/gvisor.new/"; slim_gvisor; echo "$v" > "$J/gvisor.new/version"
   rm -rf "$J/gvisor.old"; mv "$J/gvisor" "$J/gvisor.old"; mv "$J/gvisor.new" "$J/gvisor"; cd /; rm -rf "$d"
-  if prove quick; then rm -rf "$J/gvisor.old"; touch "$J/looked"; say "gVisor $v is in use."
-  else rm -rf "$J/gvisor"; mv "$J/gvisor.old" "$J/gvisor"; prove quick || true; stop "With gVisor $v not every wall held. $have stays."; fi
+  if prove quick; then rm -rf "$J/gvisor.old"; touch "$J/looked"; renewed "$have" "$v" true; say "gVisor $v is in use."
+  else half_renewed; renewed "$have" "$v" false; prove quick || true; stop "With gVisor $v not every wall held. $have stays."; fi
 }
 
 undo() {
   [[ $J == /opt/sid-judge || $J == "$HOME/.sid-judge" ]] && [ -n "$HOME" ] || stop 'This is not the folder of the room.'
   [ ! -e "$J/lingers" ] || loginctl disable-linger "$ME" 2>/dev/null || true
-  ctl disable --now --quiet sid-judge.socket 2>/dev/null || true; ctl stop 'sid-judge@*' 2>/dev/null || true
-  local as=(); [ "$MODE" = system ] && as=(sudo -n); "${as[@]}" rm -f "$UNITS/sid-judge.socket" "$UNITS/sid-judge@.service" "$UNITS/sidjudge.slice"; ctl daemon-reload || true
+  # First the door, then every room that is still open, then the files.
+  ctl disable --now --quiet sid-judge.socket 2>/dev/null || true; ctl stop 'sid-judge@*' sidjudge.slice 2>/dev/null || true
+  local as=(); [ "$MODE" = system ] && as=(sudo -n); "${as[@]}" rm -f "$UNITS/sid-judge.socket" "$UNITS/sid-judge@.service" "$UNITS/sidjudge.slice"; ctl daemon-reload || true; ctl reset-failed 'sid-judge*' 2>/dev/null || true
+  [ "$MODE" = system ] || rmdir --ignore-fail-on-non-empty "$UNITS" 2>/dev/null || true
   [ -d "$J" ] && [ ! -L "$J" ] && "${as[@]}" rm -rf --one-file-system "$J"; say 'The room and its compilers are gone. Nothing else was touched.'
 }
 
-case ${1:-help} in
-  plan) shift; m=$(missing_here); [ -z "$m" ] || printf 'Missing: %s\n' "$m"; plan "${@:-small}" ;;
-  install) shift; install "${@:-small}" ;;
-  check) prove "${2:-}" ;;
+# Only words that are known here: nothing else is ever taken.
+verb=${1:-help}; [ $# = 0 ] || shift
+for word in "$@"; do [[ " small all $(names | tr '\n' ' ')" == *" $word "* ]] || stop 'That is no set and no tool of this setup.'; done
+case $verb in
+  plan) m=$(missing_here); [ -z "$m" ] || printf 'Missing: %s\n' "$m"; plan "${@:-small}" ;;
+  install) install "${@:-small}" ;;
+  check) prove ;;
   renew) renew ;;
-  state) cat "$J/installed.json" 2>/dev/null || echo '{"ready":false,"why":"The room is not set up yet."}' ;;
+  state) if [ -e "$J/installed.json" ]; then
+      printf '%s,"looked":%s,"renewals":[%s]}\n' "$(sed 's/}$//' "$J/installed.json")" "$([ -e "$J/looked" ] && date -u -r "$J/looked" +'"%FT%TZ"' || echo null)" "$(tail -n 20 "$J/renewals.jsonl" 2>/dev/null | paste -sd, || true)"
+    else echo '{"ready":false,"why":"The room is not set up yet."}'; fi ;;
   undo) undo ;;
   *) sed -n '2,14p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
 esac
