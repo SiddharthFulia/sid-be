@@ -20,6 +20,7 @@ import os from 'os';
 import { posix as path } from 'path';
 import logger from '../../helpers/logger.js';
 import { wrap } from '../editor/ffmpeg.js';
+import { ITEMS } from '../care/items.js';
 import { diskGroups, openNames, RESERVED, UNASSIGNED } from './diskGroups.js';
 
 const KEEP_MS = 15 * 60_000;
@@ -45,7 +46,7 @@ function pieces(stream, end, each) {
 }
 
 /** Runs du over the paths. Whatever it said before the time was up counts. */
-function askDu(command, paths, open, limitMs) {
+function askDu(command, paths, open, limitMs, also) {
   return new Promise((resolve, reject) => {
     const [bin, ...args] = [...command, '-x', '-0', '-a', '-d1', '-B1', '--', ...paths];
     const child = spawn(bin, args, { env: { PATH: process.env.PATH, LC_ALL: 'C' }, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -57,6 +58,7 @@ function askDu(command, paths, open, limitMs) {
       const tab = line.indexOf('\t'); const bytes = Number(line.slice(0, tab)); const name = line.slice(tab + 1);
       if (tab < 1 || !Number.isFinite(bytes)) return;
       if (wanted.has(name)) { sizes.set(name, bytes); return; }
+      if (also.has(name)) sizes.set(name, bytes);
       if (bytes < PART_BYTES) return;
       const parent = path.dirname(name);
       if (!inside.has(parent)) inside.set(parent, { named: [], count: 0, sizeBytes: 0 });
@@ -80,6 +82,8 @@ export function makeDiskUsage({ platform = process.platform, app = process.cwd()
   let startedAt = null; let error = null; let result = null; let running = null;
 
   const open = new Set([...names, ...groups.flatMap((g) => g.paths)]);
+  // What can be cleaned from the settings and is large (services/care).
+  const care = ITEMS.filter((i) => i.measured).map((i) => [i.id, i.measured.map((p) => path.join(home, p))]);
   const nearest = (p) => { let at = p; while (!open.has(at) && at !== path.dirname(at)) at = path.dirname(at); return at; };
   const short = (p) => (p === home || p.startsWith(`${home}/`) ? `~${p.slice(home.length)}` : p);
 
@@ -93,7 +97,7 @@ export function makeDiskUsage({ platform = process.platform, app = process.cwd()
       try { if ((await stat(p)).dev === dev) there.add(p); } catch (err) { if (err.code === 'EACCES') hidden.push(p); }
     }
     const paths = [...there].sort((a, b) => depth(b) - depth(a));
-    const { sizes, inside, closed, late } = await askDu(command(), paths, open, limitMs);
+    const { sizes, inside, closed, late } = await askDu(command(), paths, open, limitMs, new Set(care.flatMap(([, all]) => all)));
     const space = await room(folder, statfs);
     const unreadable = [...new Set([...hidden, ...closed])];
     const places = new Map();          // open name → closed folders in it, 0 when it is closed itself
@@ -127,6 +131,7 @@ export function makeDiskUsage({ platform = process.platform, app = process.cwd()
       totalBytes: space.totalBytes, usedBytes, freeBytes: Math.max(0, space.totalBytes - usedBytes),
       canGoBytes: list.reduce((sum, g) => sum + (g.canGo ? g.sizeBytes : 0), 0),
       groups: list.sort((a, b) => b.sizeBytes - a.sizeBytes),
+      care: Object.fromEntries(care.map(([id, all]) => [id, all.reduce((sum, p) => sum + (sizes.get(p) || 0), 0)])),
       unreadable: [...places].slice(0, PLACES).map(([p, inner]) => ({ path: short(p), inside: inner })), unreadableCount: unreadable.length,
     };
     logger.info(`disk measured in ${result.tookMs} ms${late ? ', stopped before the end' : ''}`);
