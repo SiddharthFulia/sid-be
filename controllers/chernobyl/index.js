@@ -11,15 +11,19 @@
 //
 // Notes on limits: duration ≤ 300 s and dt ≥ 0.001 s — enough for the AZ-5
 // event (which unfolds in seconds) and for xenon transients to *start*
-// showing, without letting a single request pin the event loop for minutes.
+// showing. The ODE loop runs in a thread (services/physics/jobs.js), so a
+// request with the smallest steps keeps nobody else waiting.
 // A real iodine pit takes ~10 h; we can't run that here without going async
 // with a worker queue, and this endpoint isn't the right shape for it.
 
 import crypto from 'crypto';
 
 import { success, error } from '../../helpers/res_helper.js';
+import { aroundJson, sendBytes } from '../../helpers/asBytes.js';
+import { gone } from '../../helpers/side.js';
 import logger from '../../helpers/logger.js';
-import { simulate, operatorSetup, SCENARIOS, CONSTANTS } from '../../services/physics/reactor.js';
+import { operatorSetup, SCENARIOS, CONSTANTS } from '../../services/physics/reactor.js';
+import { sums } from '../../services/physics/jobs.js';
 
 // ─── Hard limits ──────────────────────────────────────────────────────
 const MAX_DURATION       = 300;    // s
@@ -32,7 +36,8 @@ const VALID_SCENARIOS    = new Set(SCENARIOS.map((s) => s.id).concat(['custom'])
 // ─── Cache ────────────────────────────────────────────────────────────
 // Small in-memory LRU-ish cache keyed by scenario+params hash. Repeated
 // demo runs (same body twice in a row while the FE is rendering) hit here
-// and skip the RK4 loop. 5-minute TTL, capped at 32 entries.
+// and skip the RK4 loop. 5-minute TTL, capped at 32 entries. What is kept is
+// the result as JSON, as the thread made it.
 const CACHE = new Map();
 const CACHE_TTL_MS = 5 * 60 * 1000;
 const CACHE_MAX    = 32;
@@ -169,23 +174,19 @@ export const postSimulate = async (req, res) => {
     const cached = cacheGet(key);
     if (cached) {
       logger.info(`chernobyl.simulate CACHE HIT scenario=${scenario}`);
-      return success(res, { ...cached, cached: true });
+      return sendBytes(res, aroundJson({}, cached, { cached: true }));
     }
 
-    const out = simulate({ initial, duration, dt, control });
-    cachePut(key, out);
+    const out = await sums.run('reactor', [{ initial, duration, dt, control }], { signal: gone(res) });
+    cachePut(key, out.json);
 
     logger.info(
-      `chernobyl.simulate scenario=${scenario} points=${out.series.length} `
-      + `events=${out.events.length} verdict=${out.verdict} `
+      `chernobyl.simulate scenario=${scenario} points=${out.points} `
+      + `events=${out.events} verdict=${out.verdict} `
       + `dur=${duration}s dt=${dt}s took ${Date.now() - started}ms`,
     );
 
-    return success(res, {
-      scenario,
-      duration,
-      dt,
-      ...out,
+    return sendBytes(res, aroundJson({ scenario, duration, dt }, out.json, {
       constants: {
         beta:         CONSTANTS.BETA_TOTAL,
         Lambda:       CONSTANTS.LAMBDA,
@@ -194,8 +195,9 @@ export const postSimulate = async (req, res) => {
         alpha_D:      CONSTANTS.ALPHA_D,
       },
       cached: false,
-    });
+    }));
   } catch (err) {
+    if (err.code === 'GONE') return res.end();
     logger.error('chernobyl.simulate failed', err.message);
     return error(res, err.message, 500);
   }
@@ -212,39 +214,31 @@ export const postAz5 = async (req, res) => {
     if (!preset) return error(res, 'az5-scram preset not found', 500);
     const { initial, duration, dt, control } = preset.build();
 
-    const key = cacheKey({ scenario: 'az5-scram', duration, dt, control, initial });
-    const cached = cacheGet(key);
-    if (cached) {
-      logger.info('chernobyl.az5 CACHE HIT');
-      return success(res, {
-        scenario: 'az5-scram',
-        title: preset.title,
-        description: preset.description,
-        expected: preset.expected,
-        duration, dt,
-        ...cached,
-        cached: true,
-      });
-    }
-
-    const out = simulate({ initial, duration, dt, control });
-    cachePut(key, out);
-
-    logger.info(
-      `chernobyl.az5 points=${out.series.length} events=${out.events.length} `
-      + `verdict=${out.verdict} took ${Date.now() - started}ms`,
-    );
-
-    return success(res, {
+    const about = {
       scenario: 'az5-scram',
       title: preset.title,
       description: preset.description,
       expected: preset.expected,
       duration, dt,
-      ...out,
-      cached: false,
-    });
+    };
+    const key = cacheKey({ scenario: 'az5-scram', duration, dt, control, initial });
+    const cached = cacheGet(key);
+    if (cached) {
+      logger.info('chernobyl.az5 CACHE HIT');
+      return sendBytes(res, aroundJson(about, cached, { cached: true }));
+    }
+
+    const out = await sums.run('reactor', [{ initial, duration, dt, control }], { signal: gone(res) });
+    cachePut(key, out.json);
+
+    logger.info(
+      `chernobyl.az5 points=${out.points} events=${out.events} `
+      + `verdict=${out.verdict} took ${Date.now() - started}ms`,
+    );
+
+    return sendBytes(res, aroundJson(about, out.json, { cached: false }));
   } catch (err) {
+    if (err.code === 'GONE') return res.end();
     logger.error('chernobyl.az5 failed', err.message);
     return error(res, err.message, 500);
   }
