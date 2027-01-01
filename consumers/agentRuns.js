@@ -11,10 +11,9 @@ export default {
   failed:   QUEUES.failed,
   prefetch: RUN.concurrency,
   setup:    assertTopology,
-  work:     ({ runId }) => ['chat', runId],
+  work:     ({ runId }) => (typeof runId === 'string' && /^[\w-]{1,100}$/.test(runId) ? ['chat', runId] : null),
 
   async handle({ runId }, { publish, replyTo, redelivered }) {
-    if (!runId) return;
     const send = ({ runId: id, ...event }) => {
       if (replyTo) publish(replyTo, Buffer.from(JSON.stringify(event)), { correlationId: id, contentType: 'application/json' });
     };

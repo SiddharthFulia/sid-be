@@ -29,7 +29,7 @@ export async function stand(name, { env = {}, api = true, consumer = true, home 
     PORT: String(PORT), NODE_ENV: 'development', CRONS: 'off', ROOMS: 'off', EDITOR_WORKER: 'off', DOTENV_CONFIG_PATH: path.join(home, 'none.env'),
     RABBITMQ_URL: REAL ?? broker.url, GROQ_API_KEY: 'x', CF_ACCOUNT_ID: 'x', CF_API_TOKEN: 'x', VAULT_JWT_SECRET: 'test-secret',
     KEEP_ALIVE_BASE: `http://127.0.0.1:${PORT}`, GPU_WORKER_TOKEN: TOKEN, CLOUDINARY_CLOUD_NAME: 'test', CLOUDINARY_API_KEY: 'x',
-    CLOUDINARY_API_SECRET: 'x', CHECK_VERSION: VERSION, ...(REAL && { CHECK_REAL_BROKER: '1' }), ...env,
+    CLOUDINARY_API_SECRET: 'x', CHECK_VERSION: VERSION, ...(REAL && { CHECK_REAL_BROKER: '1' }), ...(process.env.CHECK_BREAK && { CHECK_BREAK: process.env.CHECK_BREAK }), ...env,
   } };
   const preload = pathToFileURL(path.join(here, 'preload.mjs')).href;
   s.start = (file, extra = {}) => {
