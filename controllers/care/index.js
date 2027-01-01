@@ -2,6 +2,8 @@
 // the names in the home folder, need the second key too (header X-Care-Key, services/care/key.js).
 //
 //   GET  /admin/care                       what runs, what can be cleaned, what is at work
+//     hidden: { folders: [{ path, sizeBytes }], held: [{ program, sizeBytes }] | null, docker: { sizeBytes, unusedBytes } | null },
+//     or null: without administrator rights, or not looked at yet
 //   POST /admin/care/open  { password }    the second key, good for 15 minutes
 //   GET  /admin/care/home                  the things in the home folder and in its trash
 //   GET  /admin/care/jobs                  the last 50 jobs
