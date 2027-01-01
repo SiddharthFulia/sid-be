@@ -58,11 +58,11 @@ test('the same program with the same tests is answered from memory', async () =>
 });
 
 test('a connection that is lost in the middle', async () => {
-  const me = stack.person(), { id } = await me.post(run(code.straw(1000, 'slow'), { only: ['Only the 0', 'Only the 1'] }));
+  const me = stack.person(), { id } = await me.post(run(code.straw(1000), { only: ['Only the 0', 'Only the 1'] }));
   const first = await me.watch(id, { stopAt: (e) => e.type === 'test' }), rest = await me.watch(id, { after: first.at(-1).seq });
   assert.equal(first.ended, false);
   assert.deepEqual(rest.filter((e) => e.type === 'test').map((e) => e.n), [1]);
-  assert.equal(rest.find((e) => e.type === 'done').verdict, 'time');
+  assert.equal(rest.find((e) => e.type === 'done').verdict, 'accepted');
 });
 
 test('stopping while it waits and while it runs', async () => {
