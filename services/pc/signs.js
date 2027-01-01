@@ -4,7 +4,8 @@
 // So each has a sign of life of its own, and the PC is on while any of them has spoken within the last minute. All of
 // them speak at least every 30 seconds while they run.
 //
-//   pictures, sound, downloads, learning   their requests to /gpu-worker (`readSign`)
+//   pictures, sound, downloads, learning   their requests to /gpu-worker (`readSign`). The first three say the same when they
+//                                          have nothing to do, and were one program once: then the window knows which of them run
 //   sentinel                               its open link, services/sentinel/relay.js
 //   window, starter                        /gpu-worker/orders and /state. What the window says of a program counts for that one
 //
@@ -14,7 +15,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import logger from '../../helpers/logger.js';
-import { LABELS } from './words.js';
+import { DOES, LABELS } from './words.js';
 
 const ON_MS = 60_000, WRITE_MS = 30_000;
 const NAMES = { ...LABELS, window: 'The window with all programs', starter: 'The small starter' };
@@ -60,6 +61,12 @@ export function createSigns({ wall = Date.now, file = path.join(process.cwd(), '
       const programs = Object.keys(NAMES).filter((name) => all()[name]).map((name) => ({ name, label: NAMES[name], on: isOn(signs[name]), lastSeenAt: new Date(signs[name].at).toISOString() }));
       return { on: programs.some((p) => p.on), lastSeenAt: programs.map((p) => p.lastSeenAt).sort().at(-1) ?? null, programs };
     },
+    runs: (name) => isOn(all()[name]),
+    /** For the pages: { on, lastSeenAt, runs: { video, picture, sound, ... } }. The PC may be on without the program that does this kind of work. */
+    look() {
+      const { on, lastSeenAt } = this.now();
+      return { on, lastSeenAt, runs: Object.fromEntries(Object.entries(DOES).map(([kind, name]) => [kind, this.runs(name)])) };
+    },
   };
 }
 
@@ -72,6 +79,8 @@ export function readSign(req) {
   const [kind] = req.path.toLowerCase().split('/').filter(Boolean)[0]?.split('-') ?? [], says = req.body ?? {};
   const role = req.get('x-worker-role') ?? says.role ?? req.query.role ?? (['register', 'next'].includes(kind) ? 'worker' : 'local');
   if (!kind || String(role).toLowerCase() === 'worker') return;
-  const name = ['orders', 'state'].includes(kind) ? (req.get('x-role') === 'starter' ? 'starter' : 'window') : OF[kind] ?? 'pictures';
-  if (says.off === true || says.bye === true) signs.over(name); else signs.heard(name);
+  const tell = says.off === true || says.bye === true ? signs.over : signs.heard;
+  if (['orders', 'state'].includes(kind)) tell(req.get('x-role') === 'starter' ? 'starter' : 'window');
+  else if (!['register', 'next'].includes(kind)) tell(OF[kind] ?? 'pictures');
+  else if (!signs.runs('window')) for (const name of ['pictures', 'sound', 'downloads']) tell(name);
 }

@@ -11,6 +11,7 @@ import {
   getLatestVideo, isCloudinaryConfigured, uploadSourceImage,
 } from '../../services/aiVideo/cloudinaryStore.js';
 import { getWorkerStatus, isWorkerOnline } from '../../services/aiVideo/jobStore.js';
+import { signs } from '../../services/pc/signs.js';
 import { tryWakeWorker } from '../../services/aiVideo/wakeWorker.js';
 import { isUsable as zskyUsable, isConfigured as zskyConfigured } from '../../services/aiVideo/zskyAuth.js';
 import { checkOutside } from '../../services/swarm/safeFetch.js';
@@ -877,6 +878,8 @@ export const getVideoProviders = async (_req, res) => {
       worker: { online: isWorkerOnline(lightning), lastSeenAt: lightning?.lastSeenAt || null },
       local:  { online: isWorkerOnline(local),     lastSeenAt: local?.lastSeenAt || null },
     },
+    // Whether the owner's PC is on at all, and for each kind of work whether its program runs there.
+    pc: signs.look(),
     zsky: {
       configured: zskyConfigured(),
       usable,

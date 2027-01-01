@@ -24,6 +24,8 @@ after(() => { server.closeAllConnections(); server.close(); });
 const owner = { authorization: `Bearer ${signVaultToken()}` }, key = { authorization: `Bearer ${process.env.GPU_WORKER_TOKEN}` };
 const say = async (what, body, headers = key) => (await fetch(`${at}/gpu-worker/${what}`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ workerId: 'local-desk', ...body }) })).status;
 const rows = async () => (await (await fetch(`${at}/admin/workers`, { headers: owner })).json()).data.workers;
+const look = async () => (await (await fetch(`${at}/ai-video/providers`)).json()).data;
+const quiet = () => { for (const p of signs.now().programs) signs.over(p.name); };
 const row = async (id) => (await rows()).find((r) => r.id === id);
 
 test('the PC is on while only its trainings run, and the program for pictures keeps the time it was last seen', async () => {
@@ -43,21 +45,41 @@ test('the PC is on while only its trainings run, and the program for pictures ke
 test('each program says for itself that it is there, and the rented card is not the PC', async () => {
   assert.equal(await say('register', { workerId: 'rented', role: 'worker' }), 200);
   assert.deepEqual([(await row('rented')).status, signs.now().on], ['online', false]);
-  for (const [what, name] of [['register', 'pictures'], ['yt-progress', 'downloads'], ['audio-progress', 'sound']]) {
+  for (const [what, name] of [['yt-progress', 'downloads'], ['audio-progress', 'sound'], ['image-progress', 'pictures']]) {
+    assert.equal(signs.runs(name), false, name);
     await say(what, { role: 'local' });
-    assert.equal(signs.now().programs.find((p) => p.name === name).on, true, name);
+    assert.equal(signs.runs(name), true, name);
   }
+  quiet();
+  await say('register', { role: 'local' });
+  assert.deepEqual(['pictures', 'sound', 'downloads', 'learning'].map(signs.runs), [true, true, true, false], 'one program does all three, as long as no window says otherwise');
+});
+
+test('the pages hear whether the PC is on, and for each kind of work whether its program runs', async () => {
+  quiet();
+  const { workers, pc: before } = await look();
+  assert.deepEqual([before.on, Object.values(before.runs).some(Boolean)], [false, false]);
+  await say('ml-beat', {});
+  const { pc, workers: after } = await look();
+  assert.equal(pc.on, true);
+  assert.deepEqual(pc.runs, { video: false, picture: false, sound: false, lipsync: false, model3d: false, face: false, room: false, download: false, live: false, training: true });
+  assert.ok(Date.now() - Date.parse(pc.lastSeenAt) < 5000);
+  assert.deepEqual(after, workers, 'what the pages read today is as it was');
 });
 
 test('the window speaks for the programs in it, and a small starter alone is a PC that is on', async () => {
+  quiet();
   const me = fakePc(at.slice(0, -4), process.env.GPU_WORKER_TOKEN);
   await me.say();
   const now = () => Object.fromEntries(signs.now().programs.map((p) => [p.name, p.on]));
   assert.equal(now().window, true);
   assert.equal(now().learning, true);
+  await me.say({ programs: [program('pictures', { state: 'stopped' }), program('sound')] });
+  await say('register', { role: 'local' });
+  assert.deepEqual([now().pictures, now().sound], [false, true], 'the one that is alive is not the one for pictures, and the window knows it');
   await me.say({ programs: [program('learning', { state: 'stopped' })], bye: true });
   assert.deepEqual([now().window, now().learning], [false, false]);
-  for (const p of signs.now().programs) signs.over(p.name);
+  quiet();
   assert.equal(signs.now().on, false);
   const small = fakePc(at.slice(0, -4), process.env.GPU_WORKER_TOKEN, { starter: true });
   await small.say();

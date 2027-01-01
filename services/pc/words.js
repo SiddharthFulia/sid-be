@@ -26,6 +26,11 @@ export const KINDS = {
   video: 'A video', picture: 'A picture', sound: 'A piece of sound', lipsync: 'A lip sync', model3d: 'A 3D model', face: 'A swapped face',
   room: 'The video of a room', download: 'A download', live: 'Live video', training: 'A training',
 };
+/** Which program does which kind of work. */
+export const DOES = {
+  video: 'pictures', picture: 'pictures', sound: 'sound', lipsync: 'pictures', model3d: 'pictures', face: 'pictures',
+  room: 'pictures', download: 'downloads', live: 'sentinel', training: 'learning',
+};
 export const WAITS = ['card', 'memory', 'heat', 'comfyui', 'server', 'broker'];
 
 // What the PC says about an order, in its own words on the left. The last ones end it.
