@@ -43,7 +43,7 @@ The stream tells every change of both.
 | `CLIENT_KEY` | 400 | neither a key nor a login |
 | `AT_ONCE`, `RATE_MINUTE`, `RATE_DAY` | 429 | with `retryAfterMs` |
 | `FULL`, `FULL_DAY` | 503 | the line is too long, or everybody together used the day |
-| `NOT_READY` | 503 | the judge or its room is not there |
+| `NOT_READY` | 503 | the judge or its room is not there, or nothing can be written down right now |
 
 ### `GET /api/judge/runs/:id/events` (`text/event-stream`)
 
