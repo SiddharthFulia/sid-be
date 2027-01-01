@@ -121,6 +121,13 @@ export function deeds(q) {
     if (p.runs || p.texts) wiped = true;
     Object.assign(p, { runs: 0, texts: 0, bytes: 0 });
   }
+  /** The codes and errors go, the runs stay. */
+  function forgetTexts(p) {
+    q.loseAllTexts.run({ person: p.id }); q.dropTexts.run({ person: p.id });
+    add({ texts: -p.texts, bytes: -p.bytes });
+    Object.assign(p, { texts: 0, bytes: 0 });
+    wiped = true;
+  }
   function forgetPerson(p) {
     forgetHistory(p);
     for (const { question, ...mark } of q.marks.all({ person: p.id })) setMark(p.id, question, mark, null);
@@ -267,7 +274,7 @@ export function deeds(q) {
     forget({ owner }) { const p = q.person.get(owner); if (p) forgetPerson(p); return { forgotten: !!p }; },
 
     // ── For write.js ──
-    forgetPerson, forgetHistory, keepPerson,
+    forgetPerson, forgetHistory, forgetTexts, keepPerson,
     /** What has changed since the last time this was asked: [{ id, stars, solved }], and whether the log has to go. */
     after() {
       const out = { changed: [...changed].map((id) => q.counted.get(id)), wiped };

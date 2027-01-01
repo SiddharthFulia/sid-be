@@ -21,9 +21,12 @@ Source: `services/algo/file.js`, every question in `services/algo/sql.js` and `l
 Times are ms since 1970, days are days since 1970 in UTC.
 
 **How long.** Accounts keep everything until they delete it, the newest 3,000 runs and 500 different texts (4 MB). Guests keep the
-newest 500 runs and 100 texts (512 KB) until 90 days after their last visit, stars and solved marks for a year. Trimming
-begins a fifth above these numbers. When the file is over 2 GB (`ALGO_MOST_MB`), the history of the guests who were away longest goes
-first, never of somebody who was here since yesterday. With a low disk runs are kept without their texts.
+newest 500 runs and 100 texts (512 KB) until 90 days after their last visit. Trimming begins a fifth above these numbers.
+**Stars and solved marks stay for good**, of guests too. A guest without either is forgotten after a year.
+
+**Full.** When the file is over 2 GB (`ALGO_MOST_MB`), the codes and errors of who was away longest go: guests first, but nobody
+who was here since yesterday, then accounts that were away for 90 days. Runs, stars and solved marks stay. When nobody is left
+to take from, and also when the disk is low, new runs are kept without their texts.
 
 **Copies.** `data/algo/copies/algo-<day>.db`, two of them, made by the hourly clean-up once a day: everything but runs and texts.
 Each is a whole `algo.db`. To go back to one: stop the server, delete `algo.db`, `algo.db-wal` and `algo.db-shm`, put the copy there as `algo.db`, start.

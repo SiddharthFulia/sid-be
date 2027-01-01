@@ -6,7 +6,7 @@ import { AlgoError, invalid, noQuestion, notFound } from './errors.js';
 import { questions } from './list.js';
 import { unpack } from './pack.js';
 import { idOf, shownRun as shown } from './shown.js';
-import { daysOf, idFor, listOf, marksOf, personOf, ready, runOf, slugFor, slugs, textOf, write } from './store.js';
+import { daysOf, idFor, isTight, listOf, marksOf, personOf, ready, runOf, slugFor, slugs, textOf, write } from './store.js';
 import { FLOOR, diskLeft } from '../diskRoom.js';
 
 const atOf = (id) => { if (typeof id !== 'string' || !/^[0-9a-z]{8,9}$/.test(id)) throw notFound(); return parseInt(id, 36); };
@@ -40,7 +40,7 @@ export function readRun({ kind, lang, version, verdict, passed, total, ms, memor
 /** by: 'browser' or 'judge'. Gives { id, solved } when it is on the disk. */
 export async function keepRun(who, slug, run, { by, runId = null }) {
   await ready();
-  return write('run', { who: { owner: who.owner, born: who.born }, ip: who.ip, question: questionOf(slug), by: BY.indexOf(by), runId, run, slim: diskLeft() < FLOOR, now: Date.now() });
+  return write('run', { who: { owner: who.owner, born: who.born }, ip: who.ip, question: questionOf(slug), by: BY.indexOf(by), runId, run, slim: isTight() || diskLeft() < FLOOR, now: Date.now() });
 }
 
 // ── What there is ──

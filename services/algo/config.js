@@ -14,7 +14,7 @@ export const LIMITS = {
   bytes:       mine('KB', 512, 4096, 1024),             // of them, packed
   runsPerDay:  mine('RUNS_PER_DAY', 600, 1500),
   historyDays: int('ALGO_GUEST_HISTORY_DAYS', 90),      // after the last visit of a guest
-  guestDays:   int('ALGO_GUEST_DAYS', 365),             // the same for stars and solved ones
+  guestDays:   int('ALGO_GUEST_DAYS', 365),             // the same for a guest without a star and a solved question; the others stay
   countDays:   400,                                     // numbers by day, for the owner
   judgedDays:  7,                                       // for so long a run of our own judge is known by its id
   copies:      int('ALGO_COPIES', 2),                   // of who starred and solved what, one each day
@@ -31,7 +31,7 @@ export const LIMITS = {
 
   // Everybody together
   allRunsPerDay:   int('ALGO_ALL_RUNS_PER_DAY', 400_000),
-  fileBytes:       int('ALGO_MOST_MB', 2048) * MB,      // above it the history of the guests who were away longest goes
+  fileBytes:       int('ALGO_MOST_MB', 2048) * MB,      // above it the codes of who was away longest go
   line:            int('ALGO_LINE', 5000),              // writes that may wait for the disk
   batch:           500,                                 // and go in one step
 
