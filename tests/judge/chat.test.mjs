@@ -28,6 +28,11 @@ const print = () => `print("${++words} ${process.pid}")`;
 const busy = (ms) => `import time\nend = time.process_time() + ${ms / 1000}\nwhile time.process_time() < end: pass\nprint("done ${++words}")`;
 /** So many others have the place, or wait for it. */
 async function crowded(many, ms) { for (let i = 0; i < many; i++) await stack.person().post({ lang: 'js', slug: SLUG, kind: 'run', code: straw(ms) }); }
+/** Two long ones are at work. Until then a place is free, and a quick one that comes goes before a long one (order.js). */
+async function bothTaken() {
+  await crowded(2, 2500);
+  await stack.until('both are at work', () => active("kind = 'run' AND startedAt IS NOT NULL").length === 2 && active("kind = 'run' AND startedAt IS NULL").length === 0);
+}
 
 test('what the model reads of a program: what it printed, and how it ended', async () => {
   const sum = await ask({ code: 'import sys\nprint("sum", sum(map(int, sys.stdin.read().split())))', stdin: '1 2\n3' });
@@ -68,13 +73,16 @@ test('a language that is not installed, and one that nobody knows: one sentence'
 });
 
 test('the limits of a visitor count for a chat too', async () => {
+  // What counts is the minute of the clock, and all thirteen have to lie in the same one.
+  const left = 60_000 - Date.now() % 60_000;
+  if (left < 15_000) await sleep(left + 50);
   const same = { workspaceId: 'often', ip: 'often' };
   for (let i = 0; i < 12; i++) assert.equal((await ask({ code: print(), ...same })).ok, true);
   assert.equal((await ask({ code: print(), ...same })).text, `You can press 12 times in a minute. Give it a moment.${NOT_RUN}`);
 });
 
 test('a chat that is stopped leaves the line', async () => {
-  await crowded(2, 2500);
+  await bothTaken();
   assert.match((await ask({ code: print(), ms: 400 })).threw, /AbortError|TimeoutError/);
   await stack.until('it is gone', () => active("owner LIKE 'w:%'").length === 0, 1500);
 });
