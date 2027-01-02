@@ -266,7 +266,10 @@ first_line() {   # words of the order: kind and ids
     deploy) set -- ;;
     restart) mode=",\"mode\":\"${2-normal}\""; set -- "$1" ;;
   esac
-  for i in "$@"; do js "${i#still:}"; ids+=${ids:+,}$J; done
+  for i in "$@"; do
+    if [[ $kind == @(clean|trash|empty-trash) ]]; then i=${i%%:*}; fi
+    if [[ $kind != empty-trash ]]; then js "$i"; ids+=${ids:+,}$J; fi
+  done
   now
   write "{\"at\":\"$NOW\",\"step\":\"start\",\"say\":$say,\"kind\":\"$kind\",\"ids\":[$ids]$mode,\"by\":\"script\"}"
 }
@@ -1536,7 +1539,7 @@ freed() {   # what went, and the room there was before
 }
 
 do_clean() {
-  local id still before good=0 bad=0 sum=0 used=0 words
+  local id word shown before good=0 bad=0 sum=0 used=0 words
   local -a order=()
   # A look at what nobody uses has folders open and asks the package system. It is waited for, and no other one
   # begins before this is done: each of them takes the same lock.
@@ -1549,26 +1552,36 @@ do_clean() {
   room_now; before=$ROOM
   # The copies of packages go when no package goes any more. The logs of the site come last, when the others have
   # made room: see pm2_room.
-  for id in "$@"; do if [[ $id != @(apt-cache|site-logs) ]]; then order+=("$id"); fi; done
-  for id in apt-cache site-logs; do if [[ " $* " == *" $id "* ]]; then order+=("$id"); fi; done
-  for id in "${order[@]}"; do
-    still=''
-    if [[ $id == still:* ]]; then id=${id#still:} still=yes; fi
+  for word in "$@"; do if [[ ${word%%:*} != @(apt-cache|site-logs) ]]; then order+=("$word"); fi; done
+  for id in apt-cache site-logs; do for word in "$@"; do if [[ ${word%%:*} == "$id" ]]; then order+=("$word"); break; fi; done; done
+  # Before the first of several goes, all of them are looked at. When one isn't any more what the page has shown, nothing goes.
+  if (( ${#order[@]} > 1 )) && [[ ${order[0]} == *:* ]]; then
+    watch; scan
+    if gather && sure; then SETTLED=yes; fi
+    unwatch
+    for word in "${order[@]}"; do
+      IFS=: read -r id shown SINCE UNKNOWN <<<"$word"
+      afresh
+      look "$id"
+      if ! as_shown "$id" "$shown"; then bad=$(( bad + 1 )); if [[ -n $MARK ]]; then used=$(( used + 1 )); fi; line "$id" "$J" '' false "$MARK"; fi
+    done
+    SETTLED=''
+    if (( bad )); then
+      if (( used == bad )); then LAST_WORD=',"used":true'; fi
+      finish failed NOT_DONE 'Nothing was deleted.' 0; return
+    fi
+  fi
+  for word in "${order[@]}"; do
+    IFS=: read -r id shown SINCE UNKNOWN <<<"$word"
     if (( SECONDS >= MOST )); then CODE=TOO_LONG; bad=$(( bad + 1 )); line "$id" 'Left out: the whole job took too long.' '' false; continue; fi
     GOT=0
     afresh
     look "$id"
+    if ! as_shown "$id" "$shown"; then bad=$(( bad + 1 )); if [[ -n $MARK ]]; then used=$(( used + 1 )); fi; line "$id" "$J" '' false "$MARK"; continue; fi
     if [[ -z $CAN ]]; then
       if [[ $BYTES == 0 ]]; then line "$id" "$WHY" 0 true; good=$(( good + 1 )); continue; fi
       bad=$(( bad + 1 ))
-      # It went into use since it was recommended.
       if weigh "$id" && [[ $VERDICT == keep ]]; then used=$(( used + 1 )); line "$id" "$WHY" '' false ',"used":true'; else line "$id" "$WHY" '' false; fi
-      continue
-    fi
-    # It may go. But nobody has said yes to what has been used, or may have been, since it was recommended.
-    if [[ -n $still ]] && weigh "$id" && [[ $VERDICT != remove && $VERDICT != fine ]]; then
-      bad=$(( bad + 1 ))
-      if [[ $SAY == "$HALF" ]]; then line "$id" "$SAY" '' false; else used=$(( used + 1 )); line "$id" "$SAY" '' false ',"used":true'; fi
       continue
     fi
     WHY=''
@@ -2267,10 +2280,13 @@ move() {   # from, to
 }
 
 do_trash() {
-  local to
-  if ! find_key home "$1"; then stop GONE 'It is not there any more, or it has changed. Look at the list again.'; return; fi
+  local to key
+  IFS=: read -r key _ SINCE _ <<<"$1"
+  if ! find_key home "$key"; then stop GONE 'It is not there any more, or it has changed. Look at the list again.'; return; fi
   to=$TITLE
-  if ! holders || ! find_key home "$1" || ! may_go "$TITLE" "$OWNER" || ! trash_fine; then stop REFUSED "${WHY:-It has just changed.}"; return; fi
+  if ! holders || ! find_key home "$key" || ! may_go "$TITLE" "$OWNER" || ! trash_fine; then stop REFUSED "${WHY:-It has just changed.}"; return; fi
+  last_of "$HOME/$TITLE"
+  if used_since; then LAST_WORD=$MARK; stop REFUSED "$J"; return; fi
   if [[ ! -d $TRASH ]] && ! (umask 077; mkdir -- "$TRASH") 2>/dev/null; then stop NOT_DONE 'The trash could not be made. Is the disk full?'; return; fi
   now
   to=${NOW%.*}Z; to=$TRASH/${to//[-:]/}-$TITLE
@@ -2290,6 +2306,7 @@ do_untrash() {
 }
 do_empty_trash() {
   local before i who why='' stay=0 gone=0 left='' blind=''
+  IFS=: read -r _ _ SINCE _ <<<"${1-}"
   if ! trash_fine; then stop REFUSED "$WHY"; return; fi
   things trash
   if (( ${#THINGS[@]} == 0 )); then finish 'done' '' 'The trash is empty already.' 0; return; fi
@@ -2305,6 +2322,7 @@ do_empty_trash() {
     why=''
     if (( i )) && ! held "$TRASH"; then why=$WHY blind=yes; HELD=() PROGRAM=(); fi
     why=${why:-${HELD["$TITLE"]-}}
+    if [[ -z $why ]]; then last_of "$TRASH/$TITLE"; if used_since; then why=$J; fi; fi
     # A program goes on using what was put away. What nobody uses goes all the same.
     if [[ -n $why ]]; then
       # No name of the home folder gets into the log of a job, also not that of a program of one's own: the
@@ -2357,13 +2375,23 @@ at_work() {   # who holds the lock? BUSY is its job, empty for the deploy of Git
 order() {
   local kind=${1-} i j known
   (( $# )) && shift
+  # What goes may have behind it what the page has shown: `ollama:remove:1767340800` is the advice, and the second from
+  # which on a use is news to whoever pressed, with `:unknown` when the page could not say when it was last used. See
+  # as_shown. For the trash as a whole that is `all:any:1767340800`.
+  if [[ $kind == @(clean|trash|empty-trash) ]]; then
+    local -a plain=()
+    for i in "$@"; do
+      if [[ $i == *:* && ! $i =~ ^[a-z0-9-]+:(any|none|remove|fine|look):[1-9][0-9]{8,10}(:unknown)?$ ]]; then WHY='That order could not be read.'; return 1; fi
+      if [[ $kind != empty-trash || $i != all:* ]]; then plain+=("${i%%:*}"); fi
+    done
+    set -- "${plain[@]}"
+  fi
   case $kind in
     clean)
       (( $# >= 1 && $# <= ${#IDS[@]} )) || { WHY='Which one? '"${IDS[*]}"; return 1; }
-      # `still:ollama` is the order for something that was recommended: it goes if that is still so.
       for i in "$@"; do
         known=''
-        for j in "${IDS[@]}"; do if [[ ${i#still:} == "$j" ]]; then known=yes; fi; done
+        for j in "${IDS[@]}"; do if [[ $i == "$j" ]]; then known=yes; fi; done
         [[ -n $known ]] || { WHY='That is not on the list of what can be cleaned.'; return 1; }
       done ;;
     restart)

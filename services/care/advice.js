@@ -10,8 +10,10 @@
 //                        look     nothing was found that uses it, but that isn't certain
 //                        keep     something uses it, and it can't be cleaned
 //   advice of the whole  { ids, bytes, locked: { ids, bytes }, lookedAt, looking }
+//     lookedAt           when that look began: what was used later may not be on the page yet
 //
-// What is recommended here is only words: before something goes, the script looks at all of it again.
+// What is recommended here is only words: before something goes, the script looks at all of it again, and compares it
+// with what the page says it has shown (input.js).
 
 import logger from '../../helpers/logger.js';
 import { wrap } from '../editor/ffmpeg.js';
@@ -23,8 +25,8 @@ export const NO_RIGHTS = 'This needs administrator rights, and the server does n
 const NOT_YET = 'It was not looked at yet.';
 
 let seen = null;                                           // the last whole look: { at, items, home }
-let looking = null, tried = 0, stale = false, turn = 0;
-const gone = new Set();                                    // cleaned since that look
+let looking = null, tried = 0, stale = false, turn = 0, failed = false;
+const gone = new Set();                                    // a job was about it since that look, so what that said is old
 
 // The system tells the first process of the look when the API has ended, however that was. `timeout` is the one
 // that hands it on to all the others, so it may not be killed at once as `wrap` would do it.
@@ -37,22 +39,19 @@ function begin() {
   tried = Date.now();
   looking = (async () => {
     if (await atWork()) return;                            // the job itself uses what would be looked at
-    const said = await ask(['advice'], { timeout: LONGEST + 10_000, before: LAST() });
+    const at = Date.now(), said = await ask(['advice'], { timeout: LONGEST + 10_000, before: LAST() });
     if (mine !== turn) { tried = 0; return; }              // a job has changed something meanwhile
-    seen = { at: Date.now(), items: new Map(said.items.map((i) => [i.id, i])), home: new Map(said.home.map((i) => [i.key, i.lastUsedAt])) };
-    stale = false;
+    seen = { at, items: new Map(said.items.map((i) => [i.id, i])), home: new Map(said.home.map((i) => [i.key, i.lastUsedAt])) };
+    stale = failed = false;
     gone.clear();
-  })().catch((err) => logger.warn(`[care] what nobody uses: ${err.message}`)).finally(() => { looking = null; });
+  })().catch((err) => { failed = true; logger.warn(`[care] what nobody uses: ${err.message}`); }).finally(() => { looking = null; });
 }
 
-/** After a job. What it cleaned is no longer recommended, the rest stays until the next look has ended. */
+/** After a job. What it was about is no longer recommended, the rest stays until the next look has ended. */
 export function changed(ids = []) {
   turn += 1; stale = true; tried = 0;
   for (const id of ids) gone.add(id);
 }
-
-/** The ids of an order for the script. What was recommended goes only if that is still so when the job comes to it. */
-export const asRecommended = (ids) => ids.map((id) => (!gone.has(id) && seen?.items.get(id)?.advice?.verdict === 'remove' ? `still:${id}` : id));
 
 const IN_USE = /( right now\.| so (it|they) stays?\.| is used\.)$/;
 /** What the script says of a thing in the home folder that somebody names, has open or has hung in. */
@@ -70,6 +69,8 @@ function advised(item) {
   if (item.sizeBytes === null && item.can && found?.bytes) return advised({ ...item, sizeBytes: found.bytes });
   if (item.sizeBytes === 0) return { ...item, advice: null };
   if (item.can) {
+    // Nobody will know more soon, and that is no reason to keep everything: whoever presses has to know it.
+    if (failed && !seen) return { ...item, advice: keepOf('What uses it could not be looked at.') };
     if (advice?.verdict !== 'keep') return { ...item, advice };
     stale = true;                                          // it is free again: nobody knows more until the next look
     return { ...item, advice: null };
@@ -95,7 +96,7 @@ export function adviseHome({ items, ...rest }) {
   return {
     ...rest,
     items: items.map((i) => {
-      const lastUsedAt = seen?.home.get(i.key) ?? null;
+      const lastUsedAt = gone.has(i.key) ? null : seen?.home.get(i.key) ?? null;
       if (!i.can) return { ...i, advice: { ...keepOf(i.why, HELD), usedBy: /^(?!A |The )([\w.+-]+) uses it right now\.$/.exec(i.why)?.slice(1) ?? [], lastUsedAt } };
       const recent = lastUsedAt && Date.now() - Date.parse(lastUsedAt) < 30 * 86_400_000;
       const why = !lastUsedAt ? 'Nothing on the server uses it. Only you know if you still need it.'
@@ -107,4 +108,4 @@ export function adviseHome({ items, ...rest }) {
 }
 
 /** For the tests: nothing was ever looked at. */
-export async function startOver() { await looking; seen = null; stale = false; tried = 0; turn += 1; gone.clear(); }
+export async function startOver() { await looking; seen = null; stale = failed = false; tried = 0; turn += 1; gone.clear(); }
