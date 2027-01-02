@@ -93,7 +93,7 @@ export async function ask(server, { method, path: where, json, body, form, type,
   address += 1;
   const all = {
     'x-real-ip': `10.${(address >> 16) & 255}.${(address >> 8) & 255}.${address & 255}`, 'x-client-key': KEY, 'x-workspace-key': KEY, 'x-toolbox-key': TOOLBOX_KEY, 'x-qr-owner': QR_KEY, 'accept-encoding': 'gzip',
-    ...(where.startsWith('/api/player') || where.startsWith('/api/ml') ? { origin: 'http://localhost:3170', 'x-player': '1', cookie: server.cookie } : {}),
+    ...(/^\/api\/(player|ml|algo|judge)/.test(where) ? { origin: 'http://localhost:3170', 'x-player': '1', cookie: server.cookie } : {}),
     ...(who === 'vault' ? { authorization: `Bearer ${server.vault}` } : who === 'worker' ? { authorization: `Bearer ${SECRETS.GPU_WORKER_TOKEN}` } : {}),
     ...(bytes ? { 'content-type': kind, 'content-length': bytes.length } : method !== 'GET' ? { 'content-type': 'application/json', 'content-length': 0 } : {}),
     ...(call !== undefined ? { 'x-call': String(call) } : {}), ...headers,
