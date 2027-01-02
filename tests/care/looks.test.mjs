@@ -28,10 +28,11 @@ after(() => { site.close(); server.close(); server.closeAllConnections(); proces
 const tries = () => { try { return fs.readFileSync(b.at('/tries'), 'utf8').split('\n').filter(Boolean); } catch { return []; } };
 const look = async () => { const r = await fetch(`http://127.0.0.1:${server.address().port}/api/admin/care`, { headers: { authorization: `Bearer ${signVaultToken()}` } }); return { ...(await r.json()), status: r.status }; };
 
-test('twenty looks at a server without administrator rights try for them twice, not twenty times', async () => {
+test('twenty looks at a server without administrator rights try for them three times, not twenty', async () => {
   const first = await look();
   assert.equal(first.status, 200, JSON.stringify(first));
   assert.equal(first.data.root, false);
   for (let i = 1; i < 20; i += 1) assert.equal((await look()).status, 200);      // eslint-disable-line no-await-in-loop
-  assert.deepEqual(tries(), ['-n true', '-n true'], 'one for what can be cleaned, one for what the site can not see');
+  for (let i = 0; i < 300 && (await look()).data.advice.looking; i += 1) await new Promise((r) => { setTimeout(r, 1000); });      // eslint-disable-line no-await-in-loop
+  assert.deepEqual(tries(), ['-n true', '-n true', '-n true'], 'one for what can be cleaned, one for what the site can not see, and one for what nobody uses');
 });

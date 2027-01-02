@@ -7,8 +7,9 @@ import fs from 'node:fs/promises';
 import logger from '../../helpers/logger.js';
 import { diskUsage } from '../admin/diskUsage.js';
 import { askRooms } from '../rooms/handover.js';
+import { advise, adviseHome, asRecommended, changed } from './advice.js';
 import { ITEMS, PROGRAMS } from './items.js';
-import { ID, atWork, jobOf, look, prepare, tellScript, waiting } from './jobs.js';
+import { ID, atWork, beforeTheEnd, jobOf, look, prepare, tellScript, waiting } from './jobs.js';
 import { tools } from './judge.js';
 import { WHY_NOT, ask, supported } from './script.js';
 
@@ -27,13 +28,15 @@ function keep(name, ms, find) {
 }
 const programs = () => keep('programs', 10_000, () => ask(['state', 'quick']));
 const everything = () => keep('everything', 120_000, () => ask(['state']).then((said) => ({ ...said, at: Date.now() })));
-/** After a job nothing of it is true any more. */
-const forget = () => { for (const name of Object.keys(kept)) { delete kept[name]; delete found[name]; } };
+/** After a job nothing of it is true any more, and neither is an answer that is still on its way. */
+let times = 0;
+const forget = () => { times += 1; for (const name of Object.keys(kept)) { delete kept[name]; delete found[name]; } };
 
 /** A question that takes long: asked seldom, and who wants the answer waits 2.5 s for it at most and then gets the last one. */
 const found = {};
+const stillTrue = (f) => { const then = times; return (said) => { if (then === times) f(said); return said; }; };
 const slow = (name, ms) => Promise.race([
-  keep(name, ms, () => ask([name], { timeout: 180_000 }).then((said) => { found[name] = said[name]; return found[name]; })).catch((err) => { logger.warn(`[care] ${err.message}`); return null; }),
+  keep(name, ms, () => ask([name], { timeout: 180_000 }).then(stillTrue((said) => { found[name] = said[name]; })).then((said) => said[name])).catch((err) => { logger.warn(`[care] ${err.message}`); return null; }),
   new Promise((r) => { setTimeout(() => r(found[name] ?? null), 2500).unref(); }),
 ]);
 /** What lies on GitHub. */
@@ -57,17 +60,17 @@ const disk = () => fs.statfs('.').then(({ bavail, blocks, bsize }) => ({ freeByt
 
 export async function view(open) {
   if (!supported()) {
-    return { supported: false, why: WHY_NOT, root: false, disk: await disk(), busy: null, version: null, processes: [], playing: await playing(), bootsByItself: null, items: ITEMS.map(({ id, label }) => ({ id, label, sizeBytes: null, can: false, why: WHY_NOT, command: null })), hidden: null, open };
+    return { supported: false, why: WHY_NOT, root: false, disk: await disk(), busy: null, version: null, processes: [], rights: 'own', playing: await playing(), bootsByItself: null, items: ITEMS.map(({ id, label }) => ({ id, label, sizeBytes: null, can: false, why: WHY_NOT, command: null, advice: null })), advice: { ids: [], bytes: 0, locked: { ids: [], bytes: 0 }, lookedAt: null, looking: false }, hidden: null, open };
   }
   const [all, people, busy, latest, room, unseen] = await Promise.all([everything(), playing(), busyJob(), newest(), disk(), hidden()]);
   const now = Date.now() - all.at < 10_000 ? all : await programs();
   const said = new Map(all.items.map((i) => [i.id, i]));
-  const items = ITEMS.map(({ id, label, command }) => {
+  const { items, advice } = advise(ITEMS.map(({ id, label, command }) => {
     const { can, why, bytes } = said.get(id);
     return { id, label, sizeBytes: sizeOf({ id, bytes }), can, why, command: command && !all.root && bytes !== 0 ? command : null };
-  });
+  }));
   const processes = PROGRAMS.flatMap((name) => now.processes.filter((p) => p.name === name));
-  return { supported: true, why: null, root: all.root, disk: room, busy, version: now.version && { ...now.version, newest: latest }, processes, playing: people, bootsByItself: now.bootsByItself, items, hidden: unseen, missing: all.missing, open };
+  return { supported: true, why: null, root: all.root, rights: all.root ? 'all' : 'own', disk: room, busy, version: now.version && { ...now.version, newest: latest }, processes, playing: people, bootsByItself: now.bootsByItself, items, advice, hidden: unseen, missing: all.missing, open };
 }
 
 /** The room for programs of visitors: what is there, and what the setup could put there. Asked each time, so that a switch shows at once what was done to it. */
@@ -80,7 +83,7 @@ export async function judge() {
 }
 
 /** The home folder and its trash, with names: only for who has the second key. */
-export const home = () => keep('home', 30_000, () => ask(['home'], { timeout: 110_000 }));
+export const home = () => keep('home', 30_000, () => ask(['home'], { timeout: 110_000 })).then(adviseHome);
 
 // The deploy of GitHub holds the same lock and writes no job.
 const GITHUB = { id: null, kind: 'deploy', ids: [], startedAt: null, endedAt: null, end: null, freedBytes: null, code: null, say: 'GitHub is bringing a new version to the server right now.' };
@@ -115,10 +118,10 @@ export async function force(id) {
 
 /** Starts a job: { job }, { busy: Job } or { refused: words }. */
 export async function start({ args, ids = [], mode }) {
-  const came = Date.now();
+  const came = Date.now(), order = args[0] === 'clean' ? ['clean', ...asRecommended(args.slice(1))] : args;
   let said;
   for (let i = 0; i < 4; i++) {
-    said = await ask(['start', ...args], { codes: [0, 64, 75], timeout: 30_000 });      // eslint-disable-line no-await-in-loop
+    said = await ask(['start', ...order], { codes: [0, 64, 75], timeout: 30_000 });      // eslint-disable-line no-await-in-loop
     if (said.refused) return said;
     if (said.job) break;
     if (!said.busy) return { busy: GITHUB };
@@ -130,20 +133,32 @@ export async function start({ args, ids = [], mode }) {
   }
   if (!said.job) throw new Error('the lock is held, and nobody says by whom');
   forget();
+  changed();
   if (mode === 'force') writeDown(said.job, ids).then(() => tellScript('written', said.job)).catch((err) => logger.warn(`[care] ${err.message}`));
   watch(said.job, args).catch((err) => logger.warn(`[care] ${err.message}`));
   logger.info(`[care] job ${said.job}`);
   return { job: await jobOf(said.job) };
 }
-/** At its end everything is looked at anew, and after a cleaning the disk is measured again. */
+/**
+ * At its end everything is looked at anew, and after a cleaning the disk is measured again. Once for each job: a page
+ * that reads its lines may see the end before the loop below, and asks for all of this at once.
+ */
+const over = new Set();
+function atEnd(id, kind, ids) {
+  if (over.has(id)) return;
+  over.add(id);
+  forget();
+  changed(kind === 'clean' ? ids : []);
+  if (kind !== 'clean' && kind !== 'empty-trash') return;
+  for (const i of ids) cleaned.set(i, Date.now());
+  diskUsage.measure({ again: true });
+}
+beforeTheEnd((id, { kind, ids = [], by }) => { if (by !== 'api') atEnd(id, kind, ids); });
 async function watch(id, [kind, ...ids]) {
   for (;;) {
     await new Promise((r) => { setTimeout(r, 2000).unref(); });      // eslint-disable-line no-await-in-loop
     const { last } = await look(id);                                 // eslint-disable-line no-await-in-loop
     if (last) break;
   }
-  forget();
-  if (kind !== 'clean' && kind !== 'empty-trash') return;
-  for (const i of ids) cleaned.set(i, Date.now());
-  diskUsage.measure({ again: true });
+  atEnd(id, kind, ids);
 }

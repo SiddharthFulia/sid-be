@@ -20,10 +20,11 @@ function surroundings() {
   return { HOME: os.homedir(), ...Object.fromEntries(names.filter((n) => process.env[n]).map((n) => [n, process.env[n]])) };
 }
 
-/** What the script says, as JSON. `codes`: the ends that are an answer and not a fault. */
-export const ask = (args, { codes = [0], timeout = 60_000 } = {}) => new Promise((done, fail) => {
+/** What the script says, as JSON. `codes`: the ends that are an answer and not a fault. `before`: a command that starts it. */
+export const ask = (args, { codes = [0], timeout = 60_000, before = [] } = {}) => new Promise((done, fail) => {
   const test = isTest(), bash = test ? process.env.CARE_BASH || 'bash' : '/bin/bash';
-  execFile(bash, ['scripts/care.sh', ...args], { env: surroundings(), timeout: test ? timeout * 4 : timeout, maxBuffer: 4 * 1024 * 1024, windowsHide: true, encoding: 'utf8' }, (err, out, words) => {
+  const [first, ...more] = [...before, bash, 'scripts/care.sh', ...args];
+  execFile(first, more, { env: surroundings(), timeout: test ? timeout * 4 : timeout, maxBuffer: 4 * 1024 * 1024, windowsHide: true, encoding: 'utf8' }, (err, out, words) => {
     const code = err ? err.code : 0;
     if (!codes.includes(code)) { fail(new Error(`care.sh ${args[0]} ended with ${code ?? err?.signal}: ${String(words).trim().slice(0, 200)}`)); return; }
     try { done(JSON.parse(out)); } catch { fail(new Error(`care.sh ${args[0]} said no JSON`)); }

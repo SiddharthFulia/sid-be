@@ -97,14 +97,15 @@ test('the second key: a wrong password, a good one, another login, and its end',
 });
 
 test('an order that is not on the list is refused before anything runs', async () => {
-  const before = b.calls().length;
+  // What nobody uses may be looked at meanwhile, and that asks programs too. So it is the jobs that count.
+  const jobs = () => b.all().filter((p) => /data\/care\/[^/]+\.jsonl$/.test(p)).length, before = jobs();
   for (const body of [{}, [], 'x', null, { kind: 'rm' }, { kind: '__proto__' }, { kind: 'toString' }, { kind: 'clean' }, { kind: 'clean', ids: [] }, { kind: 'clean', ids: 'pip-cache' }, { kind: 'clean', ids: ['pip-cache', 'pip-cache'] },
     { kind: 'clean', ids: ['../../etc'] }, { kind: 'clean', ids: ['--force'] }, { kind: 'clean', ids: [['pip-cache']] }, { kind: 'clean', ids: [1] }, { kind: 'clean', ids: ['constructor'] }, { kind: 'restart' }, { kind: 'restart', ids: ['sshd'] }, { kind: 'restart', ids: ['sid-be', 'face-service'] }, { kind: 'deploy', ids: ['x'] }, { kind: 'deploy', again: 'yes' },
     { kind: 'trash', ids: ['notes'] }, { kind: 'trash', ids: ['../notes'] }, { kind: 'untrash', ids: [] }, { kind: 'empty-trash', ids: ['x'] }, { kind: 'clean', ids: ['pip-cache'], mode: 'x' }, { kind: 'clean', ids: ['pip-cache'], mode: 'force' }, { kind: 'deploy', mode: 'force' }]) {
     assert.equal((await call('/jobs', { body, key })).status, 400, JSON.stringify(body));      // eslint-disable-line no-await-in-loop
   }
   assert.equal((await call('/jobs', { body: { kind: 'clean', ids: ['x'.repeat(20_000)] }, key })).status, 413);
-  assert.equal(b.calls().length, before);
+  assert.equal(jobs(), before);
 });
 
 test('a job: 202 once and 409 for the other, its lines, its end, and the list', async () => {
