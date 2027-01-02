@@ -40,6 +40,7 @@ const CASES = [
   ['a name alone in the folder a service begins in is not followed', 'heldElsewhere', (s) => s.replace('! $t =~ ^[[:alnum:]_.] ]]; then continue', '-n $t ]]; then continue'), 'care.sh', 'every way.*/app'],
   ['cron is not known to begin in the home folder', 'heldElsewhere', (s) => s.replace('then where["$n"]=$HOME', 'then where["$n"]=$R/nowhere'), 'care.sh', 'every way.*home folder is'],
   ['~ and %h alone are no folder', 'heldElsewhere', (s) => s.replace(`\\~|%h|'$HOME'|'\${HOME}') BARE=$HOME ;;`, `'') ;;`), 'care.sh', 'every way.*home folder is'],
+  ['of two services with the same script only the first counts', 'heldElsewhere', (s) => s.replaceAll('had["$f"$\'\\036\'"$p"]', 'had["$p"]'), 'care.sh', 'one of two services'],
   ['settings given by a pattern are not read', 'heldElsewhere', (s) => s.replace('EnvironmentFile=(.*[]*?[].*)$ ]]', 'EnvironmentFile=(.*[]*?[].*)$ && -z yes ]]'), 'care.sh', 'one of many files'],
   ['it does not ask where links and named paths lead', 'heldElsewhere', (s) => s.replace('near "$@" && far "$@" || rc=1', 'near "$@" || rc=1')],
   ['it does not read the settings that services are given', 'heldElsewhere', (s) => s.replace('if (( ${#PLACES[@]} )); then\n', 'if false; then\n')],

@@ -751,8 +751,9 @@ settings() {
     n=${l%%$'\036'*} l=${l#*$'\036'}; f=${l%%$'\036'*} t=${l#*$'\036'}; try=("$t")
     if [[ $t != /* ]]; then try=(); n=${where["$n"]-}; while [[ -n $n ]]; do try+=("${n%%$'\036'*}/${t#./}"); n=${n#*$'\036'}; done; fi
     for p in "${try[@]}"; do
-      if [[ -n ${had["$p"]-} || $p == "$APP"/* ]]; then continue; fi
-      had["$p"]=yes
+      # Two services may start the same one, and one of them be switched off: each of them counts.
+      if [[ -n ${had["$f"$'\036'"$p"]-} || $p == "$APP"/* ]]; then continue; fi
+      had["$f"$'\036'"$p"]=yes
       # An empty one says nothing, and what the kernel shows as an empty file can't be read.
       if [[ -f $p && -s $p ]] || { hidden_from_us "$p" && has_root && root 10 test -s "$p" && root 10 test -f "$p"; }; then
         if [[ ${p##*/} == .env* ]]; then ENVS+=("$f"); else STARTS+=("$p"$'\036'"$f"); fi

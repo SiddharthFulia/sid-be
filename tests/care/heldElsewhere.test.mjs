@@ -275,6 +275,19 @@ test('Ollama stays: whatever sign stands before the path in a service', () => {
   assert.equal(why('EnvironmentFile=-/opt/chat/nothing*\nExecStartPre=-/opt/chat/other'), null);
 });
 
+for (const [what, line, why] of [
+  ['the same script', 'ExecStart=/opt/bot/ask', 'starts a script that names it, so it stays.'],
+  ['the same settings', 'EnvironmentFile=/opt/bot/bot.conf\nExecStart=/usr/bin/true', 'starts a script that names it, so it stays.'],
+  ['the same .env', 'EnvironmentFile=/opt/bot/.env\nExecStart=/usr/bin/true', 'has settings in a file called .env, which is not read here, so it stays.'],
+]) test(`Ollama stays: one of two services with ${what} is switched off`, () => {
+  const b = furnish();
+  for (const f of ['ask', 'bot.conf', '.env']) b.put(`/opt/bot/${f}`, 'LLM=http://127.0.0.1:11434/\n');
+  for (const n of ['aa', 'zz']) b.put(`/etc/systemd/system/${n}.service`, `[Service]\n${line}\n`);
+  for (const [off, on] of [['aa.*', 'zz'], ['zz.*', 'aa'], ['*', null]]) {
+    b.tool('systemctl', `if [[ "$*" == *" "${off} ]]; then printf 'ActiveState=inactive\\nUnitFileState=disabled\\nWantedBy=\\nRequiredBy=\\nTriggeredBy=\\n'; else printf 'ActiveState=active\\nUnitFileState=enabled\\nWantedBy=multi-user.target\\n'; fi`);
+    assert.equal(b.item('ollama').why, on && `${on} ${why}`, `off: ${off}`);
+  }
+});
 test('Ollama stays: a service starts a script in a folder that is not one of the usual', () => {
   const b = furnish(), ask = 'curl -s http://localhost:11434/\n';
   for (const p of ['/app/ask', '/srv/chat/ask', '/data/chat/ask', '/var/lib/chat/ask', '/var/www/chat/ask', '/my.own+one/ask']) {
