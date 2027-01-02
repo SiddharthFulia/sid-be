@@ -183,6 +183,8 @@ const SCHEMA = `
 const OWN = JSON.stringify([...SCHEMA.matchAll(/CREATE (?:TABLE|INDEX|TRIGGER) IF NOT EXISTS (\w+)/g)].map(([, name]) => name));
 const missing = db.prepare('SELECT COUNT(*) FROM json_each(?) WHERE value NOT IN (SELECT name FROM sqlite_master)').pluck();
 const has = db.prepare('SELECT 1 FROM pragma_table_info(?) WHERE name = ?').pluck();
+/** What came later than the table of the runs, one line for each in available(). */
+const LATER = ['auto', 'moves', 'starts'];
 /** A column that came later than its table. With a fixed value in it this takes no time, however many lines there are. */
 const addColumn = (table, column, definition) => { if (!has.get(table, column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`); };
 
@@ -236,7 +238,7 @@ export function available() {
   if (failed && Math.abs(Date.now() - failed.at) < 60_000) return false;
   let own = null;
   try {
-    if (missing.get(OWN) || !has.get('ml_runs', 'starts')) {
+    if (missing.get(OWN) || LATER.some((column) => !has.get('ml_runs', column))) {
       if (!mayAddTables()) return false;
       db.transaction(() => {
         db.exec(SCHEMA);
