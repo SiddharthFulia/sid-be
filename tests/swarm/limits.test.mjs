@@ -74,6 +74,13 @@ test('a free place goes to whoever has the fewest at work, then to who waits lon
   for (const id of [...a, b, chat.run.runId, behind]) runs.finishRun(id, { status: 'done', content: 'ok' });
 });
 
+test('a run is taken at once, also when the clock of whoever wrote it is a little ahead', () => {
+  const id = start(), ahead = (ms) => db.prepare('UPDATE swarm_runs SET publishedAt = ? WHERE runId = ?').run(Date.now() + ms, id), take = () => runs.claimRun('run_whatever', { any: true })?.runId;
+  ahead(5_000); assert.equal(take(), undefined, 'this one really waits');
+  ahead(50); assert.equal(take(), id);
+  runs.finishRun(id, { status: 'done', content: 'ok' });
+});
+
 test('old traces go away, all of them; documents of real people stay', async () => {
   const ids = Array.from({ length: 700 }, (_, i) => { const id = start('x', i % 5 ? { workspaceId: String(i % 5).repeat(40), ipHash: 'ip' } : who); runs.finishRun(id, { status: 'done', content: 'ok' }); return id; });
   const month = Date.now() - 31 * 86_400_000;

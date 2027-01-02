@@ -193,6 +193,9 @@ export const createRun = (args) => createTx.immediate(args);
 
 // Who gets a free place: whoever has the fewest answers in the making, and then who waits longest. Of one chat only
 // the run whose turn it is stands here, and one whose runner is gone stands here again.
+// The time in the row was written by another process, whose clock can be a few ms ahead of this one. Without the slack a new
+// run isn't there yet for the message about it, and waits a minute and a half for the next one.
+const CLOCKS_MS = 250;
 const nextStmt = db.prepare(`
   SELECT runId FROM swarm_runs r WHERE (status = 'queued' AND published = 1 AND publishedAt <= @now) OR (status = 'running' AND heartbeatAt < @dead)
    ORDER BY (SELECT count(*) FROM swarm_runs w WHERE w.status = 'running' AND w.heartbeatAt >= @dead AND w.ipHash = r.ipHash), createdAt LIMIT 1`);
@@ -210,7 +213,7 @@ const claimTx = db.transaction((asked, { redelivered, any }) => {
     if (redelivered) return { waitMs: RUN.aliveMs - age + 500 };
     if (!any) return null;
   }
-  const row = any ? getRunRow(nextStmt.get({ now, dead: now - RUN.aliveMs })?.runId) : named;
+  const row = any ? getRunRow(nextStmt.get({ now: now + CLOCKS_MS, dead: now - RUN.aliveMs })?.runId) : named;
   if (!row || !['queued', 'running'].includes(row.status) || !row.published) return null;
   const { runId } = row;
   if (row.attempt - row.given >= RUN.maxAttempts) return { ...row, exhausted: true };
