@@ -80,7 +80,7 @@ lying_scripts() {   # extended pattern, extended pattern for the name of a setti
   local found='' d
   local -a at=() all=() names=()
   LIES=''
-  for d in "$R/opt" "$R/srv" "$R/usr/local/bin"; do if [[ -d $d ]]; then at+=("$d"); fi; done
+  for d in "$R/opt" "$R/srv" "$R/data" "$R/app" "$R/usr/local/bin"; do if [[ -d $d ]]; then at+=("$d"); fi; done
   with_rights 20
   while IFS= read -r -d '' d; do if [[ ${d##*/} == .env* ]]; then names+=("$d"); else all+=("$d"); fi; done < <("${HOW[@]}" find "$HOME" "${at[@]}" -maxdepth 4 \( -path "$APP" -o -path "$TRASH" -o -path "$HOME/.nvm" -o -path "$HOME/.cache" -o -path "$HOME/.pm2" -o -name node_modules -o -name .git -o -name venv \) -prune -o \
     -type f -size -1000k \( \( \( -name '*.sh' -o -name '*.py' -o -name '*.js' -o -name '*.mjs' -o -name .bashrc -o -name .bash_aliases -o -name .profile -o -name .zshrc -o -name '*compose*.y*ml' -o -name 'Dockerfile*' -o -path '*/bin/*' ! -name ollama \) ! -name "${3-}" \) -o -name '.env*' \) -print0 2>/dev/null </dev/null || true)
@@ -88,12 +88,14 @@ lying_scripts() {   # extended pattern, extended pattern for the name of a setti
   if [[ -z $found ]] && (( ${#names[@]} )); then found=$("${HOW[@]}" grep -IliE -e "^[[:space:]]*(export[[:space:]]+)?[A-Z0-9_]*($2)[A-Z0-9_]*[[:space:]]*=" -- "${names[@]}" 2>/dev/null </dev/null) || true; fi
   [[ -n $found ]] || return 1
   found=${found%%$'\n'*}
-  case ${found#"$R"} in /opt/*) LIES='in /opt' ;; /srv/*) LIES='in /srv' ;; /usr/local/bin/*) LIES='in /usr/local/bin' ;; *) LIES='in the home folder' ;; esac
+  LIES='in the home folder'
+  for d in "${at[@]}"; do if [[ $found == "$d"/* ]]; then LIES="in ${d#"$R"}"; fi; done
 }
 # Too much lies in these to belong to one program.
 wide() {
   case ${1#"$R"} in
-    /usr/local/*/?*|/var/www/?*|/home/*/?*) ;;
+    /var/backups/*|/var/cache/*|/var/crash/*|/var/lock/*|/var/log/*|/var/mail/*|/var/run/*|/var/snap/*|/var/spool/*|/var/tmp/*) return 0 ;;
+    /usr/local/*/?*|/var/*/?*|/home/*/?*) ;;
     ''|/|/home|/home/*|/opt|/srv|/root|/data|/mnt|/media|/var|/var/*|/etc|/etc/*|/tmp|/tmp/*|/usr|/usr/*|/bin|/sbin|/lib|/lib/*|/lib64|/boot|/boot/*|/run|/run/*|/proc|/proc/*|/sys|/sys/*|/dev|/dev/*|/snap|/snap/*) return 0 ;;
   esac
   case $1/ in "$APP"/*|"$HOME"/.nvm/*|"$HOME"/.pm2/*|"$HOME"/.npm/*|"$HOME"/.cache/*|"$HOME"/.ollama/*) return 0 ;; esac
@@ -102,8 +104,10 @@ wide() {
 # What a service or cron starts may read a file beside it. Does one in those folders say this? WHO starts it
 # then. `settings` has been asked before. Cut off or unreadable counts as yes, and WHY says so.
 folders_say() {   # extended pattern, extended pattern for the name of a setting
-  local i d f rc line="^[[:space:]]*(export[[:space:]]+)?[A-Z0-9_]*($2)[A-Z0-9_]*[[:space:]]*="
+  local i d f rc ALSO line="^[[:space:]]*(export[[:space:]]+)?[A-Z0-9_]*($2)[A-Z0-9_]*[[:space:]]*="
   local -A had=()
+  for i in "${LOST[@]}"; do if author "$i"; then DOUBT="Nothing was found that uses it, but $WHO names a path that is only put together when it starts."; fi; done
+  for i in "${SHUT[@]}"; do if author "$i"; then DOUBT="Nothing was found that uses it, but $WHO starts something in a folder that only the administrator may open."; fi; done
   for i in "${ENVS[@]}"; do
     f=${i%%$'\036'*}
     author "${i#*$'\036'}" || continue
@@ -115,12 +119,15 @@ folders_say() {   # extended pattern, extended pattern for the name of a setting
     d=${i%%$'\036'*}
     if [[ ! -d $d ]]; then d=${d%/*}; fi
     if wide "$d" || [[ -n ${had["$d"]-} || $d == "$R/usr/local/lib/ollama"* ]] || ! author "${i#*$'\036'}"; then continue; fi
-    had["$d"]=yes
+    had["$d"]=yes ALSO=''
     if (( ${#had[@]} > 60 )); then WHY=$UNSEEN; return 0; fi
+    # There every package keeps what it saves, and that can be large. Of a unit that was written here it is looked at.
+    if [[ $d == "$R"/var/lib/* ]]; then here "${i#*$'\036'}" || continue; ALSO='2 124 137'; fi
     with_rights 20; rc=0
     "${HOW[@]}" grep -rqIiE --exclude-dir={node_modules,venv,.venv,env,site-packages,__pycache__,.git} --exclude='*.md' --exclude='*.log' --exclude='.env*' -e "$1" -- "$d" 2>/dev/null </dev/null || rc=$?
     if (( rc == 0 )); then return 0; fi
-    if (( rc > 1 )); then WHY=$UNSEEN; return 0; fi
+    if (( rc > 1 )) && [[ -n $ALSO ]]; then DOUBT="Nothing was found that uses it, but the folder of $WHO could not be looked through."
+    elif (( rc > 1 )); then WHY=$UNSEEN; return 0; fi
     for f in "$d"/.env*; do
       [[ -f $f ]] || continue
       if "${HOW[@]}" grep -qiE -e "$line" -- "$f" 2>/dev/null </dev/null; then return 0; fi
@@ -179,6 +186,21 @@ pm2_says() {   # extended pattern, extended pattern for the name of a setting
     done
   done
   return 1
+}
+# A program that is no text may have it built in. That is a sign and no proof. After `settings` and `pm2_others`.
+built_in() {   # extended pattern
+  local i f rc=0
+  local -a at=()
+  for i in "${STARTS[@]}" "${OTHERS[@]}"; do
+    f=${i%%$'\036'*}; f=$R${f#"$R"} i=${i#*$'\036'}
+    case ${f#"$R"} in /bin/*|/sbin/*|/lib/*|/usr/bin/*|/usr/sbin/*|/usr/lib/*|/etc/*|/usr/local/bin/ollama|/usr/local/lib/ollama/*) continue ;; esac
+    if [[ $f == "$APP"/* ]] || { [[ -f $i ]] && ! author "$i"; }; then continue; fi
+    at+=("$f")
+  done
+  (( ${#at[@]} )) || return 1
+  with_rights 20
+  "${HOW[@]}" grep -qaiE -e "$1" -- "${at[@]}" 2>/dev/null </dev/null || rc=$?
+  (( rc != 1 ))
 }
 # The code of the site and of other programs, or one that has its address among its variables. The
 # second part of `ollama_used`, asked before anything of it goes.
@@ -273,6 +295,7 @@ weigh_ollama() {
   VERDICT=look
   # Anything from here on is a sign, and a sign is no proof.
   if [[ -n $DOUBT ]]; then SAY=$DOUBT; return; fi
+  if built_in 'ollama|[^0-9]11434([^0-9]|$)'; then SAY='Nothing that could be read uses it, but a program that is started here seems to have its name or address built in.'; return; fi
   if [[ $OLLAMA_SAYS == *OLLAMA_MODELS=* ]]; then SAY='No program or service names it, but its models are in another folder. Who reads them was not looked at.'; return; fi
   for f in "$APP"/.env* "$APP"/python/.env*; do
     [[ -f $f ]] || continue
@@ -345,7 +368,7 @@ bytes_of() {   # `1.234GB (50%)` into N
   case $n in k) ;; M) N=$(( N * 1000 )) ;; G) N=$(( N * 1000000 )) ;; T) N=$(( N * 1000000000 )) ;; *) N=$(( N / 1000 )) ;; esac
 }
 look_docker_unused() {
-  local p f used images id name digest sum=0 wanted='' ids
+  local p f n used images id name digest sum=0 wanted='' ids
   DOUBT='' IMAGES=''
   if ! has docker || [[ ! -d $R/var/lib/docker ]]; then WHY='There is no Docker on this server.' BYTES=0; return; fi
   if ! docker_runs; then WHY='Docker is switched off, so nobody can say what it still needs.'; return; fi
@@ -394,18 +417,27 @@ look_docker_unused() {
     WHY=''
     # A service that only says `docker compose up` has the names in a file of its folder.
     if folders_say "$wanted" DOCKER_IMAGE; then if [[ -z $WHY ]]; then by "$WHO"; WHY="$WHO starts one of them now and then, so they stay."; fi; return; fi
-    if [[ $DOUBT == *' not read here.' ]]; then DOUBT='No container uses them, but a service has settings beside it that are not read here.'; fi
+    if [[ $DOUBT == *' not read here.' ]]; then DOUBT='No container uses them, but a service has settings beside it that are not read here.'
+    elif [[ $DOUBT == Nothing* ]]; then DOUBT="No container uses them, but ${DOUBT#*, but }"; fi
     site_says "$wanted" || return 0
     if (( ${#FOUND[@]} )); then by sid-be; WHY='The code of the site names one of them, so they stay.'; return; fi
     IMAGES=$wanted
   fi
   if [[ -z $DOUBT ]] && in_docker 30 image ls -q --no-trunc && [[ -n $OUT ]]; then
     mapfile -t ids < <(sort -u <<<"$OUT")
-    p=0
-    if in_docker 30 image inspect --format '{{.Id}} {{.Metadata.LastTagTime.Unix}}' "${ids[@]}"; then
-      while read -r id digest; do if [[ $'\n'$used$'\n' != *$'\n'"$id"$'\n'* && $digest =~ ^[0-9]{9,11}$ ]] && (( digest > p )); then p=$digest; fi; done <<<"$OUT"
-      if (( EPOCHSECONDS - p < LATELY )); then date_of "$p"; DOUBT="No container uses them, but one came to this server on $J."; fi
-    else DOUBT='No container uses them. Since when they are here could not be told.'; fi
+    # It only knows when one got its name here. Of one that was loaded it says nothing, or it ends with 1. Then
+    # the file it wrote at that time knows.
+    ALSO=1 in_docker 30 image inspect --format '{{.Id}} {{.Metadata.LastTagTime.Unix}}' "${ids[@]}" || true
+    images=$OUT p=0 f=$R/var/lib/docker/image/overlay2/imagedb/content/sha256
+    as "$(who_can)" 10 stat -c '%n %Y' -- "${ids[@]/#sha256:/$f/}" || true
+    images+=$'\n'${OUT//"$f/"/sha256:}$'\n'
+    for id in "${ids[@]}"; do
+      if [[ $'\n'$used$'\n' == *$'\n'"$id"$'\n'* ]]; then continue; fi
+      digest=$images n=0
+      while [[ $digest =~ $'\n'?"$id "([0-9]{9,11})$'\n' ]]; do digest=${digest#*"${BASH_REMATCH[0]}"}; if (( BASH_REMATCH[1] > n )); then n=${BASH_REMATCH[1]}; fi; done
+      if (( n == 0 )); then DOUBT='No container uses them. Since when they are here could not be told.'; elif (( n > p )); then p=$n; fi
+    done
+    if (( EPOCHSECONDS - p < LATELY )); then date_of "$p"; DOUBT="No container uses them, but one came to this server on $J."; fi
   fi
   if [[ -z $DOUBT ]]; then
     in_docker 20 info --format '{{.Driver}}' || true
@@ -804,7 +836,7 @@ clean_crash_dumps() {
 # ── Models ──────────────────────────────────────────────────────
 
 look_old_models() {
-  local d n short p seen
+  local d n short p seen why='The code of the site names them, so they stay.'
   local -a all=()
   MODELS=() NEWEST=0 BYTES=0
   for d in "$HOME/.cache/huggingface/hub"/models--* "$HOME/.cache/torch/hub/checkpoints"/* "$HOME/.cache/torch/sentence_transformers"/*; do if [[ ! -L $d && ( -d $d || -f $d ) ]]; then all+=("$d"); fi; done
@@ -825,14 +857,16 @@ look_old_models() {
       # Somebody has all of them mounted, or is told where they lie.
       if [[ $d == "$p"/* ]]; then seen=yes; fi
     done
+    if [[ -n $seen ]]; then why='Something on this server uses them or names where they lie, so they stay.'; continue; fi
     last_use 20 "$d"
-    if [[ -n $seen || -z $LAST ]] || lately; then continue; fi
+    if [[ -z $LAST ]]; then why='When somebody last read them could not be told.'; continue; fi
+    if lately; then why='Somebody read them in the last 30 days.'; continue; fi
     MODELS+=("$d")
     if ! fine old-models "$d"; then unset 'MODELS[-1]'; continue; fi
     if (( LAST > NEWEST )); then NEWEST=$LAST; fi
   done
   WHY=''
-  if (( ${#MODELS[@]} == 0 )); then WHY='The site names them, or somebody read them in the last 30 days.'; return; fi
+  if (( ${#MODELS[@]} == 0 )); then WHY=$why; return; fi
   size_of me "${MODELS[@]}"
 }
 weigh_old_models() { LAST=$NEWEST; date_of "$LAST"; VERDICT=look SAY="No code of the site names them, and nobody read them since $J."; }
