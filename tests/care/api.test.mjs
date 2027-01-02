@@ -204,6 +204,7 @@ test('restart and deploy, and the version the page shows', async () => {
 });
 
 test('the names in the home folder need the second key, and no job carries them', async () => {
+  if (process.platform === 'win32') b.put('/bin/find', '#!/usr/bin/env bash\nexec /usr/bin/find "${@//%A@/%T@}"\n', { mode: 0o755 });      // there a look changes the time of reading
   const one = b.at(`${b.home}/old things/one`), ago = new Date(Date.now() - 100 * 86_400_000);
   b.put(`${b.home}/old things/one`, 300_000); fs.utimesSync(one, ago, ago);
   assert.deepEqual([(await call('/home')).code, (await call('/home', { key: 'no' })).code], ['CARE_KEY', 'CARE_KEY']);
