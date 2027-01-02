@@ -217,6 +217,7 @@ test('the names in the home folder need the second key, and no job carries them'
   fs.writeFileSync(one, 'somebody has written something new');
   const no = await ended({ kind: 'trash', ids: [thing.key], ...on(list) });
   assert.deepEqual([no.end, no.code, no.used, no.say], ['failed', 'REFUSED', true, 'It was used after this page has shown it, so it stays. Look at it again, then you can press again.']);
+  assert.deepEqual((await call('/jobs')).data.jobs.filter((j) => 'used' in j).map((j) => [j.kind, j.code, j.used]), [['trash', 'REFUSED', true]]);      // the list of the last jobs says it too
   assert.equal((await ended({ kind: 'trash', ids: [thing.key], ...on(await look()) })).end, 'done');
   const [lying] = (await look()).trash;
   assert.deepEqual([lying.name, b.there(`${b.home}/old things`)], ['old things', false]);

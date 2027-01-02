@@ -3,7 +3,7 @@
 //
 //   first line    { at, step: 'start', say, kind, ids, by: 'script' | 'api' }
 //   others        { at, step, say, bytes?, ok?, died?, … }      died: the words for a job that breaks off after this line
-//   last line     { at, end: 'done' | 'failed', freedBytes, code, say }
+//   last line     { at, end: 'done' | 'failed', freedBytes, code, say, used? }      used: nothing went, or not all, because it is in use
 //
 // After a restart the lines { step: 'affected' | 'item' | 'settled' } come from the programs themselves
 // (services/care/restart.js). From the line 'after' on the job has let go of the lock and only waits
@@ -68,7 +68,7 @@ export async function look(id) {
 const shown = (id, lines, last) => {
   const { ids = [], do: verb, mode, kind = kindOf(id) } = lines[0] ?? {};
   const said = last ?? lines.findLast((l) => l.say);
-  return { id, kind, ids, ...(verb && { do: verb }), ...(mode && { mode }), startedAt: lines[0]?.at ?? timeOf(id), endedAt: last?.at ?? null, end: last?.end ?? null, freedBytes: last?.freedBytes ?? null, code: last?.code ?? null, say: said?.say ?? '' };
+  return { id, kind, ids, ...(verb && { do: verb }), ...(mode && { mode }), startedAt: lines[0]?.at ?? timeOf(id), endedAt: last?.at ?? null, end: last?.end ?? null, freedBytes: last?.freedBytes ?? null, code: last?.code ?? null, say: said?.say ?? '', ...(last?.used && { used: true }) };
 };
 export async function jobOf(id) {
   const { lines, last } = await look(id);
