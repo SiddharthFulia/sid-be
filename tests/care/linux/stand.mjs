@@ -91,8 +91,10 @@ export async function ready() {
   return now.data;
 }
 
-/** Starts a job. What comes back is the answer, whatever it says. */
-export const press = (kind, ids = [], more = {}) => ask('POST', '/admin/care/jobs', { body: { kind, ids, ...more }, ms: 60_000 });
+/** What the page has on show of these, as it sends it with a press. Nothing of it is kept on the server. */
+export const shownOf = (items, lookedAt) => ({ lookedAt, shown: Object.fromEntries(items.map((i) => [i.id ?? i.key, { verdict: i.advice?.verdict ?? null, lastUsedAt: i.advice?.lastUsedAt ?? null }])) });
+/** Starts a job. What comes back is the answer, whatever it says. Without `lookedAt` it is a page that has just looked: what was planted this very second was on show. */
+export const press = (kind, ids = [], more = {}) => ask('POST', '/admin/care/jobs', { body: { kind, ids, ...(['clean', 'trash', 'empty-trash'].includes(kind) ? { lookedAt: new Date(Date.now() + 2000).toISOString() } : {}), ...more }, ms: 60_000 });
 
 /**
  * Reads the lines of a job until its end. When the line breaks it asks again after the last number,
@@ -131,10 +133,10 @@ export async function follow(id, { ms = 600_000, cut = 0 } = {}) {
 }
 
 /** One press and what came of it, with the lines printed. `wants`: 'done', 'failed', or null when both are fine. */
-export async function job(kind, ids = [], { wants = 'done', again, ms, cut } = {}) {
+export async function job(kind, ids = [], { wants = 'done', again, ms, cut, on = {} } = {}) {
   await ready();
   const name = `${kind} ${Array.isArray(ids) ? ids.join(' ') : JSON.stringify(ids)}`.trim().slice(0, 80);
-  const from = Date.now(), r = await press(kind, ids, again ? { again: true } : {});
+  const from = Date.now(), r = await press(kind, ids, { ...on, ...(again ? { again: true } : {}) });
   if (r.status !== 202) { if (wants) check(false, `${name}: starts`, `${r.status} ${short(r.text)}`); return { status: r.status, answer: r, end: null, lines: [], words: '', took: 0 }; }
   const id = r.data.job?.id, all = await follow(id, { ms, cut });
   for (const l of all.lines) console.log(`             · ${short(l.say ?? JSON.stringify(l), 220)}${l.bytes ? ` [${l.bytes}]` : ''}${l.ok === false ? ' [not ok]' : ''}`);

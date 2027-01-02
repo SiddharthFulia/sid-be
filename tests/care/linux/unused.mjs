@@ -3,12 +3,14 @@
 // woken, and a job whose line broke goes on and is seen from elsewhere.
 
 import { fileURLToPath } from 'node:url';
-import { API, H, ask, check, counts, follow, job, look, noSecrets, onlyThis, picture, pids, press, ready, root, run, savedIsWhole, say, sleep, there, unproved, user } from './stand.mjs';
+import { API, H, ask, check, counts, follow, job, look, noSecrets, onlyThis, picture, pids, press, ready, root, run, savedIsWhole, say, shownOf, sleep, there, unproved, user } from './stand.mjs';
 
 const PLANT = fileURLToPath(new URL('./unused.sh', import.meta.url)), NODE = `${H}/.nvm/versions/node`, HUB = `${H}/.cache/huggingface/hub`;
 const FINE = ['pip-cache', 'npm-cache', 'apt-cache', 'journal', 'old-logs', 'site-logs', 'join-uploads', 'old-snaps'];
 let packages = false, docker = false, now;
 const item = (id) => now.items.find((i) => i.id === id);
+/** What the page shows right now. */
+const shown = () => shownOf(now.items, now.advice.lookedAt ?? now.at);
 /** Asks as the page does, until a look that began later than `after` has ended. */
 async function looked(after = 0) {
   await ready();
@@ -81,26 +83,38 @@ print(r.returncode, len(r.stdout), 'bytes,', round(time.time() - t, 1), 's,', ro
   }],
   ['Somebody begins to use it meanwhile', async () => {
     root("mkdir -p /etc/nginx/sites-enabled; printf 'location /ai/ { proxy_pass http://127.0.0.1:11434/; }\\n' > /etc/nginx/sites-enabled/ai");
-    const before = picture(), r = await job('clean', ['ollama'], { wants: 'failed' });
+    const before = picture(); aged();
+    const r = await job('clean', ['ollama'], { wants: 'failed', on: shown() });
     check(r.code === 'NOT_DONE' && r.last.used === true, 'nothing goes, and it says that this is why', r.last);
     onlyThis('in use', before, picture(), { may: [/^\/etc\/systemd\/system\/default\.target\.wants/] });
     check(root('systemctl is-active ollama; systemctl is-enabled ollama').out.trim() === 'active\nenabled', 'its service runs as before');
     root('rm /etc/nginx/sites-enabled/ai'); aged();
   }],
-  ['Somebody used it once meanwhile', async () => {
-    await looked(Date.now()); check(item('ollama').advice?.verdict === 'remove', 'it is recommended', item('ollama'));
-    root('cat /usr/share/ollama/.ollama/models/blobs/* > /dev/null');
-    const r = await job('clean', ['ollama'], { wants: 'failed' });
-    check(r.last.used === true && /something used it on/.test(r.words) && there('/usr/local/bin/ollama'), 'who pressed for a thing nobody uses does not lose one that somebody has used', r.words);
-    aged();
+  ['Somebody used it after the page has shown it', async () => {
+    const read = (id) => root(`cat ${id === 'ollama' ? '/usr/share/ollama/.ollama/models/blobs/*' : id === 'old-node' ? `${NODE}/v18.19.0/bin/node` : `$(ls -d ${H}/.cache/pip/http/* | head -1)`} > /dev/null`);
+    // Recommended, for the owner alone, and what can go at any time: the rule is the same.
+    for (const [what, lies] of [['recommended', false], ['for the owner alone', true]]) {
+      if (lies) { root(`mkdir -p ${H}/tools && printf 'ollama run x\\nnvm use 18\\n' > ${H}/tools/ask.sh && chown -R ubuntu:ubuntu ${H}/tools`); await ready(); }
+      for (const id of ['ollama', 'old-node']) {
+        aged(); await job('clean', ['join-uploads']); await looked(Date.now() - 1000);
+        check(item(id).advice?.verdict === (lies ? 'look' : 'remove'), `${id}: ${what}`, item(id).advice);
+        const on = shown(); read(id);
+        const r = await job('clean', [id, 'old-logs'], { wants: 'failed', on });
+        check(r.last.used === true && r.freed === 0 && /It was used after this page has shown it/.test(r.words) && !r.lines.some((l) => l.step === 'old-logs') && there('/usr/local/bin/ollama') && there(`${NODE}/v18.19.0/bin/node`), `${id}: used since, so nothing of the order goes`, r.lines);
+      }
+    }
+    // The server remembers nothing of what it has shown, so a restart changes nothing of that.
+    const on = shown(); read('ollama'); await job('restart', ['sid-be']);
+    const r = await job('clean', ['ollama'], { wants: 'failed', on }); check(r.last.used === true && there('/usr/local/bin/ollama'), 'also after the server has started anew', r.last);
+    root(`rm -r ${H}/tools`); aged();
   }],
   ['All that is recommended, with one press', async () => {
-    aged(); await job('clean', ['join-uploads']); await looked();
-    const { ids } = now.advice, before = picture(), ran = services(), site = pids(); say(now.advice); aged();
+    const before = picture(); aged(); await job('clean', ['join-uploads']); await looked(Date.now() - 1000);      // the picture first: it reads the files of the home folder
+    const { ids } = now.advice, ran = services(), site = pids(); say(now.advice);
     check(['ollama', 'old-node', 'crash-dumps'].every((id) => ids.includes(id)), 'the large ones are among them', ids);
     const gone = [/^\/usr\/local\/bin\/ollama$/, /^\/usr\/(local\/lib|share)\/ollama(\/|$)/, new RegExp(`^${H}/\\.ollama(/|$)`), /^\/etc\/systemd\/system\/(ollama\.service(\.d)?|default\.target\.wants\/ollama\.service)(\/|$)/, new RegExp(`^${NODE}/v18\\.19\\.0(/|$)`), /^\/var\/crash\/_usr_bin_made-up\.1000\.crash$/, new RegExp(`^${H}/core\\.4242$`)];
     check(gone.every((rx) => counts(before, rx)), 'there is something of every kind', gone.map((rx) => counts(before, rx)));
-    const r = await job('clean', ids, { cut: 2 }), after = picture();
+    const r = await job('clean', ids, { cut: 2, on: shown() }), after = picture();
     const may = [/^\/var\/(cache|log|crash)(\/|$)/, /^\/var\/lib\/(dpkg|apt|snapd|needrestart|ucf|combine)(\/|$)/, /^\/var\/snap(\/|$)/, /^\/var\/mail\/ollama$/, /^\/etc\/(passwd|shadow|group|gshadow|subuid|subgid)-?$/, /^\/etc\/(\.pwd\.lock|ld\.so\.cache)$/, /^\/etc\/systemd\/system\//, new RegExp(`^${H}/(\\.cache/pip|\\.npm|\\.nvm/\\.cache)(/|$)`), new RegExp(`^${H}/sid-be/data/combine-uploads/`)];
     if (ids.includes('old-packages')) may.push(/^\/(usr|boot|lib|etc\/(kernel|modprobe\.d|initramfs-tools|alternatives))\//);      // what apt takes away is looked at below
     const { left } = onlyThis('all at once', before, after, { goes: gone, may }); check(!left.length, 'all of it is gone', left.slice(0, 9));
@@ -114,7 +128,7 @@ print(r.returncode, len(r.stdout), 'bytes,', round(time.time() - t, 1), 's,', ro
   ['Packages', async () => {
     if (!packages) return;
     const ran = services(), site = pids(), kernel = `/boot/vmlinuz-${root('uname -r').out.trim()}`, had = there(kernel);
-    for (let i = 0; i < 3 && there('/usr/bin/cmatrix'); i += 1) { await looked(); say(item('old-packages')); await job('clean', ['old-packages']); }      // kernels go first, and by themselves
+    for (let i = 0; i < 3 && there('/usr/bin/cmatrix'); i += 1) { await looked(); say(item('old-packages')); await job('clean', ['old-packages'], { on: shown() }); }      // kernels go first, and by themselves
     say('packages that went:', root("awk '$3 == \"remove\" { print $4 }' /var/log/dpkg.log | sort -u | tr '\\n' ' '").out);
     check(!there('/usr/bin/cmatrix') && there('/usr/games/cowsay'), 'the one nobody needs went, the one cron calls stays'); check(there(kernel) === had, 'the kernel that runs stays');
     check(root('dpkg --audit').out.trim() === '' && root('apt-get check').code === 0, 'the package system is whole');
@@ -129,10 +143,10 @@ print(r.returncode, len(r.stdout), 'bytes,', round(time.time() - t, 1), 's,', ro
     const lost = runs.filter((l) => !now2.has(l) && !/^(snap|apt|packagekit|polkit|man-db|dpkg)/.test(l)); check(!lost.length, 'every service that ran runs on, with the same process', lost);
   }],
   ['What only the owner can tell', async () => {
-    aged(); await job('clean', ['old-models']);
+    aged(); await job('clean', ['join-uploads']); await looked(Date.now() - 1000); await job('clean', ['old-models'], { on: shown() });
     check(!there(`${HUB}/models--org--forgotten-model`) && there(`${HUB}/models--org--read-today/blobs/one`), 'the forgotten model went, the one that was read stays');
     if (!docker) return;
-    say(images()); await job('clean', ['docker-unused']); const left = images(); say(left);
+    say(images()); await looked(Date.now() - 1000); await job('clean', ['docker-unused'], { on: shown() }); const left = images(); say(left);
     check(left.includes('busybox') && !left.includes('hello-world'), 'the image without a container went, the other one stays', left);
     check(root('docker ps -a --format "{{.Names}}"; docker run --rm -v precious:/v busybox:1.36 cat /v/keep').out.trim() === 'stopped\nsaved', 'the stopped container and the volume are as they were');
   }],
