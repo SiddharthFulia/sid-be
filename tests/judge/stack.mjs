@@ -33,6 +33,7 @@ export async function startStack({ env: more = {}, judge = true, broker = true }
     // Windows gives a process that steps back nothing at all while the computer is full.
     ...(process.platform === 'win32' && { JUDGE_NICE: '0' }), ...more,
   };
+  stack.env = env;
   const start = (file, extra = {}) => {
     const child = spawn(process.execPath, ['--import', preload, path.join(root, file)], { cwd, env: { ...env, ...extra }, stdio: ['ignore', 'pipe', 'pipe', 'ipc'], windowsHide: true });
     child.log = '';

@@ -22,7 +22,10 @@ export const LANGUAGES = [
   { id: 'cpp', name: 'C++', file: 'main.cpp', standard: 'gcc15-23', versions: [{ id: 'gcc15-23', name: 'GCC 15', standard: 'C++23' }] },
 ];
 const RUN = { js: (f, mb) => [process.execPath, [`--max-old-space-size=${mb}`, '--stack-size=900', f]], python: (f) => [PYTHON, ['-B', f]] };
-const CHECK = { js: (f) => [process.execPath, ['--check', f]], python: (f) => [PYTHON, ['-B', '-c', 'import sys; compile(open(sys.argv[1], encoding="utf8").read(), "main.py", "exec")', f]] };
+const CHECK = { js: (f) => [process.execPath, ['--check', f]], python: (f) => [PYTHON, ['-B', '-c', 'import sys, traceback\ntry: compile(open(sys.argv[1], encoding="utf8").read(), "main.py", "exec")\nexcept (SyntaxError, ValueError) as e: traceback.print_exception(type(e), e, None); sys.exit(1)', f]] };
+/** As the real room gives it: without its own folder, and a line ends with one sign, also on Windows. */
+const asInside = (text, dir) => text.replaceAll(dir + path.sep, '').replaceAll('\r', '');
+const WINDOWS = process.platform === 'win32', unix = (d) => (WINDOWS ? Buffer.from(d.toString('latin1').replaceAll('\r\n', '\n'), 'latin1') : d);
 
 const trouble = () => { try { return JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'trouble.json'), 'utf8')); } catch { return {}; } };
 export const state = () => (trouble().state ? { ok: false, why: 'The place where programs run is not ready.', languages: {}, startMs: {} } : { ok: true, why: null, languages: { js: ['24', '22'], python: ['3.14'], cpp: [] }, startMs: {} });
@@ -97,7 +100,7 @@ async function opened({ lang, files, built, signal }) {
       const late = setTimeout(() => { end = 'time'; child.kill('SIGKILL'); }, timeMs);
       child.stderr.on('data', (d) => { text += d; });
       child.on('error', () => { end = 'broken'; });
-      child.on('close', (code) => { clearTimeout(late); done({ ok: end === 'exit' && code === 0, ms: ms(from), cpuMs: ms(from), memory: 0, text: text.replaceAll(dir + path.sep, ''), end }); });
+      child.on('close', (code) => { clearTimeout(late); done({ ok: end === 'exit' && code === 0, ms: ms(from), cpuMs: ms(from), memory: 0, text: asInside(text, dir), end }); });
     }),
     start({ memory, outputBytes, cpuMs, wallMs, onOut }) {
       const [cmd, args] = RUN[lang](main, memory), child = spawn(cmd, args, { cwd: dir, env: inside(), stdio: 'pipe', windowsHide: true });
@@ -107,15 +110,15 @@ async function opened({ lang, files, built, signal }) {
       // Without a kernel that counts, the time of the clock stands for that of the processor. A busy PC gets some patience.
       fence(Math.min(cpuMs + PATIENCE, wallMs));
       child.stdin.on('error', () => {});
-      child.stdout.on('data', (d) => { size += d.length; if (size > most) { kill('output'); return; } onOut(d); });
-      child.stderr.on('data', (d) => { stderr = (stderr + d).slice(-16384); });
+      child.stdout.on('data', (d) => { size += d.length; if (size > most) { kill('output'); return; } onOut(unix(d)); });
+      child.stderr.on('data', (d) => { stderr = (stderr + d).slice(0, 16384); });
       if (trouble().dies) setTimeout(() => kill('broken'), 20);
       const done = new Promise((ok) => {
         child.on('error', () => { end = 'broken'; });
         child.on('close', (code, signal) => {
           clearTimeout(clock);
           const full = /JavaScript heap out of memory|^MemoryError/m.test(stderr);
-          ok({ end: end ?? (full ? 'memory' : signal ? 'signal' : 'exit'), code, signal, cpuMs: ms(from), wallMs: ms(from), memory: 1, stderr, totalCpuMs: ms(begun) });
+          ok({ end: end ?? (full ? 'memory' : signal ? 'signal' : 'exit'), code, signal, cpuMs: ms(from), wallMs: ms(from), memory: 1, stderr: asInside(stderr, dir), totalCpuMs: ms(begun) });
         });
       });
       now = {
