@@ -81,6 +81,7 @@ const CASES = [
   ['when somebody last read a model of the site does not count', 'unused', (s) => s.replace(/^lately\(\) \{.*$/m, 'lately() { return 1; }'), 'care-unused.sh', 'nobody read for 30 days'],
   ['when somebody last used a version of Node does not count', 'unused', (s) => s.replace('elif lately; then date_of "$LAST"; VERDICT=look SAY="Nothing that runs', 'elif false; then date_of "$LAST"; VERDICT=look SAY="Nothing that runs'), 'care-unused.sh', 'used one of them a few days ago'],
   ['when somebody last used a package is not said', 'unused', (s) => s.replace('if lately; then date_of "$LAST"; SAY="Ubuntu', 'if false; then date_of "$LAST"; SAY="Ubuntu'), 'care-unused.sh', 'used one of them a few days ago'],
+  ['a container that ran and left nothing behind does not count for the images', 'unused', (s) => s.replace('if (( OUT > RECENT )); then RECENT=$OUT; fi', ':'), 'care-unused.sh', 'a container ran with one and left nothing behind'],
   ['a version of Node that PM2 has saved may go', 'unused', (s) => s.replace('node_used "${i##*/}" PM2;', ':;').replace('PM2) node_used "$d" PM2 ;;', 'PM2) ;;'), 'care-unused.sh', 'because of the saved list'],
   ['the kernel that runs may go', 'unused', (s) => s.replace("kernel=$(uname -r) || return 0", "kernel=''"), 'care-unused.sh', 'old kernels go first'],
   ['a program that runs may lose its package', 'unused', (s) => s.replace('stays "${of["$f"]}"; by_whose', ':'), 'care-unused.sh', 'packages: one stays'],

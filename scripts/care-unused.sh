@@ -456,7 +456,15 @@ look_docker_unused() {
   fi
 }
 weigh_docker_unused() {
+  local row made=''
   RECENT=$NEWEST                                               # an image that came later was not on the page
+  if [[ -n $SINCE ]]; then
+    # A container that was started with --rm is gone when it ends. What it leaves is the time of the folder they all lie in.
+    if in_docker 20 info --format '{{.DockerRootDir}}'; then while read -r row; do if [[ $row == /* ]]; then made=$R$row/containers; fi; done <<<"$OUT"; fi
+    if [[ -n $made ]] && as "$(who_can)" 10 stat -c %Y -- "$made" && [[ $OUT =~ ^[1-9][0-9]*$ ]]; then
+      if (( OUT > RECENT )); then RECENT=$OUT; fi
+    else UNTOLD=always; fi
+  fi
   VERDICT=remove SAY='No container uses them, not even a stopped one. Docker loads an image again when it is needed.'
   if [[ -n $DOUBT ]]; then VERDICT=look SAY=$DOUBT
   elif [[ -n $IMAGES ]] && lying_scripts "$IMAGES" DOCKER_IMAGE; then VERDICT=look SAY="No container uses them, but a script or a file of settings $LIES names one of them."; fi
