@@ -283,7 +283,7 @@ test('Ollama stays: whatever sign stands before the path in a service', () => {
   const b = furnish(), SCRIPT = 'chat starts a script that names it, so it stays.', DOTENV = 'chat has settings in a file called .env, which is not read here, so it stays.';
   b.put('/opt/chat/.env', 'LLM_URL=http://localhost:11434\n');
   for (const p of ['/opt/chat/conf', '/opt/chat/ask']) b.put(p, 'curl -s http://localhost:11434/\n');
-  b.put('/opt/chat/other', 'true\n');
+  b.put('/opt/alone/other', 'true\n');      // what lies beside a script counts too
   const why = (line) => { b.put('/etc/systemd/system/chat.service', `[Service]\n${line}\nExecStart=/usr/bin/chat\n`); return b.item('ollama').why; };
   for (const sign of ['', '-', '"-']) {
     const end = sign.startsWith('"') ? '"' : '';
@@ -293,7 +293,7 @@ test('Ollama stays: whatever sign stands before the path in a service', () => {
   for (const sign of ['-', '@', '+', '!', '!!', ':', '-+', '@-:']) assert.equal(why(`ExecStartPre=${sign}/opt/chat/ask now`), SCRIPT, sign);
   assert.equal(why('WorkingDirectory=-/opt/chat\nExecStartPre=/bin/sh ./ask'), SCRIPT);
   for (const line of ['-/opt/chat/con*', '"-/opt/chat/con*"  ']) assert.equal(why(`EnvironmentFile=${line}`), SCRIPT, line);
-  assert.equal(why('EnvironmentFile=-/opt/chat/nothing*\nExecStartPre=-/opt/chat/other'), null);
+  assert.equal(why('EnvironmentFile=-/opt/chat/nothing*\nExecStartPre=-/opt/alone/other'), null);
 });
 
 for (const [what, line, why] of [
