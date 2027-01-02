@@ -31,6 +31,8 @@ const list = (path, ...queries) => () => [one(path), ...queries.map((q) => large
 const send = (...bodies) => () => bodies.map((json, i) => ({ json, ...(i && { size: 'largest' }) }));
 const ids = (kind, n, from) => Array.from({ length: n }, (_, i) => `${kind}-${from + i}`);
 
+const SLUG = 'a-direction-for-each-link-as-many-in-as-out', WATCHER = '0123456789abcdef';
+const tried = (chars) => ({ slug: SLUG, kind: 'submit', lang: 'python', version: '3.12', verdict: 'wrong-answer', passed: 3, total: 10, ms: 20, code: words(chars) });
 const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 const pgn = (chars) => { let s = ''; for (let i = 1; s.length < chars - 40; i += 2) s += `${i}. Nf3 Nf6 ${i + 1}. Ng1 Ng8 `; return `[Event "x"]\n\n${s}*`; };
 const pendulum = { L1: 1, L2: 1, m1: 1, m2: 1, g: 9.81 }, hanging = { t1: 2, t2: 1, w1: 0, w2: 0 };
@@ -323,11 +325,45 @@ export const CALLS = {
   // ── Machine learning ──
   'GET /api/ml/status': plain, 'GET /api/ml/sets': plain, 'GET /api/ml/runs': plain, 'GET /api/ml/models': plain, 'GET /api/ml/datasets': plain, 'GET /api/admin/ml': plain,
   'GET /api/ml/runs/compare': () => [one('/api/ml/runs/compare?ids=none-1,none-2')],
+  'GET /api/admin/ml/live': () => [{ stream: true }], 'GET /api/admin/ml/log': plain,
+  ...Object.fromEntries(['runs', 'datasets', 'models', 'people'].map((n) => [`GET /api/admin/ml/${n}`, list(`/api/admin/ml/${n}`, 'limit=100')])),
+  'POST /api/admin/ml/search': send({ kind: 'runs', q: 'a' }, { kind: 'people', q: 'a', limit: 100 }),
+  'POST /api/admin/ml/delete': send({ kind: 'runs', ids: ids('none', 200, 0) }),
+  'POST /api/admin/ml/places/:where': () => [{ path: '/api/admin/ml/places/server', json: { on: true } }],
+  'POST /api/admin/ml/runs/:id/stop': plain,
+  ...Object.fromEntries(['runs/:id', 'datasets/:id', 'models/:id', 'people/:no'].map((n) => [`DELETE /api/admin/ml/${n}`, plain])),
+
+  // ── Algorithms. Its tables are a file of their own, and tests/algo/strength.test.mjs fills them ──
+  'GET /api/algo/counts': plain, 'GET /api/algo/mine': plain,
+  'PUT /api/algo/stars/:slug': () => [one(`/api/algo/stars/${SLUG}`)], 'DELETE /api/algo/stars/:slug': () => [one(`/api/algo/stars/${SLUG}`)],
+  'PUT /api/algo/mine/solved': send({ solved: [{ slug: SLUG, at: 1_760_000_000_000 }] }, { solved: Array(3000).fill({ slug: SLUG, at: 1_760_000_000_000 }) }),
+  'GET /api/algo/mine/days': list('/api/algo/mine/days', 'weeks=53'),
+  'POST /api/algo/runs': send(tried(500), tried(49_000)),
+  'GET /api/algo/runs': list('/api/algo/runs', 'limit=100'),
+  'GET /api/algo/runs/:id': plain, 'DELETE /api/algo/runs/:id': plain, 'DELETE /api/algo/mine': send({ sure: true }),
+  ...Object.fromEntries(['', '/questions', '/runs'].map((n) => [`GET /api/admin/algo${n}`, plain])),
+  'GET /api/admin/algo/tables': list('/api/admin/algo/tables', 'sizes=yes'),
+  'GET /api/judge/languages': plain,
+
+  // ── Orders and their lines ──
+  'GET /api/orders/:queue/:job/log': () => [one('/api/orders/image/image-16/log')],
+  'POST /api/combine/:id/again': (k) => [one(`/api/combine/${8 + k * 20}/again`)],
+  'GET /api/admin/queues/lines': plain,
+  'GET /api/admin/queues/messages': list('/api/admin/queues/messages', 'q=job', 'queue=video&state=finished', 'q=nothing-like-it'),
+  'GET /api/admin/queues/messages/:id': plain,
+  'POST /api/admin/queues/messages/:id/again': (k) => [one(`/api/admin/queues/messages/${8 + k * 20}/again`)],
+  'POST /api/admin/queues/messages/:id/out': (k) => [one(`/api/admin/queues/messages/${12 + k * 50}/out`)],
+  'GET /api/admin/queues/live': () => [{ stream: true }],
+  'GET /api/admin/care/work': plain, 'GET /api/admin/care/work/live': () => [{ stream: true }], 'GET /api/admin/care/pc': plain,
 
   // ── The PC with the graphics card ──
   'POST /api/gpu-worker/ml-beat': send({ workerId: 'pc', temperature: 50, memoryFree: 9000, memoryTotal: 16000, busy: false, models: [] }),
   'GET /api/gpu-worker/ml-next': () => [one('/api/gpu-worker/ml-next?workerId=pc')],
   'POST /api/gpu-worker/register': send({ workerId: 'pc', role: 'local' }),
+  'POST /api/gpu-worker/claim': (k) => [{ json: { queue: 'mesh', jobId: `mesh-${61 + k * 50}`, worker: WATCHER } }],
+  'POST /api/gpu-worker/give-back': (k) => [{ json: { queue: 'mesh', jobId: `mesh-${61 + k * 50}`, worker: WATCHER, attempt: 1 } }],
+  'POST /api/gpu-worker/state': () => [{ headers: { 'x-watcher': WATCHER }, json: { watcher: true, programs: [], log: [] } }],
+  'POST /api/gpu-worker/logs': () => [{ headers: { 'x-watcher': WATCHER }, json: { watch: null, i: 1, lines: [] } }, { size: 'largest', headers: { 'x-watcher': WATCHER }, json: { watch: null, i: 2, lines: Array.from({ length: 200 }, (_, n) => ({ n, at: 1, program: 'video', level: 'info', text: words(250) })) } }],
   'GET /api/gpu-worker/next-job': () => [one('/api/gpu-worker/next-job?workerId=pc&role=local')],
   'POST /api/gpu-worker/job-progress': send({ jobId: 'job-11', message: 'step 3', step: 3, totalSteps: 20, logLine: words(200) }),
   'POST /api/gpu-worker/job-complete': (k) => [{ json: { jobId: `job-${61 + k * 50}`, videoUrl: 'https://res.cloudinary.com/test/video/upload/a.mp4' } }],
@@ -386,6 +422,15 @@ export const LEFT_OUT = {
   'SOCKET /ws/live-client/:sid': 'the same',
   'SOCKET /ws/live-camera/:sid': 'the same',
   'POST /api/admin/queues/purge': 'there is no message service here',
+  'POST /api/admin/queues/lines/:queue/empty': 'the same',
+  'POST /api/judge/runs': 'the judge is a process of its own and not here. tests/judge has both',
+  'GET /api/judge/runs/:id/events': 'the same',
+  'DELETE /api/judge/runs/:id': 'the same',
+  'GET /api/gpu-worker/orders': 'stays open for 25 seconds',
+  'POST /api/admin/care/pc': 'there is no PC here. tests/pc has one',
+  'GET /api/admin/pc/logs': 'the same',
+  'GET /api/admin/care/judge': 'a script looks for the room of the judge',
+  'POST /api/admin/care/jobs/:id/force': 'there is no restart here that waits',
   'GET /api/admin/care/home': 'a script lists the real home folder of this computer',
   'POST /api/admin/care/jobs': 'a script cleans or restarts this computer',
   'POST /api/admin/keep-alive/trigger': 'there is no message service here',
