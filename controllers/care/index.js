@@ -14,7 +14,7 @@
 //     A failed one has code WALL, MISSING, NO_ROOM, NOT_READY, TOO_LONG or NOT_DONE, and its last words say why
 //   GET  /admin/care/jobs                  the last 50 jobs
 //   POST /admin/care/jobs  { kind, ids, again, mode, lookedAt, shown }    starts one: 202 { job }, or 409 BUSY { job }
-//     lookedAt, shown: for clean, trash and empty-trash, what the owner had on show when he pressed. lookedAt is that of the
+//     lookedAt, shown: for clean, trash and empty-trash, what the owner had on show when they pressed. lookedAt is that of the
 //     `advice` (or `at` before the first look), for what lies in the home folder that of /home. shown is, for each id,
 //     { verdict, lastUsedAt }, null when it had none. If one of them was used since, or the advice is stricter now, nothing
 //     goes, and its line says so with `used`. 400 OLD_LOOK: the order says nothing of what was shown
