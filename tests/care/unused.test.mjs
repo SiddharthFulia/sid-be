@@ -64,16 +64,18 @@ const own = (b, line) => {
 };
 const OLLAMA = {
   'its service was started a few days ago': [(b) => { for (const p of [PLACES[2], PLACES[3]]) read(b, p, 2); }, 'remove', /^No program, service or timer uses it, and nobody has since/, true],
-  'somebody read its models a few days ago': [(b) => read(b, PLACES[0], 3), 'look', /something used it on/, true],
-  'the disk does not keep when a file was read': [(b) => { unused(b, 2); disk(b, 'rw,noatime'); }, 'look', /When somebody last asked it could not be told\.$/, true],
-  'nobody ever loaded a model': [(b) => { disk(b, 'rw,noatime'); fs.rmSync(b.at('/usr/share/ollama/.ollama/models'), { recursive: true }); fs.rmSync(b.at(`${b.home}/.ollama/history`)); }, 'look', /It has no models where they usually are\.$/, true],
+  'somebody read its models a few days ago': [(b) => read(b, PLACES[0], 3), 'look', /^Nothing was found that uses it\. It was last used on \d+ \w+ 20\d\d\. What the server cannot always see: /, true],
+  'somebody read its models 59 days ago': [(b) => read(b, PLACES[0], 59), 'look', /It was last used on/, true],
+  'somebody read its models 61 days ago': [(b) => read(b, PLACES[0], 61), 'remove', /nobody has since \d+ \w+ 20\d\d\.$/, true],
+  'the disk does not keep when a file was read': [(b) => { unused(b, 2); disk(b, 'rw,noatime'); }, 'look', /When it was last used could not be told\. What the server/, true],
+  'nobody ever loaded a model': [(b) => { disk(b, 'rw,noatime'); fs.rmSync(b.at('/usr/share/ollama/.ollama/models'), { recursive: true }); fs.rmSync(b.at(`${b.home}/.ollama/history`)); }, 'look', /It has no models where they usually are\. What the server/, true],
   'its models are in another folder': [(b) => b.put('/etc/systemd/system/ollama.service.d/o.conf', '[Service]\nEnvironment="OLLAMA_MODELS=/data/models"\n'), 'look', /its models are in another folder/, true],
   'a service reads the address from a second file': [(b) => { b.put('/etc/systemd/system/sum.service', '[Service]\nWorkingDirectory=/opt/sum\nExecStart=/usr/bin/python3 /opt/sum/main.py\n'); b.put('/opt/sum/main.py', 'from client import ask\n'); b.put('/opt/sum/client.py', 'URL = "http://127.0.0.1:11434"\n'); }, 'keep', /^sum starts a program that names it/, false, ['sum']],
   'the site has an address of a model, and its code reads it': [(b) => { b.put(`${b.app}/.env`, 'PORT=4001\nMAIL_HOST=x\nLLM_URL=http://127.0.0.1:11434/v1\n'); b.put(`${b.app}/services/llm.js`, 'fetch(process.env.LLM_URL)\n'); }, 'look', /the address of a language model in its settings/, true],
   'the look at what programs have ends well and has not said all': [(b) => b.tool('sudo', `[[ $1 == -n ]] && shift\ncase "$*" in *environ*) exit 0 ;; esac\nexec "$@"`), 'look', /could not be looked at/, false],
   'the look at what programs have was cut off': [(b) => b.tool('sudo', `[[ $1 == -n ]] && shift\ncase "$*" in *environ*) exit 124 ;; esac\nexec "$@"`), 'look', /could not be looked at/, false],
-  'a script in the home folder names it': [(b) => b.put(`${b.home}/bin/ask.sh`, 'ollama run x\n'), 'look', /a script or a file of settings in the home folder names it/, true],
-  'a script in /opt names it': [(b) => b.put('/opt/tools/ask.sh', 'ollama run x\n'), 'look', /a script or a file of settings in \/opt names it\.$/, true],
+  'a script in the home folder names it': [(b) => b.put(`${b.home}/bin/ask.sh`, 'ollama run x\n'), 'look', /a script or a file of settings in the home folder names it\. It was last used on/, true],
+  'a script in /opt names it': [(b) => b.put('/opt/tools/ask.sh', 'ollama run x\n'), 'look', /a script or a file of settings in \/opt names it\. /, true],
   'settings of another project name it': [(b) => b.put(`${b.home}/bot/.env`, 'OLLAMA_URL=x\n'), 'keep', /^A line in a file called \.env in the home folder names it, so it stays\.$/, false, ['a file of settings']],
   'a file of settings of the system names it': [(b) => b.put('/etc/default/bot', 'AI=http://127.0.0.1:11434\n'), 'keep', /^\/etc\/default\/bot names it, so it stays\.$/, false, ['a file of settings']],
   'a service is started with settings nobody reads here': [(b) => { b.put('/etc/systemd/system/bot.service', '[Service]\nEnvironmentFile=/opt/bot/.env\nExecStart=/usr/bin/python3 -m bot\n'); b.put('/opt/bot/.env', 'LLM_URL=x\n'); }, 'look', /^bot has settings in a file called \.env, which is not read here/, false],
@@ -85,10 +87,14 @@ const OLLAMA = {
   'a service begins in /app, and its code is a module there': [(b) => { b.put('/app/bot/__main__.py', CODE); unit(b, 'WorkingDirectory=/app\nExecStart=/usr/bin/python3 -m bot'); }, 'keep', /^bot starts a program that names it/, false, ['bot']],
   'a service begins in /var/lib, and its code is a module there': [(b) => { b.put('/var/lib/bot/bot/__main__.py', CODE); unit(b, 'WorkingDirectory=-/var/lib/bot\nExecStart=/usr/bin/python3 -m bot'); }, 'keep', /^bot starts a program that names it/, false, ['bot']],
   'cron goes to /app and starts a module there': [(b) => { b.put('/app/bot/__main__.py', CODE); b.put('/etc/cron.d/bot', '5 3 1 * * root cd /app && python3 -m bot\n'); }, 'keep', /^A line of cron starts a program that names it/, false, ['cron']],
-  'a program of a service that is no text has its address built in': [(b) => { b.put('/opt/bot/bot', Buffer.concat([Buffer.from('7f454c460201010000000000', 'hex'), Buffer.from('\0http://127.0.0.1:11434/api\0')])); unit(b, 'ExecStart=-/opt/bot/bot'); }, 'look', /seems to have its name or address built in\.$/, true],
+  'a program of a service that is no text has its address built in': [(b) => { b.put('/opt/bot/bot', Buffer.concat([Buffer.from('7f454c460201010000000000', 'hex'), Buffer.from('\0http://127.0.0.1:11434/api\0')])); unit(b, 'ExecStart=-/opt/bot/bot'); }, 'look', /^\/opt\/bot\/bot, which is started here, seems to have its name or address built in\. It was last/, true],
+  'a program of a service has the words for kangaroo and llama side by side, as Node has': [(b) => { b.put('/opt/bot/bot', Buffer.concat([Buffer.from('7f454c460201010000000000', 'hex'), Buffer.from('\0HIPPOPOTAMUSKANGAROOLLAMAPEACOCK\x001143411434\0')])); unit(b, 'ExecStart=-/opt/bot/bot'); }, 'remove', /nobody has since/, true],
+  'a program of a service has its name built in, and it came with a package': [(b) => { b.put('/opt/bot/bot', Buffer.concat([Buffer.from('7f454c460201010000000000', 'hex'), Buffer.from('\0ollama\0')])); b.tool('dpkg', `if [[ $* == '-S -- /opt/bot/bot' ]]; then echo 'bot: /opt/bot/bot'; fi`); unit(b, 'ExecStart=-/opt/bot/bot'); }, 'remove', /nobody has since/, true],
+  'a service names a program that is not there any more': [(b) => unit(b, 'ExecStart=-/opt/bot/gone'), 'remove', /nobody has since/, true],
+  'the look into such programs was cut off': [(b) => { b.put('/opt/bot/bot', Buffer.from('7f454c4602010100000000000068656c6c6f00', 'hex')); unit(b, 'ExecStart=-/opt/bot/bot'); b.put('/bin/grep', '#!/usr/bin/env bash\ncase " $* " in *" -laiZE "*) exit 2 ;; esac\nexec /usr/bin/grep "$@"\n', { mode: 0o755 }); }, 'look', /not every program that is started here could be looked into\./, true],
   'a program of a service that is no text and says nothing of it': [(b) => { b.put('/opt/bot/bot', Buffer.from('7f454c4602010100000000000068656c6c6f00', 'hex')); unit(b, 'ExecStart=-/opt/bot/bot'); }, 'remove', /nobody has since/, true],
-  'a service names a path that is put together when it starts': [(b) => unit(b, 'ExecStart=-/opt/%p/run', 'bot@'), 'look', /^Nothing was found that uses it, but bot@ names a path that is only put together when it starts\.$/, true],
-  'a service names a path by a variable': [(b) => unit(b, 'ExecStart=@${PLACE}/run x'), 'look', /only put together when it starts\.$/, true],
+  'a service names a path that is put together when it starts': [(b) => unit(b, 'ExecStart=-/opt/%p/run', 'bot@'), 'look', /^Nothing was found that uses it, but bot@ names a path that is only put together when it starts\. /, true],
+  'a service names a path by a variable': [(b) => unit(b, 'ExecStart=@${PLACE}/run x'), 'look', /only put together when it starts\. /, true],
   'a service names its own number and the home folder': [(b) => unit(b, 'ExecStart=/usr/bin/true %i $MAINPID ${HOME}/x\nExecStart=%h/x --pid=%t/x'), 'remove', /nobody has since/, true],
   'the code of the site names it': [(b) => b.put(`${b.app}/services/llm.js`, "fetch('http://127.0.0.1:11434/api/generate')\n"), 'keep', /^The code of the site names it/, false, ['sid-be']],
   'a program has its address among its variables': [(b) => b.process(70, ['python3', '/opt/x.py'], { environ: { LLM: 'http://localhost:11434' } }), 'keep', /^python3 has its address in its settings/, false, ['python3']],
@@ -111,7 +117,8 @@ test('Ollama: a line in the settings of the site that no code reads is a sign, a
   assert.equal(of(b, 'ollama').advice.verdict, 'remove');
   b.put(`${b.app}/.env`, 'PORT=4001\nOLLAMA_URL=http://localhost:11434\n');
   const i = of(b, 'ollama');
-  assert.deepEqual([i.can, i.advice.verdict, i.advice.why], [true, 'look', 'No code of the site uses it, but a line in the settings of the site still names it.']);
+  assert.deepEqual([i.can, i.advice.verdict], [true, 'look']);
+  assert.match(i.advice.why, /^No code of the site uses it, but a line in the settings of the site still names it\. It was last used on/);
 });
 
 const bot = (b, text, more = {}) => { b.put(`${b.home}/.pm2/dump.pm2`, JSON.stringify([{ name: 'bot', status: 'stopped', pm_exec_path: '/home/ubuntu/bot/index.js', pm_cwd: '/home/ubuntu/bot', ...more }])); b.put(`${b.home}/bot/index.js`, text); };
@@ -143,28 +150,6 @@ test('Ollama: who comes back for it: of two services with the same script of a s
     const { verdict, usedBy, why } = of(b, 'ollama').advice;
     if (on) assert.deepEqual([verdict, usedBy], ['keep', [on]], why); else assert.notEqual(verdict, 'keep', why);
   }
-});
-test('Ollama: the site itself used it until a version went live: for 8 days only the owner can tell', () => {
-  const b = furnish();
-  const { git } = b.git();
-  const at = (days, words, text) => { b.put(`${b.app}/services/llm.js`, text); git('home/ubuntu/sid-be', `export GIT_AUTHOR_DATE=@${Math.floor(ago(days) / 1000)} GIT_COMMITTER_DATE=@${Math.floor(ago(days) / 1000)}; git add services && git commit -qm ${words}`); };
-  at(20, 'with', "fetch('http://127.0.0.1:11434/api/generate')\n");
-  at(7, 'without', 'nothing any more\n');
-  unused(b, 7.5);
-  const i = of(b, 'ollama');
-  assert.deepEqual([i.advice.verdict, i.can], ['look', true], i.advice.why);
-  assert.match(i.advice.why, /^The site itself used it until \d+ \w+ 20\d\d, since then nobody has\.$/);
-  read(b, PLACES[0], 1);      // read after that: somebody else
-  assert.match(of(b, 'ollama').advice.why, /something used it on/);
-});
-test('Ollama: the site itself used it until nine days ago, and nobody has since', () => {
-  const b = furnish();
-  const { git } = b.git();
-  for (const [days, text] of [[20, "fetch('http://127.0.0.1:11434/api/generate')\n"], [9, 'nothing any more\n']]) { b.put(`${b.app}/services/llm.js`, text); git('home/ubuntu/sid-be', `export GIT_AUTHOR_DATE=@${Math.floor(ago(days) / 1000)} GIT_COMMITTER_DATE=@${Math.floor(ago(days) / 1000)}; git add services && git commit -qm x`); }
-  unused(b, 9.5);
-  const i = of(b, 'ollama');
-  assert.deepEqual([i.advice.verdict, i.can], ['remove', true], i.advice.why);
-  assert.match(i.advice.why, /^The site itself used it until /);
 });
 test('a program that is not of the system is not named, in the short look neither', () => {
   const b = furnish();
