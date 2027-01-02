@@ -10,6 +10,9 @@ process.env.JUDGE_FENCE_MS ??= '300';
 process.env.JUDGE_MAKE_MS ??= '12000';
 process.env.JUDGE_START_MS ??= '12000';
 const { DATA_DIR, PRESS } = await import('../../services/judge/config.js');
+const { answerer, readBack } = await import('../../services/judge/answers.js');
+const { stdinOf } = await import('../../services/judge/shared/code/judged.js');
+const { withoutMarks } = await import('../../services/judge/shared/code/languages.js');
 const { Maker } = await import('../../services/judge/maker.js');
 const { Broken, Refused, Stopped, press } = await import('../../services/judge/press.js');
 const { Built } = await import('../../services/judge/built.js');
@@ -156,6 +159,27 @@ test('what is printed comes with its own test', async () => {
 test('an answer that is too deep to be written down is wrong, not our trouble', async () => {
   const { result } = await go({ kind: 'run', code: code.ABYSS });
   assert.equal(result.verdict, 'wrong', JSON.stringify(result).slice(0, 400));
+});
+
+test('the right answer is worked out from the line the room gets: what was -0 is 0 for both', () => {
+  const int = { type: 'int' }, ours = (js, call) => { const problem = { call, approaches: [{ code: { js } }] }, answer = answerer(problem); return (input, ms) => answer(readBack(problem, stdinOf(problem, input)), ms); };
+  const turn = ours('function turn(x, [y]) { return [Math.atan2(y, x), y === 0 && 1 / y > 0] }', { name: 'turn', takes: { x: int, ys: { type: 'int[]' } }, gives: 'double[]' });
+  assert.equal(turn({ x: -5, ys: [-0] }, 1000), JSON.stringify([Math.PI, true]));
+  const clock = ours('class Clock { constructor(x) { this.x = x } at(y) { return Math.atan2(y, this.x) } }', { kind: 'class', name: 'Clock', takes: { x: int, calls: { type: 'calls' } }, does: { at: { takes: { y: 'int' }, gives: 'double' } } });
+  assert.equal(clock({ x: -5, calls: [['at', -0], ['at', 0]] }, 1000), JSON.stringify([Math.PI, Math.PI]));
+  const round = ours('function round(first) { return [first.next.next === first, 1 / first.value > 0] }', { name: 'round', takes: { first: { type: 'ring' } }, gives: 'bool[]' });
+  assert.equal(round({ first: { cells: [-0, 2], back: 0 } }, 1000), '[true,true]');
+  const list = [3, 1, 2];
+  assert.equal(ours('function least(list) { return list.sort()[0] }', { name: 'least', takes: { list: { type: 'int[]' } }, gives: 'int' })({ list }, 1000), '1');
+  assert.deepEqual(list, [3, 1, 2], 'and our solution changes nobody\'s input');
+});
+
+test('and the thread compares with the answer to that line', async () => {
+  const slug = 'what-does-the-lamp-light', { default: lamp } = await import(`../../services/judge/shared/problems/geometry/${slug}.js`);
+  // The second wall ends straight to the left of the lamp, where a turn begins and ends, and hides the first one.
+  const own = [{ lamp: [0, 0], walls: [[-6, -0, -2, 6], [5, 6, -2, 0]] }];
+  const { result } = await go({ slug, kind: 'run', only: [], own, code: withoutMarks(lamp.approaches.at(-1).code.js).text });
+  assert.deepEqual(result.tests.map(({ status, got, want }) => ({ status, got, want })), [{ status: 'right', got: [false, true], want: [false, true] }]);
 });
 
 test('a function that is not there', async () => {

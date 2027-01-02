@@ -12,6 +12,16 @@ export function within(ms, does) {
   try { return CALL.runInThisContext({ timeout: Math.max(1, Math.ceil(ms)) }); } finally { delete globalThis.__answer; }
 }
 
+/**
+ * The input as a room gets it: read from its line (stdinOf), never the object it was made as. JSON writes -0 as 0, and
+ * Math.atan2(-0, -5) is another angle than Math.atan2(0, -5). Then a right program would be told that it is wrong.
+ */
+export function readBack({ call }, line) {
+  const data = JSON.parse(line), takes = Object.entries(call.takes), calls = takes.find(([, t]) => t.type === 'calls');
+  const input = takes.filter((one) => one !== calls).map(([key, t], i) => [key, t.type === 'ring' ? { cells: data[i][0], back: data[i][1] } : data[i]]);
+  return Object.fromEntries(calls ? [...input, [calls[0], data.at(-1)]] : input);
+}
+
 /** input → the answer as JSON. Throws when it takes longer than `ms`, or when it can't be done. */
 export function answerer(problem) {
   const { call } = problem, takes = Object.entries(call.takes), calls = takes.find(([, t]) => t.type === 'calls')?.[0];

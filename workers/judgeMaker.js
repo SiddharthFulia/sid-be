@@ -8,7 +8,7 @@ import { randomBytes } from 'node:crypto';
 import { parentPort, workerData } from 'node:worker_threads';
 import { PRESS } from '../services/judge/config.js';
 import { short } from '../services/judge/short.js';
-import { answerer, hasShape, within } from '../services/judge/answers.js';
+import { answerer, hasShape, readBack, within } from '../services/judge/answers.js';
 import { questionOf, stateHere } from '../services/judge/questions.js';
 import { judged, reader, stdinOf } from '../services/judge/shared/code/judged.js';
 import { compileSaid, crashSaid } from '../services/judge/shared/code/mistakes.js';
@@ -79,7 +79,7 @@ async function begin({ job, order }) {
   let tests = only ? testsOf(problem, 'submit').filter((t) => only.includes(t.name)) : testsOf(problem, kind);
   tests = [...tests, ...own.map((input, i) => ({ name: `Your input ${i + 1}`, group: 'own', input }))];
   const program = judged(lang, problem, code, { version });
-  Object.assign(now, { slug, problem, lang, code, answer, tests, limits, open, token: null, reader: null, decode: null, printed: '', at: 0 });
+  Object.assign(now, { slug, problem, lang, code, answer, tests, limits, open, token: null, reader: null, decode: null, printed: '', at: 0, lines: new Map() });
   say({ t: 'plan', files: program.files, main: program.main, first: program.first ?? 1, limits, tests: tests.map(({ name, group }) => ({ name, group })) });
 }
 
@@ -93,8 +93,22 @@ function start({ n }) {
   say({ t: 'token', line: `${now.token}\n` });
 }
 
+/**
+ * The input of test n as the one line that the room gets. The right answer and the comparison read theirs from the same
+ * line. Two are kept: the test at work, and the next one, which is made while the program works.
+ */
+function lineOf(n) {
+  let line = now.lines.get(n);
+  if (line === undefined) {
+    line = stdinOf(now.problem, inputOf(now.tests[n]));
+    now.lines.set(n, line);
+    if (now.lines.size > 2) now.lines.delete(now.lines.keys().next().value);
+  }
+  return line;
+}
+
 function input({ n }) {
-  const line = Buffer.from(`${stdinOf(now.problem, inputOf(now.tests[n]))}\n`, 'utf8');
+  const line = Buffer.from(`${lineOf(n)}\n`, 'utf8');
   // A buffer of its own, so that it can be handed over instead of being copied.
   const bytes = new Uint8Array(line.length);
   bytes.set(line);
@@ -111,7 +125,7 @@ function rightOf(n) {
     if (test.right === null) {
       // An input of a visitor can ask for more than our solution was made for. Then nobody says what is right.
       const from = performance.now(), most = key ? PRESS.makeMs / 4 : Math.min(PRESS.ownMs.one, left());
-      try { test.right = most >= 1 ? now.answer(structuredClone(inputOf(test)), Math.ceil(most)) : null; } catch { test.right = null; }
+      try { test.right = most >= 1 ? now.answer(readBack(now.problem, lineOf(n)), Math.ceil(most)) : null; } catch { test.right = null; }
       if (!key) spend(performance.now() - from);
       else if (test.right !== null) keep(key, test.right);
     }
@@ -135,7 +149,7 @@ function answered(n, e, printed) {
   // Lists in lists in lists can be too deep to be written down again. No task wants such an answer.
   if (!e.changed) try { got = JSON.stringify(e.out); } catch { right = false; }
   if (e.changed) right = false;
-  else if (want !== null && right === null) try { right = within(PRESS.makeMs / 4, () => isRight(now.problem, e, JSON.parse(want), inputOf(now.tests[n]))) === true; } catch { right = false; }
+  else if (want !== null && right === null) try { right = within(PRESS.makeMs / 4, () => isRight(now.problem, e, JSON.parse(want), readBack(now.problem, lineOf(n)))) === true; } catch { right = false; }
   return {
     ...head(n, right === null ? 'unknown' : right ? 'right' : 'wrong', printed), ...(e.changed && { changed: e.changed.slice(0, 80) }),
     ...(show && { ...shown('got', got), ...(want !== null && shown('want', want)) }),
