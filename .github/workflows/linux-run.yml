@@ -87,5 +87,5 @@ jobs:
         with:
           node-version: 22.22.2
       - run: npm ci --no-audit --no-fund
-      - run: bash scripts/judge-setup.sh install small rust go127
+      - run: bash scripts/judge-setup.sh install small go127
       - run: timeout 900 node tests/codeRun/real.mjs

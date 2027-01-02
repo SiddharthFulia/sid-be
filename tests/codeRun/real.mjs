@@ -1,6 +1,6 @@
 // The Run button with the real compilers, in the real room:
 //
-//   bash scripts/judge-setup.sh install small rust go127 && node tests/codeRun/real.mjs [examples.json] [answers.json]
+//   bash scripts/judge-setup.sh install small go127 && node tests/codeRun/real.mjs [examples.json] [answers.json]
 //
 // It presses Run for every program of mistakes.mjs and looks at what the page would show. examples.json: more programs that
 // have to end well, [{ name, lang, code, out? }]. answers.json: where everything that was answered is written.
