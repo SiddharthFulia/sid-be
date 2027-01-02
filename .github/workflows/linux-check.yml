@@ -1,82 +1,69 @@
-name: Looking after the server, on Linux
+name: Every test of the server on Linux
 
-# Runs on the kind of computer the server has, for branches of this name only. It deploys nothing and
-# knows no secret: each job makes its own machine look like the server (tests/care/linux/machine.sh),
-# does one part really, through the API as the page does it, and compares the whole disk afterwards.
+# Runs on the kind of computer the server has. It deploys nothing and knows no secret.
 on:
   push:
-    branches: ['linux-check-care*']
+    branches: ['linux-check*']
 
 permissions:
   contents: read
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  care:
-    name: ${{ matrix.part }}
+  folders:
+    name: ${{ matrix.name }}
     runs-on: ubuntu-22.04-arm
-    timeout-minutes: 28
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { part: the machine itself, run: machine.mjs, sudo: sudo }
-          - { part: cleaning, run: clean.mjs, sudo: sudo }
-          - { part: Ollama, run: ollama.mjs, sudo: sudo }
-          - { part: home folder, run: home.mjs, sudo: sudo }
-          - { part: restarting, run: restart.mjs, sudo: sudo }
-          - { part: without root, run: password.mjs, sudo: password }
-          - { part: full disk, run: full.mjs, sudo: sudo, size: small }
-          - { part: full disk and PM2 by hand, run: alone.mjs hand, sudo: sudo, size: small }
-          - { part: full disk again and again, run: alone.mjs systemd, sudo: sudo, size: small }
-          - { part: deploy, run: deploy.mjs good, sudo: sudo }
-          - { part: deploy beside GitHub, run: deploy.mjs github, sudo: sudo }
-          - { part: a version that does not start, run: deploy.mjs start, sudo: sudo }
-          - { part: a version that dies later, run: deploy.mjs late, sudo: sudo }
-          - { part: a version that answers wrongly, run: deploy.mjs answer, sudo: sudo }
-          - { part: packages that fail, run: deploy.mjs install, sudo: sudo }
-          - { part: files that are broken, run: deploy.mjs files, sudo: sudo }
-          - { part: ended in the middle, run: deploy.mjs middle, sudo: sudo }
-          - { part: no version starts, run: deploy.mjs both, sudo: sudo }
+          - { name: algorithms, folders: algo load metrics, part: 0, of: 1 }
+          - { name: players and owner, folders: player admin limits routes dbCopies auth, part: 0, of: 1 }
+          - { name: rooms 0, folders: rooms, part: 0, of: 3 }
+          - { name: rooms 1, folders: rooms, part: 1, of: 3 }
+          - { name: rooms 2, folders: rooms, part: 2, of: 3 }
+          - { name: games and code, folders: games chess codeRun lab judge code, part: 0, of: 1 }
+          - { name: films and files, folders: editor uploads toolbox studio, part: 0, of: 1 }
+          - { name: helpers, folders: swarm sentinel nasa imageGen aiVideo ai3d care pc drain, part: 0, of: 1 }
+          - { name: queues and speech, folders: queues scripts speechToText, part: 0, of: 1 }
+          - { name: learning 0, folders: ml, part: 0, of: 2 }
+          - { name: learning 1, folders: ml, part: 1, of: 2 }
     steps:
       - uses: actions/checkout@v4
-      - name: Make it look like the server
-        timeout-minutes: 7
-        run: sudo --preserve-env=GITHUB_ACTIONS bash tests/care/linux/machine.sh ${{ matrix.sudo }} ${{ matrix.size }}
-      - name: ${{ matrix.part }}
-        run: sudo /home/ubuntu/.nvm/versions/node/v22.22.2/bin/node tests/care/linux/${{ matrix.run }}
-      - name: What the processes said last
-        if: failure()
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - run: npm ci --no-audit --no-fund
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null
+      - name: The tests
         run: |
-          sudo tail -n 40 /home/ubuntu/.pm2/pm2.log || true
-          sudo sh -c 'tail -n 25 /home/ubuntu/.pm2/logs/sid-be*-error*.log' || true
-          sudo sh -c 'for f in $(ls -t /home/ubuntu/sid-be/data/care/*.jsonl 2>/dev/null | head -4); do echo "$f"; tail -n 30 "$f"; done' || true
-  # The script by itself, as it is checked on any computer.
-  script:
+          files=$(for d in ${{ matrix.folders }}; do ls tests/$d/*.test.mjs 2>/dev/null; done | awk 'NR % ${{ matrix.of }} == ${{ matrix.part }}')
+          echo "$files"
+          timeout 1500 node --test --test-force-exit --test-reporter=tap --test-concurrency=2 $files > out.txt 2>&1 || c=$?
+          grep -vE '^\s*(duration_ms|type|\.\.\.|---)' out.txt
+          echo "ended with ${c:-0}"
+          grep -qE '^# tests [1-9]' out.txt || { echo 'RED no test ran'; exit 1; }
+          exit ${c:-0}
+
+  again:
+    name: threads thirty times in a row
     runs-on: ubuntu-22.04-arm
-    timeout-minutes: 14
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22.22.2
       - run: npm ci --no-audit --no-fund
-      - run: shellcheck --version | head -2; shellcheck -S warning scripts/care.sh
-      - name: Its own tests
-        if: always()
-        run: node --test --test-concurrency=2 "tests/care/*.test.mjs"
-  # Broken on purpose, one thing at a time: the tests have to notice each of them.
-  breaks:
-    name: the script, broken on purpose
-    runs-on: ubuntu-22.04-arm
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22.22.2
-      - run: npm ci --no-audit --no-fund
-      - run: node tests/care/linux/breaks.mjs
+      - name: What works with threads, again and again
+        run: |
+          wrong=0
+          for i in $(seq 30); do
+            for f in tests/load/side.test.mjs tests/algo/strength.test.mjs; do
+              [ -f $f ] || continue
+              c=0; timeout 240 node --test --test-reporter=tap $f > out.txt 2>&1 || c=$?
+              echo "$i $f: ended with $c, $(grep -E '^# (pass|fail)' out.txt | tr '\n' ' ')"
+              if [ $c != 0 ]; then wrong=1; tail -80 out.txt; fi
+            done
+          done
+          exit $wrong
