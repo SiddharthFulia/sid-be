@@ -10,6 +10,7 @@ systemctl stop ollama 2>/dev/null || true
 cat > /tmp/made-up.c <<'END'
 #include <arpa/inet.h>
 #include <poll.h>
+#include <string.h>
 #include <sys/socket.h>
 #include <unistd.h>
 static const char says[] = "HTTP/1.1 200 OK\r\nContent-Length: 17\r\n\r\nOllama is running";
@@ -19,9 +20,9 @@ int main(void) {
   inet_pton(AF_INET, "127.0.0.1", &a.sin_addr);
   setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on);
   if (bind(s, (struct sockaddr *)&a, sizeof a) || listen(s, 8)) return 1;
-  for (;;) {                                   /* keeps a caller until the caller goes */
+  for (;;) {                                   /* keeps a caller until the caller goes, or asks to be let go */
     int c = accept(s, 0, 0); if (c < 0) continue;
-    if (fork() == 0) { char b[512]; while (read(c, b, sizeof b) > 0) if (write(c, says, sizeof says - 1) < 0) break; _exit(0); }
+    if (fork() == 0) { char b[2048]; ssize_t n; while ((n = read(c, b, sizeof b - 1)) > 0) { b[n] = 0; if (write(c, says, sizeof says - 1) < 0 || strstr(b, "onnection: close")) break; } _exit(0); }
     close(c);
   }
 }
