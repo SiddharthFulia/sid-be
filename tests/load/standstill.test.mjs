@@ -26,7 +26,7 @@ test(`none holds the event loop for more than ${ALLOWED} ms`, { timeout: 240_000
   let left = slow(first);
   // Only what was too long is asked again. The least counts: what the computer does besides is not the route's fault.
   for (let i = 0; i < AGAIN && left.length; i++) {
-    const now = await measure(server, { rounds: 1, words: [...new Set(left.map(([, l]) => l.at))] });
+    const now = await measure(server, { rounds: 1, from: i + 1, words: [...new Set(left.map(([, l]) => l.at))] });
     left = slow(now).filter(([name]) => left.some(([old]) => old === name));
   }
   assert.ok(first.size > 200, `${first.size} requests`);

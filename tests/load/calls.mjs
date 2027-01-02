@@ -21,7 +21,7 @@ const data = (type, bytes, head = JPG) => once(`${type}${bytes}`, () => `data:${
 const photo = (bytes) => data('image/jpeg', bytes), sound = (bytes) => data('audio/mpeg', bytes, Buffer.from('ID3'));
 /** Large enough, and in the order a PNG has. What it shows is noise. */
 const drawing = (bytes) => { const part = (type, of) => { const size = Buffer.alloc(4); size.writeUInt32BE(of.length); return Buffer.concat([size, Buffer.from(type), of, Buffer.alloc(4)]); }; return Buffer.concat([PNG, part('IHDR', Buffer.from([0, 0, 4, 0, 0, 0, 4, 0, 8, 6, 0, 0, 0])), part('IDAT', fill(bytes)), part('IEND', Buffer.alloc(0))]); };
-const form = (fields, files) => () => { const f = new FormData(); for (const [k, v] of Object.entries(fields)) f.set(k, v); for (const [k, [bytes, name, type]] of Object.entries(files)) f.set(k, new Blob([once(`${name}${bytes}`, () => fill(bytes))], { type }), name); return f; };
+const form = (fields, files) => () => { const f = new FormData(); for (const [k, v] of Object.entries(fields)) f.set(k, v); for (const [k, one] of Object.entries(files)) for (const [bytes, name, type] of Array.isArray(one[0]) ? one : [one]) f.append(k, new Blob([once(`${name}${bytes}`, () => fill(bytes))], { type }), name); return f; };
 const film = (bytes) => [bytes, 'film.mp4', 'video/mp4'];
 
 const one = (path, more = {}) => ({ path, ...more });
@@ -143,7 +143,7 @@ export const CALLS = {
   'GET /api/audio/status/:jobId': () => [one('/api/audio/status/audio-1')],
   'GET /api/audio/list': list('/api/audio/list?limit=24', 'limit=500', 'limit=100&page=10'),
   'DELETE /api/audio/:jobId': (k) => [one(`/api/audio/audio-${30 + k}`)],
-  'POST /api/audio/bulk': (k) => [{ json: { action: 'delete', ids: ids('audio', 3, 40 + k * 5) } }, { size: 'largest', json: { action: 'delete', ids: ids('audio', 50, 60 + k * 50) } }],
+  'POST /api/audio/bulk': (k) => [{ json: { action: 'delete', ids: ids('audio', 3, 40 + k * 5) } }, { size: 'largest', json: { action: 'delete', ids: ids('audio', 100, 60 + k * 100) } }],
   'POST /api/generate-image': send({ prompt: 'a red fox in the snow' }),
   'POST /api/image-edit': () => [{ json: { image: photo(300 * KB), prompt: 'make it blue' } }, { size: 'largest', json: { image: photo(2 * MB), prompt: 'make it blue' } }],
   'GET /api/image-tools': plain,
@@ -165,7 +165,7 @@ export const CALLS = {
   'GET /api/lipsync/status/:jobId': () => [one('/api/lipsync/status/lipsync-1')],
   'GET /api/lipsync/list': list('/api/lipsync/list?limit=24', 'limit=500'),
   'DELETE /api/lipsync/:jobId': (k) => [one(`/api/lipsync/lipsync-${30 + k}`)],
-  'POST /api/lipsync/bulk': (k) => [{ size: 'largest', json: { action: 'delete', ids: ids('lipsync', 60, 60 + k * 60) } }],
+  'POST /api/lipsync/bulk': (k) => [{ size: 'largest', json: { action: 'delete', ids: ids('lipsync', 100, 60 + k * 100) } }],
   'POST /api/cinema': send({ masterPrompt: 'a harbour at dusk', shotCount: 4 }, { masterPrompt: words(4000), shotCount: 12 }),
   'GET /api/cinema/status/:projectId': () => [one('/api/cinema/status/project-3')],
   'GET /api/cinema/list': list('/api/cinema/list?limit=24', 'limit=500'),
@@ -194,7 +194,7 @@ export const CALLS = {
   'GET /api/deepfake/list': list('/api/deepfake/list', 'pageSize=500'),
   'GET /api/job-logs/:lane/:jobId': () => [one('/api/job-logs/video/job-5'), large('/api/job-logs/video/job-5?limit=5000')],
   'POST /api/edit/upload': () => [{ form: form({ title: 'Mine' }, { video: film(200 * KB) }) }, { size: 'largest', form: form({ title: 'Mine' }, { video: film(60 * MB) }) }],
-  'POST /api/edit/process': () => [{ form: form({ segments: '[{"trimStart":0,"trimEnd":2,"clipIndex":0}]', durationSec: '2' }, { clips: film(200 * KB) }) }],
+  'POST /api/edit/process': () => [200, 20].map((kb, i) => ({ ...(i && { size: 'largest' }), form: form({ segments: '[{"trimStart":0,"trimEnd":2,"clipIndex":0}]', durationSec: '2' }, { clips: Array(i ? 20 : 1).fill(film(kb * KB)) }) })),
   'GET /api/edit/list': plain,
   'GET /api/edit/file/:name': (k, has) => [one(`/api/edit/file/${has.edit[k]}.mp4`)],
   'GET /api/edit/poster/:name': (k, has) => [one(`/api/edit/poster/${has.edit[k]}.jpg`)],

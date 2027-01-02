@@ -134,10 +134,10 @@ export function requests(server, k, words = []) {
 export const notInside = (server) => [...server.catalog.keys()].filter((at) => !(at in CALLS) && !(at in LEFT_OUT) && !ML.test(at));
 export const notThere = (server) => [...Object.keys(CALLS), ...Object.keys(LEFT_OUT)].filter((at) => !server.catalog.has(at));
 
-/** Asks everything `rounds` times, one after the other. Answers a Map: name of the call → { at, size, status, rounds: [{ ms, where }] }. */
-export async function measure(server, { rounds = 3, words = [], keep = null, before } = {}) {
+/** Asks everything `rounds` times, one after the other. What can be deleted only once is something else in each round, so who asks again says `from` which. Answers a Map: name of the call → { at, size, status, rounds: [{ ms, where }] }. */
+export async function measure(server, { rounds = 3, from = 0, words = [], keep = null, before } = {}) {
   const found = new Map();
-  for (let k = 0; k < rounds; k++) {
+  for (let k = from; k < from + rounds; k++) {
     const numbers = new Map(); let no = 0;
     await before?.(k);
     await server.tell({ do: 'start', over: server.over }, 'start');
@@ -157,7 +157,7 @@ export async function measure(server, { rounds = 3, words = [], keep = null, bef
       // What is written after the answer belongs to this call too.
       await new Promise((ready) => { setTimeout(ready, 2); });
     }
-    if (server.talk) console.error(`round ${k + 1} of ${rounds}: ${no} requests`);
+    if (server.talk) console.error(`round ${k - from + 1} of ${rounds}: ${no} requests`);
     await new Promise((r) => { setTimeout(r, 300); });
     const { turns, memory } = await server.tell({ do: 'stop' }, 'stop');
     server.memory = Math.max(server.memory ?? 0, memory);

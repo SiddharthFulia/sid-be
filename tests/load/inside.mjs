@@ -10,6 +10,7 @@
 //
 // The world outside is not asked either. What goes to another address gets an answer made up here, as large as OUTSIDE says.
 
+import { ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import http from 'node:http';
 import https from 'node:https';
@@ -46,11 +47,23 @@ function turn() {
   if (turns === null) return;
   const calls = [...open.keys()];
   // A call that came and went within the turn is in neither list, so the one of the turn before helps too.
-  if (t - last > over) turns.push([last, t, [...new Set([...seen, ...calls, ...came])], worked() - done]);
-  came.clear(); seen = calls; done = worked(); last = now();
+  if (t - last > over) turns.push([last, t, [...new Set([...seen, ...calls, ...came])], worked() - done, more, size]);
+  came.clear(); more = 0; size = 0; seen = calls; done = worked(); last = now();
   setImmediate(turn);
 }
 const came = new Set();
+
+// To start a program costs more the more this process has in memory: the system copies the tables of it, about 2 ms for every
+// 100 MB. What is made up here for the world outside, the profiler and the largest bodies of the calls before make it larger
+// than the real API, which has 300 to 400 MB. So a start counts as it would there.
+const LIVE = 400 * 1024 * 1024;
+let more = 0, size = 0;                                          // microseconds too many in this turn, and the memory then
+const begin = ChildProcess.prototype.spawn;
+if (process.platform === 'linux') ChildProcess.prototype.spawn = function (...all) {
+  const from = now();
+  size = process.memoryUsage.rss();
+  try { return begin.apply(this, all); } finally { more += (now() - from) * Math.max(0, 1 - LIVE / size); }
+};
 const set = open.set.bind(open);
 open.set = (key, n) => { came.add(key); return set(key, n); };
 
@@ -93,7 +106,7 @@ async function stop() {
   // A function of the system or of the database (they have no file) may wait for the disk or for a lock without working.
   const waits = (id) => { const { url, functionName } = nodes.get(id).callFrame; return !url && !/^\(/.test(functionName); };
   let i = 0;
-  return found.map(([from, to, calls, cpu]) => {
+  return found.map(([from, to, calls, cpu, more, size]) => {
     while (i < times.length && times[i] < from) i++;
     const sums = new Map(); let waited = 0;
     for (let j = i; j < times.length && times[j] <= to + 500; j++) {
@@ -103,7 +116,7 @@ async function stop() {
       sums.set(name, (sums.get(name) ?? 0) + Math.min(profile.timeDeltas[j], to - from));
     }
     const sorted = [...sums].sort((a, b) => b[1] - a[1]).map(([name, us]) => [name, Math.round(us / 100) / 10]);
-    return { ms: Math.round(Math.min(to - from, cpu + COARSE + waited) / 100) / 10, where: sorted[0]?.[0] ?? '(outside of JavaScript)', also: sorted.slice(0, 6), calls };
+    return { ms: Math.round((Math.min(to - from, cpu + COARSE + waited) - more) / 100) / 10, where: `${sorted[0]?.[0] ?? '(outside of JavaScript)'}${size ? `, a program began at ${Math.round(size / 1048576)} MB` : ''}`, also: sorted.slice(0, 6), calls };
   }).filter((t) => t.ms * 1000 > over);
 }
 
