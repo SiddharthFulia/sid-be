@@ -111,7 +111,8 @@ const SCHEMA = `
     part       INTEGER NOT NULL DEFAULT 0,
     status     TEXT    NOT NULL CHECK (status IN ('queued', 'feeding', 'running', 'paused', 'done', 'failed', 'stopped')),
     queuedAt   INTEGER NOT NULL,                -- its place in the line is counted from here
-    attempt    INTEGER NOT NULL DEFAULT 0,
+    attempt    INTEGER NOT NULL DEFAULT 0,      -- starts since its turn began: so often it may try
+    starts     INTEGER NOT NULL DEFAULT 0,      -- all of them, never counted back: the number of a start, see card.js
     late       INTEGER NOT NULL DEFAULT 0,
     pauses     INTEGER NOT NULL DEFAULT 0,      -- how often it gave its place back
     why        TEXT,                            -- it is paused. 'stop' of one at work: it was told to stop. 'time' or 'memory' of one that is done: that ended it early
@@ -235,12 +236,13 @@ export function available() {
   if (failed && Math.abs(Date.now() - failed.at) < 60_000) return false;
   let own = null;
   try {
-    if (missing.get(OWN) || !has.get('ml_runs', 'moves')) {
+    if (missing.get(OWN) || !has.get('ml_runs', 'starts')) {
       if (!mayAddTables()) return false;
       db.transaction(() => {
         db.exec(SCHEMA);
         addColumn('ml_runs', 'auto', 'INTEGER NOT NULL DEFAULT 0');
         addColumn('ml_runs', 'moves', 'INTEGER NOT NULL DEFAULT 0');
+        addColumn('ml_runs', 'starts', 'INTEGER NOT NULL DEFAULT 0');
       }).immediate();
       logger.info('Machine learning: the tables could be made after a good copy');
     }

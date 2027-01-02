@@ -86,10 +86,15 @@ export function nextRun() {
 
 // ── The PC takes a run ──────────────────────────────────────────
 
+/**
+ * The number of a start, which the PC gets with the run and sends back as `attempt` with each word. No two starts of a run have the same one:
+ * the column `attempt` begins anew with every turn. 0: it was begun by a server that didn't count them yet.
+ */
+const startOfRun = (run) => run.starts || run.attempt;
 /** One of the runs this PC works on, or "over". Every word about it is a sign of life. attempt: which start of the run it means, when it says so. */
 function mine(id, workerId, attempt = null) {
   const job = gpu.jobOf(id), me = who(workerId);
-  if (job?.workerId !== me || (attempt !== null && attempt !== job.run.attempt)) throw over();
+  if (job?.workerId !== me || (attempt !== null && attempt !== startOfRun(job.run))) throw over();
   job.heard = Date.now();
   job.fetches = false;
   return job;
@@ -154,7 +159,7 @@ export async function takeJob(id, workerId) {
 async function jobPack(job) {
   const { run } = job, { p } = tables(), input = p.input.get({ id: run.id }), model = await modelOf(run.model);
   const head = {
-    runId: run.id, attempt: run.attempt, model: run.model, way: run.way, params: JSON.parse(run.params), seed: run.seed, look: !!run.look, task: model?.task ?? null,
+    runId: run.id, attempt: startOfRun(run), model: run.model, way: run.way, params: JSON.parse(run.params), seed: run.seed, look: !!run.look, task: model?.task ?? null,
     n: run.rows, d: run.columns, classes: run.classes || null, columns: null, target: null, budget: { ms: job.left(), memory: CARD.memoryBytes, temperature: CARD.temperature },
   };
   const none = new Float32Array(0), bare = (data, more = {}) => pack({ ...head, ...more, data }, none);
@@ -200,7 +205,7 @@ export async function pieceFor(id, pass, part, workerId) {
  */
 function awaited({ runId, workerId, attempt }) {
   const run = !gpu.jobOf(runId) && ID.test(runId) ? tables().q.runById.get({ id: runId }) : null;
-  return run?.lane === 'gpu' && run.kind !== 'file' && run.workerId === workerId && run.attempt === attempt && (run.finishedAt ? ['GPU_LOST', 'WAITED'].includes(run.code) : WAITS.has(run.status)) ? run : null;
+  return run?.lane === 'gpu' && run.kind !== 'file' && run.workerId === workerId && startOfRun(run) === attempt && (run.finishedAt ? ['GPU_LOST', 'WAITED'].includes(run.code) : WAITS.has(run.status)) ? run : null;
 }
 const words = (v) => (typeof v === 'string' ? v.slice(0, 2000) : v && typeof v === 'object' ? plain(v) : undefined);
 const object = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);

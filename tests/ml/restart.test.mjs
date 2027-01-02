@@ -84,7 +84,7 @@ test('a new version without a good copy of the database is off, and as soon as t
   const long = await me.slow({ steps: 40, ms: 30 }), next = await you.slow({ steps: 2 });
   await me.runs(long.id); await server.kill();
   // The table as it was before this version.
-  const db = new Database(path.join(folder, 'data/sid.db')); db.exec('ALTER TABLE ml_runs DROP COLUMN auto; ALTER TABLE ml_runs DROP COLUMN moves'); db.close();
+  const db = new Database(path.join(folder, 'data/sid.db')); db.exec('ALTER TABLE ml_runs DROP COLUMN auto; ALTER TABLE ml_runs DROP COLUMN moves; ALTER TABLE ml_runs DROP COLUMN starts'); db.close();
   server = await second({ folder, env: { COPIES: 'on' } }); me.base = server.base; you.base = server.base;
   assert.deepEqual([(await me.get('/status')).data.server.on, (await me.get(`/runs/${long.id}`)).code], [false, 'NOT_AVAILABLE']);
   // The copy that is made a minute after the start.

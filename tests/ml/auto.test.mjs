@@ -159,10 +159,10 @@ test('own numbers, a saved table and a file go the same way, and come out the sa
   assert.ok(busy);
 });
 
-test('a database from before gets the two columns, and its runs are what they were', async () => {
+test('a database from before gets the three columns, and its runs are what they were', async () => {
   const server = await second(), me = browser({ base: server.base }), run = await me.slow({ steps: 2 });
   await me.ends(run.id);
-  await server.in("db.exec('ALTER TABLE ml_runs DROP COLUMN auto; ALTER TABLE ml_runs DROP COLUMN moves'); return 1");
+  await server.in("db.exec('ALTER TABLE ml_runs DROP COLUMN auto; ALTER TABLE ml_runs DROP COLUMN moves; ALTER TABLE ml_runs DROP COLUMN starts'); return 1");
   await server.kill();
   const next = await second({ folder: server.folder }), you = browser({ base: next.base, key: me.key }), old = await you.run(run.id);
   same([old.status, old.auto], ['done', false], next.said.slice(-500));

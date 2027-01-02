@@ -67,7 +67,7 @@ export const OF_SERVER = {
   waitingBytes: `SELECT COALESCE(SUM(bytes), 0) FROM ml_runs WHERE lane IN ('server', 'gpu') AND ${ACTIVE} AND kind = 'own'`,
   activeFrom: `SELECT COUNT(*) FROM ml_runs WHERE ipHash = @ipHash AND ${ACTIVE}`,
   setStatus: 'UPDATE ml_runs SET status = @status WHERE id = @id AND status = @from',
-  start: `UPDATE ml_runs SET status = 'running', attempt = attempt + 1, startedAt = coalesce(startedAt, @at), workerId = @workerId WHERE id = @id`,
+  start: `UPDATE ml_runs SET status = 'running', starts = max(starts, attempt) + 1, attempt = attempt + 1, startedAt = coalesce(startedAt, @at), workerId = @workerId WHERE id = @id`,
   progress: `UPDATE ml_runs SET phase = @phase, step = @step, steps = @steps, ms = @ms, memory = max(memory, @memory), temperature = max(coalesce(temperature, @temperature), @temperature) WHERE id = @id`,
   kept: 'UPDATE ml_runs SET pass = @pass, part = @part, bytes = @bytes WHERE id = @id',
   // The PC was away for too long, but may still come with the result of this very start (card.js, awaited()).
