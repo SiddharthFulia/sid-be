@@ -46,20 +46,24 @@ const broker = REAL
   ? { stop: () => sudo('systemctl', 'stop', 'rabbitmq-server'), start: () => sudo('systemctl', 'start', 'rabbitmq-server'), empty: async () => { for (const q of ['mesh_queue', 'audio_queue', 'image_enhance_queue', 'agent_runs']) await sudo('rabbitmqctl', '-q', 'purge_queue', q); } }
   : { back: null, async stop() { this.back = await s.broker.away(); }, start() { return this.back(); }, empty: () => s.broker.empty() };
 const busy = (sql) => s.until('somebody at work', () => s.db.prepare(sql).get().n > 0, 20_000).catch(() => log('  (nobody was at work)'));
-const atWork = "SELECT count(*) n FROM messages WHERE state = 'processing'", answering = "SELECT count(*) n FROM swarm_runs WHERE status = 'running'";
-/** Ends a program of the PC while it has nothing in hand. Ended in the middle of its work and the message lost as well: that job waits until its time is over. */
-async function idle(name, lanes) {
-  const has = s.db.prepare("SELECT count(*) n FROM messages WHERE state = 'processing' AND worker = ?");
-  for (let i = 0; i < 40; i++) { if (has.get(name).n === 0) { await s.kill(pcs[name]); await sleep(400); if (has.get(name).n === 0) return; pc(name, lanes); } await sleep(150); }
-  log(`  (${name} never had its hands free)`);
+const answering = "SELECT count(*) n FROM swarm_runs WHERE status = 'running'";
+/** Ends a program of the PC in the middle of an order, and gives the orders nobody has now. */
+async function inTheMiddle(name, lanes, queue) {
+  const has = s.db.prepare("SELECT queue, key FROM messages WHERE state = 'processing' AND worker = ? AND queue = ?");
+  for (let i = 0; i < 60; i++) {
+    await s.until('it is at work', () => has.all(name, queue).length > 0, 20_000).catch(() => {});
+    await s.kill(pcs[name]); await sleep(300); const left = has.all(name, queue); if (left.length) return left; pc(name, lanes); await sleep(300);
+  }
+  log(`  (${name} never ended in the middle of its work)`); return [];
 }
+const died = [];      // orders that were at work with somebody who ended
 let gone = [];        // what the database calls queued and sent, and the broker has lost
 const moments = [
   ['the consumer ends by force while it answers', async () => { await busy(answering); await s.kill(s.consumer); await sleep(1500); await s.startConsumer(); }],
   ['the broker is away for 12 s, with orders coming in', async () => { await broker.stop(); await sleep(12_000 * FAST); await broker.start(); }],
   ['the API ends by force with orders on their way', async () => { const many = Array.from({ length: 6 }, (_, i) => order(['mesh', 'audio', 'agents'][i % 3])); jobs.push(...many); await sleep(4); await s.kill(s.api); await sleep(1000); await s.startApi(); }],
-  ['the PC ends by force while it works', async () => { await busy(`${atWork} AND worker = 'pc.pictures'`); await s.kill(pcs['pc.pictures']); await sleep(1500); pc('pc.pictures', 'mesh,image'); }],
-  ['the broker loses every message', async () => { await idle('pc.sound', 'audio,image'); await idle('pc.pictures', 'mesh,image'); jobs.push(...Array.from({ length: 6 }, (_, i) => order(['mesh', 'audio', 'image'][i % 3]))); await sleep(Math.max(8000 * FAST, 6000));
+  ['the PC ends by force while it works', async () => { died.push(...await inTheMiddle('pc.pictures', 'mesh,image', 'image')); await sleep(1500); pc('pc.pictures', 'mesh,image'); }],
+  ['the broker loses every message', async () => { died.push(...await inTheMiddle('pc.sound', 'audio,image', 'audio'), ...await inTheMiddle('pc.pictures', 'mesh,image', 'mesh')); jobs.push(...Array.from({ length: 6 }, (_, i) => order(['mesh', 'audio', 'image'][i % 3]))); await sleep(Math.max(8000 * FAST, 6000));
     gone = s.db.prepare("SELECT queue, key FROM messages WHERE state = 'queued' AND due IS NULL AND queue IN ('mesh', 'audio', 'image')").all(); await broker.empty(); log(`  ${gone.length} messages were in the broker and are lost`); pc('pc.sound', 'audio,image'); pc('pc.pictures', 'mesh,image'); }],
   ['a release: the consumer and the API are told to end, both start anew', async () => { await Promise.all([s.stop(s.consumer), s.stop(s.api)]); await s.startApi(); await s.startConsumer(); }],
 ];
@@ -89,10 +93,11 @@ for (const o of orders) {
 }
 const resent = s.children.map((c) => c.log).join('\n').match(/is empty while \d+ wait for it/g)?.length ?? 0;
 if (!gone.length) wrong.push('the broker had nothing to lose: that moment has shown nothing'); else if (!resent) wrong.push(`${gone.length} messages were lost and the server never noticed`);
-for (const { queue, key } of gone) { const m = s.db.prepare('SELECT state, attempt FROM messages WHERE queue = ? AND key = ?').get(queue, key); if (m?.state !== 'finished') wrong.push(`lost and not done: ${queue} ${key} ${m?.state}`); }
+if (died.length < 3) wrong.push(`only ${died.length} programs ended in the middle of their work`);
+for (const { queue, key } of [...gone, ...died]) { const m = s.db.prepare('SELECT state, attempt FROM messages WHERE queue = ? AND key = ?').get(queue, key); if (m?.state !== 'finished') wrong.push(`lost and not done: ${queue} ${key} ${m?.state}`); }
 const made = Object.values(TABLE).map(([t]) => [t, s.db.prepare(`SELECT count(*) n FROM ${t}`).get().n]), all = made.reduce((a, [, k]) => a + k, 0);
 if (all !== orders.length) wrong.push(`${all} jobs in the tables for ${orders.length} orders: ${JSON.stringify(made)}`);
-log(`${orders.length} orders (${orders.filter((o) => o.codes.length > 1).length} sent more than once), ${good} counted, ${twice} begun more than once because somebody had died, ${lines.filter((l) => l.what === 'dropped').length} messages dropped by the PC; ${gone.length} lost by the broker, noticed ${resent} times`);
+log(`${orders.length} orders (${orders.filter((o) => o.codes.length > 1).length} sent more than once), ${good} counted, ${twice} begun more than once because somebody had died, ${lines.filter((l) => l.what === 'dropped').length} messages dropped by the PC; ${gone.length} lost by the broker, noticed ${resent} times; ${died.length} at work with a program that ended`);
 log(`the API: middle ${middle(times.before, 0.5)} ms and 95 % under ${middle(times.before, 0.95)} ms before, ${middle(times.during, 0.5)} and ${middle(times.during, 0.95)} ms during (${times.during.length} questions)`);
 for (const w of wrong.slice(0, 40)) console.log('WRONG', w);
 log(wrong.length ? `${wrong.length} WRONG` : 'every order right'); await s.close(); process.exit(wrong.length ? 1 : 0);
