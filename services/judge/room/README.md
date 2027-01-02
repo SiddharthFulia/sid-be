@@ -55,6 +55,9 @@ the setup). After 90 days without a look at that list, no room opens.
 - So a limit of 256 MB is none to the megabyte: a program may get about 10 MB more, and its language's `reserve` on top (0 in C, C++ and Rust, 16 in Go and
   Python, 48 to 64 in PyPy, JavaScript, TypeScript and C#; Java and Kotlin have 256, but their heap ends at the limit). The server is in no danger by that,
   the limits of the room and of all rooms together are the kernel's own and don't come from this number.
+- Node keeps what it has only just made beside its heap, up to three times 64 MB in version 24. With 64 MB of reserve one of our own solutions was ended
+  for its memory on ARM while it had 130 MB in use. So it gets `--max-semi-space-size=16`, as version 22 has by itself: 48 MB at most. In 33 of our
+  solutions that cost 12 % more processor time all in all, and the highest memory of a whole process went from 344 to 197 MB (Windows, Node 24).
 - Why the smaller one: every system call of a program goes to gVisor and back. On one processor core that is two changes of process, about 30 µs, and
   printing one line is one system call in Java, Go, Rust, C#, JavaScript and with `endl`. With two cores both sides wait busily for each other and it takes
   5 µs, but the processor time counts both. So a room has two cores, the clock is right when nobody else is there, and the processor time when somebody is.
