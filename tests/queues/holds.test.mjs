@@ -64,9 +64,12 @@ test('a list that can not be read takes nothing away and says so; an order nobod
   assert.equal((await s.call('POST', '/api/gpu-worker/register', { role: 'local', workerId: 'the PC', worker: 'pc.a', holds: [], after: 0 }, { authorization: 'Bearer wrong' })).code, 401);
 }, { timeout: 90_000 });
 test('live video says what it holds, and nobody takes that for the program that makes videos', async () => {
-  await begin(); const r = await s.pc('POST', '/register', { role: 'local', workerId: 'the PC', worker: 'pc.live', holds: [{ queue: 'live', jobId: 'made-up' }], after: 0 });
-  assert.equal(r.code, 200); assert.equal(r.data.holds, 1); assert.ok(r.data.now);
+  await begin();
+  for (const worker of ['pc.live', 'pc.live-2']) {          // the second window of the same program
+    const r = await s.pc('POST', '/register', { role: 'local', workerId: 'the PC', worker, holds: [{ queue: 'live', jobId: 'made-up' }], after: 0 });
+    assert.equal(r.code, 200); assert.equal(r.data.holds, 1); assert.ok(r.data.now);
+  }
   const read = (f) => { try { return fs.readFileSync(path.join(s.home, 'data', f), 'utf8'); } catch { return '{}'; } };
   assert.ok(!read('gpu-worker-status.json').includes('the PC')); assert.ok(!/pictures|sound|downloads/.test(read('pc-signs.json')), read('pc-signs.json'));
-  await sign('pc.pictures', [], 0); assert.ok(read('gpu-worker-status.json').includes('the PC'), 'the others are seen as before'); assert.match(read('pc-signs.json'), /pictures/);
+  await sign('pc.pictures-2', [], 0); assert.ok(read('gpu-worker-status.json').includes('the PC'), 'the others are seen as before'); assert.match(read('pc-signs.json'), /pictures/);
 }, { timeout: 60_000 });
