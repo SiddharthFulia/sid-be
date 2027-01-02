@@ -181,10 +181,11 @@ test('code that does not compile', async () => {
     const { result, events } = await go(order);
     assert.equal(result.verdict, 'compile');
     assert.match(result.error, /SyntaxError|expected ':'/);
-    assert.equal('why' in result, false, 'the compiler came to its end by itself');
     assert.ok(!/sid-judge-room/.test(result.error) && result.total > 15 && result.tests.length === 0);
     assert.deepEqual(events.map((e) => e.type), ['compiling']);
   }
+  const { result: whole } = await go({ kind: 'program', slug: undefined, code: code.TYPO, tests: [{ input: '' }], time: 1000, memory: 64 });
+  assert.deepEqual([whole.verdict, /SyntaxError/.test(whole.error), 'why' in whole], ['compile', true, false], 'the compiler came to its end by itself');
 });
 
 test('inputs of somebody: what the task does not take is refused, and the answer to the others is known', async () => {
