@@ -1,0 +1,29 @@
+name: Some tests of the server on Linux
+
+# Runs on the kind of computer the server has. It deploys nothing and knows no secret.
+on:
+  push:
+    branches: ['linux-line-*']
+
+permissions:
+  contents: read
+
+jobs:
+  folders:
+    name: queues, judge, log and chat
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - run: npm ci --no-audit --no-fund
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null
+      - name: The tests
+        run: |
+          timeout 900 node --test --test-force-exit --test-reporter=tap --test-concurrency=2 tests/queues/*.test.mjs tests/speechToText/*.test.mjs tests/scripts/*.test.mjs tests/drain/*.test.mjs tests/limits/*.test.mjs tests/judge/*.test.mjs tests/care/logger.test.mjs tests/routes/*.test.mjs tests/admin/*.test.mjs > out.txt 2>&1 || c=$?
+          grep -vE '^\s*(duration_ms|type|\.\.\.|---)' out.txt
+          echo "ended with ${c:-0}"
+          grep -qE '^# tests [1-9]' out.txt || { echo 'RED no test ran'; exit 1; }
+          exit ${c:-0}
