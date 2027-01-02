@@ -17,8 +17,9 @@
 
 readonly DAY=86400
 readonly LATELY=$(( 30 * DAY ))
-readonly SINCE_SITE=$(( 8 * DAY ))      # something that runs once a week has shown itself by then
-declare -a PKGS=() CRASH=() TELLS=()
+readonly LONG=$(( 60 * DAY ))           # so long nobody may have read a model before it is recommended
+readonly BLIND='What the server cannot always see: a module started with python3 -m, an address inside a compiled program, and another computer that asks it.'
+declare -a PKGS=() CRASH=() TELLS=() ONLY=()
 declare -A VERSIONS=()
 LAST='' DOUBT='' VERDICT='' AGAIN='' NONE=''
 declare -a OTHERS=()
@@ -26,13 +27,13 @@ LIES='' IMAGES=''
 
 # ── What the looks have in common ───────────────────────────────
 
-afresh() { BY=() LAST='' DOUBT=''; }
+afresh() { BY=() LAST='' DOUBT='' RECENT='' UNTOLD=''; }
 by_whose() { if [[ $WHOSE == 'A program' ]]; then by 'a program'; else by "$WHOSE"; fi; }      # after `public`
 date_of() { printf -v J '%(%d %B %Y)T' "$1"; J=${J#0}; }
 
 # The newest time at which a file at these paths was read or written, in seconds, into LAST. Empty when
 # the disk doesn't keep the time of reading, or when not every file could be looked at: then nobody knows, and
-# that is no reason to recommend anything. NONE says that there is no file at all.
+# that is no reason to recommend anything. NONE says that there is no file at all. ONLY: which of them count.
 keeps_times() {   # path
   local at how most=-1 all='' _
   [[ -r $R/proc/self/mountinfo ]] || return 1
@@ -45,17 +46,26 @@ keeps_times() {   # path
   (( most >= 0 )) && [[ ,$all, != *,noatime,* && ,$all, != *,ro,* ]]
 }
 last_use() {   # seconds it may take, paths
-  local p n=$1 rc=0
+  local p keeps=yes
+  for p in "${@:2}"; do keeps_times "$p" || { keeps=''; break; }; done
+  newest_in "$@"
+  if [[ -z $keeps ]]; then LAST=''; fi                        # when it was written is known all the same: RECENT
+}
+newest_in() {   # the same, without asking if the disk keeps the time of reading
+  local p rc=0
+  LAST='' NONE='' RECENT='' UNTOLD=''
+  limit "$1"
   shift
-  LAST='' NONE=''
-  for p in "$@"; do keeps_times "$p" || return 0; done
-  limit "$n"
   local -a how=(timeout -k 2 "$LIMIT")
   if has_root; then how=(sudo -n "${how[@]}"); fi
-  p=$("${how[@]}" find "$@" -ignore_readdir_race -type f -printf '%A@ %T@\n' 2>/dev/null </dev/null | awk '{ a = $1 > $2 ? $1 : $2; if (a > m) m = a } END { printf "%d", m }') || rc=$?
-  if (( rc )); then return 0; fi
+  # A time that is still to come, of a file from elsewhere, is nobody's use after something.
+  p=$("${how[@]}" find "$@" "${ONLY[@]}" -ignore_readdir_race -type f -printf '%A@ %T@\n' 2>/dev/null </dev/null | newest_of) || rc=$?
+  if [[ ${p#* } =~ ^[1-9][0-9]*$ ]]; then RECENT=${p#* }; fi      # of what it came to see
+  if (( rc )) || [[ $p != *' '* ]]; then UNTOLD=yes; return 0; fi
+  p=${p% *}
   if [[ $p == 0 ]]; then NONE=yes; elif [[ $p =~ ^[1-9][0-9]*$ ]]; then LAST=$p; fi
 }
+newest_of() { awk -v late=$(( EPOCHSECONDS + 120 )) '{ for (i = 1; i <= 2; i++) { if ($i > m) m = $i; if ($i <= late && $i > r) r = $i } } END { printf "%d %d", m, r }'; }
 lately() { [[ -n $LAST ]] && (( EPOCHSECONDS - LAST < LATELY )); }
 
 # What the code of the site says. Not what looks after the server itself, nor its tests and papers.
@@ -188,20 +198,35 @@ pm2_says() {   # extended pattern, extended pattern for the name of a setting
   done
   return 1
 }
-# A program that is no text may have it built in. That is a sign and no proof. After `settings` and `pm2_others`.
-built_in() {   # extended pattern
-  local i f rc=0
-  local -a at=()
+# A program that is no text may have it built in, and a text was read before. That is a sign and no proof, and SAY has
+# the name of the program. One that came with a package of the system isn't asked: it uses this only when it is connected
+# or was told to, and both were looked at. After `settings` and `pm2_others`.
+built_in() {   # extended pattern, pattern of the packages that count
+  local i f rc=0 of
+  local -a at=() hits=()
   for i in "${STARTS[@]}" "${OTHERS[@]}"; do
     f=${i%%$'\036'*}; f=$R${f#"$R"} i=${i#*$'\036'}
-    case ${f#"$R"} in /bin/*|/sbin/*|/lib/*|/usr/bin/*|/usr/sbin/*|/usr/lib/*|/etc/*|/usr/local/bin/ollama|/usr/local/lib/ollama/*) continue ;; esac
+    case ${f#"$R"} in /bin/*|/sbin/*|/lib/*|/usr/bin/*|/usr/sbin/*|/usr/lib/*|/usr/libexec/*|/snap/*|/etc/*|/usr/local/bin/ollama|/usr/local/lib/ollama/*) continue ;; esac
     if [[ $f == "$APP"/* ]] || { [[ -f $i ]] && ! author "$i"; }; then continue; fi
+    if [[ -d $f ]] || { [[ ! -e $f ]] && ! hidden_from_us "$f"; }; then continue; fi      # named, and not there
     at+=("$f")
   done
   (( ${#at[@]} )) || return 1
   with_rights 20
-  "${HOW[@]}" grep -qaiE -e "$1" -- "${at[@]}" 2>/dev/null </dev/null || rc=$?
-  (( rc != 1 ))
+  mapfile -d '' -t hits < <("${HOW[@]}" grep -laiZE -e "$1" -- "${at[@]}" 2>/dev/null </dev/null)
+  wait "$!" || rc=$?
+  for f in "${hits[@]}"; do
+    with_rights 10
+    if "${HOW[@]}" grep -qI '' "$f" 2>/dev/null </dev/null; then continue; fi
+    if has dpkg && of=$(ALSO=1 timeout -k 2 10 dpkg -S -- "${f#"$R"}" 2>/dev/null </dev/null); then
+      # shellcheck disable=SC2053
+      if [[ -n $of && ${of%%:*} != $2 ]]; then continue; fi
+    fi
+    where_of "$f"; SAY="$PLACE, which is started here, seems to have its name or address built in."
+    return 0
+  done
+  if (( rc > 1 )); then SAY='Nothing was found that uses it, but not every program that is started here could be looked into.'; return 0; fi
+  return 1
 }
 # The code of the site and of other programs, or one that has its address among its variables. The
 # second part of `ollama_used`, asked before anything of it goes.
@@ -244,23 +269,6 @@ site_has_address() {
   site_says "(^|[^[:alnum:]_])($said)([^[:alnum:]_]|\$)" || return 0
   (( ${#FOUND[@]} ))
 }
-# Until when did the site itself use it? The last change that took it out of its code, and when the
-# server had that. In seconds, into UNTIL; empty when git doesn't know.
-site_until() {
-  local gone id at first=''
-  UNTIL=''
-  has git || return 0
-  in_git 30 log -1 --since='90 days ago' --no-ext-diff --no-textconv '--format=%H %ct' '-Gollama|11434' -- . ':(exclude)scripts/care*' ':(exclude)services/care' ':(exclude)services/admin/diskGroups.js' ':(exclude)tests' ':(exclude).github' ':(exclude)*.md' || return 0
-  read -r gone at <<<"$OUT"
-  [[ $gone =~ ^[0-9a-f]{40}$ ]] || return 0
-  in_git 10 log -g -200 '--format=%H %gd' --date=unix HEAD || return 0
-  while read -r id at; do
-    [[ $id =~ ^[0-9a-f]{40}$ && $at =~ \{([0-9]+)\} ]] || continue
-    at=${BASH_REMATCH[1]}
-    if ! (cd -- "$APP" && ALSO=1 timeout 5 git merge-base --is-ancestor "$gone" "$id") 2>/dev/null; then UNTIL=$first; return 0; fi
-    first=$at
-  done <<<"$OUT"
-}
 # The newest question to it in its own journal, in seconds, into ASKED.
 ollama_asked() {
   ASKED=''
@@ -268,44 +276,43 @@ ollama_asked() {
   root 20 journalctl -u ollama.service --since=-30days -r -n 1 -o short-unix --no-pager -q -g '\[GIN\].*(POST|/v1/)' || return 0
   if [[ $OUT =~ ^([0-9]{9,11})\. ]]; then ASKED=${BASH_REMATCH[1]}; fi
 }
+# It is recommended only when the disk keeps the time of reading, nobody has read a model for long, and nothing that can be
+# read names it. Anything else is for the owner, with what is known and what can't be.
 weigh_ollama() {
-  local p f any=''
-  VERDICT=remove SAY='No program, service or timer on this server uses it.'
-  if ! has_root; then VERDICT=look SAY='Nothing was found that uses it, but without administrator rights not every program can be asked.'; return; fi
+  local p when='When it was last used could not be told.' reads
   local -a at=()
   # Its program and the lists of its models are read whenever its service starts. A model only for an answer.
   for p in "$R/usr/share/ollama/.ollama/models/blobs" "$R/usr/share/ollama/.ollama/history" "$HOME/.ollama/models/blobs" "$HOME/.ollama/history"; do
-    if [[ -e $p ]] || root 10 test -e "$p"; then at+=("$p"); fi
+    if [[ -e $p ]] || { has_root && root 10 test -e "$p"; }; then at+=("$p"); fi
   done
   LAST='' NONE=yes
   if (( ${#at[@]} )); then last_use 30 "${at[@]}"; fi
-  any=$NONE
+  reads=$LAST
+  if [[ -n $NONE ]] && has_root; then when='It has no models where they usually are.'; fi
   ollama_asked
   if [[ -n $ASKED ]] && { [[ -z $LAST ]] || (( ASKED > LAST )); }; then LAST=$ASKED; fi
-  if lately; then
-    site_until
-    # The time of reading may be a day behind, never ahead.
-    if [[ -n $UNTIL ]] && (( LAST <= UNTIL )); then
-      date_of "$UNTIL"; SAY="The site itself used it until $J, since then nobody has."
-      if (( EPOCHSECONDS - UNTIL < SINCE_SITE )); then VERDICT=look; fi
-    else date_of "$LAST"; VERDICT=look SAY="No program or service names it, but something used it on $J."; fi
-  elif [[ -n $LAST ]]; then date_of "$LAST"; SAY="No program, service or timer uses it, and nobody has since $J."
-  elif [[ -z $any ]]; then VERDICT=look SAY='No program, service or timer on this server uses it. When somebody last asked it could not be told.'
-  else VERDICT=look SAY='No program, service or timer on this server uses it. It has no models where they usually are.'; fi
-  [[ $VERDICT == remove ]] || return 0
-  VERDICT=look
-  # Anything from here on is a sign, and a sign is no proof.
-  if [[ -n $DOUBT ]]; then SAY=$DOUBT; return; fi
-  if built_in 'ollama|[^0-9]11434([^0-9]|$)'; then SAY='Nothing that could be read uses it, but a program that is started here seems to have its name or address built in.'; return; fi
-  if [[ $OLLAMA_SAYS == *OLLAMA_MODELS=* ]]; then SAY='No program or service names it, but its models are in another folder. Who reads them was not looked at.'; return; fi
+  if [[ -n $ASKED ]] && { [[ -z $RECENT ]] || (( ASKED > RECENT )); }; then RECENT=$ASKED; fi
+  if [[ -n $LAST ]]; then date_of "$LAST"; when="It was last used on $J."; fi
+  SAY=''
+  if ollama_sign || [[ -z $reads ]] || (( EPOCHSECONDS - LAST < LONG )); then
+    VERDICT=look SAY="${SAY:-Nothing was found that uses it.} $when $BLIND"
+  else VERDICT=remove SAY="No program, service or timer uses it, and nobody has since ${when:20}"; fi
+}
+# A sign that somebody may need it, and no proof, into SAY.
+ollama_sign() {
+  local f p
+  if ! has_root; then SAY='Nothing was found that uses it, but without administrator rights not every program can be asked.'; return 0; fi
+  if [[ -n $DOUBT ]]; then SAY=$DOUBT; return 0; fi
+  if [[ $OLLAMA_SAYS == *OLLAMA_MODELS=* ]]; then SAY='No program or service names it, but its models are in another folder. Who reads them was not looked at.'; return 0; fi
   for f in "$APP"/.env* "$APP"/python/.env*; do
     [[ -f $f ]] || continue
     p=0; grep -qiE -e '^[[:space:]]*(export[[:space:]]+)?[A-Z0-9_]*OLLAMA[A-Z0-9_]*[[:space:]]*=' -- "$f" 2>/dev/null || p=$?
-    if (( p != 1 )); then SAY='No code of the site uses it, but a line in the settings of the site still names it.'; return; fi
+    if (( p != 1 )); then SAY='No code of the site uses it, but a line in the settings of the site still names it.'; return 0; fi
   done
-  if site_has_address; then SAY='Nothing names it, but the site has the address of a language model in its settings, and that is not read here.'; return; fi
-  if lying_scripts 'ollama|[^0-9]11434([^0-9]|$)' OLLAMA; then SAY="Nothing that runs by itself uses it, but a script or a file of settings $LIES names it."; return; fi
-  VERDICT=remove
+  if site_has_address; then SAY='Nothing names it, but the site has the address of a language model in its settings, and that is not read here.'; return 0; fi
+  if lying_scripts 'ollama|[^0-9]11434([^0-9]|$)' OLLAMA; then SAY="Nothing that runs by itself uses it, but a script or a file of settings $LIES names it."; return 0; fi
+  # Node itself has the names of all pictures in it, KANGAROO and LLAMA side by side. That isn't Ollama.
+  built_in '(^|[^o])ollama|(^|[^r])oollama|(^|[^a])roollama|:11434([^0-9]|$)|(^|[^[:print:]])11434([^[:print:]]|$)' '*ollama*'
 }
 
 # Without administrator rights its program can't go, but its models can, through Ollama itself.

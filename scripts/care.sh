@@ -55,6 +55,7 @@ declare -A HELD=() OWN=() TWICE=()
 declare -a NODES=() MODELS=() BY=() DIRS=() LOST=() GIVEN=()                                      # filled by care-unused.sh
 declare -a T=() USES=() INODES=() INSIDE=() ABOVE=() SAYS=() STARTS=() ENVS=() BOXES=() REACH=() LEADS=() PLACES=() HOMES=() HOW=()
 PM2_SAID='' PLACE='' SETTLED='' BARE='' OLLAMA_SAYS=''
+SINCE='' UNKNOWN='' RECENT='' UNTOLD='' MARK=''                           # see as_shown
 OUT='' RC=0 WAS_FULL='' WHY='' CAN='' BYTES='' ROOT='' FILE='' JOB='' ENDED='' CODE='' FREED=0 LAST_WORD=''
 
 quit() { printf '%s\n' "$2" >&2; exit "$1"; }
