@@ -71,9 +71,10 @@ function asked(req) {
 }
 const NO_QUESTION = 'queue, jobId and worker are needed: 1 to 80 letters, digits or . : _ -';
 /**
- * Who has an order and asks for it again has not heard the answer, or its program ended in the middle and the broker sent the message
- * once more. Nobody here can tell the two apart. So often it gets the same attempt, after that it costs one: an order that ends its
- * program each time comes to an end, and a program that only hears badly loses nothing by it. The PC gives up by itself after three starts.
+ * Who has an order and asks for it again has not heard the answer, or its line was cut, or its program ended in the middle and the broker
+ * sent the message once more. Its lists tell them apart (askedAgain() in programs.js), and only the last one counts: so often it gets the
+ * same attempt, after that it costs one. So an order that ends its program each time comes to an end, and a bad line costs nothing.
+ * The PC gives up by itself after three starts. A program that sends no lists is not counted here.
  */
 const MOST_TIMES = 5;
 function claimed({ queue, key, worker }) {

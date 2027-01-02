@@ -109,11 +109,12 @@ test('G10 somebody has begun anew: the slow one changes nothing any more, one pi
   await begin(); const { id, a, first } = await takenAndGone(), b = await program('pc.b'); let mine = []; alive('pc.b', () => mine); const c = await work(b, 30_000); mine = [id]; assert.equal(c.attempt, first + 1);
   assert.equal((await done(id, first, 'https://x.test/old')).taken, false); assert.equal((await done(id, c.attempt, 'https://x.test/new')).taken, true); assert.equal((await done(id, first, 'https://x.test/old')).taken, false); assert.equal(job(id).outputUrl, 'https://x.test/new'); c.ok(); await a.end(); await b.end();
 }, { timeout: 90_000 });
-// Each time it says a word about its work too, which makes its time begin anew. So only the number of its starts can end it.
+// As the real one does it: at its start it says that it has nothing. Each time it says a word about its work too, which makes its time
+// begin anew. So only the number of its starts can end it.
 for (const [what, lost, most] of [['its message comes back, as it does at a broker', false, 18], ['the broker loses its message', true, 9]]) test(`G11 a job that ends its program each time comes to an end, with a reason: ${what}`, async () => {
   await begin(); const id = await order(); let begun = 0; alive('pc.a', () => []);
   for (const end = Date.now() + 70_000; job(id).status !== 'failed' && begun <= most && Date.now() < end;) {
-    const p = await program('pc.a'), c = await p.take(); if (c && c.claim !== 'drop') { begun += 1; await progress(id, c.attempt); }
+    await sign('pc.a', [], 0); const p = await program('pc.a'), c = await p.take(); if (c && c.claim !== 'drop') { begun += 1; await progress(id, c.attempt); }
     await p.end(); await s.until('nobody holds it', () => s.broker.held(QUEUE) === 0); if (c && lost) s.broker.empty(); await sleep(lost ? 400 : 20);
   }
   console.log(`   begun ${begun} times, then ${job(id).status}: ${job(id).error}`); assert.equal(job(id).status, 'failed'); assert.equal(row(id).state, 'failed'); assert.ok(job(id).error); assert.ok(begun <= most, `${begun}`);

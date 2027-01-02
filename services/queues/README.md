@@ -72,9 +72,11 @@ A new route that begins something: `orderKey` before its limit, `place()` around
 waits for the work any more. A worker that doesn't claim goes on as before: its results count as long as nobody has claimed
 by name.
 
-`yours` is the same attempt: the answer was lost, or the program ended in the middle and its message came back. After five times
-it costs an attempt, so an order that ends its program each time is given up, at the latest after 18 starts. The PC
-counts its own starts too and gives up after three.
+`yours` is the same attempt: the answer was lost, the line was cut, or the program ended in the middle and its message came back.
+Only the last one counts, and the server knows it by a list without the order since the claim before: a program names an order from
+before its first claim on, and one that has just begun says that it has nothing. After five such times the next claim costs an
+attempt, so an order that ends its program each time is given up after 18 starts at the latest. The PC counts its own starts too
+and gives up after three. A bad line costs nothing, however often a program asks.
 
 `GET /gpu-worker/next-job?worker=&has=` claims by itself. `has` names every video the worker really has, separated by commas:
 at work, or made and not sent yet. One that is its own by name and isn't among them is given once more, the same attempt: its

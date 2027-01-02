@@ -35,8 +35,16 @@ test('M3 the answer was lost and it asks again: yours, the same attempt', async 
   const id = await mesh(), a = await claim(id, 'pc.pictures'), b = await claim(id, 'pc.pictures');
   assert.equal(b.claim, 'yours'); assert.equal(b.attempt, a.attempt); assert.equal(line(id).attempt, 1);
 });
-test('M3 five answers are lost: still the same attempt. After that each six cost one, and the last one has an end', async () => {
-  const id = await mesh(), all = []; for (let i = 0; i < 19; i++) all.push(await claim(id, 'pc.pictures'));
+/** A sign of life of this program, with all that it has. One that has just begun has nothing. */
+const has = (worker, ...ids) => s.pc('POST', '/register', { role: 'local', workerId: 'the PC', worker, holds: ids.map((jobId) => ({ queue: 'mesh', jobId })), after: 0 });
+// As worker.py does it: it names the order from before its first claim on, asks again until it hears an answer, and asks anew after each cut line.
+for (const [what, rounds, asks, ended] of [['20 answers to the claim are lost', 1, 21], ['the line is cut 9 times in the middle, and one answer is lost after each', 10, 2], ['the line is cut 8 times in the middle', 9, 1], ['its program ended once, and then 20 answers are lost', 1, 21, true]]) test(`M3 a bad line costs no attempt: ${what}`, async () => {
+  const id = await mesh(), name = 'pc.pictures', heard = []; if (ended) { await claim(id, name); await has(name); }
+  for (let round = 0; round < rounds; round++) { for (let i = 0; i < asks; i++) { const { claim: said, attempt } = await claim(id, name); heard.push(`${said} ${attempt}`); if (i % 3 === 0) await has(name, id); } await has(name, id); }
+  assert.deepEqual(heard, heard.map((_, i) => (i || ended ? 'yours 1' : 'taken 1'))); assert.equal((await done(id, 1)).data.taken, true); agree(id, 'finished', 'completed');
+});
+test('M3 its program ends five times: still the same attempt. After that each six starts cost one, and the last one has an end', async () => {
+  const id = await mesh(), all = []; for (let i = 0; i < 19; i++) { await has('pc.pictures'); all.push(await claim(id, 'pc.pictures')); }
   const six = (n) => [`taken ${n}`, ...Array(5).fill(`yours ${n}`)]; assert.deepEqual(all.map((r) => `${r.claim} ${r.attempt ?? r.why}`), [...six(1), ...six(2), ...six(3), 'drop failed']);
   assert.deepEqual(Object.keys(JSON.parse(all[1].text).data).sort(), ['attempt', 'claim', 'until']); agree(id, 'failed', 'failed'); assert.ok(job(id).error);
 });
@@ -170,7 +178,7 @@ test('M2 a video that ends the program each time is given up after its attempts,
   await s.pc('POST', '/job-failed', { jobId: good, error: 'x', requeue: false, attempt: 1 });
 });
 test('M2 a video whose message comes back each time is given up too, and whoever waits for it hears that', async () => {
-  const id = video(`vid_${Date.now()}_back`); let r; for (let i = 0; i < 19; i++) r = await claim(id, 'm4.pictures', 'video_quality_queue'); assert.deepEqual([r.claim, r.why], ['drop', 'failed']);
+  const id = video(`vid_${Date.now()}_back`); let r; for (let i = 0; i < 19; i++) { await has('m4.pictures'); r = await claim(id, 'm4.pictures', 'video_quality_queue'); } assert.deepEqual([r.claim, r.why], ['drop', 'failed']);
   assert.match((await s.until('it stands among the failed ones', () => s.db.prepare('SELECT error FROM failures WHERE videoId = ?').get(id))).error, /begun several times/);
 });
 test('M2 the same with a program that fetches one ahead: the other video is made, and loses nothing by it', async () => {

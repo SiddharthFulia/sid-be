@@ -14,7 +14,7 @@ import { ask } from './table.js';
 
 const SILENT_MS = Number(process.env.QUEUE_SILENT_MS ?? 300_000), GAP_MS = SILENT_MS / 2;
 const programs = new Map();         // name → { heard, signed }: its last word, and its last sign of life with this name in it
-const orders = new Map();           // id of a message → { attempt, asked, times, at, after, sure }: when it was claimed last, how often once more, and the first list without it
+const orders = new Map();           // id of a message → { attempt, asked, without, times, at, after, sure }: when it was claimed last, whether a list came without it since, how often that was so when it was claimed again, and the first list without it
 let last = -Infinity, from = 0;     // the last word of anybody, and since when there are words without a gap
 
 /** This program has said something. */
@@ -24,9 +24,12 @@ export function word(name, now = Date.now()) {
   const p = programs.get(name);
   if (p) p.heard = now;
 }
-/** It asked for an order that it has already. What its lists said before that is no longer true. Gives how often it has done that with this attempt. */
+/**
+ * It asked for an order that it has already. What its lists said before that is no longer true. Gives how often its program ended with
+ * this attempt: a list without the order came since it was claimed last. Who hears badly, or begins again after a cut line, names it all the time.
+ */
 export function askedAgain(id, attempt) {
-  const was = orders.get(id), times = (was?.attempt === attempt ? was.times ?? 0 : 0) + 1;
+  const was = orders.get(id), times = was?.attempt === attempt ? (was.times ?? 0) + (was.without ? 1 : 0) : 0;
   orders.set(id, { attempt, asked: Date.now(), times });
   return times;
 }
@@ -46,8 +49,9 @@ export function sign(name, holds, after) {
   if (has) for (const m of ask(`${AT_WORK} AND worker = ?`)?.all(name) ?? []) {
     const was = orders.get(m.id), o = was?.attempt === m.attempt ? was : { attempt: m.attempt, asked: m.started_at };
     orders.set(m.id, o);
-    if (has.has(`${m.queue} ${m.key}`)) { o.at = null; o.sure = false; }
-    else if (!o.at) { if (after > o.asked) { o.at = now; o.after = after; } }
+    if (has.has(`${m.queue} ${m.key}`)) { o.at = null; o.sure = false; continue; }
+    o.without = true;                                     // whatever `after` says: the first list of a program that has just begun knows no time yet
+    if (!o.at) { if (after > o.asked) { o.at = now; o.after = after; } }
     else if (after >= o.at && after > o.after) o.sure = true;
   }
   return { now, holds: has?.size ?? null };

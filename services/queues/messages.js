@@ -94,8 +94,8 @@ export const forget = (queue, key) => { ask("DELETE FROM messages WHERE queue = 
 /**
  * Who asks for a message. `worker`: its name, if it has one.
  *   { claim: 'taken', attempt, until }   it is theirs from now on
- *   { claim: 'yours', attempt, until, times }   it was theirs already, the same attempt, and they ask for the so-manieth time since
- *                                        then. Its time does not begin anew with that. See noEnd()
+ *   { claim: 'yours', attempt, until, times }   it was theirs already, the same attempt. Its time does not begin anew with that.
+ *                                        `times`: how often their program ended in the middle of it. See noEnd()
  *   { claim: 'drop', why }               it is over, or somebody else has it
  *   null                                 there is no such job. undefined: nobody can claim anything yet
  */
