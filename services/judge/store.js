@@ -52,9 +52,8 @@ const SCHEMA = `
     stop       INTEGER NOT NULL DEFAULT 0,
     again      INTEGER NOT NULL DEFAULT 0,       -- 1: its result may be given to the same program once more
     made       TEXT,                             -- which run made its result: itself, or the first one with this program
-    cpuMs      INTEGER NOT NULL DEFAULT 0,
     kept       INTEGER NOT NULL DEFAULT 0,       -- 1: it goes into the history of its visitor
-    told       INTEGER NOT NULL DEFAULT 0,       -- 1: its time is counted, 2: the history of its visitor has it too
+    told       INTEGER NOT NULL DEFAULT 0,       -- 2: it is over and seen to, and the history of its visitor has it if it belongs there
     saved      TEXT                              -- its name in there
   ) WITHOUT ROWID;
   CREATE INDEX IF NOT EXISTS idx_runs_status ON runs(status, queuedAt);
@@ -78,7 +77,7 @@ const SCHEMA = `
     DELETE FROM results WHERE id = OLD.made AND NOT EXISTS (SELECT 1 FROM runs WHERE made = OLD.made);
   END;`;
 
-const LIGHT = 'id, owner, ip, status, code, kind, lang, version, slug, same, guess, queuedAt, startedAt, finishedAt, attempt, turn, judge, stop, again, made, cpuMs, kept, told, saved';
+const LIGHT = 'id, owner, ip, status, code, kind, lang, version, slug, same, guess, queuedAt, startedAt, finishedAt, attempt, turn, judge, stop, again, made, kept, told, saved';
 const ACTIVE = "status IN ('queued', 'running')";
 
 let open = null;
@@ -115,19 +114,18 @@ export function tables() {
     claim: "UPDATE runs SET status = 'running', judge = @judge, attempt = attempt + 1, turn = turn + 1 WHERE id = @id AND status = 'queued' AND stop = 0",
     begin: "UPDATE runs SET startedAt = @at WHERE id = @id AND status = 'running' AND judge = @judge",
     // Only the judge who has it may end it or give it back.
-    end: 'UPDATE runs SET status = @status, code = @code, finishedAt = @at, again = @again, made = @made, cpuMs = cpuMs + @cpuMs, judge = NULL WHERE id = @id AND status = \'running\' AND judge = @judge',
-    giveBack: "UPDATE runs SET status = 'queued', judge = NULL, startedAt = NULL, attempt = attempt - @free, turn = turn - (startedAt IS NULL), cpuMs = cpuMs + @cpuMs WHERE id = @id AND status = 'running' AND judge = @judge",
+    end: 'UPDATE runs SET status = @status, code = @code, finishedAt = @at, again = @again, made = @made, judge = NULL WHERE id = @id AND status = \'running\' AND judge = @judge',
+    giveBack: "UPDATE runs SET status = 'queued', judge = NULL, startedAt = NULL, attempt = attempt - @free, turn = turn - (startedAt IS NULL) WHERE id = @id AND status = 'running' AND judge = @judge",
     lost: "UPDATE runs SET status = 'queued', judge = NULL, startedAt = NULL WHERE status = 'running' AND judge <> @judge",
     endWaiting: "UPDATE runs SET status = @status, code = @code, made = @made, finishedAt = @at WHERE id = @id AND status = 'queued'",
     askStop: `UPDATE runs SET stop = 1 WHERE id = @id AND ${ACTIVE}`,
     untold: `SELECT ${LIGHT} FROM runs WHERE told < 2 AND finishedAt IS NOT NULL ORDER BY finishedAt LIMIT 50`,
-    counted: 'UPDATE runs SET told = 1 WHERE id = @id AND told = 0',
     tell: 'UPDATE runs SET told = 2, saved = @saved WHERE id = @id AND told < 2',
     stops: "SELECT id, stop FROM runs WHERE status = 'running'",
     old: 'DELETE FROM runs WHERE id IN (SELECT id FROM runs WHERE finishedAt < @before ORDER BY finishedAt LIMIT 20)',
     ofAll: `SELECT ${LIGHT} FROM runs WHERE owner = @owner`,
     clear: `UPDATE runs SET owner = '', status = 'done', code = NULL, kind = '', lang = '', version = '', slug = NULL, same = '', guess = 0, queuedAt = startedAt, finishedAt = COALESCE(finishedAt, @at),
-      attempt = 0, turn = 0, judge = NULL, stop = 0, again = 0, made = NULL, cpuMs = 0, kept = 0, told = 2, saved = NULL WHERE id = @id AND startedAt IS NOT NULL`,
+      attempt = 0, turn = 0, judge = NULL, stop = 0, again = 0, made = NULL, kept = 0, told = 2, saved = NULL WHERE id = @id AND startedAt IS NOT NULL`,
     drop: "DELETE FROM runs WHERE id = @id AND owner <> ''",
     dropResult: 'DELETE FROM results WHERE id = @made AND NOT EXISTS (SELECT 1 FROM runs WHERE made = @made)',
     pace: 'SELECT ms, n FROM pace WHERE name = @name',
@@ -184,15 +182,15 @@ export const claim = (id, judge) => tables().q.claim.run({ id, judge }).changes 
 /** It has the place from now on. Until then it was only prepared. */
 export const begin = (id, judge, at = Date.now()) => tables().q.begin.run({ id, judge, at }).changes === 1;
 /** It is over. false: somebody else has it by now, or it was deleted. */
-export function end(id, judge, { status = 'done', code = null, result = null, made = result && id, again = false, cpuMs = 0 }, at = Date.now()) {
+export function end(id, judge, { status = 'done', code = null, result = null, made = result && id, again = false }, at = Date.now()) {
   return step((q) => {
-    if (!q.end.run({ id, judge, status, code, at, made, again: again ? 1 : 0, cpuMs: Math.round(cpuMs) }).changes) return false;
+    if (!q.end.run({ id, judge, status, code, at, made, again: again ? 1 : 0 }).changes) return false;
     if (result) keepResult(q, id, result);
     return true;
   });
 }
 /** Back into the line, with its old place. free: the attempt doesn't count, because it was us who ended it. One that was only prepared never began. */
-export const giveBack = (id, judge, { free = false, cpuMs = 0 } = {}) => tables().q.giveBack.run({ id, judge, free: free ? 1 : 0, cpuMs: Math.round(cpuMs) }).changes === 1;
+export const giveBack = (id, judge, { free = false } = {}) => tables().q.giveBack.run({ id, judge, free: free ? 1 : 0 }).changes === 1;
 /** There is one judge. What is at work under another name was cut off. */
 export const takeBack = (judge) => tables().q.lost.run({ judge }).changes;
 /** One that never began. false: it has begun by now. */
@@ -206,10 +204,8 @@ export const stoppedWaiting = () => tables().q.stopped.all();
 export const askStop = (id) => tables().q.askStop.run({ id }).changes === 1;
 /** id → is it to stop, for everything that is at work. */
 export const stops = () => new Map(tables().q.stops.all().map((r) => [r.id, r.stop === 1]));
-/** Over, and nobody has looked at it yet: to be counted, or to go into the history. */
+/** Over, and nobody has seen to it yet: it may have to go into the history. */
 export const untold = () => tables().q.untold.all();
-/** true once: then its time is to be counted. */
-export const setCounted = (id) => tables().q.counted.run({ id }).changes === 1;
 /** Nothing is left to do with it, so the program itself isn't needed any more. */
 export const setTold = (id, saved = null) => step((q) => { q.tell.run({ id, saved }); q.dropOrder.run({ id }); });
 export const countOf = (owner) => tables().q.ofOwner.get({ owner }).n;
@@ -217,15 +213,15 @@ export const countAt = (ip) => tables().q.ofAddress.get({ ip }).n;
 export const counts = () => tables().q.counts.get();
 /**
  * Everything of somebody who deletes it: programs, results, and whose they were. Of a run that had the place only the time
- * is left, at its address, until the hour is over. Otherwise deleting would make the line and the limits forget it.
+ * is left, at its address, until the hour is over. Otherwise deleting would make the line forget it.
  * saved: only the run that has this name in the history.
- * → { id, ip, cpuMs } of each, cpuMs: what nobody has counted yet. One at work has used the processor since it began.
+ * → the ids
  */
 export const dropAll = (owner, { saved = null, now = Date.now() } = {}) => (!owner ? [] : step((q) => {
   const all = q.ofAll.all({ owner }).filter((r) => saved === null || r.saved === saved);
   for (const { id } of all) { q.dropOrder.run({ id }); q.clear.run({ id, at: now }); q.drop.run({ id }); }
   for (const made of new Set(all.map((r) => r.made))) if (made) q.dropResult.run({ made });
-  return all.map(({ id, ip, cpuMs, told, status, startedAt }) => ({ id, ip, cpuMs: told ? 0 : cpuMs + (status === 'running' && startedAt ? now - startedAt : 0) }));
+  return all.map((r) => r.id);
 }));
 
 // ── For the owner's list of all lines (ownerLine.js) ────────────

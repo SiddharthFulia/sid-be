@@ -19,7 +19,7 @@ const SIGNALS = { SIGSEGV: 'Segmentation fault', SIGBUS: 'Bus error', SIGABRT: '
 // The one that names no reason gets a sentence about it.
 export const signOf = (lang, signal, code) => (signal === 'SIGSEGV' ? `${SIGNALS[signal]}. ${signalSaid(lang, signal, code)}` : SIGNALS[signal] ?? null);
 // The words of the judge, in the kinds the lessons know.
-const KINDS = { AT_ONCE: 'STILL_RUNNING', RATE_MINUTE: 'RATE_MINUTE', RATE_DAY: 'RATE_DAY', FULL: 'SITE_BUSY', FULL_DAY: 'SITE_DAY', NOT_READY: 'SANDBOX_OFFLINE', LATE: 'SANDBOX_SLOW' };
+const KINDS = { AT_ONCE: 'STILL_RUNNING', RATE_MINUTE: 'RATE_MINUTE', FULL: 'SITE_BUSY', NOT_READY: 'SANDBOX_OFFLINE', LATE: 'SANDBOX_SLOW' };
 const asRunError = ({ code, message, more }) => { const kind = KINDS[code] ?? 'SANDBOX_BROKEN'; return new RunError(kind.startsWith('SANDBOX') ? 502 : 429, kind, message, more?.retryAfterMs); };
 
 /** How a program ended that didn't come to its end by itself, and the sentence about it. */
@@ -53,7 +53,7 @@ export async function askOwn({ language, code, stdin = '', who, signal }) {
     version: /\d[\d.]*/.exec(version?.name)?.[0] ?? null, truncated: cut, ms: Math.round((compiled ? r.ms : r.compileMs) ?? 0),
     limits: {
       ...TOLD, compile_timeout_ms: findVersion(lang)?.lang.timeMs, memory_bytes: MEMORY * MB, output_chars: PRESS.result.first,
-      runs_per_minute: JUDGE.perMinute.guest, runs_per_day: JUDGE.perDay.guest,
+      runs_per_minute: JUDGE.perMinute.guest, runs_per_day: null,
     },
   };
 }

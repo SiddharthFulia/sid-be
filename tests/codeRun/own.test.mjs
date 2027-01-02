@@ -40,7 +40,7 @@ test('a program of a lesson runs on our own judge, and the answer has the form t
   const { runtime_ms: ms, limits, ...rest } = data;
   assert.deepEqual(rest, { stdout: 'sum 6\n', stderr: '', exit_code: 0, compile_output: '', problems: [], ended: 'ok', note: '', language: 'python', version: '3.14', truncated: false, cached: false });
   assert.ok(ms > 0);
-  assert.deepEqual(limits, { run_timeout_ms: 3000, compile_timeout_ms: 5000, memory_bytes: 256 * 2 ** 20, source_bytes: 20480, stdin_bytes: 4096, output_chars: 16384, runs_per_minute: 12, runs_per_day: 300 });
+  assert.deepEqual(limits, { run_timeout_ms: 3000, compile_timeout_ms: 5000, memory_bytes: 256 * 2 ** 20, source_bytes: 20480, stdin_bytes: 4096, output_chars: 16384, runs_per_minute: 12, runs_per_day: null });
   const [row] = stack.ask("SELECT owner, ip, kind, slug, status FROM runs WHERE kind = 'program'");
   assert.deepEqual(row, { owner: `i:${row.ip}`, ip: row.ip, kind: 'program', slug: null, status: 'done' });
   assert.equal((await run(body)).data.cached, true);
