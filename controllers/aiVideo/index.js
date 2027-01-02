@@ -22,7 +22,7 @@ import { startPicture } from '../../services/aiVideo/cloudPicture.js';
 import { generateMusicViaHF } from '../../services/aiVideo/musicGen.js';
 import { SpeechError, writeDown } from '../../services/speechToText/index.js';
 import {
-  createImage, getImage, updateImage, deleteImage as deleteImageRow,
+  createImage, getImage, deleteImage as deleteImageRow,
   listImages, getImageCounts,
   setImagesVault, deleteImages as deleteImagesBulk, getImagesByIds,
 } from '../../services/aiVideo/enhancedImageStore.js';

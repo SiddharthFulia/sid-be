@@ -32,7 +32,6 @@ import {
   createCombine, getCombine, listCombines, updateCombine, deleteCombine,
 } from '../../services/ffmpeg/combineStore.js';
 import { filmId, filmNumber } from '../../services/ffmpeg/filmId.js';
-import { appendLog as appendJobLog } from '../../services/aiVideo/logStore.js';
 import { db } from '../../services/aiVideo/db.js';
 import { place } from '../../services/queues/keys.js';
 import { ipHash } from '../../services/swarm/workspace.js';

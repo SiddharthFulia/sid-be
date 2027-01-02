@@ -7,7 +7,7 @@
 // who: { owner, born }. owner is 'a:<number>' or 'k:<hash>', as in services/ml/who.js. born is when the account was made:
 // after going back to an older copy of sid.db the same number can belong to somebody else.
 
-import { BY, GROUPS, KINDS, LANGS, VERDICTS, bothLangs, withLang } from './words.js';
+import { BY, KINDS, LANGS, VERDICTS, bothLangs, withLang } from './words.js';
 import { DAY, LIMITS, dayNo, kindOf } from './config.js';
 import { AlgoError, notFound } from './errors.js';
 import { pack, printOf } from './pack.js';
