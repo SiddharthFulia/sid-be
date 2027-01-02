@@ -81,10 +81,12 @@ export function cut(source, acorn) {
     if (p.type === 'SpreadElement') throw new Error('spreads something into the problem');
     if (KEEP.has(nameOf(p))) { used.push(p); lines.push(`  ${of(p)},`); }
     if (nameOf(p) !== 'approaches') continue;
-    const last = p.value.elements?.at(-1), code = last?.properties?.find((q) => nameOf(q) === 'code')?.value, js = code?.properties?.find((q) => nameOf(q) === 'js');
+    const last = p.value.elements?.at(-1), code = last?.properties?.find((q) => nameOf(q) === 'code')?.value;
+    // Mostly a list of languages. Some put the code of all of them together with a function: then that piece stays whole.
+    const js = code?.type === 'ObjectExpression' ? code.properties.find((q) => nameOf(q) === 'js') : code;
     if (!js) throw new Error('has no JavaScript in its last approach');
     used.push(js);
-    lines.push(`  approaches: [{ code: { ${of(js)} } }],`);
+    lines.push(`  approaches: [{ code: { ${js === code ? `js: (${of(code)}).js` : of(js)} } }],`);
   }
   // What the kept pieces need from the top of the file, and what that needs.
   const wanted = namesIn(used), tops = body.filter((n) => n.type !== 'ExportDefaultDeclaration').map((node) => ({ node, names: makes(node) }));
@@ -157,6 +159,7 @@ const load = async (dir, file) => import(`${pathToFileURL(path.join(dir, file)).
 async function notTheSame(from) {
   const both = async (dir) => ({ ...await load(dir, 'code/tests.js'), ...await load(dir, 'code/state.js') }), here = await both(SHARED), site = await both(from), wrong = [];
   const shown = ({ testsOf, coreOf }, p) => {
+    if (typeof p.approaches.at(-1).code.js !== 'string') throw new Error('has no JavaScript in its last approach');
     const all = testsOf(p).map((t) => ({ name: t.name, group: t.group, want: t.want, input: t.input ?? t.make() }));
     return hash(JSON.stringify([all, coreOf(p), p.call, p.level, p.sections, p.time, p.memory, plain(p.same), plain(p.call.valid), p.approaches.at(-1).code.js]));
   };
