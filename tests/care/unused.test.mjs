@@ -70,6 +70,7 @@ const OLLAMA = {
   'its models are in another folder': [(b) => b.put('/etc/systemd/system/ollama.service.d/o.conf', '[Service]\nEnvironment="OLLAMA_MODELS=/data/models"\n'), 'look', /its models are in another folder/, true],
   'a service reads the address from a second file': [(b) => { b.put('/etc/systemd/system/sum.service', '[Service]\nWorkingDirectory=/opt/sum\nExecStart=/usr/bin/python3 /opt/sum/main.py\n'); b.put('/opt/sum/main.py', 'from client import ask\n'); b.put('/opt/sum/client.py', 'URL = "http://127.0.0.1:11434"\n'); }, 'keep', /^sum starts a program that names it/, false, ['sum']],
   'the site has an address of a model, and its code reads it': [(b) => { b.put(`${b.app}/.env`, 'PORT=4001\nMAIL_HOST=x\nLLM_URL=http://127.0.0.1:11434/v1\n'); b.put(`${b.app}/services/llm.js`, 'fetch(process.env.LLM_URL)\n'); }, 'look', /the address of a language model in its settings/, true],
+  'the look at what programs have ends well and has not said all': [(b) => b.tool('sudo', `[[ $1 == -n ]] && shift\ncase "$*" in *environ*) exit 0 ;; esac\nexec "$@"`), 'look', /could not be looked at/, false],
   'the look at what programs have was cut off': [(b) => b.tool('sudo', `[[ $1 == -n ]] && shift\ncase "$*" in *environ*) exit 124 ;; esac\nexec "$@"`), 'look', /could not be looked at/, false],
   'a script in the home folder names it': [(b) => b.put(`${b.home}/bin/ask.sh`, 'ollama run x\n'), 'look', /a script or a file of settings in the home folder names it/, true],
   'a script in /opt names it': [(b) => b.put('/opt/tools/ask.sh', 'ollama run x\n'), 'look', /a script or a file of settings in \/opt names it\.$/, true],
@@ -130,6 +131,19 @@ for (const [name, [plant, verdict, who]] of Object.entries(COMES_BACK)) test(`Ol
   assert.doesNotMatch(JSON.stringify(i), /LLM_URL|11434|index\.js/);
 });
 
+test('Ollama: who comes back for it: of two services with the same script of a script, the one that is not switched off', () => {
+  const b = furnish();
+  unused(b);
+  b.put('/opt/bot/ask', '#!/bin/sh\n/opt/bot/more\n');
+  b.put('/opt/bot/more', '#!/bin/sh\n/opt/talk/last\n');
+  b.put('/opt/talk/last', '#!/bin/sh\ncurl -s localhost:11434/api/generate\n');
+  for (const n of ['aa', 'zz']) b.put(`/etc/systemd/system/${n}.service`, '[Service]\nExecStart=/opt/bot/ask\n');
+  for (const [off, on] of [['aa.*', 'zz'], ['zz.*', 'aa'], ['*', null]]) {
+    b.tool('systemctl', `if [[ "$*" == *" "${off} ]]; then printf 'ActiveState=inactive\\nUnitFileState=disabled\\nWantedBy=\\nRequiredBy=\\nTriggeredBy=\\n'; else printf 'ActiveState=active\\nUnitFileState=enabled\\nWantedBy=multi-user.target\\n'; fi`);
+    const { verdict, usedBy, why } = of(b, 'ollama').advice;
+    if (on) assert.deepEqual([verdict, usedBy], ['keep', [on]], why); else assert.notEqual(verdict, 'keep', why);
+  }
+});
 test('Ollama: the site itself used it until a version went live: for 8 days only the owner can tell', () => {
   const b = furnish();
   const { git } = b.git();
