@@ -45,6 +45,9 @@ readonly NOTHING='There is nothing to clean.'
 LATER=()                                                                # ids `state` leaves to `advice`, see care-unused.sh
 readonly UNSEEN='Who uses it could not be looked at, so it stays.'
 readonly HALF='Not everything could be looked at, so this is not certain.'
+readonly MEANWHILE='It was used after this page has shown it, so it stays. Look at it again, then you can press again.'
+# How the site itself measures the disk (services/admin/diskUsage.js). It names every large folder, and uses none.
+readonly MEASURES='du -x -0 -a -d1 -B1 -- '
 
 declare -A NAME=() WORDS=()
 declare -A MINE=() PROGRAM=()
@@ -398,6 +401,7 @@ scan() {
     for a in "${raw[@]}"; do [[ -z $a ]] || w+=("$a"); done
     (( ${#w[@]} )) || continue
     if [[ ${#w[@]} == 1 && ${w[0]} == *' '* ]]; then read -r -d '' -a w <<<"${w[0]}" || true; fi      # npm calls itself `npm install …`
+    if [[ "${w[*]} " == *"$MEASURES"* ]]; then continue; fi
     a=${w[0]##*/}; a=${a#-}
     case $a in
       python*|node|nodejs|bash|sh|dash|perl|env)
@@ -429,11 +433,13 @@ running() {   # pip | npm | apt | joining
   return 1
 }
 
-# Was it started by a look of this script, in another process? Such a one reads and uses nothing. When its
-# parents can't be told, it counts as somebody else.
+# Was it started by a look of this script, in another process, or does it measure the disk for the site? Such a one
+# reads and uses nothing. When its parents can't be told, it counts as somebody else.
 ours() {   # pid
   local p=$1 i l
-  local -a w
+  local -a w=()
+  { mapfile -d '' -t w <"$R/proc/$p/cmdline"; } 2>/dev/null || true
+  if [[ "${w[*]} " == *"$MEASURES"* ]]; then return 0; fi
   for i in 1 2 3 4 5 6 7 8 9; do
     { read -r l <"$R/proc/$p/stat"; } 2>/dev/null || return 1
     l=${l##*) } l=${l#* } p=${l%% *}
