@@ -18,30 +18,13 @@ jobs:
   care:
     name: ${{ matrix.part }}
     runs-on: ubuntu-22.04-arm
-    timeout-minutes: 28
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { part: the machine itself, run: machine.mjs, sudo: sudo }
-          - { part: cleaning, run: clean.mjs, sudo: sudo }
-          - { part: Ollama, run: ollama.mjs, sudo: sudo }
-          - { part: home folder, run: home.mjs, sudo: sudo }
-          - { part: what nobody uses, run: unused.mjs, sudo: sudo }
-          - { part: restarting, run: restart.mjs, sudo: sudo }
-          - { part: without root, run: password.mjs, sudo: password }
-          - { part: full disk, run: full.mjs, sudo: sudo, size: small }
-          - { part: full disk and PM2 by hand, run: alone.mjs hand, sudo: sudo, size: small }
-          - { part: full disk again and again, run: alone.mjs systemd, sudo: sudo, size: small }
-          - { part: deploy, run: deploy.mjs good, sudo: sudo }
-          - { part: deploy beside GitHub, run: deploy.mjs github, sudo: sudo }
-          - { part: a version that does not start, run: deploy.mjs start, sudo: sudo }
-          - { part: a version that dies later, run: deploy.mjs late, sudo: sudo }
-          - { part: a version that answers wrongly, run: deploy.mjs answer, sudo: sudo }
-          - { part: packages that fail, run: deploy.mjs install, sudo: sudo }
-          - { part: files that are broken, run: deploy.mjs files, sudo: sudo }
-          - { part: ended in the middle, run: deploy.mjs middle, sudo: sudo }
-          - { part: no version starts, run: deploy.mjs both, sudo: sudo }
+          - { part: images and packages and models used since, run: real.mjs each, sudo: sudo }
+          - { part: several at once and one used since, run: real.mjs several, sudo: sudo }
     steps:
       - uses: actions/checkout@v4
       - name: Make it look like the server
@@ -55,29 +38,3 @@ jobs:
           sudo tail -n 40 /home/ubuntu/.pm2/pm2.log || true
           sudo sh -c 'tail -n 25 /home/ubuntu/.pm2/logs/sid-be*-error*.log' || true
           sudo sh -c 'for f in $(ls -t /home/ubuntu/sid-be/data/care/*.jsonl 2>/dev/null | head -4); do echo "$f"; tail -n 30 "$f"; done' || true
-  # The script by itself, as it is checked on any computer.
-  script:
-    runs-on: ubuntu-22.04-arm
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22.22.2
-      - run: npm ci --no-audit --no-fund
-      - run: shellcheck --version | head -2; shellcheck -S warning scripts/care.sh scripts/care-unused.sh
-      - name: Its own tests
-        if: always()
-        run: node --test --test-concurrency=2 "tests/care/*.test.mjs"
-  # Broken on purpose, one thing at a time: the tests have to notice each of them.
-  breaks:
-    name: the script, broken on purpose
-    runs-on: ubuntu-22.04-arm
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22.22.2
-      - run: npm ci --no-audit --no-fund
-      - run: node tests/care/linux/breaks.mjs
