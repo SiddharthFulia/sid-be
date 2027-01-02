@@ -101,6 +101,24 @@ test('Rust: no main, a comparison over three lines, a full stack', () => {
   assert.deepEqual([full.text, short(full)], ["\nthread 'main' has overflowed its stack\nfatal runtime error: stack overflow\n", ["e -:- thread 'main' has overflowed its stack"]]);
 });
 
+test('the words of our own judge: its files are main.* and Main.java, and it knows whether it was compiled and what ended it', () => {
+  const judge = (language, stderr, more) => readRun({ language, ran: false, stdout: '', stderr, ms: 9, code: 'x\n'.repeat(20), limits: { seconds: 3, letters: 9000 }, compiled: true, ...more });
+  const rust = judge('rust', L('', "thread 'main' (12) panicked at main.rs:4:20:", 'index out of bounds: the len is 2 but the index is 5', 'note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace'));
+  assert.deepEqual([rust.ended, rust.text, short(rust)], ['error', "\nthread 'main' panicked at line 4, column 20:\nindex out of bounds: the len is 2 but the index is 5\n", ['e 4:20 index out of bounds: the len is 2 but the index is 5']]);
+  assert.deepEqual(short(judge('rust', L('', "thread 'main' (7) has overflowed its stack", 'fatal runtime error: stack overflow, aborting'), { signal: 'Aborted' })), ["e -:- thread 'main' has overflowed its stack"]);
+
+  const c = judge('c', L('main.c: In function \u2018main\u2019:', 'main.c:3:3: error: \u2018y\u2019 undeclared (first use in this function)', '    3 |   y = 1;', '      |   ^'), { compiled: false });
+  assert.deepEqual([c.ended, short(c)[0].slice(0, 20)], ['compile', 'e 3:3 ‘y’ undeclared']);
+  const link = judge('cpp', L('/lang/gcc/aarch64-linux-gnu-ld.bfd: /tmp/ccXk2.o: in function `main\':', 'main.cpp:(.text.startup+0x8): undefined reference to `work(int)\'', 'collect2: error: ld returned 1 exit status'), { compiled: false });
+  assert.deepEqual([link.ended, /undefined reference to `work\(int\)'/.test(link.text), /lang|tmp|aarch64/.test(link.text)], ['compile', true, false]);
+
+  const java = judge('java', L('Exception in thread "main" java.lang.IndexOutOfBoundsException: Index 4', '\tat java.base/java.util.Objects.checkIndex(Objects.java:385)', '\tat Solution.main(Main.java:7)'));
+  assert.deepEqual([java.ended, java.problems[0].line], ['error', 7]);
+  const cut = judge('c', '', { signal: 'Segmentation fault' });
+  assert.deepEqual([cut.ended, short(cut)], ['error', ['e -:- Segmentation fault']]);
+  assert.equal(judge('python', 'error: this is what the program says', { ran: true }).ended, 'ok', 'it was compiled, so these are its own words');
+});
+
 test('JavaScript: a trace that was printed and the names of the visitor', () => {
   const r = fail('javascript', L('/box/submission/file0.code:2', '  at.home()', '     ^', '', 'TypeError: at.home is not a function', '    at new Tree (/box/submission/file0.code:2:6)', '    at Tree.at [as home] (/box/submission/file0.code:5:3)', '    at async Promise.all (index 0)', '    at async /box/submission/file0.code:9:1', '    at node:internal/main/run_main_module:23:47', '', 'Node.js v18.15.0'));
   assert.equal(r.text, 'Line 2\n  at.home()\n     ^\n\nTypeError: at.home is not a function\n    at new Tree (line 2, column 6)\n    at Tree.at [as home] (line 5, column 3)\n    at async (line 9, column 1)');

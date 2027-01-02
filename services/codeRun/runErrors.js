@@ -493,7 +493,9 @@ function go(lines, sheet, ran) {
 
 function rust(lines, { place, out, problem }) {
   let open = null, found = false;
-  for (const line of lines) {
+  for (const given of lines) {
+    // A newer Rust puts the number of the thread behind its name.
+    const line = given.replace(/^(thread '[^']*') \(\d+\)(?= (?:panicked at |has overflowed ))/, '$1');
     // Words of the program without an end of line may stand before it.
     const says = open ? -1 : line.indexOf("' panicked at '"), at = says < 0 ? 0 : line.lastIndexOf("thread '", says);
     const behind = at > 0 && /^thread '[^']*' panicked at '.*', (\S+):(\d+):(\d+)$/.exec(line.slice(at));
