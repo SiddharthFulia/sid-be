@@ -27,6 +27,7 @@ jobs:
           - { part: cleaning, run: clean.mjs, sudo: sudo }
           - { part: Ollama, run: ollama.mjs, sudo: sudo }
           - { part: home folder, run: home.mjs, sudo: sudo }
+          - { part: who still uses it, run: inuse.mjs, sudo: sudo }
           - { part: restarting, run: restart.mjs, sudo: sudo }
           - { part: without root, run: password.mjs, sudo: password }
           - { part: full disk, run: full.mjs, sudo: sudo, size: small }
@@ -54,6 +55,37 @@ jobs:
           sudo tail -n 40 /home/ubuntu/.pm2/pm2.log || true
           sudo sh -c 'tail -n 25 /home/ubuntu/.pm2/logs/sid-be*-error*.log' || true
           sudo sh -c 'for f in $(ls -t /home/ubuntu/sid-be/data/care/*.jsonl 2>/dev/null | head -4); do echo "$f"; tail -n 30 "$f"; done' || true
+  # One made-up server for each way in which something is used without being connected or open.
+  cases:
+    name: case by case
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - run: npm ci --no-audit --no-fund
+      - name: the quiet ways
+        run: UN=$PWD node --test --test-force-exit --test-reporter=spec --test-name-pattern='quietly|control' tests/care/check/holes.test.mjs tests/care/check/homequiet.test.mjs
+      - name: what was mended before
+        if: always()
+        run: UN=$PWD node --test --test-concurrency=3 --test-force-exit --test-reporter=spec tests/care/check/live.test.mjs tests/care/check/mend.test.mjs tests/care/check/containers.test.mjs
+      - name: signs before a path, programs in any folder, and the press
+        if: always()
+        run: UN=$PWD node --test --test-concurrency=2 --test-force-exit --test-reporter=spec tests/care/check/signs.test.mjs tests/care/check/etc.test.mjs tests/care/check/begins.test.mjs tests/care/check/ways.test.mjs
+      - name: programs in folders of their own
+        if: always()
+        run: UN=$PWD node --test --test-force-exit --test-reporter=spec --test-name-pattern='its program lies in' tests/care/check/roots.test.mjs
+      - name: a usual server
+        if: always()
+        run: UN=$PWD node --test --test-force-exit --test-reporter=spec --test-name-pattern='^ollama|stood in before' tests/care/check/ordinary.test.mjs
+      - name: short names and links among the programs of the system
+        if: always()
+        run: UN=$PWD node --test --test-force-exit --test-reporter=spec tests/care/check/homeshort.test.mjs
+      - name: a helper ends badly
+        if: always()
+        run: SMALL=1 UN=$PWD node --test --test-force-exit --test-reporter=spec tests/care/check/faults.test.mjs
   # The script by itself, as it is checked on any computer.
   script:
     runs-on: ubuntu-22.04-arm
