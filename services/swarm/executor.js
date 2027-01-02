@@ -66,7 +66,7 @@ export async function executeRun(asked, { send, redelivered = false, any = false
   };
 
   const ctx = {
-    runId, workspaceId: run.workspaceId, signal: controller.signal, emit,
+    runId, workspaceId: run.workspaceId, ip: run.ipHash, signal: controller.signal, emit,
     knownUrls: new Set(), cache: new Map(), research: newResearch(), readVersions: new Map(), results: new Map(), taskCount: 0,
     count: (name) => (counts[name] = (counts[name] || 0) + 1),
     nextCallId: () => `c${++calls}`,

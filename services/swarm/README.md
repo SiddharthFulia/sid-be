@@ -139,7 +139,9 @@ slightly from the saved message in `run.done`, which is the one to keep.
   opened page returned, so a hostile page can't make an agent send notes out in
   a URL. Searches refuse addresses for the same reason. `safeFetch.js` checks
   the IP address at connection time.
-- Code runs in a public sandbox (Piston), never on this server. The request goes through `services/codeRun`, which the lessons use too: its limits for the whole site count for both.
+- Code runs on our own judge (`services/judge`), in its closed room and in the same line as the programs of visitors. It counts for
+  whoever wrote the message, and all chats together have at most two places there (`SWARM_CODE_PLACES`). While the judge isn't set up, and for Bash,
+  it runs in a public sandbox (Piston) through `services/codeRun`, whose limits for the whole site count for the lessons and the chats together.
 - Text from pages, documents and tools is marked as information, not
   instructions. Agents have no tool that can touch the server or other people's
   workspaces.

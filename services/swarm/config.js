@@ -56,6 +56,8 @@ export const RUN = {
   queueTimeoutMs: 20 * 60_000,
   imagesPerRun:   2,
   codeRunsPerRun: 4,
+  codePlaces:     int('SWARM_CODE_PLACES', 2),   // of all chats together in the line of our own judge
+  codeWaitMs:     15_000,                       // for one of them
   searchesPerRun: 10,
   browserSearchesPerRun: 4, // of those, on the model provider's metered search
   pagesPerRun:    8,
