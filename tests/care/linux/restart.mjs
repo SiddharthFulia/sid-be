@@ -11,7 +11,7 @@ let first;
 /** Only these got a new process, and all run. */
 function onlyNew(what, before, wanted) {
   const now = processes(), is = Object.fromEntries(now.map((p) => [p.name, p.pid]));
-  check(now.length === 5 && now.every((p) => p.status === 'online' && p.pid), `${what}: all five processes run`, now);
+  check(now.length === 6 && now.every((p) => p.status === 'online' && p.pid), `${what}: all six processes run`, now);
   for (const n of Object.keys(before)) check((is[n] !== before[n]) === wanted.includes(n), `${what}: ${n} ${wanted.includes(n) ? 'is a new process' : 'was left alone'}`, [before[n], is[n]]);
 }
 function surroundings(what) {
@@ -112,7 +112,7 @@ await run([
   }],
   ['After a start of the machine', async () => {
     root('systemctl restart pm2-ubuntu'); check(await healthy(), 'the API is there again'); await sleep(3000);
-    const now = processes(); check(now.length === 5 && now.every((p) => p.status === 'online'), 'all five processes came back by themselves', now);
+    const now = processes(); check(now.length === 6 && now.every((p) => p.status === 'online'), 'all six processes came back by themselves', now);
     surroundings('after a start'); savedIsWhole('after the restarts'); noSecrets('after the restarts');
   }],
 ]);

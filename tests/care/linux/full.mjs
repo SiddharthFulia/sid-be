@@ -9,7 +9,7 @@ import { deployOfGithub, release } from './versions.mjs';
 const fill = () => { user("cat /dev/zero > ~/filler 2>/dev/null; for i in 1 2 3; do cat /dev/zero >> ~/filler 2>/dev/null; done; sync"); return freeBytes(); };
 const empty = () => { root(`rm -f ${H}/filler; sync`); };
 /** All five run. A full disk alone can bring the site down, and then the next part would say nothing about the buttons. */
-const standsAgain = async () => { const all = () => { const now = processes(); return now.length === 5 && now.every((p) => p.status === 'online'); }; if (await healthy(5000) && all()) return; say('the site is brought up again by hand first'); empty(); root('systemctl restart pm2-ubuntu'); await healthy(); await sleep(3000); if (!all()) throw new Error('the site does not come up again, with room too'); };
+const standsAgain = async () => { const all = () => { const now = processes(); return now.length === 6 && now.every((p) => p.status === 'online'); }; if (await healthy(5000) && all()) return; say('the site is brought up again by hand first'); empty(); root('systemctl restart pm2-ubuntu'); await healthy(); await sleep(3000); if (!all()) throw new Error('the site does not come up again, with room too'); };
 const cache = (mb) => root(`mkdir -p ${H}/.cache/pip/http && head -c ${mb}000000 /dev/urandom > ${H}/.cache/pip/http/more && chown -R ubuntu:ubuntu ${H}/.cache/pip`);
 
 // What happens by itself on a full disk, without a press, is in alone.mjs.
