@@ -377,7 +377,7 @@ bytes_of() {   # `1.234GB (50%)` into N
 }
 look_docker_unused() {
   local p f n used images id name digest sum=0 wanted='' ids
-  DOUBT='' IMAGES=''
+  DOUBT='' IMAGES='' NEWEST=0
   if ! has docker || [[ ! -d $R/var/lib/docker ]]; then WHY='There is no Docker on this server.' BYTES=0; return; fi
   if ! docker_runs; then WHY='Docker is switched off, so nobody can say what it still needs.'; return; fi
   docker_as || return 0
@@ -431,7 +431,8 @@ look_docker_unused() {
     if (( ${#FOUND[@]} )); then by sid-be; WHY='The code of the site names one of them, so they stay.'; return; fi
     IMAGES=$wanted
   fi
-  if [[ -z $DOUBT ]] && in_docker 30 image ls -q --no-trunc && [[ -n $OUT ]]; then
+  in_docker 30 image ls -q --no-trunc || { WHY=$UNSEEN; return; }
+  if [[ -n $OUT ]]; then
     mapfile -t ids < <(sort -u <<<"$OUT")
     # It only knows when one got its name here. Of one that was loaded it says nothing, or it ends with 1. Then
     # the file it wrote at that time knows.
@@ -443,9 +444,10 @@ look_docker_unused() {
       if [[ $'\n'$used$'\n' == *$'\n'"$id"$'\n'* ]]; then continue; fi
       digest=$images n=0
       while [[ $digest =~ $'\n'?"$id "([0-9]{9,11})$'\n' ]]; do digest=${digest#*"${BASH_REMATCH[0]}"}; if (( BASH_REMATCH[1] > n )); then n=${BASH_REMATCH[1]}; fi; done
-      if (( n == 0 )); then DOUBT='No container uses them. Since when they are here could not be told.'; elif (( n > p )); then p=$n; fi
+      if (( n == 0 )); then DOUBT=${DOUBT:-'No container uses them. Since when they are here could not be told.'}; elif (( n > p )); then p=$n; fi
     done
-    if (( EPOCHSECONDS - p < LATELY )); then date_of "$p"; DOUBT="No container uses them, but one came to this server on $J."; fi
+    NEWEST=$p
+    if [[ -z $DOUBT ]] && (( EPOCHSECONDS - p < LATELY )); then date_of "$p"; DOUBT="No container uses them, but one came to this server on $J."; fi
   fi
   if [[ -z $DOUBT ]]; then
     in_docker 20 info --format '{{.Driver}}' || true
@@ -454,6 +456,7 @@ look_docker_unused() {
   fi
 }
 weigh_docker_unused() {
+  RECENT=$NEWEST                                               # an image that came later was not on the page
   VERDICT=remove SAY='No container uses them, not even a stopped one. Docker loads an image again when it is needed.'
   if [[ -n $DOUBT ]]; then VERDICT=look SAY=$DOUBT
   elif [[ -n $IMAGES ]] && lying_scripts "$IMAGES" DOCKER_IMAGE; then VERDICT=look SAY="No container uses them, but a script or a file of settings $LIES names one of them."; fi
@@ -766,20 +769,27 @@ libraries() {
   if [[ ${NEEDS##*$'\n'} != all ]]; then WHY=$UNSEEN; return 1; fi
 }
 weigh_old_packages() {
-  local i f
+  local i f last=0 recent=0 untold=''
   local -a at=()
   VERDICT=remove SAY='Kernels from before the last updates. The one that runs and the newest one stay.'
   [[ -n $DOUBT ]] || return 0
-  if [[ $DOUBT != others ]]; then VERDICT=look SAY=$DOUBT; return; fi
   VERDICT=look SAY='Ubuntu itself no longer needs them, and nothing was found that uses them.'
   for i in "${PKGS[@]}"; do
     me 20 dpkg -L "$i" || continue
-    while IFS= read -r f; do if [[ $f =~ ^(/usr)?/(s?bin|games)/[^/]+$ && -f $R$f && ! -L $R$f ]]; then at+=("$R$f"); fi; done <<<"$OUT"
+    while IFS= read -r f; do if [[ $f != /usr/share/@(doc|man|info|locale|lintian|bug)/* && -f $R$f && ! -L $R$f ]]; then at+=("$R$f"); fi; done <<<"$OUT"
   done
   if (( ${#at[@]} )); then
-    last_use 20 "${at[@]}"
-    if lately; then date_of "$LAST"; SAY="Ubuntu itself no longer needs them, but one of their programs was used on $J."; fi
+    for (( i = 0; i < ${#at[@]}; i += 1000 )); do
+      newest_in 20 "${at[@]:i:1000}"
+      if (( ${LAST:-0} > last )); then last=$LAST; fi
+      if (( ${RECENT:-0} > recent )); then recent=$RECENT; fi
+      untold+=$UNTOLD
+    done
+    LAST=${last#0} RECENT=${recent#0} UNTOLD=$untold
+    if [[ -n $UNTOLD ]] || ! keeps_times "$R/usr"; then LAST=''; fi
+    if lately; then date_of "$LAST"; SAY="Ubuntu itself no longer needs them, but something of them was used on $J."; fi
   fi
+  if [[ $DOUBT != others ]]; then SAY=$DOUBT; fi
 }
 clean_old_packages() {
   local before=$BYTES i
@@ -827,7 +837,7 @@ look_crash_dumps() {
   if [[ -n $rights ]]; then need || return 0; fi
 }
 weigh_crash_dumps() {
-  LAST=$NEWEST
+  LAST=$NEWEST RECENT=$NEWEST
   date_of "$LAST"
   VERDICT=remove SAY="Nothing reads them, and the last crash was on $J."
   if (( EPOCHSECONDS - LAST < 7 * DAY )); then VERDICT=look SAY="The last crash was on $J. The report may still say why."; fi
@@ -844,7 +854,7 @@ clean_crash_dumps() {
 # ── Models ──────────────────────────────────────────────────────
 
 look_old_models() {
-  local d n short p seen why='The code of the site names them, so they stay.'
+  local d n short p to seen why='The code of the site names them, so they stay.'
   local -a all=()
   MODELS=() NEWEST=0 BYTES=0
   for d in "$HOME/.cache/huggingface/hub"/models--* "$HOME/.cache/torch/hub/checkpoints"/* "$HOME/.cache/torch/sentence_transformers"/*; do if [[ ! -L $d && ( -d $d || -f $d ) ]]; then all+=("$d"); fi; done
@@ -860,12 +870,14 @@ look_old_models() {
     if (( ${#FOUND[@]} )); then continue; fi
     seen=''
     for p in "${REACH[@]}"; do
-      p=${p%%$'\036'*}
-      if [[ $p/ == "$d"/* ]]; then seen=yes; fi
-      # Somebody has all of them mounted, or is told where they lie.
-      if [[ $d == "$p"/* ]]; then seen=yes; fi
+      to=${p%%$'\036'*} p=${p#*$'\036'}
+      # In one of them, or above: somebody has all of them mounted, or is told where they lie.
+      if [[ $to/ == "$d"/* || $d == "$to"/* ]]; then p=${p%$'\036'*}; seen=$p; break; fi
     done
-    if [[ -n $seen ]]; then why='Something on this server uses them or names where they lie, so they stay.'; continue; fi
+    if [[ -n $seen ]]; then
+      holds_it "${seen%%$'\036'*}" "${seen#*$'\036'}"
+      why="Something on this server uses them or names where they lie, so they stay. $J"; continue
+    fi
     last_use 20 "$d"
     if [[ -z $LAST ]]; then why='When somebody last read them could not be told.'; continue; fi
     if lately; then why='Somebody read them in the last 30 days.'; continue; fi
@@ -877,7 +889,7 @@ look_old_models() {
   if (( ${#MODELS[@]} == 0 )); then WHY=$why; return; fi
   size_of me "${MODELS[@]}"
 }
-weigh_old_models() { LAST=$NEWEST; date_of "$LAST"; VERDICT=look SAY="No code of the site names them, and nobody read them since $J."; }
+weigh_old_models() { LAST=$NEWEST RECENT=$NEWEST UNTOLD=''; date_of "$LAST"; VERDICT=look SAY="No code of the site names them, and nobody read them since $J."; }
 clean_old_models() { clean_folders old-models me; }
 
 # ── What it comes to ────────────────────────────────────────────
