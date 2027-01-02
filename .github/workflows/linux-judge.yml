@@ -1,0 +1,45 @@
+name: Our own solutions through the judge
+
+# Is each of our solutions accepted on the kind of computer the server has, and how near does it come to its limit?
+on:
+  push:
+    branches: ['linux-judge*']
+
+permissions:
+  contents: read
+
+jobs:
+  solutions:
+    name: ${{ matrix.lang }}-${{ matrix.part }}-of-${{ matrix.parts }}
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { lang: cpp, part: 1, parts: 2 }
+          - { lang: cpp, part: 2, parts: 2 }
+          - { lang: java, part: 1, parts: 2 }
+          - { lang: java, part: 2, parts: 2 }
+          - { lang: js, part: 1, parts: 2 }
+          - { lang: js, part: 2, parts: 2 }
+          - { lang: python, part: 1, parts: 3 }
+          - { lang: python, part: 2, parts: 3 }
+          - { lang: python, part: 3, parts: 3 }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - run: npm ci --no-audit --no-fund
+      - run: bash scripts/judge-setup.sh install small
+      # The server has two cores for everything: the API, the judge and its rooms. What asks them runs on the other two.
+      - name: The rooms stay on two cores
+        run: sudo systemctl set-property --runtime sidjudge.slice AllowedCPUs=0-1 && systemctl show sidjudge.slice -p AllowedCPUs -p EffectiveCPUs; free -m; lscpu | grep -iE 'model name|^cpu\(s\)'
+      - run: timeout 2700 taskset -c 2,3 node tests/judge/solutions.mjs ${{ matrix.lang }} --part=${{ matrix.part }}/${{ matrix.parts }}
+        env:
+          JUDGE_TEST_CORES: 0,1
+          SOLUTIONS_MINUTES: 40
+      - name: What the services said
+        if: always()
+        run: sudo journalctl --no-pager -o cat -u 'sid-judge@*' | sort | uniq -c | sort -rn | head -40
