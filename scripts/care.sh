@@ -697,15 +697,49 @@ hold() {   # folder
     [[ $to == "$1"/* ]] || continue
     to=${to#"$1"/}; to=${to%%/*}; who=${who%%$'\036'*}
     if [[ -z $to || -n ${HELD["$to"]-} || ( $way == @(link|says) && $who/ == "$1/$to"/* ) ]]; then continue; fi
-    case $way in
-      open) who=${NAME[$who]-A program}; PROGRAM["$to"]=${who%% *}; HELD["$to"]="${who%% *} uses it right now." ;;
-      named) HELD["$to"]='A container uses it right now.' ;;
-      mounted) if [[ $who == self ]]; then HELD["$to"]='It is mounted at a second place too.'; else HELD["$to"]='A container has it hung in.'; fi ;;
-      disk) HELD["$to"]='Something in it is mounted as a disk.' ;;
-      link) where_of "$who"; if [[ $PLACE == /* ]]; then HELD["$to"]="$PLACE is a link that leads to it."; else HELD["$to"]='A link from elsewhere leads to it.'; fi ;;
-      says) where_of "$who"; HELD["$to"]="$PLACE names it." ;;
-    esac
+    if [[ $way == open ]]; then PROGRAM["$to"]=${NAME[$who]-A}; PROGRAM["$to"]=${PROGRAM["$to"]%% *}; fi
+    holds_it "$way" "$who"; HELD["$to"]=$J
   done
+}
+holds_it() {   # how, who: the sentence, into J
+  case $1 in
+    open) J=${NAME[$2]-A program}; J="${J%% *} uses it right now." ;;
+    named) J='A container uses it right now.' ;;
+    mounted) if [[ $2 == self ]]; then J='It is mounted at a second place too.'; else J='A container has it hung in.'; fi ;;
+    disk) J='Something in it is mounted as a disk.' ;;
+    link) where_of "$2"; if [[ $PLACE == /* ]]; then J="$PLACE is a link that leads to it."; else J='A link from elsewhere leads to it.'; fi ;;
+    says) where_of "$2"; J="$PLACE names it." ;;
+  esac
+}
+# Was it used since the page has shown it to whoever pressed? Nobody has said yes to that, whatever the advice was. RECENT
+# has the time, or UNTOLD says that it could not be told just now, which whoever pressed has to know before, as UNKNOWN. J is
+# the sentence then, and MARK what the page gets with it.
+used_since() {
+  [[ -n $SINCE ]] || return 1
+  MARK=',"used":true' J=$MEANWHILE
+  if [[ -n $RECENT ]] && (( RECENT >= SINCE )); then return 0; fi
+  MARK='' J='When it was last used could not be told just now, so it stays.'
+  [[ -n $UNTOLD && -z $UNKNOWN ]] && has_root
+}
+# After `look`: is this thing still what the page has shown, or has it been used or has the advice become stricter? An
+# order without a time comes from the command line, where nobody was shown anything.
+as_shown() {   # id, the advice on show: `none` when it had none yet, `any` for a page that has none at all
+  [[ -n $SINCE ]] || return 0
+  if [[ -z $CAN ]]; then
+    # Nothing of it is there any more, or all of it is used now.
+    if [[ $BYTES == 0 && ( $1 != old-@(node|packages|models) || $WHY == "$NOTHING" ) ]]; then return 0; fi
+    weigh "$1"; MARK='' J=$WHY
+    if [[ $VERDICT == keep || $BYTES == 0 ]]; then MARK=',"used":true'; fi
+    return 1
+  fi
+  weigh "$1"
+  if used_since; then return 1; fi
+  if [[ $2 == @(any|look) || $VERDICT == @(remove|fine) ]]; then return 0; fi
+  MARK=',"used":true'
+  if [[ $SAY == "$HALF" ]]; then MARK=''; fi
+  J="Something has changed since this page has shown it. $SAY"
+  if [[ $2 == none ]]; then J="This page had no advice for it yet. $SAY"; fi
+  return 1
 }
 held() { reach "$1" || return 1; hold "$1"; }
 
