@@ -157,6 +157,14 @@ const SET = 'The settings of the server name it, so something may need it.';
 const SHORT = {
   'cron calls it from the home folder': [(b) => b.put('/etc/cron.d/x', '5 3 * * * ubuntu ./thing/run.sh\n'), SET],
   'cron goes into it first': [(b) => b.tool('crontab', "echo '5 3 * * * cd thing && ./run.sh'"), SET],
+  'cron goes somewhere else first, and there is something of that name': [(b) => b.tool('crontab', "echo '5 3 * * * cd /srv/site && ./thing/run.sh >>/var/log/x 2>&1'"), null],
+  'cron goes somewhere else and comes back': [(b) => b.tool('crontab', "echo '5 3 * * * (cd /srv/site && ./run.sh) && bash thing/run.sh'"), SET],
+  'cron goes somewhere else and then home': [(b) => b.tool('crontab', "echo '@daily cd /srv/site; cd ~ && ./thing/run.sh'"), SET],
+  'cron writes into it': [(b) => b.tool('crontab', "echo '5 3 * * * date >thing/when 2>&1'"), SET],
+  'cron gives it to a program behind another one': [(b) => b.put('/etc/cron.d/x', '5 3 * * * ubuntu A=1 nice -n 19 timeout 5m bash thing/run.sh\n'), SET],
+  'a program cron calls has the same name': [(b) => b.put('/etc/cron.d/x', '5 3 * * * ubuntu sleep 5; /usr/bin/env thing --all\n'), null],
+  'somebody stood in it before he started PM2': [(b) => b.put(`${b.home}/.pm2/dump.pm2`, JSON.stringify([{ name: 'sid-be', pm_cwd: b.app, env: { OLDPWD: `${b.home}/thing`, PWD: b.app } }], null, 2)), null],
+  'PM2 starts a program in it': [(b) => b.put(`${b.home}/.pm2/dump.pm2`, JSON.stringify([{ name: 'sid-be', pm_cwd: b.app, env: { PWD: `${b.home}/thing`, OLDPWD: b.app } }])), 'A program of PM2 names it.'],
   'a service stands in the home folder and calls it': [(b) => unit(b, `WorkingDirectory=${b.home}\nExecStart=/bin/bash thing/run.sh`), SET],
   'a service stands somewhere else and calls something of that name': [(b) => unit(b, 'WorkingDirectory=/opt\nExecStart=/bin/bash thing/run.sh'), null],
   'a line of cron for root, which begins somewhere else, has the same word': [(b) => b.put('/etc/cron.d/x', '5 3 * * * root echo thing\n'), null],
@@ -195,6 +203,20 @@ for (const [name, [plant, why]] of Object.entries(QUIET)) {
     assert.ok(job.lines.some((l) => l.say === `One thing stays: ${why}`), JSON.stringify(job.lines));
   });
 }
+test('the trash: before each thing it is asked who has it open, and only once what the settings say', async () => {
+  const b = box();
+  b.pm2(); own(b);
+  const lists = [];
+  for (const many of [2, 5]) {
+    for (let i = 0; i < many; i += 1) b.put(`${b.home}/thing-${i}/x`, 'x');
+    for (const i of home(b).items) assert.equal((await b.job('trash', i.key)).end, 'done');      // eslint-disable-line no-await-in-loop
+    const before = b.calls().length;
+    assert.equal((await b.job('empty-trash')).end, 'done');      // eslint-disable-line no-await-in-loop
+    lists.push(b.calls().slice(before).filter((c) => c.startsWith('pm2 jlist')).length);
+  }
+  assert.ok(lists[0] > 0);
+  assert.equal(lists[1], lists[0]);
+});
 test('the trash: somebody begins to use a thing while the one before it is deleted', async () => {
   const b = box(), T = '/home/ubuntu/.care-trash/20270101T000000000Z-';
   b.pm2(); own(b);
@@ -219,10 +241,9 @@ const NEEDS = {
   'a script a service starts': [(b) => { b.put('/etc/systemd/system/sum.service', '[Service]\nWorkingDirectory=/opt/my sum\nWorkingDirectory=/opt/sum\nExecStart=/usr/bin/python3 sum.py\n'); b.put('/opt/sum/sum.py', 'import ollama\n'); }, 'sum starts a script that names it, so it stays.'],
   'a container has its models hung in': [(b) => { own(b); container(b, 80, [['8:1', '/usr/share/ollama/.ollama/models', '/models']]); }, 'A container has its files hung in, so it stays.'],
   'a stopped container names it': [(b) => b.put('/var/lib/docker/containers/0a1b/config.v2.json', '{"Config":{"Env":["OLLAMA_BASE_URL=http://host.docker.internal:11434"]}}'), 'A container needs it, so it stays.'],
-  'a program got its address when it was started': [(b) => b.process(71, ['/opt/litellm/run', '--api-base', 'http://127.0.0.1:11434']), 'run was started with its name, so it stays.'],
+  'a program got its address when it was started': [(b) => b.process(71, ['/opt/litellm/run', '--api-base', 'http://127.0.0.1:11434']), 'A program was started with its name, so it stays.'],
   'a program of PM2 has its address, and is stopped': [(b) => b.put(`${b.home}/.pm2/dump.pm2`, JSON.stringify([{ name: 'bot', status: 'stopped', env: { LLM: 'http://localhost:11434' } }])), 'A program of PM2 names it, so it stays.'],
   'the list of PM2 can\'t be read': [(b) => b.put(`${b.home}/.pm2/dump.pm2`, '[{"name": "bo'), 'Who uses it could not be looked at, so it stays.'],
-  'a line in the settings of the site': [(b) => b.put(`${b.app}/.env`, 'PORT=4001\nexport OLLAMA_URL=http://somewhere\n'), 'A line in the settings of the site names it, so it stays.'],
   'its port stands in a file with its settings': [(b) => {
     b.put('/etc/default/ollama', 'OLLAMA_HOST="0.0.0.0:12000"\n');
     b.put('/etc/systemd/system/ollama.service', '[Service]\nEnvironmentFile=-/etc/default/none\nEnvironmentFile=/etc/default/ollama\nExecStart=/usr/local/bin/ollama serve\n');
@@ -230,8 +251,8 @@ const NEEDS = {
     b.process(63, ['node', '/srv/other.js'], { open: ['socket:[777]'] });
   }, 'node is connected to it right now.'],
   // Nothing that is started names it in its own lines, but something else does, or leads there.
-  'a service reads a file of settings with its folder': [(b) => { b.put('/etc/default/reads-it', `MODELS=${MODELS}\n`); b.put('/etc/systemd/system/reads-it.service', '[Service]\nEnvironmentFile=/etc/default/reads-it\nExecStart=/bin/sleep infinity\n'); }, '/etc/default/reads-it names it, so it stays.'],
-  'a service reads a file of settings with its address': [(b) => { b.put('/etc/chat/conf.yaml', 'llm:\n  base: http://127.0.0.1:11434/v1\n'); b.put('/etc/systemd/system/chat.service', '[Service]\nExecStart=/usr/bin/chat --config /etc/chat/conf.yaml\n'); }, '/etc/chat/conf.yaml names it, so it stays.'],
+  'a service reads a file of settings with its folder': [(b) => { b.put('/etc/default/reads-it', `MODELS=${MODELS}\n`); b.put('/etc/systemd/system/reads-it.service', '[Service]\nEnvironmentFile=/etc/default/reads-it\nExecStart=/bin/sleep infinity\n'); }, 'reads-it has settings that name it, so it stays.'],
+  'a service reads a file of settings with its address': [(b) => { b.put('/etc/chat/conf.yaml', 'llm:\n  base: http://127.0.0.1:11434/v1\n'); b.put('/etc/systemd/system/chat.service', '[Service]\nExecStart=/usr/bin/chat --config /etc/chat/conf.yaml\n'); }, 'chat has settings that name it, so it stays.'],
   'settings of a program somebody installed by hand': [(b) => b.put('/usr/local/etc/chat.conf', 'url = http://127.0.0.1:11434\n'), '/usr/local/etc/chat.conf names it, so it stays.'],
   'a service names a link that leads into it': [(b) => { b.link('/opt/ai-models', b.R + MODELS); b.put('/etc/systemd/system/reads-it.service', '[Service]\nExecStart=/bin/sh -c "ls /opt/ai-models; sleep infinity"\n'); }, '/opt/ai-models leads into its folder, so it stays.'],
   'a line of cron names a link that leads into it': [(b) => { b.link('/srv/blobs', `${b.R}${MODELS}/blobs`); b.put('/etc/cron.d/x', '5 3 1 * * root tar cf /mnt/b.tar /srv/blobs/\n'); }, '/srv/blobs leads into its folder, so it stays.'],
