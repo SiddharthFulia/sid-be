@@ -237,6 +237,7 @@ const releaseNext = (chatId) => {
 const finishTx = db.transaction((runId, { status, content, imageUrl, error, errorCode, usage, elapsedMs }) => {
   const row = getRunRow(runId);
   if (!row || !['queued', 'running'].includes(row.status)) return null;
+  if (status === 'done' && row.stopRequested) status = 'stopped';      // pressed after the last look at it: whoever did was told that it stops
   let message = null;
   if (content) {
     const saved = appendMessage({ chatId: row.chatId, role: 'assistant', content, imageUrl: imageUrl || null, model: 'swarm', provider: 'swarm', elapsedMs: elapsedMs ?? null });
