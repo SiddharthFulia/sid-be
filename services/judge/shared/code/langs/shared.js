@@ -2,7 +2,7 @@
 // code/programs.js, with:
 //
 //   id, name, ext, note        note: how a comment begins
-//   runs                       "here" in the visitor's browser, "server" in the public sandbox
+//   runs                       "here" in the visitor's browser, "server" on ours
 //   type(type)                 int[][] in its own words, from code/forms.js
 //   value(type, v)             a value as source
 //   many(type, steps, v)       a long regular one in short form, see code/short.js; only for "server"

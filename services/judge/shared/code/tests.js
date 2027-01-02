@@ -7,7 +7,7 @@
 //
 //   testsOf(problem, 'run' | 'submit')   in the order they run, see below
 //   inputOf(test)                        its input, made now when it is a large one
-//   keyOf(test)                          the same for the same input, also when it was made smaller
+//   keyOf(test)                          what its right answer is kept under
 //   countTests(problem, kind)            how many, without making one
 //   slowIn(problem, id)                  the languages in which an approach of the page is too slow
 //   isRight(problem, r, want, input)     is this the right answer?
@@ -34,14 +34,14 @@ function noMinusZero(v) {
 
 function made(problem, { name, size, make }) {
   const by = make === 'worst' ? (_, n) => problem.worst(n) : make === 'random' ? problem.random : make
-  return (n = size) => noMinusZero(by(dice(seedOf(name)), n))
+  return () => noMinusZero(by(dice(seedOf(name)), size))
 }
 
 /**
  * [{ name, group, input | make, size?, want?, breaks?, catches? }], small ones first.
  *   group     sample · hidden
  *   input     what is small. What is large has `make` instead: make() gives the same input
- *             every time, as a new object, and with `size` make(n) a smaller one
+ *             every time, as a new object
  *   want      only the samples have it, the other answers are worked out by our last approach
  *   breaks    what this test catches, a sentence for the visitor
  *   catches   the wrong answers and approaches of the file that fail on it: "every-pair",
@@ -61,8 +61,8 @@ export function testsOf(problem, kind = 'submit') {
   ]
 }
 export const inputOf = (test) => (test.input ? noMinusZero(test.input) : test.make())
-/** What its right answer is kept under. Two tests that were made smaller (code/fit.js) can have the same new name, so it is the old name and the size. */
-export const keyOf = (t) => `${t.group} ${t.from ?? t.name} ${t.group === 'own' ? JSON.stringify(t.input) : t.size ?? ''}`
+/** What its right answer is kept under. */
+export const keyOf = (t) => `${t.group} ${t.name} ${t.group === 'own' ? JSON.stringify(t.input) : ''}`
 
 /** How many that are, without making them. */
 export const countTests = (problem, kind = 'submit') => problem.examples.length + (kind === 'run' ? 0 : hiddenOf(problem).length + SMALL)
