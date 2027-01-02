@@ -35,6 +35,8 @@ await new Promise((r) => { server.once('listening', r); });
 after(() => { closeStreams(); site.close(); server.close(); server.closeAllConnections(); process.chdir(own); });
 const base = `http://127.0.0.1:${server.address().port}/api/admin/care`;
 const token = signVaultToken();
+/** What a page says of itself with a press: when it has looked. */
+const shownNow = () => ({ lookedAt: new Date().toISOString() });
 const call = async (path = '', { body, key, login = token, method = body === undefined ? 'GET' : 'POST', headers = {} } = {}) => {
   const res = await fetch(base + path, { method, headers: { ...(login && { authorization: `Bearer ${login}` }), ...(key && { 'x-care-key': key }), ...(body !== undefined && { 'content-type': 'application/json' }), ...headers }, body: typeof body === 'string' ? body : JSON.stringify(body) });
   return { ...(await res.json()), status: res.status, headers: res.headers };
@@ -66,7 +68,7 @@ test('what the page gets', async () => {
 });
 
 test('the second key: a wrong password, a good one, another login, and its end', async () => {
-  const order = { kind: 'clean', ids: ['site-logs'] };
+  const order = { kind: 'clean', ids: ['site-logs'], ...shownNow() };
   assert.deepEqual([(await call('/jobs', { body: order })).status, (await call('/jobs', { body: order, key: 'x'.repeat(43) })).code], [403, 'CARE_KEY']);
   const wrong = await call('/open', { body: { password: 'no' } });
   assert.deepEqual([wrong.status, wrong.code], [403, 'WRONG_PASSWORD']);
@@ -105,12 +107,17 @@ test('an order that is not on the list is refused before anything runs', async (
     assert.equal((await call('/jobs', { body, key })).status, 400, JSON.stringify(body));      // eslint-disable-line no-await-in-loop
   }
   assert.equal((await call('/jobs', { body: { kind: 'clean', ids: ['x'.repeat(20_000)] }, key })).status, 413);
+  // A page that says nothing of what it has shown has to be loaded again first.
+  for (const body of [{ kind: 'clean', ids: ['site-logs'] }, { kind: 'empty-trash' }]) {
+    const { status, code, message } = await call('/jobs', { body, key });      // eslint-disable-line no-await-in-loop
+    assert.deepEqual([status, code, message], [400, 'OLD_LOOK', 'This page does not say what it has shown. Load it again, then press again.']);
+  }
   assert.equal(jobs(), before);
 });
 
 test('a job: 202 once and 409 for the other, its lines, its end, and the list', async () => {
   b.tool('apt-get', `[[ $1 == clean ]] && sleep 3 && rm -f "${b.R}"/var/cache/apt/archives/*.deb`);      // so that it is at work when the other one comes
-  const two = await Promise.all([1, 2].map(() => call('/jobs', { body: { kind: 'clean', ids: ['site-logs', 'apt-cache'] }, key })));
+  const two = await Promise.all([1, 2].map(() => call('/jobs', { body: { kind: 'clean', ids: ['site-logs', 'apt-cache'], ...shownNow() }, key })));
   const [good, busy] = two.sort((x, y) => x.status - y.status);
   assert.deepEqual([good.status, busy.status, busy.code], [202, 409, 'BUSY']);
   const { job } = good.data;
@@ -139,7 +146,7 @@ test('a job that ended while the second order came is not done twice, one that h
     for (let i = 0; i < 600 && !b.there('/held'); i++) await new Promise((r) => { setTimeout(r, 50); });      // eslint-disable-line no-await-in-loop
     assert.ok(b.there('/held'));
   };
-  const order = { body: { kind: 'clean', ids: ['site-logs'] }, key };
+  const order = { body: { kind: 'clean', ids: ['site-logs'], ...shownNow() }, key };
   const quick = '20200103T000000000Z-clean-00000000', old = '20200103T000000001Z-clean-00000000';
   await held(quick, Date.now() + 3600_000);
   const before = count(), second = await call('/jobs', order);
@@ -197,13 +204,19 @@ test('restart and deploy, and the version the page shows', async () => {
 });
 
 test('the names in the home folder need the second key, and no job carries them', async () => {
-  b.put(`${b.home}/old things/one`, 300_000);
+  const one = b.at(`${b.home}/old things/one`), ago = new Date(Date.now() - 100 * 86_400_000);
+  b.put(`${b.home}/old things/one`, 300_000); fs.utimesSync(one, ago, ago);
   assert.deepEqual([(await call('/home')).code, (await call('/home', { key: 'no' })).code], ['CARE_KEY', 'CARE_KEY']);
   const look = async () => (await call('/home', { key })).data;
-  const thing = (await look()).items.find((i) => i.name === 'old things');
+  const on = ({ lookedAt, items }) => ({ lookedAt, shown: Object.fromEntries(items.map((i) => [i.key, { verdict: i.advice.verdict, lastUsedAt: i.advice.lastUsedAt }])) });
+  const list = await look(), thing = list.items.find((i) => i.name === 'old things');
+  assert.ok(Math.abs(Date.parse(list.lookedAt) - Date.now()) < 60_000);
   assert.deepEqual([thing.folder, thing.can, thing.why, thing.sizeBytes >= 300_000], [true, true, null, true]);
   const ended = async (body) => { const { data: { job } } = await call('/jobs', { body, key }); const all = await events(job.id); assert.ok(!all.text.includes('old things')); return all.lines.at(-1); };
-  assert.equal((await ended({ kind: 'trash', ids: [thing.key] })).end, 'done');
+  fs.writeFileSync(one, 'somebody has written something new');
+  const no = await ended({ kind: 'trash', ids: [thing.key], ...on(list) });
+  assert.deepEqual([no.end, no.code, no.used, no.say], ['failed', 'REFUSED', true, 'It was used after this page has shown it, so it stays. Look at it again, then you can press again.']);
+  assert.equal((await ended({ kind: 'trash', ids: [thing.key], ...on(await look()) })).end, 'done');
   const [lying] = (await look()).trash;
   assert.deepEqual([lying.name, b.there(`${b.home}/old things`)], ['old things', false]);
   assert.equal((await ended({ kind: 'untrash', ids: [lying.key] })).end, 'done');

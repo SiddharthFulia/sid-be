@@ -8,6 +8,7 @@ import http from 'node:http';
 import { spawnSync } from 'node:child_process';
 import { BASH, KB, MB, box as empty } from './box.mjs';
 import { furnish } from './furnished.mjs';
+import { orderIn } from '../../services/care/input.js';
 
 /** With a service manager and a package system of its own: otherwise those of this machine would be asked. */
 const box = () => { const b = empty(); for (const n of ['systemctl', 'dpkg', 'dpkg-query', 'apt-get']) b.tool(n, 'exit 0'); return b; };
@@ -26,6 +27,12 @@ const disk = (b, how = 'rw,relatime') => {
   if (!KEEPS) b.put('/bin/find', '#!/usr/bin/env bash\nexec /usr/bin/find "${@//%A@/%T@}"\n', { mode: 0o755 });
 };
 const said = (job, id) => job.lines.filter((l) => l.step === id).at(-1);
+/** What the page has on show, and a press with it: the order is made as the API makes it, which remembers nothing of that. */
+const page = (b) => {
+  const lookedAt = new Date().toISOString(), { items } = advice(b);
+  return { lookedAt, shown: Object.fromEntries(items.map(({ id, advice: a }) => [id, { verdict: a?.verdict ?? null, lastUsedAt: a?.lastUsedAt ?? null }])) };
+};
+const press = (b, on, ...ids) => b.job(...orderIn({ kind: 'clean', ids, ...on }).args);
 const PLACES = ['/usr/share/ollama/.ollama/models/blobs/sha256-1', '/usr/share/ollama/.bashrc', '/usr/local/lib/ollama/libggml.so', '/usr/local/bin/ollama'];
 const unused = (b, days = 200) => { disk(b); for (const p of [...PLACES, `${b.home}/.ollama/history`]) fs.utimesSync(b.at(p), ago(days), ago(days)); };
 
@@ -346,7 +353,7 @@ test('packages: old kernels go first and the one that runs stays, then what else
   const b = box(); b.pm2(); packages(b);
   const i = of(b, 'old-packages');
   assert.deepEqual([i.can, i.bytes, i.advice.verdict], [true, 2048 * 1024, 'remove'], i.why);
-  const job = await b.job('clean', 'still:old-packages');
+  const job = await press(b, page(b), 'old-packages');
   assert.equal(job.end, 'done', JSON.stringify(job.lines));
   assert.deepEqual(fs.readFileSync(b.at('/packages'), 'utf8').split('\n'), ['linux-image-5.15.0-1047-oracle', 'libold1', 'oldtool', '']);
   const rest = of(b, 'old-packages');      // a program may load one of these by its name: only the owner can tell
@@ -464,17 +471,105 @@ test('something began to use it since it was recommended: it stays, and the job 
   const both = await b.job('clean', 'ollama', 'old-logs');
   assert.deepEqual([both.code, both.lines.at(-1).used], ['NOT_ALL', true]);
 });
-test('somebody used it since it was recommended, and it is free again: only the owner can say yes to that', async () => {
-  const b = furnish();
-  unused(b);
-  assert.equal(of(b, 'ollama').advice.verdict, 'remove');
-  read(b, PLACES[0], 0.01);
-  const job = await b.job('clean', 'still:ollama', 'old-logs');
-  assert.deepEqual([job.code, job.lines.at(-1).used, said(job, 'ollama').ok, job.lines[0].ids], ['NOT_ALL', true, false, ['ollama', 'old-logs']]);
-  assert.match(said(job, 'ollama').say, /something used it on/);
+const AFTER = 'It was used after this page has shown it, so it stays. Look at it again, then you can press again.';
+const model = (b) => `${b.home}/.cache/huggingface/hub/models--org--forgotten-model/blobs/1`;
+const pm2 = (plant) => { const b = box(); b.pm2(); disk(b); plant(b); return b; };
+const filled = (days = 200) => { const b = furnish(); unused(b, days); return b; };
+/** What it is, a server that has it, the advice for it, and how somebody uses it. */
+const USED = {
+  'Ollama, which is recommended': ['ollama', () => filled(), 'remove', (b) => read(b, PLACES[0], 0)],
+  'Ollama, which a script names': ['ollama', () => { const b = filled(); b.put('/opt/tools/ask.sh', 'ollama run x\n'); return b; }, 'look', (b) => read(b, PLACES[0], 0)],
+  'Ollama, used a few days ago': ['ollama', () => filled(5), 'look', (b) => read(b, PLACES[0], 0)],
+  'Ollama on a disk that keeps no time of reading, and it got one more model': ['ollama', () => { const b = filled(); disk(b, 'rw,noatime'); return b; }, 'look', (b) => b.put('/usr/share/ollama/.ollama/models/blobs/sha256-2', MB)],
+  'versions of Node with programs of their own': ['old-node', () => pm2((b) => { nodes(b); old(b, `${b.home}/.nvm/versions/node/${V.oldest}/lib/node_modules/pm2/index.js`, 90); }), 'look', (b) => read(b, `${b.home}/.nvm/versions/node/${V.oldest}/bin/node`, 0)],
+  'packages that nothing was found to use': ['old-packages', () => pm2((b) => packages(b, { list: ['libold1', 'oldtool'] })), 'look', (b) => read(b, '/usr/bin/oldtool', 0)],
+  'a library of theirs that a program has loaded': ['old-packages', () => pm2((b) => packages(b, { list: ['libold1', 'oldtool'] })), 'look', (b) => read(b, '/usr/lib/aarch64-linux-gnu/libold.so.1', 0)],
+  'images, and one came since': ['docker-unused', () => pm2((b) => docker(b, { tagged: 4 })), 'look', (b) => docker(b, { tagged: 0 })],
+  'crash reports, and there was one more crash': ['crash-dumps', () => pm2((b) => old(b, '/var/crash/two.crash', 2)), 'look', (b) => old(b, '/var/crash/three.crash', 0.011)],      // one of the last ten minutes may still be written, and stays anyway
+  'the copies of pip': ['pip-cache', () => { const b = filled(); old(b, `${b.home}/.cache/pip/http/a/b`, 9); return b; }, 'fine', (b) => read(b, `${b.home}/.cache/pip/http/a/b`, 0)],
+  'the copies of npm': ['npm-cache', () => { const b = filled(); for (const p of ['.npm/_cacache/content-v2/x', '.nvm/.cache/bin/node.tar.xz']) old(b, `${b.home}/${p}`, 9); return b; }, 'fine', (b) => read(b, `${b.home}/.npm/_cacache/content-v2/x`, 0)],
+};
+for (const [name, [id, make, verdict, use]] of Object.entries(USED)) test(`used after the page has shown it: ${name}`, async () => {
+  const b = make(), on = page(b);
+  assert.equal(on.shown[id].verdict, verdict, JSON.stringify(on.shown[id]));
+  use(b);
+  const before = b.all(), no = await press(b, on, id);
+  assert.deepEqual([no.end, no.code, no.used, no.freedBytes], ['failed', 'NOT_DONE', true, 0], JSON.stringify(no.lines));
+  assert.deepEqual([said(no, id).say, said(no, id).ok, said(no, id).used], [AFTER, false, true]);
+  assert.deepEqual(b.all(), before);
+  // The next press knows of it, and then it is the word of the owner.
+  const yes = await press(b, page(b), id);
+  assert.deepEqual([said(yes, id).ok, yes.end], [true, 'done'], JSON.stringify(yes.lines));
+});
+test('used after the page has shown it: a model nobody had read for long stays by itself', async () => {
+  const b = pm2((s) => old(s, model(s), 60, MB)), on = page(b);
+  assert.equal(on.shown['old-models'].verdict, 'look');
+  read(b, model(b), 0);
+  const no = await press(b, on, 'old-models');
+  assert.deepEqual([no.end, no.used, said(no, 'old-models').say], ['failed', true, 'Somebody read them in the last 30 days.']);
+  assert.ok(b.there(model(b)));
+});
+test('pressed with what the page has shown, and nobody used anything: it goes, one alone and several at once', async () => {
+  const b = filled(3), on = page(b);      // three days ago, and the page has said so
+  assert.equal((await press(b, on, 'ollama')).end, 'done');
+  const all = await press(b, on, 'pip-cache', 'old-logs', 'npm-cache', 'apt-cache', 'ollama');
+  assert.deepEqual([all.end, all.lines[0].ids], ['done', ['pip-cache', 'old-logs', 'npm-cache', 'apt-cache', 'ollama']], JSON.stringify(all.lines));
+  assert.ok(!b.there(PLACES[0]) && !b.there('/var/log/syslog.1'));
+});
+test('of several things one was used after the page has shown it: nothing of them goes, and only that one is named', async () => {
+  const b = filled(), on = page(b);
+  read(b, PLACES[0], 0);
+  const before = b.all(), job = await press(b, on, 'old-logs', 'ollama');
+  assert.deepEqual([job.end, job.code, job.used, job.freedBytes], ['failed', 'NOT_DONE', true, 0], JSON.stringify(job.lines));
+  assert.deepEqual([said(job, 'old-logs'), said(job, 'ollama').say], [undefined, AFTER]);
+  assert.deepEqual(b.all(), before);
+});
+test('the advice became stricter after the page has shown it, or it had none yet: it stays, and says what is different', async () => {
+  const b = filled(), on = page(b);
+  assert.equal(on.shown.ollama.verdict, 'remove');
+  b.put('/opt/tools/ask.sh', 'ollama run x\n');
+  const no = await press(b, on, 'ollama');
+  assert.deepEqual([no.code, no.used], ['NOT_DONE', true]);
+  assert.match(said(no, 'ollama').say, /^Something has changed since this page has shown it\. Nothing that runs by itself uses it, but a script or a file of settings in \/opt names it\./);
+  const none = await press(b, { ...on, shown: { ollama: { verdict: null, lastUsedAt: null } } }, 'ollama');
+  assert.match(said(none, 'ollama').say, /^This page had no advice for it yet\. Nothing that runs/);
   assert.ok(PLACES.every((p) => b.there(p)));
-  assert.equal((await b.job('clean', 'ollama')).end, 'done');
-  assert.ok(!b.there(PLACES[0]));
+  assert.equal((await press(b, page(b), 'ollama')).end, 'done');
+});
+test('when it was last used can no longer be told: it stays, unless the page has said that nobody knows', async () => {
+  const b = filled(3), on = page(b);
+  b.put('/bin/find', '#!/usr/bin/env bash\ncase "$*" in *"%A@ %T@"*) exit 124 ;; esac\nexec /usr/bin/find "$@"\n', { mode: 0o755 });
+  const no = await press(b, on, 'ollama');
+  assert.deepEqual([no.code, no.used, said(no, 'ollama').say], ['NOT_DONE', undefined, 'When it was last used could not be told just now, so it stays.']);
+  const now = page(b);
+  assert.deepEqual([now.shown.ollama.verdict, now.shown.ollama.lastUsedAt], ['look', null]);
+  assert.equal((await press(b, now, 'ollama')).end, 'done');
+});
+test('the site measures the disk, which names every large folder and uses none', () => {
+  const b = pm2((s) => old(s, model(s), 60, MB)), can = () => { const i = of(b, 'old-models'); return [i.can, i.why]; };
+  const own = /'-x', '-0', '-a', '-d1', '-B1', '--', \.\.\.paths\]/.exec(fs.readFileSync(new URL('../../services/admin/diskUsage.js', import.meta.url), 'utf8'));
+  assert.ok(own && fs.readFileSync(b.at(`${b.app}/scripts/care.sh`), 'utf8').includes("MEASURES='du -x -0 -a -d1 -B1 -- '"), 'both say the same');
+  b.process(70, ['du', '-x', '-0', '-a', '-d1', '-B1', '--', `${b.home}/.cache/huggingface`, `${b.home}/.cache`]);
+  assert.deepEqual(can(), [true, null]);
+  b.process(71, ['rsync', '-a', `${b.home}/.cache/huggingface`, '/mnt']);
+  const [now, why] = can();
+  assert.equal(now, false); assert.match(why, /^Something on this server uses them or names where they lie, so they stay\. A program that runs names it\.$/);
+});
+test('what an order says of the page, and one that says nothing of it', () => {
+  const at = '2026-12-01T10:00:00.500Z', s = Date.parse('2026-12-01T10:00:00Z') / 1000, key = 'a'.repeat(24), used = '2026-08-01T00:00:00.000Z', u = Date.parse(used) / 1000;
+  const args = (kind, ids, more) => orderIn({ kind, ids, ...more }).args;
+  assert.deepEqual(args('clean', ['ollama', 'pip-cache', 'journal'], { lookedAt: at, shown: { ollama: { verdict: 'remove', lastUsedAt: used }, 'pip-cache': { verdict: 'fine', lastUsedAt: null } } }),
+    ['clean', `ollama:remove:${u + 1}`, `pip-cache:fine:${s}:unknown`, `journal:none:${s}:unknown`]);
+  assert.deepEqual(args('clean', ['ollama'], { lookedAt: at }), ['clean', `ollama:any:${s}`]);
+  assert.deepEqual(args('clean', ['ollama'], { lookedAt: at, shown: { ollama: { verdict: 'look', lastUsedAt: '2099-01-01T00:00:00.000Z' } } }), ['clean', `ollama:look:${s}`]);      // a file from the future
+  assert.deepEqual(args('trash', [key], { lookedAt: at, shown: { [key]: { verdict: 'look', lastUsedAt: used } } }), ['trash', `${key}:look:${u + 1}`]);
+  const many = Object.fromEntries(Array.from({ length: 45 }, (_, i) => [String(i).padStart(24, '0'), { verdict: 'look', lastUsedAt: used }]));
+  for (const shown of [undefined, many]) assert.deepEqual(args('empty-trash', [], { lookedAt: at, shown }), ['empty-trash', `all:any:${s}`]);
+  assert.deepEqual(args('untrash', [key], {}), ['untrash', key]);
+  for (const [kind, ids] of [['clean', ['ollama']], ['trash', [key]], ['empty-trash', []]]) assert.throws(() => args(kind, ids, {}), { code: 'OLD_LOOK', status: 400 }, kind);
+  const good = { verdict: 'look', lastUsedAt: null };
+  for (const more of [{ lookedAt: 'now' }, { lookedAt: 1 }, { lookedAt: new Date(Date.now() + 120_000).toISOString() }, { lookedAt: at, shown: [] }, { lookedAt: at, shown: 'x' }, { lookedAt: at, shown: { ollama: 'remove' } },
+    { lookedAt: at, shown: { ollama: { ...good, verdict: 'yes' } } }, { lookedAt: at, shown: { ollama: { ...good, lastUsedAt: 'long ago' } } }]) assert.throws(() => args('clean', ['ollama'], more), { code: 'VALIDATION' }, JSON.stringify(more));
 });
 test('a fault in the look at one thing leaves the others', () => {
   const b = furnish();

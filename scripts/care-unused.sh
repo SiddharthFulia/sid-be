@@ -943,7 +943,8 @@ weighed() {
   if [[ $AGAIN == true ]]; then
     VERDICT=fine
     case $1 in
-      pip-cache|npm-cache|join-uploads) if [[ $1 == join-uploads ]]; then THERE=("$APP/data/combine-uploads"); else there "$1" || true; fi; if (( ${#THERE[@]} )); then last_use 20 "${THERE[@]}"; fi ;;
+      pip-cache|npm-cache|join-uploads) local -a ONLY=(); if [[ $1 == join-uploads ]]; then THERE=("$APP/data/combine-uploads") ONLY=("${old_uploads[@]}"); else there "$1" || true; fi; if (( ${#THERE[@]} )); then last_use 20 "${THERE[@]}"; fi
+        ;;
     esac
     return
   fi
@@ -952,8 +953,22 @@ weighed() {
 }
 iso() { if [[ -n $1 ]]; then day "$1"; else J=null; fi; }
 
-# When was something in each thing of the home folder read or written? One way through all of it, and only
-# a whole one counts. Scripts and settings are read by this look itself, so of them only the time of writing says something.
+# Scripts and settings are read by this look itself, so of them only the time of writing says something.
+readonly READ_HERE=(\( -name '*.sh' -o -name '*.py' -o -name '*.js' -o -name '*.mjs' -o -name '*compose*' -o -name 'Dockerfile*' -o -name '.env*' -o -name '.n*'
+  -o -name .bashrc -o -name .bash_aliases -o -name .profile -o -name .zshrc -o -name '*.service' -o -name '*.conf' -o -name '*.yml' -o -name '*.yaml' -o -name '*.json' -o -path '*/bin/*' \))
+# When was something in this one thing read or written? Into RECENT. One that is too large to look at may go all the same,
+# and on a disk that keeps no time of reading only what was written counts.
+last_of() {   # path
+  RECENT='' UNTOLD=''
+  [[ -n $SINCE ]] || return 0
+  local p
+  limit 60
+  local -a how=(timeout -k 2 "$LIMIT")
+  if has_root; then how=(sudo -n "${how[@]}"); fi
+  p=$("${how[@]}" find "$1" -xdev -ignore_readdir_race -type f \( "${READ_HERE[@]}" -printf '%T@ %T@\n' -o -printf '%A@ %T@\n' \) 2>/dev/null </dev/null | newest_of) || true
+  if [[ ${p#* } =~ ^[1-9][0-9]*$ ]]; then RECENT=${p#* }; fi
+}
+# The same for each thing of the home folder. One way through all of it, and only a whole one counts.
 home_times() {
   local rc=0 t n i said=''
   local -A newest=()
@@ -962,7 +977,7 @@ home_times() {
   limit 60
   local -a how=(timeout -k 2 "$LIMIT")
   if has_root; then how=(sudo -n "${how[@]}"); fi
-  said=$("${how[@]}" find "$HOME" -xdev -ignore_readdir_race \( -path "$APP" -o -path "$HOME/snap" -o -path "$HOME/.*" \) -prune -o -type f \( \( -name '*.sh' -o -name '*.py' -o -name '*.js' -o -name '*.mjs' -o -name '*compose*' -o -name 'Dockerfile*' -o -name '.env*' -o -name '.n*' -o -path '*/bin/*' \) -printf '%T@ %T@ %P\n' -o -printf '%A@ %T@ %P\n' \) 2>/dev/null </dev/null | awk '
+  said=$("${how[@]}" find "$HOME" -xdev -ignore_readdir_race \( -path "$APP" -o -path "$HOME/snap" -o -path "$HOME/.*" \) -prune -o -type f \( "${READ_HERE[@]}" -printf '%T@ %T@ %P\n' -o -printf '%A@ %T@ %P\n' \) 2>/dev/null </dev/null | awk '
     $1 ~ /^[0-9]+\.[0-9]+$/ && $2 ~ /^[0-9]+\.[0-9]+$/ { n = $0; sub(/^[^ ]+ [^ ]+ /, "", n); sub(/\/.*/, "", n); a = $1 > $2 ? $1 : $2; if (a > m[n]) m[n] = a }
     END { for (n in m) printf "%d %s\n", m[n], n }') || rc=$?
   if (( rc )); then return 0; fi

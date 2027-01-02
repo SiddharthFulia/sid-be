@@ -19,7 +19,7 @@ case $1 in
   *) echo '{"newest":null,"hidden":null}' ;;
 esac
 `);
-const { advise, adviseHome, asRecommended, changed, startOver } = await import('../../services/care/advice.js');
+const { advise, adviseHome, changed, startOver } = await import('../../services/care/advice.js');
 const { home, view } = await import('../../services/care/index.js');
 const { follow } = await import('../../services/care/jobs.js');
 const { ITEMS } = await import('../../services/care/items.js');
@@ -99,13 +99,11 @@ test('after a job what went is not recommended, and a look from before it does n
   assert.deepEqual((await ended(all)).advice.ids, ['ollama', 'pip-cache']);      // that look saw them again
 });
 
-test('an order for what was recommended says so, and one for anything else does not', async () => {
-  assert.deepEqual(asRecommended(['ollama']), ['ollama']);      // nobody has recommended it
-  found({ ollama: says('remove'), 'old-node': says('look'), 'pip-cache': says('fine') });
-  await ended();
-  assert.deepEqual(asRecommended(['ollama', 'old-node', 'pip-cache', 'journal']), ['still:ollama', 'old-node', 'pip-cache', 'journal']);
-  changed(['ollama']);      // it was tried once, and the page said why it stayed: the next press is the owner's own word
-  assert.deepEqual(asRecommended(['ollama']), ['ollama']);
+test('no look was ever possible: it is said, and it is for the owner alone', async () => {
+  fs.writeFileSync('broken', '');
+  assert.equal(advise([thing('ollama')]).items[0].advice, null);      // the first one is under way
+  const { items, advice } = await ended([thing('ollama')]);
+  assert.deepEqual([items[0].advice.verdict, items[0].advice.why, advice.ids, advice.lookedAt], ['look', 'What uses it could not be looked at.', [], null]);
 });
 
 test('a look that fails leaves the last one, and is not tried again at once', async () => {
@@ -125,6 +123,10 @@ test('nothing of the home folder is ever recommended', async () => {
   assert.match(items[0].advice.why, /^Nothing on the server uses it\. The last sign of use is from \d+ \w+ 20\d\d\.$/);
   assert.match(items[1].advice.why, /but it was opened or changed on/);
   assert.deepEqual([items[2].advice.lastUsedAt, items[3].advice.usedBy, trash], [null, ['node'], []]);
+  // A press on one of them was refused, because somebody has used it: the time from before is no longer shown, or the next press would be refused for the same reason.
+  fs.writeFileSync('hold', ''); changed(['a']);
+  assert.deepEqual(adviseHome({ items: [{ key: 'a', can: true, why: null }, { key: 'b', can: true, why: null }] }).items.map((i) => !!i.advice.lastUsedAt), [false, true]);
+  fs.rmSync('hold');
 });
 
 test('the whole answer has the rights, and the same fields as ever beside the new ones', async () => {
