@@ -256,6 +256,17 @@ test('Node: a version picked in a way nobody can follow, a script that lies abou
   disk(b, 'rw,noatime');
   assert.deepEqual([of(b, 'old-node').can, of(b, 'old-node').advice.verdict], [true, 'look']);
 });
+test('Node and packages: somebody used one of them a few days ago, so only the owner can tell', () => {
+  const b = box(), node = () => of(b, 'old-node').advice;
+  nodes(b);
+  read(b, `${b.home}/.nvm/versions/node/${V.oldest}/bin/node`, 31);
+  assert.equal(node().verdict, 'remove');
+  read(b, `${b.home}/.nvm/versions/node/${V.oldest}/bin/node`, 3);
+  assert.deepEqual([node().verdict, node().why.replace(/\d+ \w+ 20\d\d/, 'DAY')], ['look', `Nothing that runs uses ${V.oldest}, ${V.other}, but somebody used it on DAY.`]);
+  const c = box(); packages(c, { list: ['libold1', 'oldtool'] }); read(c, '/usr/bin/oldtool', 3);      // another one: the Node of the first is no program
+  const p = of(c, 'old-packages').advice;
+  assert.equal(p.verdict, 'look'); assert.match(p.why, /something of them was used on \d+ \w+ 20\d\d\.$/);
+});
 test('Node: programs installed with it, a name nobody can follow, and the only one', () => {
   const b = box();
   nodes(b);
@@ -450,7 +461,7 @@ test('models: only those no code names and nobody read for 30 days, and only to 
   const i = of(b, 'old-models');
   assert.deepEqual([i.can, i.advice.verdict], [true, 'look'], i.why);
   b.put('/etc/cron.d/x', `5 3 * * * root ls ${b.home}/.cache/huggingface\n`);
-  assert.equal(of(b, 'old-models').why, 'Something on this server uses them or names where they lie, so they stay.');
+  assert.equal(of(b, 'old-models').why, 'Something on this server uses them or names where they lie, so they stay. /etc/cron.d/x names it.');
   fs.rmSync(b.at('/etc/cron.d/x'));
   disk(b, 'rw,noatime');
   assert.deepEqual([of(b, 'old-models').can, (await b.job('clean', 'old-models')).end], [false, 'failed']);
@@ -497,7 +508,8 @@ for (const [name, [id, make, verdict, use]] of Object.entries(USED)) test(`used 
   assert.deepEqual([no.end, no.code, no.used, no.freedBytes], ['failed', 'NOT_DONE', true, 0], JSON.stringify(no.lines));
   assert.deepEqual([said(no, id).say, said(no, id).ok, said(no, id).used], [AFTER, false, true]);
   assert.deepEqual(b.all(), before);
-  // The next press knows of it, and then it is the word of the owner.
+  // The next press knows of it, and then it is the word of the owner. A use in the same second as the look counts as later.
+  await new Promise((r) => { setTimeout(r, 1000 - (Date.now() % 1000)); });
   const yes = await press(b, page(b), id);
   assert.deepEqual([said(yes, id).ok, yes.end], [true, 'done'], JSON.stringify(yes.lines));
 });
@@ -508,6 +520,13 @@ test('used after the page has shown it: a model nobody had read for long stays b
   const no = await press(b, on, 'old-models');
   assert.deepEqual([no.end, no.used, said(no, 'old-models').say], ['failed', true, 'Somebody read them in the last 30 days.']);
   assert.ok(b.there(model(b)));
+});
+test('used in the very second in which the page looked: it stays, and a second later it is no news any more', async () => {
+  const b = filled(), file = b.at(`${b.home}/.cache/pip/http/a/b`), at = Math.floor(ago(1) / 1000);
+  b.put(`${b.home}/.cache/pip/http/a/b`, 9); fs.utimesSync(file, at, at);
+  const on = (ms) => ({ lookedAt: new Date(at * 1000 + ms).toISOString(), shown: { 'pip-cache': { verdict: 'fine', lastUsedAt: null } } });
+  for (const ms of [-1, 0, 999]) assert.equal(said(await press(b, on(ms), 'pip-cache'), 'pip-cache').say, AFTER, `${ms} ms`);
+  assert.equal((await press(b, on(1000), 'pip-cache')).end, 'done');
 });
 test('pressed with what the page has shown, and nobody used anything: it goes, one alone and several at once', async () => {
   const b = filled(3), on = page(b);      // three days ago, and the page has said so
