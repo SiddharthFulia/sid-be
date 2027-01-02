@@ -114,9 +114,9 @@ folders_say() {   # extended pattern, extended pattern for the name of a setting
     if "${HOW[@]}" grep -qiE -e "$line" -- "$f" 2>/dev/null </dev/null; then return 0; fi
     DOUBT="Nothing was found that uses it, but something that $WHO starts has settings that are not read here."
   done
-  for i in "${DIRS[@]}" "${STARTS[@]}"; do
-    d=${i%%$'\036'*}
-    if [[ ! -d $d ]]; then d=${d%/*}; fi
+  for i in "${DIRS[@]/#/folder:}" "${STARTS[@]/#/file:}"; do
+    # Some of them only root can see, so what they are is not asked again here.
+    d=${i%%$'\036'*}; if [[ $d == file:* ]]; then d=${d%/*}; fi; d=${d#*:}
     if wide "$d" || [[ -n ${had["$d"]-} || $d == "$R/usr/local/lib/ollama"* ]] || ! author "${i#*$'\036'}"; then continue; fi
     had["$d"]=yes ALSO=''
     if (( ${#had[@]} > 60 )); then WHY=$UNSEEN; return 0; fi
@@ -127,8 +127,10 @@ folders_say() {   # extended pattern, extended pattern for the name of a setting
     if (( rc == 0 )); then return 0; fi
     if (( rc > 1 )) && [[ -n $ALSO ]]; then DOUBT="Nothing was found that uses it, but the folder of $WHO could not be looked through."
     elif (( rc > 1 )); then WHY=$UNSEEN; return 0; fi
-    for f in "$d"/.env*; do
-      [[ -f $f ]] || continue
+    GIVEN=("$d"/.env*)
+    if [[ ! -r $d || ! -x $d ]]; then given_files "$d/.env*" || { WHY=$UNSEEN; return 0; }; fi
+    for f in "${GIVEN[@]}"; do
+      if [[ -d $f ]]; then continue; fi
       if "${HOW[@]}" grep -qiE -e "$line" -- "$f" 2>/dev/null </dev/null; then return 0; fi
       DOUBT="Nothing was found that uses it, but something that $WHO starts has settings that are not read here."
     done
