@@ -38,6 +38,7 @@ const CASES = [
   ['a program in a folder of its own at the top is not looked for', 'heldElsewhere', (s) => s.replace('data|mnt|etc$also)(', 'data|mnt|etc)('), 'care.sh', 'not one of the usual'],
   ['a service that begins in such a folder itself is passed over', 'heldElsewhere', (s) => s.replace('mnt|etc$also)([^[:alnum:]_.-]|\\$)|', 'mnt|etc$also)/|'), 'care.sh', 'every way.*/app'],
   ['the network of a container that runs is read like a script', 'heldElsewhere', (s) => s.replace('dev|run/docker|var/run/docker|', 'dev|'), 'care.sh', 'container that runs'],
+  ['a word of nothing but signs ends the look', 'heldElsewhere', (s) => s.replace('if [[ -z $t ]]; then continue; fi ', ': '), 'care.sh', 'container that runs'],
   ['an empty file is read like a script', 'heldElsewhere', (s) => s.replace('[[ -f $t && -s $t ||', '[[ -f $t ||'), 'care.sh', 'container that runs'],
   ['a unit and the files beside it are read each by itself', 'heldElsewhere', (s) => s.replace('then n=${f%.d/*}; n=${n##*/}\n', 'then :\n'), 'care.sh', 'every way.*/app'],
   ['a name alone in the folder a service begins in is not followed', 'heldElsewhere', (s) => s.replace('! $t =~ ^[[:alnum:]_.] ]]; then continue', '-n $t ]]; then continue'), 'care.sh', 'every way.*/app'],
