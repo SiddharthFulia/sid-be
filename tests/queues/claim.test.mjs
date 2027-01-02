@@ -35,6 +35,11 @@ test('M3 the answer was lost and it asks again: yours, the same attempt', async 
   const id = await mesh(), a = await claim(id, 'pc.pictures'), b = await claim(id, 'pc.pictures');
   assert.equal(b.claim, 'yours'); assert.equal(b.attempt, a.attempt); assert.equal(line(id).attempt, 1);
 });
+test('M3 five answers are lost: still the same attempt. After that each six cost one, and the last one has an end', async () => {
+  const id = await mesh(), all = []; for (let i = 0; i < 19; i++) all.push(await claim(id, 'pc.pictures'));
+  const six = (n) => [`taken ${n}`, ...Array(5).fill(`yours ${n}`)]; assert.deepEqual(all.map((r) => `${r.claim} ${r.attempt ?? r.why}`), [...six(1), ...six(2), ...six(3), 'drop failed']);
+  assert.deepEqual(Object.keys(JSON.parse(all[1].text).data).sort(), ['attempt', 'claim', 'until']); agree(id, 'failed', 'failed'); assert.ok(job(id).error);
+});
 test('A3 A4 what is over stays over: a message that comes again is dropped', async () => {
   const good = await mesh(), bad = await mesh();
   const a = await claim(good, 'w'), b = await claim(bad, 'w');
@@ -163,6 +168,10 @@ test('M2 a video that ends the program each time is given up after its attempts,
   assert.deepEqual(got, [...[1, 1, 1, 2, 2, 2, 3, 3, 3].map((n) => [bad, n]), [good, 1]]);
   const { status, error } = s.db.prepare('SELECT status, error FROM jobs WHERE videoId = ?').get(bad); assert.equal(status, 'failed'); assert.match(error, /begun several times/);
   await s.pc('POST', '/job-failed', { jobId: good, error: 'x', requeue: false, attempt: 1 });
+});
+test('M2 a video whose message comes back each time is given up too, and whoever waits for it hears that', async () => {
+  const id = video(`vid_${Date.now()}_back`); let r; for (let i = 0; i < 19; i++) r = await claim(id, 'm4.pictures', 'video_quality_queue'); assert.deepEqual([r.claim, r.why], ['drop', 'failed']);
+  assert.match((await s.until('it stands among the failed ones', () => s.db.prepare('SELECT error FROM failures WHERE videoId = ?').get(id))).error, /begun several times/);
 });
 test('M2 the same with a program that fetches one ahead: the other video is made, and loses nothing by it', async () => {
   const t = Date.now(), bad = video(`vid_${t}_bad`); await sleep(5); const other = video(`vid_${t}_other`), begun = [], ask = async (has) => (await s.pc('GET', `/next-job?role=local&worker=m4.all&has=${has}`)).data;

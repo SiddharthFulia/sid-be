@@ -70,14 +70,27 @@ function asked(req) {
   return queue && LANES[queue].where === 'PC' && KEY.test(key) && typeof worker === 'string' && NAME.test(worker) ? { queue, key, worker } : null;
 }
 const NO_QUESTION = 'queue, jobId and worker are needed: 1 to 80 letters, digits or . : _ -';
+/**
+ * Who has an order and asks for it again has not heard the answer, or its program ended in the middle and the broker sent the message
+ * once more. Nobody here can tell the two apart. So often it gets the same attempt, after that it costs one: an order that ends its
+ * program each time comes to an end, and a program that only hears badly loses nothing by it. The PC gives up by itself after three starts.
+ */
+const MOST_TIMES = 5;
+function claimed({ queue, key, worker }) {
+  const first = claim(queue, key, worker);
+  if (!(first?.times > MOST_TIMES)) return first;
+  if (noEnd(queue, key)) givenUp(queue, key);
+  return claim(queue, key, worker);
+}
 
 export const postClaim = (req, res) => {
   if (!checkAuth(req)) return error(res, 'Invalid worker token', 401);
   const q = asked(req);
   if (!q) return error(res, NO_QUESTION, 400);
-  const answer = claim(q.queue, q.key, q.worker);
-  if (answer === undefined) return error(res, 'Nobody can claim anything yet', 404);      // without a code: go on as with a server that doesn't know this
-  if (!answer) return res.status(404).json({ status: false, message: 'There is no such job any more', code: 'NO_JOB' });
+  const got = claimed(q);
+  if (got === undefined) return error(res, 'Nobody can claim anything yet', 404);      // without a code: go on as with a server that doesn't know this
+  if (!got) return res.status(404).json({ status: false, message: 'There is no such job any more', code: 'NO_JOB' });
+  const { times, ...answer } = got;
   return success(res, answer);
 };
 export const postGiveBack = (req, res) => {

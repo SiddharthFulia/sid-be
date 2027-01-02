@@ -14,7 +14,7 @@ import { ask } from './table.js';
 
 const SILENT_MS = Number(process.env.QUEUE_SILENT_MS ?? 300_000), GAP_MS = SILENT_MS / 2;
 const programs = new Map();         // name → { heard, signed }: its last word, and its last sign of life with this name in it
-const orders = new Map();           // id of a message → { attempt, asked, at, after, sure }: when it was claimed last, and the first list without it
+const orders = new Map();           // id of a message → { attempt, asked, times, at, after, sure }: when it was claimed last, how often once more, and the first list without it
 let last = -Infinity, from = 0;     // the last word of anybody, and since when there are words without a gap
 
 /** This program has said something. */
@@ -24,8 +24,12 @@ export function word(name, now = Date.now()) {
   const p = programs.get(name);
   if (p) p.heard = now;
 }
-/** It asked for an order that it has already. What its lists said before that is no longer true. */
-export const askedAgain = (id, attempt) => { orders.set(id, { attempt, asked: Date.now() }); };
+/** It asked for an order that it has already. What its lists said before that is no longer true. Gives how often it has done that with this attempt. */
+export function askedAgain(id, attempt) {
+  const was = orders.get(id), times = (was?.attempt === attempt ? was.times ?? 0 : 0) + 1;
+  orders.set(id, { attempt, asked: Date.now(), times });
+  return times;
+}
 
 /** [{ queue, jobId }] as a set, or null when that is no list, or when something in it can't be understood. */
 function read(holds, after) {

@@ -94,8 +94,8 @@ export const forget = (queue, key) => { ask("DELETE FROM messages WHERE queue = 
 /**
  * Who asks for a message. `worker`: its name, if it has one.
  *   { claim: 'taken', attempt, until }   it is theirs from now on
- *   { claim: 'yours', attempt, until }   it was theirs already, the same attempt. Its time does not begin anew with that, or
- *                                        a job that ends the program of who works on it each time would never be given up
+ *   { claim: 'yours', attempt, until, times }   it was theirs already, the same attempt, and they ask for the so-manieth time since
+ *                                        then. Its time does not begin anew with that. See noEnd()
  *   { claim: 'drop', why }               it is over, or somebody else has it
  *   null                                 there is no such job. undefined: nobody can claim anything yet
  */
@@ -109,8 +109,10 @@ export const claim = step((queue, key, worker = null) => {
   const got = mine || ask(`UPDATE messages SET state = 'processing', attempt = attempt + 1, open = 1, worker = @worker, started_at = @now, finished_at = NULL, until = @until, due = NULL, error = NULL
     WHERE queue = @queue AND key = @key AND attempt < most AND (state = 'queued' OR (state = 'processing' AND (worker IS NULL OR until < @now))) RETURNING attempt, until`).get(who);
   if (!got) return { claim: 'drop', why: OVER.has(m.state) ? m.state : 'other' };
-  if (mine) askedAgain(mine.id, mine.attempt); else { lane.begin?.(k, worker); tell(rowOf(queue, k)); }
-  return { claim: mine ? 'yours' : 'taken', attempt: got.attempt, until: got.until };
+  const said = { attempt: got.attempt, until: got.until };
+  if (mine) return { claim: 'yours', ...said, times: askedAgain(mine.id, mine.attempt) };
+  lane.begin?.(k, worker); tell(rowOf(queue, k));
+  return { claim: 'taken', ...said };
 });
 
 /** What this worker has by its name, the oldest first. */
