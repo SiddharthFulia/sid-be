@@ -50,7 +50,7 @@ const stopped = (b, folder) => {
   b.put(`${id}/hostconfig.json`, `{"Binds":["${folder}:/home/node/.n8n"],"NetworkMode":"bridge","RestartPolicy":{"Name":"no","MaximumRetryCount":0},"MaskedPaths":["/proc/asound","/proc/acpi","/proc/interrupts","/proc/kcore","/proc/keys","/proc/latency_stats","/proc/timer_list","/proc/timer_stats","/proc/sched_debug","/proc/scsi","/sys/firmware","/sys/devices/virtual/powercap"],"ReadonlyPaths":["/proc/bus","/proc/fs","/proc/irq","/proc/sys","/proc/sysrq-trigger"]}`);
   b.put(`${id}/hostname`, '0a1b\n'); b.put(`${id}/resolv.conf`, 'nameserver 127.0.0.53\n'); b.put(`${id}/0a1b-json.log`, '{"log":"hello"}\n');
   for (const f of ['/proc/interrupts', '/proc/kcore', '/proc/keys', '/proc/sysrq-trigger', '/sys/firmware/acpi/tables']) b.put(f, 'x\n');
-  b.put('/bin/grep', `#!/usr/bin/env bash\nrc=0; /usr/bin/grep "$@" || rc=$?\nfor a in "$@"; do if [[ $a == "${b.R}"/@(proc|sys)/* ]]; then echo "grep: $a: Input/output error" >&2; rc=2; fi; done\nexit "$rc"\n`, { mode: 0o755 });
+  b.put('/bin/grep', `#!/usr/bin/env bash\nrc=0; /usr/bin/grep "$@" || rc=$?\nfor a in "$@"; do if [[ $a == "${b.R}"/@(proc|sys|*/netns)/* ]]; then echo "grep: $a: Input/output error" >&2; rc=2; fi; done\nexit "$rc"\n`, { mode: 0o755 });
 };
 test('home folder and its trash: a stopped container with all its files holds its own folder and not the one beside it', async () => {
   const b = box();
@@ -65,6 +65,17 @@ test('home folder and its trash: a stopped container with all its files holds it
   assert.equal((await b.job('trash', at(items, 'nobody').key)).end, 'done');
   const job = await b.job('empty-trash');
   assert.deepEqual([job.end, home(b).trash], ['done', []], JSON.stringify(job.lines));
+});
+test('a container that runs has nothing to do with Ollama and a folder of somebody else', () => {
+  const b = furnish(), id = '/var/lib/docker/containers/0a1b', none = 'x\n'.repeat(9);
+  own(b); stopped(b, `${b.home}/n8n`); container(b, 84, [['8:1', '/home/ubuntu/n8n', '/home/node/.n8n']]);
+  for (const n of ['n8n', 'nobody']) b.put(`${b.home}/${n}/x`, 'x');
+  // Its network is a file of the kernel, mostly in a folder of Docker. It looks empty, and nobody can read it.
+  for (const [net, words] of [['/var/run/docker/netns/1f2e', none], ['/run/docker/netns/1f2e', none], ['/run/netns/1f2e', '']]) {
+    b.put(net, words); b.put(`${id}/config.v2.json`, `{"State":{"Running":true,"Pid":84},"ID":"0a1b","HostnamePath":"${id}/hostname","NetworkSettings":{"SandboxID":"1f2e","SandboxKey":"${net}"}}`);
+    const { items } = home(b), item = b.item('ollama');
+    assert.deepEqual([item.can, item.why, at(items, 'nobody').can, at(items, 'nobody').why, at(items, 'n8n').can], [true, null, true, null, false], net);
+  }
 });
 test('Ollama goes: a stopped container beside it has nothing to do with it', () => {
   const b = furnish();
@@ -135,6 +146,8 @@ const QUIET = {
   'it is mounted at a second place': [(b, p) => second(b, p), 'It is mounted at a second place too.'],
   'what lies above it is mounted at a second place, and a program has a file open there': [(b, p) => { second(b, p.slice(0, p.lastIndexOf('/'))); b.put('/usr/bin/python3', ''); b.process(70, ['python3', '/opt/x.py'], { open: [`/mnt/thing${p.slice(p.lastIndexOf('/'))}/disk.img`] }); }, 'python3 uses it right now.'],
   'a file of settings names it': [(b, p) => { b.put('/etc/default/reads-it', `DATA=${p}\n`); unit(b, 'EnvironmentFile=/etc/default/reads-it\nExecStart=/bin/sleep infinity'); }, '/etc/default/reads-it names it.'],
+  'a service names it in settings that may be missing': [(b, p) => { b.put('/opt/reads-it.conf', `DATA=${p}\n`); unit(b, 'EnvironmentFile=-/opt/reads-it.conf\nExecStart=/bin/sleep infinity'); }, '/opt/reads-it.conf names it.'],
+  'a service names it in one of many files of settings': [(b, p) => { b.put('/opt/reads-it.d/2.conf', `DATA=${p}\n`); unit(b, 'EnvironmentFile=-/opt/reads-it.d/*.conf\nExecStart=/bin/sleep infinity'); }, '/opt/reads-it.d/2.conf names it.'],
   'a link leads to it, and a service names the link': [(b, p) => { b.link('/opt/data', b.R + p); unit(b, 'ExecStart=/usr/bin/serve /opt/data'); }, '/opt/data is a link that leads to it.'],
   'a link further down than anybody searches': [(b, p) => { b.link('/opt/1/2/3/4/5/6/data', b.R + p); unit(b, 'ExecStart=/usr/bin/serve /opt/1/2/3/4/5/6/data'); }, '/etc/systemd/system/reads-it.service names it.'],
   'a pattern behind such a link': [(b, p) => { b.link('/opt/1/2/3/4/5/6/data', b.R + p); b.put('/etc/cron.d/x', '5 3 1 * * root rm -f /opt/1/2/3/4/5/6/data/*.old\n'); }, '/etc/cron.d/x names it.'],
@@ -242,6 +255,34 @@ for (const [name, [plant, why]] of Object.entries(NEEDS)) test(`Ollama stays: ${
   assert.doesNotMatch(JSON.stringify([item, job.lines]), /my-secret-plan/);
   assert.deepEqual(b.all(), before);
   assert.ok(!b.calls().some((c) => c.startsWith('systemctl stop')));
+});
+
+// systemd takes signs before a path: `-` when it may be missing or may fail, the others for how a program is started.
+test('Ollama stays: whatever sign stands before the path in a service', () => {
+  const b = furnish(), SCRIPT = 'chat starts a script that names it, so it stays.', DOTENV = 'chat has settings in a file called .env, which is not read here, so it stays.';
+  b.put('/opt/chat/.env', 'LLM_URL=http://localhost:11434\n');
+  for (const p of ['/opt/chat/conf', '/opt/chat/ask']) b.put(p, 'curl -s http://localhost:11434/\n');
+  b.put('/opt/chat/other', 'true\n');
+  const why = (line) => { b.put('/etc/systemd/system/chat.service', `[Service]\n${line}\nExecStart=/usr/bin/chat\n`); return b.item('ollama').why; };
+  for (const sign of ['', '-', '"-']) {
+    const end = sign.startsWith('"') ? '"' : '';
+    assert.equal(why(`EnvironmentFile=${sign}/opt/chat/.env${end}`), DOTENV, sign);
+    assert.equal(why(`EnvironmentFile=${sign}/opt/chat/conf${end}`), SCRIPT, sign);
+  }
+  for (const sign of ['-', '@', '+', '!', '!!', ':', '-+', '@-:']) assert.equal(why(`ExecStartPre=${sign}/opt/chat/ask now`), SCRIPT, sign);
+  assert.equal(why('WorkingDirectory=-/opt/chat\nExecStartPre=/bin/sh ./ask'), SCRIPT);
+  for (const line of ['-/opt/chat/con*', '"-/opt/chat/con*"  ']) assert.equal(why(`EnvironmentFile=${line}`), SCRIPT, line);
+  assert.equal(why('EnvironmentFile=-/opt/chat/nothing*\nExecStartPre=-/opt/chat/other'), null);
+});
+
+test('Ollama stays: a service starts a script in a folder that is not one of the usual', () => {
+  const b = furnish(), ask = 'curl -s http://localhost:11434/\n';
+  for (const p of ['/app/ask', '/srv/chat/ask', '/data/chat/ask', '/var/lib/chat/ask', '/var/www/chat/ask', '/my.own+one/ask']) {
+    b.put(p, ask); b.put('/etc/systemd/system/chat.service', `[Service]\nExecStart=${p}\n`);
+    assert.equal(b.item('ollama').why, 'chat starts a script that names it, so it stays.', p);
+    b.put(p, 'true\n');
+  }
+  assert.equal(b.item('ollama').why, null);
 });
 
 test('Ollama goes: what only stands beside it needs nothing of it', () => {
