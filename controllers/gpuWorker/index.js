@@ -8,6 +8,7 @@ import {
 } from '../../services/aiVideo/storage.js';
 import { LANES, laneOf } from '../../services/queues/lanes.js';
 import { alive, claim, giveBack, heldBy, noEnd, settle } from '../../services/queues/messages.js';
+import { isLive } from '../../services/pc/signs.js';
 import { sign, word } from '../../services/queues/programs.js';
 import { givenUp, onGivenUp } from '../../services/queues/send.js';
 
@@ -91,7 +92,7 @@ export const postRegister = async (req, res) => {
   const { workerId, role, worker, holds, after } = req.body || {};
   if (!workerId) return error(res, 'workerId is required', 400);
   const r = normalizeRole(role), said = typeof worker === 'string' && NAME.test(worker) ? sign(worker, holds, after) : null;
-  if (said && worker.endsWith('.live')) return success(res, said);        // it makes no videos, and its open link says that it is there
+  if (said && isLive(worker)) return success(res, said);        // it makes no videos, and its open link says that it is there
   const status = await recordWorkerHeartbeat(workerId, r);
   logger.info(`GPU worker registered: ${workerId} (role=${r})`);
   return success(res, { ...status, ...said });
