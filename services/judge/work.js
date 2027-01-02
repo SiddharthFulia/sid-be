@@ -117,17 +117,16 @@ export function startJudge({ rooms, languages, slots: many = PRESS.slots, exitMs
       const order = store.orderOf(id);
       if (!order) { over({ status: 'failed', code: 'BROKEN' }); return; }
       const { file } = languages.find((l) => l.id === run.lang);
-      const { result, cpuMs } = await press({ order: { ...order, file }, rooms, maker: slot.maker, tell, signal: at.stop.signal, gate: () => gate(at), keeper: built?.of(run, rooms.builtKey) });
+      const result = await press({ order: { ...order, file }, rooms, maker: slot.maker, tell, signal: at.stop.signal, gate: () => gate(at), keeper: built?.of(run, rooms.builtKey) });
       broke = 0;
       // Its time depends on the moment, so a program that was too slow may try again.
-      done(result, { cpuMs, again: result.verdict !== 'time' });
+      done(result, { again: result.verdict !== 'time' });
       if (!['compile', 'time'].includes(result.verdict)) store.learn(run, result.took);
     } catch (err) {
-      const cpuMs = err.cpuMs ?? 0;
       if (err instanceof Stopped && at.why === 'visitor') {
-        done(stoppedResult(run, at.tests, at.total), { cpuMs });
-      } else if (err instanceof Stopped) store.giveBack(id, name, { free: true, cpuMs });
-      else if (err instanceof Refused) over({ status: 'failed', code: err.code, ...(err.code === 'INPUT' && { result: { code: err.code, message: err.message } }), cpuMs });
+        done(stoppedResult(run, at.tests, at.total));
+      } else if (err instanceof Stopped) store.giveBack(id, name, { free: true });
+      else if (err instanceof Refused) over({ status: 'failed', code: err.code, ...(err.code === 'INPUT' && { result: { code: err.code, message: err.message } }) });
       else {
         logger.error('[judge] a press broke', err instanceof Broken ? `${err.message} ${String(err.detail ?? '').slice(0, 300)}` : err.stack);
         broke += 1;
@@ -136,8 +135,8 @@ export function startJudge({ rooms, languages, slots: many = PRESS.slots, exitMs
         const full = err.message === 'TOO_MANY', out = full || err.message === 'NO_ROOM', times = (refused.get(id) ?? 0) + 1, free = out && times <= PRESS.refused;
         if (out) { if (refused.size > 1000) refused.clear(); refused.set(id, times); }
         if (full) broke -= 1; else if (broke >= 2 || out) lookAtRoom();
-        if (!free && run.attempt >= PRESS.attempts) over({ status: 'failed', code: 'BROKEN', cpuMs });
-        else store.giveBack(id, name, { free, cpuMs });
+        if (!free && run.attempt >= PRESS.attempts) over({ status: 'failed', code: 'BROKEN' });
+        else store.giveBack(id, name, { free });
       }
     } finally {
       slot.at = null;

@@ -63,12 +63,11 @@ function fenceOf(limit, bytes) {
 const WAITS = { cpuMs: PRESS.fence.startMs, wallMs: PRESS.makeMs + 5000 };
 
 /** The messages of the thread as promises. Every one of them is heard once, whether somebody waits for it already or not. */
-function mailbox(maker, order, spent) {
+function mailbox(maker, order) {
   const waiting = new Map(), here = new Map();
   let trouble = null, over = false;
   const fail = (err) => { trouble ??= err; for (const w of waiting.values()) { clearTimeout(w.timer); w.no(err); } waiting.clear(); };
   const hear = (m) => {
-    if (m.t === 'spent') return spent(m.ms);
     if (m.t === 'refused') return fail(new Refused(m.text, m.code));
     if (m.t === 'trouble') return fail(new MakerError(m.text));
     const w = waiting.get(m.t);
@@ -103,12 +102,12 @@ function mailbox(maker, order, spent) {
  * order: what stands in the line, see README.md. rooms: room.js. tell(event) gets { type: 'compiling' } and { type: 'test', … } as it
  * goes. gate() is the moment from which it may use the processor: until then its room is opened and nothing runs in it.
  * keeper: get, keep and drop for what the compiler made (built.js), or null.
- * → { result, cpuMs }. Throws Stopped, Refused or Broken, each with cpuMs.
+ * → the result. Throws Stopped, Refused or Broken.
  */
 export async function press({ order, rooms, maker, tell, signal, gate = async () => {}, keeper = null }) {
   let begun = Date.now();
   const budget = new Budget();
-  let cpuMs = 0, room = null, proc = null, late = false, highest = null;
+  let room = null, proc = null, late = false, highest = null;
   const kill = () => proc?.kill();
   signal.addEventListener('abort', kill);
   let whole = null;
@@ -131,9 +130,8 @@ export async function press({ order, rooms, maker, tell, signal, gate = async ()
     begun += Date.now() - ready;                       // what the one before needed isn't time of this one
     check();
     tell({ type: 'compiling', total });
-    let from = performance.now(), c = await room.compile();
-    cpuMs += counted(c, from);
-    const again = async () => { await anew().catch(broken); from = performance.now(); c = await room.compile(); cpuMs += counted(c, from); };
+    let c = await room.compile();
+    const again = async () => { await anew().catch(broken); c = await room.compile(); };
     if (built && !c.ok && !signal.aborted) await again();
     check();
     if (c.end === 'broken') throw new Broken('the room broke while it compiled', c.detail);
@@ -149,17 +147,12 @@ export async function press({ order, rooms, maker, tell, signal, gate = async ()
     whole = setTimeout(() => { late = true; kill(); }, PRESS.wholeMs);
     return c;
   }
-  // A room that broke has no numbers. Then the clock counts, or whoever can break one would have it for nothing. And part of
-  // the clock always counts while the visitor's own program runs, or one that sleeps would have the slot for nothing. ours:
-  // how long it had to wait for us.
-  const counted = (end, from, part = 0) => { const clock = performance.now() - from; return end.end === 'broken' ? clock : Math.max(end.totalCpuMs ?? end.cpuMs ?? end.ms, part * (clock - ours)); };
-  let startedAt = 0, ours = 0, idle = false;
-  const start = (options) => { startedAt = performance.now(); ours = 0; proc = room.start({ cpuMs: PRESS.fence.startMs, wallMs: PRESS.fence.startMs * PRESS.fence.wall, ...options }); return proc; };
+  let idle = false;
+  const start = (options) => (proc = room.start({ cpuMs: PRESS.fence.startMs, wallMs: PRESS.fence.startMs * PRESS.fence.wall, ...options }));
   const ended = async (p) => {
     const d = await p.done;
     proc = null;
     highest = largest([highest, d.memory].filter((m) => m != null));
-    cpuMs += counted(d, startedAt, PRESS.clock);
     check();
     if (d.end === 'broken') throw new Broken('the room broke', d.detail);
     return d;
@@ -206,7 +199,7 @@ export async function press({ order, rooms, maker, tell, signal, gate = async ()
   // ── The function of a problem ──
 
   async function problem() {
-    const mail = mailbox(maker, order, (ms) => { cpuMs += ms; });
+    const mail = mailbox(maker, order);
     try {
       const planned = mail.next('plan', PRESS.makeMs);
       mail.begin();
@@ -259,8 +252,7 @@ export async function press({ order, rooms, maker, tell, signal, gate = async ()
         while (alive && on && n < total && !late) {
           // Until it has its input the program only waits, and how long we need for that isn't its fault.
           p.lap(WAITS).catch(() => {});
-          const asked = performance.now(), line = Buffer.from((await input(n)).line);
-          ours += performance.now() - asked;
+          const line = Buffer.from((await input(n)).line);
           await p.lap(fenceOf(limit, line.length)).catch(() => {});
           answer = mail.next('answer');
           p.write(line).catch(() => {});
@@ -313,12 +305,7 @@ export async function press({ order, rooms, maker, tell, signal, gate = async ()
 
   try {
     const result = await (order.kind === 'program' ? programs() : problem());
-    return { result: { ...result, took: Date.now() - begun }, cpuMs };
-  } catch (err) {
-    // Whatever ended it: a process that was still at work has cost something too.
-    if (proc) { kill(); cpuMs += counted(await proc.done, startedAt, PRESS.clock); proc = null; }
-    err.cpuMs = cpuMs;
-    throw err;
+    return { ...result, took: Date.now() - begun };
   } finally {
     clearTimeout(whole);
     signal.removeEventListener('abort', kill);
