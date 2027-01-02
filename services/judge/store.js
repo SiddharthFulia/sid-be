@@ -108,6 +108,7 @@ export function tables() {
     ofOwner: `SELECT COUNT(*) AS n FROM runs WHERE owner = @owner AND ${ACTIVE}`,
     ofAddress: `SELECT COUNT(*) AS n FROM runs WHERE ip = @ip AND ${ACTIVE}`,
     had: 'SELECT owner, ip, MAX(startedAt) AS at, SUM(finishedAt - MAX(startedAt, @from)) AS ms FROM runs WHERE finishedAt > @from AND startedAt IS NOT NULL GROUP BY owner, ip',
+    lastEnd: 'SELECT finishedAt AS at FROM runs WHERE finishedAt IS NOT NULL AND startedAt IS NOT NULL ORDER BY finishedAt DESC LIMIT 1',
     newest: 'SELECT ip FROM runs WHERE startedAt IS NOT NULL ORDER BY startedAt DESC LIMIT 1',
     sameDone: `SELECT id FROM runs WHERE same = @same AND again = 1 AND finishedAt > @from ORDER BY finishedAt DESC LIMIT 1`,
     // The step that decides who works on it: only one can change the line.
@@ -166,14 +167,29 @@ export function briefly(id) { const row = tables().q.brief.get({ id }); return r
 /** The run that has the result of the same program with the same tests, when there is a good one. */
 export const sameRun = (same, now = Date.now()) => tables().q.sameDone.get({ same, from: now - KEEP.sameMs })?.id ?? null;
 
+let had = null;
+/**
+ * Who had a turn in the last hour and how long. Adding it up takes some milliseconds on a busy day, and the API looks at the line
+ * several times a second. So it is done when one more press is over, and otherwise once a second.
+ */
+function hadNow(q, now) {
+  const end = q.lastEnd.get()?.at ?? null;
+  if (had && had.end === end && Math.abs(now - had.now) < HAD.freshMs) return had;
+  had = { end, now, served: new Map(), spent: new Map() };
+  for (const r of q.had.all({ from: now - HAD.ms })) {
+    had.served.set(r.owner, Math.max(had.served.get(r.owner) ?? 0, r.at));
+    had.spent.set(r.ip, (had.spent.get(r.ip) ?? 0) + r.ms);
+  }
+  return had;
+}
+
 /** Everything the order of the line needs, as it was in one moment: a press that begins between two looks would stand in both lists. */
 export function line(now = Date.now()) {
   const { db, q } = tables();
   return db.transaction(() => {
     const waiting = q.waiting.all(), running = q.running.all();
-    const served = new Map(), spent = new Map(), counts = (r, ms) => spent.set(r.ip, (spent.get(r.ip) ?? 0) + ms);
-    for (const r of waiting.length ? q.had.all({ from: now - HAD.ms }) : []) { served.set(r.owner, Math.max(served.get(r.owner) ?? 0, r.at)); counts(r, r.ms); }
-    for (const r of running) if (r.startedAt) counts(r, Math.min(HAD.ms, now - r.startedAt));
+    const before = waiting.length ? hadNow(q, now) : null, served = before?.served ?? new Map(), spent = new Map(before?.spent);
+    for (const r of running) if (r.startedAt) spent.set(r.ip, (spent.get(r.ip) ?? 0) + Math.min(HAD.ms, now - r.startedAt));
     return { waiting, running, served, spent, last: waiting.length ? q.newest.get()?.ip : null };
   }).deferred();
 }

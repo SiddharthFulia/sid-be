@@ -56,9 +56,10 @@ test('what counts is how long an address had the place, not how often', () => {
 });
 /**
  * Hours of one place. At so many addresses somebody has the slowest programs there are, always as many as they may have in the
- * line, and never stops. Every 97 seconds somebody else comes with one quick press. → how long those waited, in ms, sorted.
+ * line, and never stops. Every 97 seconds somebody else comes with one quick press. → how long those waited who came after
+ * `from` hours, in ms, sorted.
  */
-function hoursOf(slow, { hours = 6, addresses = 1 } = {}) {
+function hoursOf(slow, { hours = 6, addresses = 1, from: first = 0 } = {}) {
   const waiting = [], served = new Map(), had = [], waited = [];
   let now = 0, n = 0, running = null, next = 41_000;
   const press = (owner, guess, queuedAt) => waiting.push({ id: `r${n++}`, owner, ip: owner, guess, queuedAt });
@@ -69,7 +70,7 @@ function hoursOf(slow, { hours = 6, addresses = 1 } = {}) {
     [running] = order(waiting, { served, spent, last: had.at(-1)?.ip, now });
     waiting.splice(waiting.indexOf(running), 1);
     served.set(running.owner, now);
-    if (running.owner.startsWith('other')) waited.push(now - running.queuedAt);
+    if (running.owner.startsWith('other') && running.queuedAt >= first * 3_600_000) waited.push(now - running.queuedAt);
     again();
     const to = now + running.guess;
     for (; next <= to; next += 97_000) press(`other${n}`, 1000, next);
@@ -81,9 +82,10 @@ function hoursOf(slow, { hours = 6, addresses = 1 } = {}) {
 }
 test('nobody has a limit for the day, and somebody with slow programs without end never keeps others waiting for more than the one at work', () => {
   const slowest = PRESS.wholeMs + 12_000;
-  for (const [slow, addresses] of [[slowest, 1], [20_000, 1], [slowest, 5]]) {
-    const waited = hoursOf(slow, { addresses });
-    assert.ok(waited.length > 200 && waited.at(-1) <= slow + 1000, `${addresses} with ${slow}: ${waited.length} people, at most ${waited.at(-1)} ms`);
+  // Twenty who begin at the same moment are as new as everybody else, each with a first press. An hour later the line knows them.
+  for (const [slow, addresses, from] of [[slowest, 1], [20_000, 1], [slowest, 5], [slowest, 20, 1]]) {
+    const waited = hoursOf(slow, { addresses, from });
+    assert.ok(waited.length > 180 && waited.at(-1) <= slow + 1000, `${addresses} with ${slow}: ${waited.length} people, at most ${waited.at(-1)} ms`);
   }
 });
 test('nobody is overtaken for ever', () => {
@@ -189,7 +191,7 @@ test('what was cut off comes again with its old place; what we ended ourselves d
   assert.deepEqual([store.runOf(id).attempt, store.runOf(id).turn, store.runOf(id).startedAt], [1, 2, null], 'the turn goes up every time, so no event has the number of another');
   store.endWaiting(id, 'failed', 'LEFT');
 });
-test('the line knows how long each address had the place in the last ten minutes', () => {
+test('the line knows how long each address had the place in the last hour', () => {
   const now = Date.now(), had = (ip, from, to) => { const id = add({ ip }); store.claim(id, 'j'); store.begin(id, 'j', from); if (to) store.end(id, 'j', {}, to); return id; }, ids = [add({ ip: 'waits' })];
   had('a', now - 50_000, now - 20_000);
   had('a', now - 20_000, now - 15_000);
@@ -201,6 +203,23 @@ test('the line knows how long each address had the place in the last ten minutes
   assert.deepEqual([...spent].sort(), [['a', 35_000], ['b', 1000], ['d', 4000]]);
   assert.deepEqual([running.length, last, atWork().running.length, store.counts()], [2, 'd', 1, { waiting: 2, running: 1 }], 'one that is only prepared still waits');
   store.takeBack('nobody');
+  for (const id of ids) store.endWaiting(id, 'failed', 'LEFT');
+});
+test('what everybody had is added up when one more press is over and otherwise once a second', () => {
+  const now = Date.now(), ids = [add({ ip: 'waits' })], had = (from, to) => { const id = add({ ip: 'again' }); store.claim(id, 'j'); store.begin(id, 'j', from); store.end(id, 'j', {}, to); };
+  const asked = (at) => { const before = added; store.line(at); return added - before; }, { q } = store.tables(), all = q.had;
+  let added = 0;
+  q.had = { all: (...args) => { added += 1; return all.all(...args); } };
+  try {
+    had(now - 900, now - 400);
+    assert.deepEqual([asked(now), asked(now), asked(now + HAD.freshMs - 1)], [1, 0, 0]);
+    had(now - 400, now - 100);
+    assert.deepEqual([asked(now), store.line(now).spent.get('again')], [1, 800], 'the one that is just over counts at once');
+    assert.deepEqual([asked(now + HAD.freshMs), asked(now + HAD.freshMs)], [1, 0]);
+    const at = add({ ip: 'again' }); store.claim(at, 'j'); store.begin(at, 'j', now);
+    assert.deepEqual([store.line(now + 1500).spent.get('again'), store.line(now + 1700).spent.get('again')], [2300, 2500], 'one at work counts as long as it has the place, and only once');
+    store.end(at, 'j', {}, now + 1800);
+  } finally { q.had = all; }
   for (const id of ids) store.endWaiting(id, 'failed', 'LEFT');
 });
 test('the line is looked at in one moment, although the judge takes a press out of it meanwhile', () => {

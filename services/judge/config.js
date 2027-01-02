@@ -94,7 +94,7 @@ export const AGED_MS = int('JUDGE_AGED_MS', 2 * MINUTE);
 /** How much earlier a slow one has to come to go before a quick one, in times of what it takes longer (order.js). 0: only who came first counts. */
 export const QUICK = int('JUDGE_QUICK', 8);
 /** What an address had of the place in the last `ms` counts: each `round` of it is one turn of everybody (order.js). */
-export const HAD = { ms: 10 * MINUTE, round: int('JUDGE_ROUND_MS', 30 * SECOND) };
+export const HAD = { ms: 60 * MINUTE, freshMs: SECOND, round: int('JUDGE_ROUND_MS', 30 * SECOND) };
 /** So many from one address have their turn together; the next ones count as their second press (order.js). */
 export const ADDRESS_ROUND = int('JUDGE_ADDRESS_ROUND', 8);
 
