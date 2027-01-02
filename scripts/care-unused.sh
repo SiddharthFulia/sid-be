@@ -107,7 +107,6 @@ folders_say() {   # extended pattern, extended pattern for the name of a setting
   local i d f rc ALSO line="^[[:space:]]*(export[[:space:]]+)?[A-Z0-9_]*($2)[A-Z0-9_]*[[:space:]]*="
   local -A had=()
   for i in "${LOST[@]}"; do if author "$i"; then DOUBT="Nothing was found that uses it, but $WHO names a path that is only put together when it starts."; fi; done
-  for i in "${SHUT[@]}"; do if author "$i"; then DOUBT="Nothing was found that uses it, but $WHO starts something in a folder that only the administrator may open."; fi; done
   for i in "${ENVS[@]}"; do
     f=${i%%$'\036'*}
     author "${i#*$'\036'}" || continue

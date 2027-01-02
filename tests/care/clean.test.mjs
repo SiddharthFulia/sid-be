@@ -179,7 +179,7 @@ test('when the look at who uses it is cut off, it stays', async () => {
   b.put(`${b.app}/data/combine-uploads/open.mp4`, MB, { days: 2 });
   b.process(42, ['/usr/sbin/somed'], { open: ['/var/log/held.1', '/home/ubuntu/sid-be/data/combine-uploads/open.mp4'] });
   const before = b.all();
-  for (const how of ['exit 1', '"$@" | head -c 40; exit 124']) {
+  for (const how of ['exit 1', '"$@" | head -c 40; exit 124', '"$@" | head -c 40; exit 0']) {
     b.tool('sudo', `[[ $1 == -n ]] && shift\nif [[ "$*" == *find*-lname* ]]; then ${how}; fi\nexec "$@"`);
     const items = Object.fromEntries(b.state().items.map((i) => [i.id, i]));
     for (const id of ['old-logs', 'join-uploads', 'ollama']) assert.deepEqual([items[id].can, /could not be looked at/.test(items[id].why)], [false, true], `${id}, ${how}: ${items[id].why}`);
