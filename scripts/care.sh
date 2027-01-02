@@ -822,6 +822,7 @@ starts() {   # extended pattern: an absolute path only counts in a line that say
     if [[ $f == */systemd/* && $l =~ ^[[:space:]]*(Exec[A-Za-z]+|EnvironmentFile|WorkingDirectory)=(.*[[:space:]])?[-@+!:\"]*(/[^[:space:]]*%[a-su-zA-Z]|%[a-gi-su-zA-Z](/|$)|[$][{]?[A-Za-z_]+[}]?/) && ${BASH_REMATCH[3]} != [$]*HOME* ]] && here "$f"; then LOST+=("$f"); fi
     while [[ $l =~ $word ]]; do
       t=${BASH_REMATCH[0]}; l=${l#*"$t"}; bare "${t//$'\2'/ }"; t=$BARE
+      if [[ -z $t ]]; then continue; fi                           # only signs
       if [[ -n ${LOCAL["$t"]-} ]]; then names+=("$n"$'\036'"$who"$'\036\036'"${LOCAL["$t"]}"); fi
       case $t in
         /*)
