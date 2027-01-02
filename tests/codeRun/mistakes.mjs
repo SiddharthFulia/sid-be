@@ -3,6 +3,7 @@
 const c = (body, head = '') => `#include <stdio.h>\n#include <stdlib.h>\n${head}int main(void) {\n${body}\n  return 0;\n}\n`;
 const java = (body, name = 'Main') => `import java.util.*;\n\npublic class ${name} {\n  public static void main(String[] args) {\n${body}\n  }\n}\n`;
 const go = (body, head = 'import "fmt"\n') => `package main\n\n${head}\nfunc main() {\n${body}\n}\n`;
+const TAKES = (piece) => `  long sum = 0;\n  for (int n = 1; ; n++) {\n    volatile char *p = ${piece};\n    for (int i = 0; i < 1 << 20; i += 512) { p[i] = 1; sum += p[i]; }\n    if (n % 64 == 0) printf("%ld\\n", sum);\n  }`;
 
 /** name: [language, code, { ended, line, words, out, stdin }] */
 export const MISTAKES = {
@@ -17,13 +18,15 @@ export const MISTAKES = {
   'c: an end with a number': ['c', c('  exit(3);'), { ended: 'error', words: /error code and left no message/ }],
   'c: it never ends': ['c', c('  volatile int n = 0;\n  for (;;) n++;'), { ended: 'slow', words: /not done after 3 seconds/ }],
   'c: it prints without end': ['c', c('  for (;;) puts("again and again");'), { ended: 'loud', words: /more than 64 KB/ }],
-  'c: it takes all memory': ['c', c('  for (;;) { char *p = malloc(1 << 20); for (int i = 0; i < 1 << 20; i += 512) p[i] = 1; }'), { ended: 'error', words: /more than 256 MB of memory/ }],
-  'c: it calls itself without end': ['c', c('  printf("%d\\n", fall(1));', 'int fall(int n) { volatile char a[1000]; a[n % 1000] = 1; return fall(n + 1) + a[0]; }\n'), { ended: 'error', words: /Segmentation fault|256 MB/ }],
+  // It reads its memory again and prints the sum: what nobody reads is never asked for, and then an empty loop is left.
+  'c: it takes all memory': ['c', c(TAKES('malloc(1 << 20)')), { ended: 'error', words: /more than 256 MB of memory/ }],
+  'c: it calls itself without end': ['c', c('  printf("%d\\n", fall(1));', 'int fall(int n) { volatile char a[1000]; a[n % 1000] = 1; return fall(n + 1) + a[0]; }\n'), { ended: 'error', words: /calls itself without end|256 MB/ }],
 
   'cpp: it prints': ['cpp', '#include <bits/stdc++.h>\nusing namespace std;\nint main() { vector<int> v{3, 1, 2}; sort(v.begin(), v.end()); for (int x : v) cout << x << " "; cout << "\\n"; }\n', { ended: 'ok', out: '1 2 3 \n' }],
   'cpp: a header is missing': ['cpp', '#include <iostream>\nint main() {\n  std::map<int, int> m;\n  std::cout << m.size();\n}\n', { ended: 'compile', line: 3, words: /map/ }],
   'cpp: a wrong kind in a template': ['cpp', '#include <algorithm>\n#include <list>\nint main() {\n  std::list<int> l{3, 1};\n  std::sort(l.begin(), l.end());\n}\n', { ended: 'compile', line: 5, words: /./ }],
   'cpp: a place outside': ['cpp', '#include <iostream>\n#include <vector>\nint main() {\n  std::vector<int> v(3);\n  std::cout << v.at(5);\n}\n', { ended: 'error', words: /out_of_range/ }],
+  'cpp: it takes all memory': ['cpp', c(TAKES('new char[1 << 20]')), { ended: 'error', words: /more than 256 MB of memory/ }],
   'cpp: another name for its part': ['cpp', '#include <iostream>\n#line 1 "your-code"\nint main() {\n  std::cout << nothing;\n}\n', { ended: 'compile', line: 2, words: /nothing/ }],
 
   'java: another class': ['java', java('    System.out.println("hi");', 'Solution'), { ended: 'ok', out: 'hi\n' }],
@@ -55,7 +58,7 @@ export const MISTAKES = {
   'rust: no main': ['rust', 'fn add(a: i32) -> i32 { a }\n', { ended: 'compile', words: /`main` function not found/ }],
   'rust: a place outside': ['rust', 'fn main() {\n    let v = vec![1, 2];\n    let i = v.len() + 3;\n    println!("{}", v[i]);\n}\n', { ended: 'error', line: 4, words: /index out of bounds/ }],
   'rust: nothing in it': ['rust', 'fn main() {\n    let x: Option<i32> = None;\n    println!("{}", x.unwrap());\n}\n', { ended: 'error', line: 3, words: /None/ }],
-  'rust: it calls itself without end': ['rust', 'fn f(n: u64) -> u64 { if n == u64::MAX { 0 } else { 1 + f(n + 1) * 2 } }\nfn main() {\n    println!("{}", f(0));\n}\n', { ended: 'error', words: /overflowed its stack/ }],
+  'rust: it calls itself without end': ['rust', 'fn f(n: u64) -> u64 { if n == u64::MAX { 0 } else { 1 + f(n + 1) * 2 } }\nfn main() {\n    println!("{}", f(0));\n}\n', { ended: 'error', words: /calls itself without end|overflowed its stack/ }],
 
   'go: it prints': ['go', go('\tvar a, b int\n\tfmt.Scan(&a, &b)\n\tfmt.Println(a + b)'), { ended: 'ok', out: '12\n', stdin: '5 7' }],
   'go: a name that is not there': ['go', go('\tfmt.Println(y)'), { ended: 'compile', line: 6, words: /undefined: y/ }],

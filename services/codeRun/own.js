@@ -6,6 +6,7 @@ import { ask, offered } from '../judge/ask.js';
 import { LIMITS as JUDGE, MB, PRESS } from '../judge/config.js';
 import { JudgeError } from '../judge/errors.js';
 import { findVersion } from '../judge/languages.js';
+import { signalSaid } from '../judge/shared/code/mistakes.js';
 import { LIMITS, TOLD } from './config.js';
 import { withNote } from './runErrors.js';
 import { RunError, shorten } from './sandbox.js';
@@ -15,6 +16,8 @@ const TIME = TOLD.run_timeout_ms, MEMORY = PRESS.memoryMb.usual, SECONDS = TIME 
 
 // What ended a program, in the words of a shell. Ours puts a trap where somebody divides by zero (judge/languages.js).
 const SIGNALS = { SIGSEGV: 'Segmentation fault', SIGBUS: 'Bus error', SIGABRT: 'Aborted', SIGFPE: 'Division by zero', SIGTRAP: 'Division by zero', SIGILL: 'Illegal instruction' };
+// The one that names no reason gets a sentence about it.
+export const signOf = (lang, signal, code) => (signal === 'SIGSEGV' ? `${SIGNALS[signal]}. ${signalSaid(lang, signal, code)}` : SIGNALS[signal] ?? null);
 // The words of the judge, in the kinds the lessons know.
 const KINDS = { AT_ONCE: 'STILL_RUNNING', RATE_MINUTE: 'RATE_MINUTE', RATE_DAY: 'RATE_DAY', FULL: 'SITE_BUSY', FULL_DAY: 'SITE_DAY', NOT_READY: 'SANDBOX_OFFLINE', LATE: 'SANDBOX_SLOW' };
 const asRunError = ({ code, message, more }) => { const kind = KINDS[code] ?? 'SANDBOX_BROKEN'; return new RunError(kind.startsWith('SANDBOX') ? 502 : 429, kind, message, more?.retryAfterMs); };
@@ -42,7 +45,7 @@ export async function askOwn({ language, code, stdin = '', who, signal }) {
     throw err instanceof JudgeError ? asRunError(err) : new RunError(502, 'SANDBOX_BROKEN', 'The code could not be run just now. Try again in a minute.');
   }
   const [test = {}] = r.tests, compiled = r.verdict !== 'compile', halted = r.why === 'time' || r.why === 'memory', raw = compiled ? test.stderr ?? '' : halted ? '' : r.error ?? '', all = test.output ?? '';
-  const says = compiled ? saysOf(test) : halted ? { ended: 'compile', note: r.error } : null, sign = SIGNALS[test.fault?.signal] ?? null;
+  const says = compiled ? saysOf(test) : halted ? { ended: 'compile', note: r.error } : null, sign = signOf(lang, test.fault?.signal, code);
   // The judge keeps the beginning of a long output and puts a sign behind it.
   const cut = all.length > 5000 && all.endsWith('\n…'), stdout = cut ? shorten(all, all.length - 2) : all, version = there.versions.find((v) => v.id === r.version);
   return {

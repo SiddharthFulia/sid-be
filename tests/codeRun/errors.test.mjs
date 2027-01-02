@@ -7,6 +7,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { signOf } from '../../services/codeRun/own.js';
+import { crashSaid } from '../../services/judge/shared/code/mistakes.js';
 import { readRun, withNote, withoutKeeper } from '../../services/codeRun/runErrors.js';
 
 const read = (name) => JSON.parse(fs.readFileSync(new URL(`errors/${name}.json`, import.meta.url), 'utf8'));
@@ -224,4 +226,17 @@ const site = path.resolve(process.env.PORTFOLIO_DIR || fileURLToPath(new URL('..
 test('the website cleans in the same way', { skip: fs.existsSync(copy) ? false : 'no website folder with this file here' }, () => {
   const text = (file) => fs.readFileSync(file, 'utf8').replaceAll('\r', '');
   assert.equal(text(copy), text(fileURLToPath(new URL('../../services/codeRun/runErrors.js', import.meta.url))));
+});
+
+test('a program that ended by a signal: a full stack in Rust, and in C and C++ both that can be meant', () => {
+  const both = 'Segmentation fault. It used memory that is not its own, or it calls itself without end.', full = 'Segmentation fault. Its stack is full, so it probably calls itself without end.';
+  const falls = 'fn f(n: u64) -> u64 { 1 + f(n + 1) }\nfn main() { println!("{}", f(0)); }\n';
+  assert.deepEqual([signOf('rust', 'SIGSEGV', falls), signOf('rust', 'SIGSEGV', `unsafe ${falls}`), signOf('c', 'SIGSEGV', ''), signOf('cpp', 'SIGSEGV', '')], [full, both, both, both]);
+  assert.deepEqual([signOf('c', 'SIGABRT', ''), signOf('c', 'SIGFPE', ''), signOf('c', undefined, '')], ['Aborted', 'Division by zero', null]);
+  const seen = readRun({ language: 'rust', code: falls, compiled: true, ran: false, signal: full });
+  assert.deepEqual([seen.ended, short(seen)], ['error', [`e -:- ${full}`]]);
+  // The same in a question, where a full stack has a sentence of its own.
+  const ended = (lang, code, text = '') => { const { fault, text: words } = crashSaid(lang, { exit: null, signal: 'SIGSEGV', text, ready: true }, code); return [fault, words]; };
+  assert.deepEqual(ended('rust', falls), ['deep', '']);
+  assert.deepEqual([ended('rust', `unsafe ${falls}`), ended('c', '')], Array(2).fill(['error', 'It used memory that is not its own, or it calls itself without end.']));
 });
