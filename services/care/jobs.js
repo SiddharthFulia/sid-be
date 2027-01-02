@@ -138,6 +138,10 @@ async function prune() {
 
 // ── The stream of a job ─────────────────────────────────────────
 
+let tell = () => {};
+/** Who wants to hear that a job has ended before its last line goes out: f(id, first line). */
+export const beforeTheEnd = (f) => { tell = f; };
+
 const LOOK_MS = 400, QUIET_MS = 5000, BEAT_MS = 15_000, MOST = 12;
 const streams = new Set();
 let closed = false;
@@ -163,6 +167,7 @@ export async function follow(id, after, res) {
   beat.unref();
   const frame = (n, { missing: _, died: __, ...line }) => res.write(`id: ${n}\ndata: ${JSON.stringify({ n, ...line })}\n\n`);
   const send = ({ lines, last }) => {
+    if (last && !first.last) tell(id, lines[0] ?? {});
     for (let n = sent + 1; n <= lines.length; n++) { frame(n, lines[n - 1]); sent = n; quietSince = Date.now(); }
     if (last?.missing) frame(lines.length + 1, last);
     else if (last && after >= lines.length) frame(lines.length, last);      // it was read to its end before: the end again
