@@ -17,6 +17,9 @@ const MB = 1024 * 1024;
 /** The ending of a visitor's file, for the name that it gets here. Anything can stand in a name, so only a plain ending is taken over. */
 export const endingOf = (name, or = '') => { const ending = path.extname(String(name ?? '')).toLowerCase(); return /^\.[a-z0-9]{1,8}$/.test(ending) ? ending : or; };
 
+/** For `cb` of multer, when a file is of a kind that isn't taken. The visitor reads these words (errorHandler.js). */
+export const wrongKind = (words) => Object.assign(new Error(words), { status: 415, friendly: true });
+
 const save = callbackify(async (stream, target, room) => {
   // Under a name of its own until it is complete, so a file that is there already stays whole.
   const draft = halfOf(target);

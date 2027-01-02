@@ -15,7 +15,7 @@ import path from 'path';
 import crypto from 'crypto';
 import multer from 'multer';
 import { success, error } from '../../helpers/res_helper.js';
-import { endingOf, roomStorage, withRoom } from '../../middlewares/uploads.js';
+import { endingOf, roomStorage, withRoom, wrongKind } from '../../middlewares/uploads.js';
 import logger from '../../helpers/logger.js';
 import { startAnalyze } from '../../services/aiVideo/roomAnalyze.js';
 import {
@@ -47,7 +47,7 @@ const upload = multer({
   storage,
   limits: { fileSize: MAX_BYTES },
   fileFilter: (_req, file, cb) => {
-    if (!file.mimetype?.startsWith('video/')) return cb(new Error('video/* only'), false);
+    if (!file.mimetype?.startsWith('video/')) return cb(wrongKind('That file is not a video. Send a video of the room.'));
     cb(null, true);
   },
 });

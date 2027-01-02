@@ -19,6 +19,7 @@ import crypto from 'crypto';
 import multer from 'multer';
 import { success, error } from '../../helpers/res_helper.js';
 import logger from '../../helpers/logger.js';
+import { wrongKind } from '../../middlewares/uploads.js';
 import {
   offlineVisionAnalyze,
   deepVisionAnalyze,
@@ -46,7 +47,7 @@ const upload = multer({
   limits: { fileSize: MAX_BYTES },
   fileFilter: (_req, file, cb) => {
     if (!ALLOWED_MIME.has(file.mimetype)) {
-      return cb(new Error('Only JPEG, PNG or WebP images are supported'), false);
+      return cb(wrongKind('Only JPEG, PNG or WebP images are supported'));
     }
     cb(null, true);
   },
