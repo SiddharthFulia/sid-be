@@ -33,6 +33,11 @@ const print = () => `print("${++words} ${process.pid}")`;
 const busy = (ms) => `import time\nend = time.process_time() + ${ms / 1000}\nwhile time.process_time() < end: pass\nprint("done ${++words}")`;
 /** So many others have the place, or wait for it. */
 async function crowded(many, ms) { for (let i = 0; i < many; i++) await stack.person().post({ lang: 'js', slug: SLUG, kind: 'run', code: straw(ms) }); }
+/** Two long ones are at work. Until then a place is free, and a quick one that comes goes before a long one (judge/order.js). */
+async function bothTaken() {
+  await crowded(2, 2500);
+  await stack.until('both are at work', () => active("kind = 'run' AND startedAt IS NOT NULL").length === 2 && active("kind = 'run' AND startedAt IS NULL").length === 0);
+}
 
 test('a program of a lesson runs on our own judge, and the answer has the form the page knows', async () => {
   const body = { code: 'import sys\nprint("sum", sum(map(int, sys.stdin.read().split())))', stdin: '1 2\n3' }, { http, data } = await run(body);
@@ -101,7 +106,7 @@ test('the limits are those of the judge: three at once and twelve a minute, and 
 });
 
 test('whoever leaves the page leaves the line', async () => {
-  await crowded(2, 2500);
+  await bothTaken();
   const gone = new AbortController(), ended = run({ code: print() }, { signal: gone.signal }).catch((err) => err.name);
   await stack.until('it waits', () => active("owner LIKE 'i:%'").length === 1);
   gone.abort();
@@ -127,7 +132,7 @@ test('the agent chat: in the same line, for whoever wrote the message, and never
 });
 
 test('a chat that is stopped leaves the line too', async () => {
-  await crowded(2, 2500);
+  await bothTaken();
   assert.match((await ask({ code: print(), ms: 400 })).threw, /AbortError|TimeoutError/);
   await stack.until('it is gone', () => active("owner LIKE 'w:%'").length === 0, 1500);
 });
