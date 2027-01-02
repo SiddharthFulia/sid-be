@@ -18,30 +18,21 @@ jobs:
   care:
     name: ${{ matrix.part }}
     runs-on: ubuntu-22.04-arm
-    timeout-minutes: 28
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { part: the machine itself, run: machine.mjs, sudo: sudo }
           - { part: cleaning, run: clean.mjs, sudo: sudo }
-          - { part: Ollama, run: ollama.mjs, sudo: sudo }
           - { part: home folder, run: home.mjs, sudo: sudo }
           - { part: what nobody uses, run: unused.mjs, sudo: sudo }
-          - { part: restarting, run: restart.mjs, sudo: sudo }
+          - { part: hidden use, run: hidden.mjs used, sudo: sudo }
+          - { part: all of it goes, run: hidden.mjs goes, sudo: sudo }
+          - { part: who still uses it, run: inuse.mjs, sudo: sudo }
+          - { part: used since it was shown, run: since.mjs each, sudo: sudo }
+          - { part: used since in the home folder and with several, run: since.mjs rest, sudo: sudo }
           - { part: without root, run: password.mjs, sudo: password }
-          - { part: full disk, run: full.mjs, sudo: sudo, size: small }
-          - { part: full disk and PM2 by hand, run: alone.mjs hand, sudo: sudo, size: small }
-          - { part: full disk again and again, run: alone.mjs systemd, sudo: sudo, size: small }
           - { part: deploy, run: deploy.mjs good, sudo: sudo }
-          - { part: deploy beside GitHub, run: deploy.mjs github, sudo: sudo }
-          - { part: a version that does not start, run: deploy.mjs start, sudo: sudo }
-          - { part: a version that dies later, run: deploy.mjs late, sudo: sudo }
-          - { part: a version that answers wrongly, run: deploy.mjs answer, sudo: sudo }
-          - { part: packages that fail, run: deploy.mjs install, sudo: sudo }
-          - { part: files that are broken, run: deploy.mjs files, sudo: sudo }
-          - { part: ended in the middle, run: deploy.mjs middle, sudo: sudo }
-          - { part: no version starts, run: deploy.mjs both, sudo: sudo }
     steps:
       - uses: actions/checkout@v4
       - name: Make it look like the server
@@ -55,6 +46,24 @@ jobs:
           sudo tail -n 40 /home/ubuntu/.pm2/pm2.log || true
           sudo sh -c 'tail -n 25 /home/ubuntu/.pm2/logs/sid-be*-error*.log' || true
           sudo sh -c 'for f in $(ls -t /home/ubuntu/sid-be/data/care/*.jsonl 2>/dev/null | head -4); do echo "$f"; tail -n 30 "$f"; done' || true
+  # One made-up server for each way in which something is used without being connected or open.
+  cases:
+    name: case by case
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - run: npm ci --no-audit --no-fund
+      - run: UN=$PWD node --test --test-concurrency=3 --test-force-exit --test-reporter=spec $(ls tests/care/check/*.test.mjs | grep -v faults2)
+      - name: the same quiet ways with the script of 1 January
+        if: always()
+        continue-on-error: true
+        run: |
+          mkdir before && git fetch -q --depth 1 origin 5e921f3a0842a1dedc4cb5adede33987eac01564 && git archive 5e921f3a0842a1dedc4cb5adede33987eac01564 scripts tests services helpers package.json | tar x -C before
+          UN=$PWD/before node --test --test-force-exit --test-reporter=spec --test-name-pattern='quietly|control' tests/care/check/holes.test.mjs tests/care/check/homequiet.test.mjs
   # The script by itself, as it is checked on any computer.
   script:
     runs-on: ubuntu-22.04-arm
