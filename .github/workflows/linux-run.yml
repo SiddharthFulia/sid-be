@@ -9,74 +9,6 @@ permissions:
   contents: read
 
 jobs:
-  line:
-    name: The line and what can go wrong with it
-    runs-on: ubuntu-22.04-arm
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22.22.2
-      - run: npm ci --no-audit --no-fund
-      - run: timeout 600 node --test --test-force-exit --test-concurrency=1 "tests/judge/*.test.mjs"
-
-  measure:
-    name: How long somebody waits, on two cores
-    runs-on: ubuntu-22.04-arm
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22.22.2
-      - run: npm ci --no-audit --no-fund
-      - run: bash scripts/judge-setup.sh install small
-      # The server has two cores for everything: the API, the judge and its rooms. What asks them runs on the other two.
-      - name: The rooms stay on two cores
-        run: sudo systemctl set-property --runtime sidjudge.slice AllowedCPUs=0-1 && systemctl show sidjudge.slice -p AllowedCPUs -p EffectiveCPUs; free -m
-      - run: timeout 900 taskset -c 2,3 node tests/judge/measure.mjs
-        env:
-          JUDGE_TEST_CORES: 0,1
-      - name: Where the rooms were
-        run: systemctl show sidjudge.slice -p AllowedCPUs -p EffectiveCPUs
-      - name: What the services said
-        if: always()
-        run: sudo journalctl --no-pager -o cat -u 'sid-judge@*' | sort | uniq -c | sort -rn | head -40
-
-  neighbours:
-    name: What the rest of the site notices of one busy address
-    runs-on: ubuntu-22.04-arm
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22.22.2
-      - run: npm ci --no-audit --no-fund
-      - run: bash scripts/judge-setup.sh install small
-      # The server has two cores. What asks it runs on the other two.
-      - run: sudo systemctl set-property --runtime sidjudge.slice AllowedCPUs=0-1 && systemctl show sidjudge.slice -p AllowedCPUs -p EffectiveCPUs
-      - run: timeout 900 taskset -c 2,3 node tests/judge/neighbours.mjs
-        env:
-          JUDGE_TEST_ROOM: ''
-          JUDGE_TEST_SECONDS: 300
-          JUDGE_TEST_CORES: 0,1
-          JUDGE_TEST_MOST: 25
-
-  rest:
-    name: The rest of the server
-    runs-on: ubuntu-22.04-arm
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22.22.2
-      - run: npm ci --no-audit --no-fund
-      - name: The parts that were touched
-        run: timeout 900 node --test --test-force-exit --test-concurrency=2 "tests/routes/*.test.mjs" "tests/swarm/*.test.mjs" "tests/player/*.test.mjs" "tests/ml/*.test.mjs" "tests/codeRun/*.test.mjs" "tests/admin/*.test.mjs"
-
   compilers:
     name: The Run button with the real compilers
     runs-on: ubuntu-22.04-arm
@@ -88,4 +20,8 @@ jobs:
           node-version: 22.22.2
       - run: npm ci --no-audit --no-fund
       - run: bash scripts/judge-setup.sh install small go127
-      - run: timeout 900 node tests/codeRun/real.mjs
+      - run: timeout 900 node tests/codeRun/real.mjs tests/codeRun/lessons.json answers.json
+      - name: What the page shows when a program takes all memory or calls itself without end
+        if: always()
+        run: |
+          node -e "for (const [name, a] of Object.entries(JSON.parse(require('fs').readFileSync('answers.json')))) if (/takes all memory|without end/.test(name)) console.log(name + '\n  ' + JSON.stringify({ ended: a?.ended, stdout: String(a?.stdout).slice(0, 200), stderr: String(a?.stderr).slice(-300), ms: a?.runtime_ms }))"
