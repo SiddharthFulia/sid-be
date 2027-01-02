@@ -23,8 +23,8 @@ after(() => theirs.close());
 fs.mkdirSync(DATA_DIR, { recursive: true });
 const go = async (order, signal = new AbortController().signal, maker = theirs) => {
   const events = [], file = rooms.LANGUAGES.find((l) => l.id === (order.lang ?? 'js')).file;
-  const out = await press({ order: { lang: 'js', version: '24', slug: SLUG, kind: 'submit', file, ...order }, rooms, maker, signal, tell: (e) => events.push(e) });
-  return { ...out, events };
+  const result = await press({ order: { lang: 'js', version: '24', slug: SLUG, kind: 'submit', file, ...order }, rooms, maker, signal, tell: (e) => events.push(e) });
+  return { result, events };
 };
 const statuses = ({ result }) => result.tests.map((t) => t.status);
 const trouble = (what) => fs.writeFileSync(path.join(DATA_DIR, 'trouble.json'), JSON.stringify(what));
@@ -195,17 +195,12 @@ test('inputs of somebody: what the task does not take is refused, and the answer
   assert.equal((await go({ code: code.GOOD })).result.verdict, 'accepted', 'the thread goes on after that');
 });
 
-test('our own work for inputs of somebody has an end, and counts as their time', async () => {
+test('our own work for inputs of somebody has an end', async () => {
   const own = [1, 2, 3, 4].map((n) => ({ [ARG]: Array.from({ length: n }, (_, i) => i) })), order = { kind: 'run', code: code.GOOD, only: [], own };
   const poor = (name) => { const maker = new Maker(); process.env[name] = '0'; maker.warm(); delete process.env[name]; after(() => maker.close()); return maker; };   // a thread gets the environment of this moment
   await assert.rejects(go(order, undefined, poor('JUDGE_OWN_ALL_MS')), (err) => err instanceof Refused && /too long to check/.test(err.message));
   const none = await go(order, undefined, poor('JUDGE_OWN_MS'));
   assert.deepEqual([none.result.verdict, ...statuses(none)], ['unknown', 'unknown', 'unknown', 'unknown', 'unknown']);
-  const said = [], heavy = { begin: (o, hear, fail) => theirs.begin(o, (m) => { if (m.t === 'spent') said.push(m.ms); hear(m.t === 'spent' ? { ...m, ms: 1000 } : m); }, fail), send: (m) => theirs.send(m), out: (b) => theirs.out(b), end: () => theirs.end(), drop: () => theirs.drop() };
-  const { result, cpuMs } = await go(order, undefined, heavy);
-  assert.equal(result.verdict, 'accepted');
-  assert.ok(said.length >= 8 && said.every((ms) => ms >= 0), 'four to check, four to answer');
-  assert.ok(cpuMs > 8000);
 });
 
 test('when our part of a test takes long, nobody is too slow for that', async () => {
@@ -228,11 +223,11 @@ test('a press that is taken back leaves nothing behind that could disturb the ne
   assert.equal(heard.at(-1), 'end', `nothing comes after the end: ${heard}`);
 });
 
-test('a program that does nothing is ended soon, and the slot it had counts', async () => {
-  const { result, cpuMs } = await go({ kind: 'run', code: code.straw(30_000, 'asleep'), only: ['Only the 0', 'Only the 1', 'Sample 1'] });
+test('a program that does nothing is ended soon', async () => {
+  const { result } = await go({ kind: 'run', code: code.straw(30_000, 'asleep'), only: ['Only the 0', 'Only the 1', 'Sample 1'] });
   assert.deepEqual(result.tests.map((t) => [t.status, t.fault?.fault]), [['slow', 'idle'], ['skipped', undefined], ['skipped', undefined]]);
   assert.equal(result.tests[0].fault.text, 'Your program waited for 2 seconds without doing anything.');
-  assert.ok(result.took < 10_000 && cpuMs >= PRESS.idle.ms * PRESS.clock, `${cpuMs} of ${result.took}`);
+  assert.ok(result.took < 10_000, `${result.took}`);
   assert.equal((await go({ kind: 'run', code: code.straw(4000), only: ['Only the 0'] })).result.verdict, 'accepted', 'one that works may take its time');
 });
 
@@ -249,7 +244,7 @@ test('what was compiled for a Run starts again for the Submit, and is thrown awa
   const built = new Built({ alive: () => true }), text = code.straw(5), file = path.join(DATA_DIR, 'compiled.txt'), before = PRESS.builtMs;
   const times = async (kind, owner, more = {}) => {
     fs.writeFileSync(file, '');
-    const { result } = await press({ order: { lang: 'js', version: '24', slug: SLUG, kind, file: 'main.js', code: text, ...more }, rooms, maker: theirs, signal: new AbortController().signal, tell: () => {}, keeper: built.of({ id: 'x', owner, lang: 'js', version: '24' }, rooms.builtKey) });
+    const result = await press({ order: { lang: 'js', version: '24', slug: SLUG, kind, file: 'main.js', code: text, ...more }, rooms, maker: theirs, signal: new AbortController().signal, tell: () => {}, keeper: built.of({ id: 'x', owner, lang: 'js', version: '24' }, rooms.builtKey) });
     assert.equal(result.verdict, 'accepted');
     if (process.env.JUDGE_TEST_TELL) console.log(kind, owner, result.took, result.total);
     const n = fs.readFileSync(file, 'utf8').split('\n').length - 1;
@@ -284,9 +279,9 @@ test('trouble with the room is ours and says nothing about the program', async (
   trouble({ open: 'NO_ROOM' });
   await assert.rejects(go({ code: code.GOOD }), (err) => err instanceof Broken && err.message === 'NO_ROOM');
   trouble({ compiles: true });
-  await assert.rejects(go({ code: code.GOOD }), (err) => err instanceof Broken && err.cpuMs >= 50 && err.detail === 'a test says so');
+  await assert.rejects(go({ code: code.GOOD }), (err) => err instanceof Broken && err.detail === 'a test says so');
   trouble({ dies: true });
-  await assert.rejects(go({ code: code.ENDLESS }), (err) => err instanceof Broken && err.cpuMs > 1);   // the clock counts when the room has no number
+  await assert.rejects(go({ code: code.ENDLESS }), (err) => err instanceof Broken);
   trouble({});
   assert.equal((await go({ code: code.GOOD })).result.verdict, 'accepted');
   assert.ok(PRESS.attempts > 1);

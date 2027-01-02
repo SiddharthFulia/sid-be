@@ -51,8 +51,8 @@ function shown(name, json) {
   return json.length <= PRESS.shown && Buffer.byteLength(json) <= PRESS.shown ? { [name]: JSON.parse(json) } : { [`${name}Cut`]: { text: short(json.slice(0, PRESS.shown), 1.5 * PRESS.shown), long: json.length } };
 }
 
-/** Time of this thread that somebody's own inputs or a very long answer cost. It counts as theirs (press.js). */
-function spend(ms) { now.spent += ms; say({ t: 'spent', ms }); }
+/** Time of this thread for somebody's own inputs. There is only so much of it for one press (PRESS.ownMs). */
+function spend(ms) { now.spent += ms; }
 const left = () => PRESS.ownMs.all - now.spent;
 
 /** A sentence when somebody's own inputs are not what the task takes. The page has said it before, so this is for whoever asks without the page. */
@@ -130,14 +130,12 @@ const faultOf = ({ fault, text, line, code, signal }) => ({ fault, ...(text && {
 function answered(n, e, printed) {
   if (printed.length > PRESS.printBytes) return { ...head(n, 'loud', printed), fault: { fault: 'loud' } };
   if (e.fault) return { ...head(n, e.fault === 'memory' ? 'memory' : 'error', printed), fault: faultOf(e) };
-  const want = rightOf(n), show = mayShow(now.tests[n]), from = performance.now();
+  const want = rightOf(n), show = mayShow(now.tests[n]);
   let right = null, got;
   // Lists in lists in lists can be too deep to be written down again. No task wants such an answer.
   if (!e.changed) try { got = JSON.stringify(e.out); } catch { right = false; }
   if (e.changed) right = false;
   else if (want !== null && right === null) try { right = within(PRESS.makeMs / 4, () => isRight(now.problem, e, JSON.parse(want), inputOf(now.tests[n]))) === true; } catch { right = false; }
-  const took = performance.now() - from;
-  if (took > 20) say({ t: 'spent', ms: took });
   return {
     ...head(n, right === null ? 'unknown' : right ? 'right' : 'wrong', printed), ...(e.changed && { changed: e.changed.slice(0, 80) }),
     ...(show && { ...shown('got', got), ...(want !== null && shown('want', want)) }),
