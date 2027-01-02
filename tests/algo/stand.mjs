@@ -73,7 +73,9 @@ export const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
 export async function until(what, test, ms = 30_000) {
   for (const end = performance.now() + ms; ;) { const v = await test(); if (v) return v; if (performance.now() > end) throw new Error(`timed out: ${what}\n${log.slice(-10).join('\n')}`); await sleep(15); }
 }
-/** A second server with an environment of its own: { child, base }. End it with child.kill('SIGKILL'). */
+/** Ends a second server by force and waits until it is gone. Until then it still holds its files, and Windows lets nobody else shorten them. */
+export const ended = (child) => new Promise((done) => { if (child.exitCode !== null || child.signalCode !== null) return done(); child.once('exit', done); child.kill('SIGKILL'); });
+/** A second server with an environment of its own: { child, base }. End it with ended(child). */
 export async function second(more) {
   const env = { ...process.env, ...more }; delete env.NODE_TEST_CONTEXT; delete env.ALGO_PORT;
   const child = spawn(process.execPath, [fileURLToPath(import.meta.url)], { env, stdio: ['ignore', 'pipe', 'inherit'] });

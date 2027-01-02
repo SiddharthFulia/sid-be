@@ -4,7 +4,7 @@ import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { GB, SLUGS, atOnce, browser, close, config, disk, judged, keep, log, look, one, second, sleep, store, unlook, wrongNumbers } from './stand.mjs';
+import { GB, SLUGS, atOnce, browser, close, config, disk, ended, judged, keep, log, look, one, second, sleep, store, unlook, wrongNumbers } from './stand.mjs';
 const { guestOwner } = await import('../../services/ml/who.js');
 
 after(close);
@@ -119,7 +119,7 @@ test('a server that is killed in the middle: every star it answered is there aft
     assert.ok(n >= answered.length, `${n} are there, ${answered.length} were answered`);
     let there = 0; for (const p of people) { const mine = (await ask(two.base, p.key, p.from, 'GET', '/mine')).data.stars.length; there += mine; if (answered.includes(p)) assert.equal(mine, 1); }
     assert.equal(there, n, 'the number is what the rows say');
-  } finally { two.child.kill('SIGKILL'); }
+  } finally { await ended(two.child); }
 });
 
 test('without its file the section says so, and everything else runs', async () => {
