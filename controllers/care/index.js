@@ -4,8 +4,9 @@
 //   GET  /admin/care                       what runs, what can be cleaned, what is at work
 //     hidden: { folders: [{ path, sizeBytes }], held: [{ program, sizeBytes }] | null, docker: { sizeBytes, unusedBytes } | null },
 //     or null: without administrator rights, or not looked at yet
+//     rights: 'all' | 'own'; each item has `advice`, and the whole answer too: what nobody uses (services/care/advice.js)
 //   POST /admin/care/open  { password }    the second key, good for 15 minutes
-//   GET  /admin/care/home                  the things in the home folder and in its trash
+//   GET  /admin/care/home                  the things in the home folder, with `advice`, and in its trash
 //   GET  /admin/care/judge                 the room for programs of visitors: { supported, why, root, state, tools, disk, busy }
 //     state: what scripts/judge-setup.sh state says, or null. tools: [{ id, label, sets, bytes, loadBytes }].
 //     Its orders are jobs: { kind: 'judge', ids: [order, …] }, order: plan, install, check, look, renew, switch-on,
