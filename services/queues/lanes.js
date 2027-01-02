@@ -41,7 +41,7 @@ const simple = (label, at, table, id, update, { where = '1', fields = 'NULL', bo
   };
 };
 
-const videoReady = db.prepare('SELECT 1 FROM videos WHERE videoId = ?');
+const videoReady = db.prepare('SELECT 1 FROM videos WHERE videoId = ?'), videoTries = db.prepare('SELECT attemptCount FROM jobs WHERE videoId = ?').pluck();
 const room = db.prepare('SELECT status, progressMessage AS said FROM room_jobs WHERE jobId = ?');
 const session = db.prepare("SELECT status FROM sessions WHERE id = ? AND mode = 'upload'");       // the others go to the PC without a message
 const LIVE = { queued: 'queued', processing: 'processing', live: 'processing', done: 'finished', error: 'failed' };
@@ -52,7 +52,8 @@ const video = simple('Videos', ['video_fast_queue', 'video_quality_queue'], 'job
 });
 export const LANES = {
   // A video that is ready moves to another table. Its row counts its attempts too.
-  video: { ...video, own: (key) => video.own(key) ?? (videoReady.get(key) ? 'finished' : null), anew: (key) => updateJobNow(key, { status: 'queued', startedAt: null, completedAt: null, error: null, workerId: null, attemptCount: 0 }) },
+  video: { ...video, own: (key) => video.own(key) ?? (videoReady.get(key) ? 'finished' : null), anew: (key) => updateJobNow(key, { status: 'queued', startedAt: null, completedAt: null, error: null, workerId: null, attemptCount: 0 }),
+    free: (key) => updateJobNow(key, { attemptCount: Math.max(0, (videoTries.get(key) ?? 0) - 1) }) },
   image: simple('Pictures', 'image_enhance_queue', 'enhanced_images', 'imageId', updateImage, { where: "engine <> 'cloud'", fields: 'type, engine, presetId', body: (imageId, { type, engine, presetId }) => ({ imageId, type, engine, presetId }) }),
   lipsync: simple('Lip sync', 'lipsync_queue', 'lipsync_jobs', 'jobId', updateLipsyncJob, { fields: 'model', body: (jobId, { model }) => ({ jobId, model }) }),
   audio: simple('Sound', 'audio_queue', 'audio_jobs', 'jobId', updateAudioJob, { fields: 'kind, model', body: (jobId, { kind, model }) => ({ jobId, kind, model }) }),

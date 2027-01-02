@@ -94,8 +94,8 @@ export const forget = (queue, key) => { ask("DELETE FROM messages WHERE queue = 
 /**
  * Who asks for a message. `worker`: its name, if it has one.
  *   { claim: 'taken', attempt, until }   it is theirs from now on
- *   { claim: 'yours', attempt, until, times }   it was theirs already, the same attempt. Its time does not begin anew with that.
- *                                        `times`: how often their program ended in the middle of it. See noEnd()
+ *   { claim: 'yours', attempt, until, times, anew }   it was theirs already, the same attempt. Its time does not begin anew with that.
+ *                                        `times`: how often their program ended in the middle of it. `anew`: and did it just now? See noEnd()
  *   { claim: 'drop', why }               it is over, or somebody else has it
  *   null                                 there is no such job. undefined: nobody can claim anything yet
  */
@@ -110,7 +110,7 @@ export const claim = step((queue, key, worker = null) => {
     WHERE queue = @queue AND key = @key AND attempt < most AND (state = 'queued' OR (state = 'processing' AND (worker IS NULL OR until < @now))) RETURNING attempt, until`).get(who);
   if (!got) return { claim: 'drop', why: OVER.has(m.state) ? m.state : 'other' };
   const said = { attempt: got.attempt, until: got.until };
-  if (mine) return { claim: 'yours', ...said, times: askedAgain(mine.id, mine.attempt) };
+  if (mine) return { claim: 'yours', ...said, ...askedAgain(mine.id, mine.attempt) };
   lane.begin?.(k, worker); tell(rowOf(queue, k));
   return { claim: 'taken', ...said };
 });
@@ -195,26 +195,31 @@ export const allOut = step((queue, fits = () => true) => {
 
 // ── The look at what is late ────────────────────────────────────
 
-const lateOne = step((id, why) => {
+const lateOne = step((id, why, free = false) => {
   const now = Date.now(), was = ask('SELECT * FROM messages WHERE id = ?').get(id), m = was && follow(was.queue, was.key, now), lane = was && LANES[was.queue];
   if (!m || m.state !== 'processing' || m.until > now) return null;
   // `open` stays: as long as nobody has begun anew, the result of whoever was so slow still counts.
-  if (m.attempt < m.most) { set(m, { state: 'queued', until: null, started_at: null, due: lane.again ? now : null }, `${why ?? `Nothing was heard from ${who(lane).replace('The', 'the')} for a long time.`} It goes back into the line.`); lane.back?.(m.key); return null; }
+  if (m.attempt < m.most || free) { set(m, { state: 'queued', most: free ? m.most + 1 : m.most, until: null, started_at: null, due: lane.again ? now : null }, `${why ?? `Nothing was heard from ${who(lane).replace('The', 'the')} for a long time.`} It goes back into the line.`); lane.back?.(m.key); if (free) lane.free?.(m.key); return null; }
   set(m, ended(m, 'failed', INTERRUPTED, now, lane), INTERRUPTED);
   lane.fail?.(m.key, INTERRUPTED);
   return { queue: m.queue, key: m.key };
 });
 /** As if its time were over. Gives the message if this was the last attempt, and it was given up. */
-const cut = (m, why) => { ask('UPDATE messages SET until = 0 WHERE id = ?').run(m.id); return lateOne(m.id, why); };
+const cut = (m, why, free) => { ask('UPDATE messages SET until = 0 WHERE id = ?').run(m.id); return lateOne(m.id, why, free); };
 /** Whoever has it begins it again and again. */
 export const noEnd = step((queue, key) => {
   const m = rowOf(queue, key);
   return m?.state === 'processing' ? cut(m, `${who(LANES[queue])} has begun it several times and never came to its end.`) : null;
 });
-/** Nobody has it any more (programs.js). Silence alone never lets an order fail: without an attempt left it stays until its time is over. */
-export const gone = step(({ id, attempt, sure }) => {
+/**
+ * Nobody has it any more (programs.js). Silence alone never lets an order fail: without an attempt left it stays until its time is over.
+ * One that never arrived costs no attempt. Not for ever: a program that leaves out what it has looks the same. After that it has its usual attempts.
+ */
+const FREE = 20;
+export const gone = step(({ id, attempt, sure, never }) => {
   const m = ask('SELECT * FROM messages WHERE id = ?').get(id);
   if (m?.state !== 'processing' || m.attempt !== attempt || (!sure && m.attempt >= m.most)) return null;
+  if (never && m.attempt <= FREE) return cut(m, `${who(LANES[m.queue])} never heard that it was its turn.`, true);
   return cut(m, sure ? `${who(LANES[m.queue])} has begun anew and does not have it any more.` : `Nothing was heard from ${who(LANES[m.queue]).replace('The', 'the')} for some minutes.`);
 });
 /** Those whose time is over: back into the line, or given up. Gives the ones that were given up. */

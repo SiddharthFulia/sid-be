@@ -45,6 +45,19 @@ test('H2 others wait in the same line, each with its message: the one that is go
   for (let i = 0; i < 3; i++) await mesh(); await s.until('three wait', () => s.broker.depth('mesh_queue') === 3); await lists('pc.a'); await s.until('it is the fourth', () => s.broker.depth('mesh_queue') === 4 && row('mesh', id).state === 'queued', 8000);
 }, { timeout: 90_000 });
 /** The broker takes two seconds to say how many messages are there, and leaves a mark when it is asked. */
+/** A video that next-job has given to pc.a, and then lists without it until it is back in the line. */
+const film = () => { const id = `vid_${Date.now()}_${people += 1}`; s.db.prepare("INSERT INTO jobs (videoId, provider, originalProvider, status, prompt, model, attemptCount, createdAt) VALUES (?, 'local', 'local', 'queued', 'p', 'wan-2.2', 0, ?)").run(id, new Date().toISOString()); return id; };
+const nextFilm = async () => (await s.pc('GET', '/next-job?role=local&worker=pc.a&has=')).data, isBack = (id) => s.until('it is back', () => row('video', id).state !== 'processing', 8000);
+test('a video that its program never heard of, because the answer was lost and it does something else since then: ten times cost nothing', async () => {
+  await begin({ QUEUE_LOOK_MS: '150' }); const id = film(), tries = () => s.db.prepare('SELECT attemptCount FROM jobs WHERE videoId = ?').pluck().get(id); let after = (await sign('pc.a', [], 0)).now;
+  for (let i = 1; i <= 10; i++) { const got = await nextFilm(); assert.deepEqual([got.jobId, got.attempt], [id, i]); await sleep(5); after = await lists('pc.a', [], 3, after); await isBack(id); assert.equal(row('video', id).state, 'queued', `${i}`); }
+  const got = await nextFilm(); assert.equal(tries(), 1, 'its own count as well'); await sign('pc.a', [{ queue: 'video', jobId: id }], after); assert.equal((await s.pc('POST', '/job-complete', { jobId: id, attempt: got.attempt, videoUrl: 'https://x.test/a.mp4', caption: 'a boat' })).data.taken, true); assert.equal(row('video', id).state, 'finished');
+}, { timeout: 90_000 });
+for (const [what, times, before] of [['it had it, and it does not have it any more: three attempts, as before', 3, (id, after) => sign('pc.a', [{ queue: 'video', jobId: id }], after)], ['its program began anew each time: three attempts, as before', 3, () => sign('pc.a', [], 0)], ['it leaves out what it has for ever: twenty times cost nothing, then its three attempts', 23, null]]) test(`a video that is not in the lists: ${what}`, async () => {
+  await begin({ QUEUE_LOOK_MS: '150' }); const id = film(); let after = (await sign('pc.a', [], 0)).now, n = 0;
+  for (; n < 30 && row('video', id)?.state !== 'failed'; n++) { const got = await nextFilm(); assert.equal(got?.jobId, id); await sleep(5); if (before) after = (await before(id, after)).now; after = await lists('pc.a', [], 3, after); await isBack(id); }
+  assert.equal(n, times); assert.ok(row('video', id).error);
+}, { timeout: 90_000 });
 const SLOW = { file: 'services/queues/send.js', from: 'there = lane.again ? await countAt(lane.at[0]) : 0;', to: "there = lane.again ? (console.log(`asks for ${queue}`), await new Promise((r) => { setTimeout(r, 2000); }), await countAt(lane.at[0])) : 0;" };
 const slow = async (fn) => { const was = process.env.CHECK_BREAK; process.env.CHECK_BREAK = JSON.stringify([SLOW, ...JSON.parse(was ?? '[]')]); try { await fn(); } finally { if (was === undefined) delete process.env.CHECK_BREAK; else process.env.CHECK_BREAK = was; } };
 for (const [what, meanwhile, then] of [

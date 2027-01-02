@@ -13,8 +13,11 @@ import { laneOf } from './lanes.js';
 import { ask } from './table.js';
 
 const SILENT_MS = Number(process.env.QUEUE_SILENT_MS ?? 300_000), GAP_MS = SILENT_MS / 2;
-const programs = new Map();         // name → { heard, signed }: its last word, and its last sign of life with this name in it
-const orders = new Map();           // id of a message → { attempt, asked, without, times, at, after, sure }: when it was claimed last, whether a list came without it since, how often that was so when it was claimed again, and the first list without it
+const programs = new Map();         // name → { heard, signed, lists }: its last word, its last sign of life with this name in it, and whether it says what it holds
+// id of a message → { attempt, asked, without, anew, named, times, at, after, sure }: when it was claimed last, and since then: did a list come without it,
+// was that the first word of a program that has just begun, did a list name it. Then how often there was one without it when it was claimed again,
+// and the first list without it.
+const orders = new Map();
 let last = -Infinity, from = 0;     // the last word of anybody, and since when there are words without a gap
 
 /** This program has said something. */
@@ -25,14 +28,17 @@ export function word(name, now = Date.now()) {
   if (p) p.heard = now;
 }
 /**
- * It asked for an order that it has already. What its lists said before that is no longer true. Gives how often its program ended with
+ * It asked for an order that it has already. What its lists said before that is no longer true. `times`: how often its program ended with
  * this attempt: a list without the order came since it was claimed last. Who hears badly, or begins again after a cut line, names it all the time.
+ * `anew`: its program has begun anew since. That is for a video of next-job, which a program can't name as long as the answer didn't arrive.
  */
 export function askedAgain(id, attempt) {
   const was = orders.get(id), times = was?.attempt === attempt ? (was.times ?? 0) + (was.without ? 1 : 0) : 0;
   orders.set(id, { attempt, asked: Date.now(), times });
-  return times;
+  return { times, anew: was?.attempt === attempt && !!was.anew };
 }
+/** Does it say what it holds? An older one doesn't, and one that was not heard since the start of the API isn't known yet. */
+export const sendsLists = (name) => !!programs.get(name)?.lists;
 
 /** [{ queue, jobId }] as a set, or null when that is no list, or when something in it can't be understood. */
 function read(holds, after) {
@@ -44,25 +50,26 @@ const AT_WORK = "SELECT id, queue, key, attempt, worker, started_at FROM message
 /** A sign of life. Gives what is answered: { now, holds }, and holds is null when it came without a list. */
 export function sign(name, holds, after) {
   const now = Date.now(), has = read(holds, after);
-  programs.set(name, { heard: now, signed: now });
+  programs.set(name, { heard: now, signed: now, lists: !!has || !!programs.get(name)?.lists });
   word(name, now);
   if (has) for (const m of ask(`${AT_WORK} AND worker = ?`)?.all(name) ?? []) {
     const was = orders.get(m.id), o = was?.attempt === m.attempt ? was : { attempt: m.attempt, asked: m.started_at };
     orders.set(m.id, o);
-    if (has.has(`${m.queue} ${m.key}`)) { o.at = null; o.sure = false; continue; }
+    if (has.has(`${m.queue} ${m.key}`)) { o.at = null; o.sure = false; o.named = true; continue; }
     o.without = true;                                     // whatever `after` says: the first list of a program that has just begun knows no time yet
+    if (after === 0) o.anew = true;
     if (!o.at) { if (after > o.asked) { o.at = now; o.after = after; } }
     else if (after >= o.at && after > o.after) o.sure = true;
   }
   return { now, holds: has?.size ?? null };
 }
 
-/** The orders at work that nobody has any more: [{ id, queue, attempt, sure }]. `sure`: their program says so itself. */
+/** The orders at work that nobody has any more: [{ id, queue, attempt, sure, never }]. `sure`: their program says so itself. `never`: and it never had them, the answer was lost. */
 export function goneOnes(now = Date.now()) {
   const all = ask(AT_WORK)?.all() ?? [], ids = new Set(all.map((m) => m.id));
   for (const id of orders.keys()) if (!ids.has(id)) orders.delete(id);
   const silent = (m, p) => p && now - last <= GAP_MS && now - Math.max(p.heard, from) > SILENT_MS
     && p.signed >= m.started_at - GAP_MS;                // going back to an older program, the same name gives no signs any more
-  return all.map((m) => ({ id: m.id, queue: m.queue, attempt: m.attempt, sure: orders.get(m.id)?.attempt === m.attempt && !!orders.get(m.id).sure, silent: silent(m, programs.get(m.worker)) }))
+  return all.map((m) => { const o = orders.get(m.id), sure = o?.attempt === m.attempt && !!o.sure; return { id: m.id, queue: m.queue, attempt: m.attempt, sure, never: sure && !o.named && !o.anew, silent: silent(m, programs.get(m.worker)) }; })
     .filter((m) => m.sure || m.silent);
 }

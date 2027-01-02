@@ -81,8 +81,10 @@ and gives up after three. A bad line costs nothing, however often a program asks
 `GET /gpu-worker/next-job?worker=&has=` claims by itself. `has` names every video the worker really has, separated by commas:
 at work, or made and not sent yet. One that is its own by name and isn't among them is given once more, the same attempt: its
 answer was lost, or the worker ended in the middle. The server believes this word. Whoever leaves out one it is working on, or
-shares its name with another program, makes that video twice, and one result counts. After two times it costs an attempt, so that one which ends the worker each time
-doesn't stand before the others for hours. Others the worker had fetched with it lose nothing and come first then. Without `has` nothing is given twice.
+shares its name with another program, makes that video twice, and one result counts. When the worker has begun anew three times with it (the first
+word of a program has `after: 0`), it costs an attempt, so that one which ends the worker each time doesn't stand before the others for hours. Others the
+worker had fetched with it lose nothing and come first then. A lost answer costs nothing, however often, but every tenth time in a row another video goes
+first. For a worker that sends no lists (below) both count alike. Without `has` nothing is given twice.
 
 **A program that is gone.** `POST /gpu-worker/register` is the sign of life, every 10 to 25 seconds. With `{ worker, holds:
 [{ queue, jobId }], after }` in it the program says what it still answers for: at work, waiting for the card, fetched ahead,
@@ -90,7 +92,8 @@ finished and not sent yet. `after` is `now` from the last answer it has read. An
 the next attempt
 
 - when two lists in a row don't name it, the first written after its last claim and the second after the answer to the first.
-  Its program ended and came back. Without an attempt left it has failed;
+  Its program ended and came back. Without an attempt left it has failed. When the program has not begun anew and never named it,
+  the answer of `next-job` was lost: then it costs no attempt, twenty times at most;
 - when its program is silent for five minutes while somebody else is heard, and it gave such signs before. Without an attempt
   left it stays as it is until its time is over (`holdMs`, six hours).
 

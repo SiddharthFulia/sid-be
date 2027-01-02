@@ -9,7 +9,7 @@ import {
 import { LANES, laneOf } from '../../services/queues/lanes.js';
 import { alive, claim, giveBack, heldBy, noEnd, settle } from '../../services/queues/messages.js';
 import { isLive } from '../../services/pc/signs.js';
-import { sign, word } from '../../services/queues/programs.js';
+import { sendsLists, sign, word } from '../../services/queues/programs.js';
 import { givenUp, onGivenUp } from '../../services/queues/send.js';
 
 const VALID_ROLES = new Set(['worker', 'local']);
@@ -91,7 +91,7 @@ export const postClaim = (req, res) => {
   const got = claimed(q);
   if (got === undefined) return error(res, 'Nobody can claim anything yet', 404);      // without a code: go on as with a server that doesn't know this
   if (!got) return res.status(404).json({ status: false, message: 'There is no such job any more', code: 'NO_JOB' });
-  const { times, ...answer } = got;
+  const { times, anew, ...answer } = got;
   return success(res, answer);
 };
 export const postGiveBack = (req, res) => {
@@ -115,21 +115,23 @@ export const postRegister = async (req, res) => {
 /**
  * A film that is this worker's by its name, and that it doesn't have: the answer was lost on the way, or it ended in the middle.
  * Only the worker can know that. `has` names every film it has, at work or made and not sent yet. An older one doesn't say it, and gets none again.
- * Twice is enough for an answer that was lost. One that ends its program each time would stand before all the others, so after
- * that it costs an attempt, and after the last one the film has failed. Films the program had fetched ahead were given again
- * with it and are not to blame: their count begins anew, and they come first now.
+ * One that ends its program each time would stand before all the others, so after two times it costs an attempt, and after the last
+ * one the film has failed. Films the program had fetched ahead were given again with it and are not to blame: their count begins anew,
+ * and they come first now. A lost answer costs nothing, however often: the program has not begun anew since. But every tenth time in a
+ * row somebody else goes first, if it should be that film whose answer never arrives. For a program without lists both count alike.
  */
-const MOST_AGAIN = 2, again = new Map();      // worker → (film and attempt → how often it was given once more)
+const MOST_AGAIN = 2, LOST = 10, again = new Map();      // worker → (film and attempt → how often its program ended, and how often its answer was lost)
 function heldFilm(name, has) {
   if (!name || typeof has !== 'string') return null;
   const made = new Set(has.split(',').map((id) => id.trim()));
   for (const id of heldBy('video', name)) {
     const job = !made.has(id) && getJobNow(id), mine = job && claim('video', id, name);
     if (!mine || mine.claim === 'drop') continue;
-    const one = `${id} ${mine.attempt}`, given = again.get(name) ?? new Map(), times = (given.get(one) ?? 0) + 1;
-    if (times <= MOST_AGAIN) { again.set(name, given.set(one, times)); return { job, mine }; }
-    again.delete(name);
-    if (noEnd('video', id)) givenUp('video', id);
+    const one = `${id} ${mine.attempt}`, given = again.get(name) ?? new Map(), was = given.get(one) ?? { ended: 0, lost: 0 };
+    if (mine.anew || !sendsLists(name)) was.ended += 1; else was.lost += 1;
+    if (was.ended > MOST_AGAIN) { again.delete(name); if (noEnd('video', id)) givenUp('video', id); continue; }
+    again.set(name, given.set(one, was));
+    if (was.lost % LOST || !was.lost) return { job, mine };
   }
   return null;
 }

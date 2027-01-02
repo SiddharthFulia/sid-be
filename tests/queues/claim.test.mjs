@@ -177,6 +177,23 @@ test('M2 a video that ends the program each time is given up after its attempts,
   const { status, error } = s.db.prepare('SELECT status, error FROM jobs WHERE videoId = ?').get(bad); assert.equal(status, 'failed'); assert.match(error, /begun several times/);
   await s.pc('POST', '/job-failed', { jobId: good, error: 'x', requeue: false, attempt: 1 });
 });
+/** A sign of a program that lives: it has read the answer to the last one. */
+const lives = (worker, after, ...ids) => s.pc('POST', '/register', { role: 'local', workerId: 'the PC', worker, holds: ids.map((jobId) => ({ queue: 'video', jobId })), after }).then((r) => r.data.now);
+const asks = (worker) => s.pc('GET', `/next-job?role=local&worker=${worker}&has=`).then((r) => r.data && [r.data.jobId, r.data.attempt]);
+test('M2 a video whose answer is lost 29 times costs no attempt and is made. Every tenth time another one goes first', async () => {
+  const t = Date.now(), id = video(`vid_${t}_a`); await sleep(5); const other = video(`vid_${t}_b`), got = []; let after = await lives('m6.all', 0);
+  for (let i = 0; i < 30; i++) { got.push(await asks('m6.all')); if (i % 2) after = await lives('m6.all', after); }
+  assert.deepEqual(got, got.map((_, i) => [i === 10 || i === 20 ? other : id, 1]));
+  await lives('m6.all', after, id); assert.equal((await s.pc('POST', '/job-complete', { jobId: id, attempt: 1, videoUrl: 'https://x.test/a.mp4', caption: 'a boat' })).data.taken, true); assert.equal(line(id).state, 'finished');
+  await s.pc('POST', '/job-failed', { jobId: other, error: 'x', requeue: false, attempt: 1 });
+});
+test('M2 a video that ends its program each time is given up, and the program says so itself: its first word knows no time yet', async () => {
+  const t = Date.now(), bad = video(`vid_${t}_bad`); await sleep(5); const good = video(`vid_${t}_good`), got = [];
+  // Before it ends it was heard once more, without a list of what it was just given.
+  while (got.at(-1)?.[0] !== good && got.length < 15) { const now = await lives('m7.all', 0); got.push(await asks('m7.all')); await lives('m7.all', now, ...(got.length % 2 ? [got.at(-1)[0]] : [])); }
+  assert.deepEqual(got, [...[1, 1, 1, 2, 2, 2, 3, 3, 3].map((n) => [bad, n]), [good, 1]]); assert.equal(state(bad), 'failed');
+  await s.pc('POST', '/job-failed', { jobId: good, error: 'x', requeue: false, attempt: 1 });
+});
 test('M2 a video whose message comes back each time is given up too, and whoever waits for it hears that', async () => {
   const id = video(`vid_${Date.now()}_back`); let r; for (let i = 0; i < 19; i++) { await has('m4.pictures'); r = await claim(id, 'm4.pictures', 'video_quality_queue'); } assert.deepEqual([r.claim, r.why], ['drop', 'failed']);
   assert.match((await s.until('it stands among the failed ones', () => s.db.prepare('SELECT error FROM failures WHERE videoId = ?').get(id))).error, /begun several times/);
