@@ -14,7 +14,7 @@ changes something `X-Player: 1` and JSON. Guests send `X-Client-Key`, accounts h
 
     { ready, languages: [{ id, name, ready, versions: [{ id, name, standard?, default }] }],
       queue: { waiting, running, slots },
-      limits: { codeBytes, ownTests, ownBytes, perMinute, perDay, secondsPerDay, atOnce, left?: { runs, seconds } } }
+      limits: { codeBytes, ownTests, ownBytes, perMinute, atOnce } }
 
 `versions` has only those that are set up. `ready: false` means that nothing runs at the moment.
 
@@ -48,8 +48,8 @@ The stream tells every change of both.
 | `VALIDATION` | 400 | `field` says what |
 | `CLIENT_KEY` | 400 | neither a key nor a login |
 | `QUESTION` | 409 | the page has another version of this question, or this server doesn't have it. Nothing was counted |
-| `AT_ONCE`, `RATE_MINUTE`, `RATE_DAY` | 429 | with `retryAfterMs` |
-| `FULL`, `FULL_DAY` | 503 | the line is too long, or everybody together used the day |
+| `AT_ONCE`, `RATE_MINUTE` | 429 | with `retryAfterMs` |
+| `FULL` | 503 | the line is too long |
 | `NOT_READY` | 503 | the judge or its room is not there, or nothing can be written down right now |
 
 ### `GET /api/judge/runs/:id/events` (`text/event-stream`)
@@ -130,10 +130,12 @@ Stops it. The stream ends with `done`, `verdict: 'stopped'`.
   their body is read (`countCall`, `limits.js`).
 - **The examples of the lessons and the agent chat** (`services/codeRun`, `services/swarm/tools/code.js`) ask with `ask.js`, a whole
   program at a time. They stand in the same line, run in the same room and have the same limits. A lesson counts for its address, a
-  chat for whoever wrote the message, and all chats together never have more than two places. Whoever can't get a result in time isn't let in, and nothing stays in
-  the line when they leave.
-- **What it costs:** the time of the processor, or a tenth of the time it had the slot when that is more. A program
-  that does nothing for two seconds is ended, and its press with it.
+  chat for whoever wrote the message, and all chats together never have more than two places. Whoever can't get a result in
+  time isn't let in, and nothing stays in the line when they leave.
+- **Nobody has a limit for the day**, with an account or without one. What is limited is one program (time, memory, print), how
+  many presses of somebody are in the line and how many come in a minute. Somebody with slow programs all day keeps nobody
+  waiting for longer than the press at work, because their next ones stand behind everybody else's (a test in
+  `order.test.mjs` plays six hours of it). A program that does nothing for two seconds is ended, and its press with it.
 - **One press at a time** on two or three cores, two from four cores on (`JUDGE_SLOTS`). Two at once on two cores are both ready
   later, and the times they show jump. A second slot is used only while there is memory, nothing else needs the processor,
   and the API isn't late. With one, the room of the next press is opened while the one before still runs.
@@ -148,8 +150,8 @@ Stops it. The stream ends with `done`, `verdict: 'stopped'`.
 - **No room, no program.** When a wall of the room is missing nothing runs, and the page says so.
 - **Nothing of a visitor** is in a log. A program is deleted as soon as the history has it, everything else after an hour.
   With an account everything of it goes at once, also what waits or runs (`account.js`, asked by `services/player`), and with
-  `forgetVisitor(owner)` what a browser has here. `forgetRun(owner, name)` takes one run that was deleted from the history. Only the time a program had the place stays for the hour, at its address and
-  without a name, and it counts for the limits of the day. The log beside the file is emptied too.
+  `forgetVisitor(owner)` what a browser has here. `forgetRun(owner, name)` takes one run that was deleted from the history.
+  Only the time a program had the place stays for the hour, at its address and without a name. The log beside the file is emptied too.
 
 ## The problems
 
