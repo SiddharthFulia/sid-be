@@ -50,7 +50,7 @@ export function getLimits(req, res) {
 export const postMedia = (req, res) => { const r = media.startUpload(who(req), req.body); ok(res, r, r.resumed ? 200 : 201); };
 export const putChunk = async (req, res) => ok(res, await media.putChunk(req.workspaceId, req.params.id, req.params.index, req));
 export const postComplete = async (req, res) => ok(res, await media.completeUpload(req.workspaceId, req.params.id));
-export const listMedia = (req, res) => ok(res, media.listMedia(req.workspaceId));
+export const listMedia = async (req, res) => ok(res, await media.listMedia(req.workspaceId));
 export const getMedia = (req, res) => { const m = media.mediaFor(req.workspaceId, req.params.id); ok(res, { ...media.mediaShape(m), ...(m.status === 'uploading' ? { received: media.receivedOf(m) } : {}) }); };
 export const deleteMedia = async (req, res) => { await media.deleteMedia(req.workspaceId, req.params.id, req.query.force === '1'); ok(res, { deleted: true }); };
 export const postClean = (req, res) => ok(res, place(req, 'clip', () => media.requestClean(who(req), req.params.id)), 202);
@@ -58,8 +58,8 @@ export const postClean = (req, res) => ok(res, place(req, 'clip', () => media.re
 // ── Projects ───────────────────────────────────────────────────
 
 export const listProjects = (req, res) => ok(res, projects.listProjects(req.workspaceId));
-export const postProject = (req, res) => ok(res, projects.createProject(who(req), req.body), 201);
-export const getProject = (req, res) => ok(res, projects.openProject(req.workspaceId, req.params.id));
+export const postProject = async (req, res) => ok(res, await projects.createProject(who(req), req.body), 201);
+export const getProject = async (req, res) => ok(res, await projects.openProject(req.workspaceId, req.params.id));
 export const putProject = (req, res) => ok(res, projects.saveProject(req.workspaceId, req.params.id, req.body));
 export const postDuplicate = async (req, res) => ok(res, await projects.duplicateProject(who(req), req.params.id), 201);
 export const deleteProject = async (req, res) => ok(res, { deleted: true, ...await projects.deleteProject(req.workspaceId, req.params.id) });
@@ -70,7 +70,7 @@ export const putOverlay = async (req, res) => ok(res, await projects.putOverlay(
 // ── Exports ────────────────────────────────────────────────────
 
 export const postRender = (req, res) => ok(res, place(req, 'export', () => renders.createRender(who(req), req.params.id, req.body)), 202);
-export const listRenders = (req, res) => ok(res, renders.allRenders(req.workspaceId));
+export const listRenders = async (req, res) => ok(res, await renders.allRenders(req.workspaceId));
 export const getRender = (req, res) => ok(res, renders.renderShape(renders.renderFor(req.workspaceId, req.params.id)));
 export const postStop = async (req, res) => ok(res, await renders.stopRender(req.workspaceId, req.params.id));
 export const deleteRender = async (req, res) => { await renders.deleteRender(req.workspaceId, req.params.id); ok(res, { deleted: true }); };
