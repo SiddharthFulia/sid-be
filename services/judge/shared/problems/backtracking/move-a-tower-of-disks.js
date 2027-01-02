@@ -11,11 +11,13 @@ export default {
     { in: { n: 2 }, out: [[0, 1], [0, 2], [1, 2]], why: 'The small disk waits on peg 1 while the large one is moved.' },
     { in: { n: 1 }, out: [[0, 2]], why: 'A single disk goes straight to peg 2.' },
   ],
-  cases: [
-    { name: 'Four disks, 15 moves', in: { n: 4 } },
-    { name: 'Five disks, 31 moves', in: { n: 5 } },
-    { name: 'Eight disks, 255 moves', in: { n: 8 } },
-    { name: 'Twelve disks, 4,095 moves', in: { n: 12 } },
+  hidden: [
+    { name: 'Four disks, 15 moves', in: { n: 4 }, breaks: 'Code that sends the smallest disk the same way round for every n.', catches: ['Always parks the smaller tower on peg 1', 'Puts all small disks on peg 1, one after the other', 'Forgets to bring the smaller tower back on top', 'Sends the smallest disk the same way round for every n'] },
+    { name: 'Five disks, 31 moves', in: { n: 5 }, breaks: 'Code that always parks the smaller tower on peg 1.', catches: ['Always parks the smaller tower on peg 1', 'Puts all small disks on peg 1, one after the other', 'Forgets to bring the smaller tower back on top'] },
+    { name: 'Six disks, 63 moves', in: { n: 6 }, breaks: 'Code that puts all small disks on peg 1, one after the other.', catches: ['Always parks the smaller tower on peg 1', 'Puts all small disks on peg 1, one after the other', 'Forgets to bring the smaller tower back on top', 'Sends the smallest disk the same way round for every n'] },
+    { name: 'Eight disks, 255 moves', in: { n: 8 }, breaks: 'Code that forgets to bring the smaller tower back on top.', catches: ['Always parks the smaller tower on peg 1', 'Puts all small disks on peg 1, one after the other', 'Forgets to bring the smaller tower back on top', 'Sends the smallest disk the same way round for every n'] },
+    { name: 'Eleven disks, 2,047 moves', in: { n: 11 }, breaks: 'Code that always parks the smaller tower on peg 1.', catches: ['Always parks the smaller tower on peg 1', 'Puts all small disks on peg 1, one after the other', 'Forgets to bring the smaller tower back on top'] },
+    { name: 'Twelve disks, 4,095 moves', in: { n: 12 }, breaks: 'Code that sends the smallest disk the same way round for every n.', catches: ['Always parks the smaller tower on peg 1', 'Puts all small disks on peg 1, one after the other', 'Forgets to bring the smaller tower back on top', 'Sends the smallest disk the same way round for every n'] },
   ],
   random: (r) => ({ n: r.int(1, 4) }),
   approaches: [{ code: { js: `

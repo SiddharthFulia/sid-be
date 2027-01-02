@@ -21,17 +21,17 @@ export default {
     { in: { digits: '4163', target: -14 }, out: ['4*1-6*3', '4-1*6*3'], why: 'The minus belongs to the whole product behind it. Both rows are 4 − 18.' },
 
   ],
-  cases: [
-    { name: 'One digit that is the target', in: { digits: '7', target: 7 } },
-    { name: 'Everything joined', in: { digits: '512', target: 512 } },
-    { name: 'Only zeros', in: { digits: '000', target: 0 } },
-    { name: 'A product behind a minus', in: { digits: '926', target: -3 } },
-    { name: 'A minus, a product and then a plus', in: { digits: '1239', target: 4 } },
-    { name: 'A factor 0 wipes out a product', in: { digits: '2053', target: 3 } },
-    { name: 'A zero in front of a digit', in: { digits: '3051', target: 8 } },
-    { name: 'The largest target', in: { digits: '1000', target: 1000 } },
-    { name: 'The smallest target', in: { digits: '11001', target: -1000 } },
-    { name: 'All digits, target 100', in: { digits: '123456789', target: 100 } },
+  hidden: [
+    { name: 'One digit that is the target', in: { digits: '7', target: 7 }, breaks: 'Code that takes it for granted that there is more than one. Here there is just one.' },
+    { name: 'Everything joined', in: { digits: '512', target: 512 }, breaks: 'Code that never joins two digits.', catches: ['Never joins two digits'] },
+    { name: 'Only zeros', in: { digits: '000', target: 0 }, breaks: 'Code that allows numbers that begin with 0.', catches: ['Allows numbers that begin with 0'] },
+    { name: 'A product behind a minus', in: { digits: '926', target: -3 }, breaks: 'Code that works from left to right, whatever the sign.', catches: ['Works from left to right, whatever the sign', 'Loses the minus when a times follows'] },
+    { name: 'A minus, a product and then a plus', in: { digits: '1239', target: 4 }, breaks: 'Code that loses the minus when a times follows.', catches: ['Works from left to right, whatever the sign', 'Loses the minus when a times follows'] },
+    { name: 'A factor 0 wipes out a product', in: { digits: '2053', target: 3 }, breaks: 'The smaller of two values where the larger one is meant, or the other way round.' },
+    { name: 'A zero in front of a digit', in: { digits: '3051', target: 8 }, breaks: 'Code that allows numbers that begin with 0.', catches: ['Allows numbers that begin with 0'] },
+    { name: 'The largest target', in: { digits: '1000', target: 1000 }, breaks: 'Code that never joins two digits.', catches: ['Never joins two digits'] },
+    { name: 'The smallest target', in: { digits: '11001', target: -1000 }, breaks: 'Code that never joins two digits.', catches: ['Never joins two digits'] },
+    { name: 'All digits, target 100', in: { digits: '123456789', target: 100 }, breaks: 'Code that works from left to right, whatever the sign.', catches: ['Works from left to right, whatever the sign', 'Never joins two digits', 'Loses the minus when a times follows'] },
   ],
   same: 'any order',
   random: (r) => {

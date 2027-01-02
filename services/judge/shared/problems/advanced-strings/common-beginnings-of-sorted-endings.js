@@ -17,8 +17,8 @@ export default {
   call: {
     name: 'commonBeginnings',
     takes: {
-      text: { type: 'string', label: 'Text', least: 1, upTo: 50000, most: 8, letters: 'a-z', lettersSay: 'only small letters from a to z' },
-      order: { type: 'int[]', label: 'Sorted endings', least: 1, upTo: 50000, most: 8, min: 0, max: 49999 },
+      text: { type: 'string', label: 'Text', least: 1, upTo: 100000, most: 8, letters: 'a-z', lettersSay: 'only small letters from a to z' },
+      order: { type: 'int[]', label: 'Sorted endings', least: 1, upTo: 100000, most: 8, min: 0, max: 99999 },
     },
     gives: 'int[]',
     valid({ text, order }) {
@@ -45,8 +45,8 @@ export default {
     { name: 'A long common beginning', in: withOrder('seasideseasick'), breaks: 'Code that counts equal letters behind the first difference too, or that compares each line with the one below.', catches: ['Lists the numbers by place in the text, not by line', 'Compares each line with the one below', 'Counts equal letters behind the first difference too'] },
     { name: 'The whole text is the first line', in: withOrder('aabab'), breaks: 'Code that lists the numbers by place in the text, not by line.', catches: ['Lists the numbers by place in the text, not by line', 'Compares each line with the one below'] },
     { name: 'Two lines go on after one letter', in: { text: 'nanaan', order: [3, 4, 1, 5, 2, 0] }, breaks: 'Code that takes one letter less as the answer and does not compare on, or that compares each line with the one below.', catches: ['Lists the numbers by place in the text, not by line', 'Compares each line with the one below', 'Takes one letter less as the answer and does not compare on'] },
-    { name: 'Random, size 50,000', size: 50000, make: 'random', breaks: 'Code that takes one letter less as the answer and does not compare on.', catches: ['Lists the numbers by place in the text, not by line', 'Compares each line with the one below', 'Takes one letter less as the answer and does not compare on'] },
-    { name: 'Hardest, size 50,000', size: 50000, make: 'worst', breaks: 'Work that grows too fast, on the input that makes the most of it. “Compare each line with the one above” runs out of time here in some languages.', catches: ['line-by-line: js, python, java'], near: ['line-by-line: cpp'] },
+    { name: 'Random, size 100,000', size: 100000, make: 'random', breaks: 'Code that takes one letter less as the answer and does not compare on.', catches: ['Lists the numbers by place in the text, not by line', 'Compares each line with the one below', 'Takes one letter less as the answer and does not compare on'] },
+    { name: 'Hardest, size 100,000', size: 100000, make: 'worst', breaks: 'Work that grows too fast, on the input that makes the most of it. “Compare each line with the one above” runs out of time here.', catches: ['line-by-line'] },
   ],
   random(r, n = r.int(1, 8)) {
     const piece = r.word(r.int(1, n > 20 ? 40 : 4), n > 20 ? 'abcd' : 'ab')

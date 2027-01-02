@@ -15,7 +15,7 @@ export default {
   sections: ['offline-methods', 'design'],
   call: {
     name: 'scenesAt',
-    takes: { steps: { type: 'int[][]', label: 'Steps (kind, place, scene)', min: 0, max: 1000000000, least: 1, upTo: 200000, most: 12 } },
+    takes: { steps: { type: 'int[][]', label: 'Steps (kind, place, scene)', min: 0, max: 1000000000, least: 1, upTo: 250000, most: 12 } },
     gives: 'int[]',
     valid({ steps }) {
       let long = 0
@@ -42,14 +42,14 @@ export default {
     { name: 'The first ones all go', in: { steps: [...range(0, 6).map((i) => [1, i, i + 1]), [2, 0, 0], [2, 0, 0], [3, 0, 0], [1, 0, 9], [3, 0, 0], [3, 1, 0]] }, breaks: 'Reading from an array that has become empty. After two steps nothing is left in the first one if arrays hold two or three scenes.', catches: ['Stops one too early when it asks'] },
     { name: 'Scene 0 and the largest number', in: { steps: [[1, 0, 1000000000], [1, 0, 0], [3, 1, 0], [3, 0, 0], [2, 0, 0], [3, 0, 0]] }, breaks: 'Taking 0 for an empty place, or answering only when all steps are done.', catches: ['Looks up all answers at the end'] },
     { name: 'Forty thousand steps of all kinds', size: 40000, make: (r, n) => cutting(r, n, 0.55, 0.2, 1, 9), breaks: 'Small slips that need many splits. The film grows to 14,000 scenes.', catches: ['Loses a scene when it splits', 'Puts the new half in front', 'Stops one too early when it asks', 'Takes out the first scene with this number'] },
-    { name: 'Largest size, always at the front', size: 200000, make: 'worst', breaks: 'One array, or arrays that are never split. Each of 180,000 inserts moves the whole film.', catches: ['one-array'] },
-    { name: 'Largest size, all near the front', size: 200000, make: (r, n) => cutting(r, n, 0.96, 0.01, 0.05), breaks: 'Splitting only once, or into fixed arrays. All inserts go to the first twentieth of the film.', catches: ['one-array', 'Loses a scene when it splits', 'Puts the new half in front'] },
-    { name: 'Largest size, as many in as out', size: 200000, make: (r, n) => cutting(r, n, 0.35, 0.33, 1, 60), breaks: 'Arrays that run empty. Scenes come and go all over the film, and it stays short.', catches: ['Stops one too early when it asks', 'Takes out the first scene with this number'] },
+    { name: 'Largest size, always at the front', size: 250000, make: 'worst', breaks: 'One array, or arrays that are never split. Each of 245,000 inserts moves the whole film.', catches: ['one-array: js, python, cpp'], near: ['one-array: java'] },
+    { name: 'Largest size, all near the front', size: 250000, make: (r, n) => cutting(r, n, 0.96, 0.01, 0.05), breaks: 'Splitting only once, or into fixed arrays. All inserts go to the first twentieth of the film.', catches: ['one-array: js, python, cpp', 'Loses a scene when it splits', 'Puts the new half in front'], near: ['one-array: java'] },
+    { name: 'Largest size, as many in as out', size: 250000, make: (r, n) => cutting(r, n, 0.35, 0.33, 1, 60), breaks: 'Arrays that run empty. Scenes come and go all over the film, and it stays short.', catches: ['Stops one too early when it asks', 'Takes out the first scene with this number'] },
   ],
   random(r, n = r.int(5, 12)) {
     return cutting(r, n, r.pick([0.45, 0.65]), 0.2, 1, r.pick([3, 9]))
   },
-  worst: (n) => ({ steps: range(0, n).map((i) => (i < Math.ceil(n * 0.9) ? [1, 0, i] : [3, Math.ceil(n * 0.9) - 1 - (i % 3), 0])) }),
+  worst: (n) => ({ steps: range(0, n).map((i) => (i < Math.ceil(n * 0.98) ? [1, 0, i] : [3, Math.ceil(n * 0.98) - 1 - (i % 3), 0])) }),
   approaches: [{ code: { js: `
 function scenesAt(steps) {
   const n = steps.length;
