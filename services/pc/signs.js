@@ -74,6 +74,8 @@ export const signs = createSigns();
 
 const OF = { ml: 'learning', yt: 'downloads', download: 'downloads', audio: 'sound', live: 'sentinel' };      // the rest is the program for pictures and videos
 
+/** Is this name the one of a program for live video? A second one that runs at once has a number behind it. */
+export const isLive = (name) => /\.live(-\d+)?$/.test(name);
 /** A request of the PC to /gpu-worker as a sign of life. The route has looked at its key before. */
 export function readSign(req) {
   const says = req.body ?? {}, [first] = req.path.toLowerCase().split('/').filter(Boolean)[0]?.split('-') ?? [];
@@ -81,7 +83,7 @@ export function readSign(req) {
   const kind = ['claim', 'give'].includes(first) ? String(says.queue ?? first).split(/[_.]/)[0] : first;
   const role = req.get('x-worker-role') ?? says.role ?? req.query.role ?? (['register', 'next'].includes(kind) ? 'worker' : 'local');
   if (!kind || String(role).toLowerCase() === 'worker') return;
-  if (kind === 'register' && String(says.worker).endsWith('.live')) return;       // it says only what it holds: its open link is its sign
+  if (kind === 'register' && isLive(says.worker)) return;       // it says only what it holds: its open link is its sign
   const tell = says.off === true || says.bye === true ? signs.over : signs.heard;
   if (['orders', 'state', 'logs'].includes(kind)) tell(req.get('x-role') === 'starter' ? 'starter' : 'window');
   else if (!['register', 'next'].includes(kind)) tell(OF[kind] ?? 'pictures');
