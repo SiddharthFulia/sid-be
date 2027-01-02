@@ -56,7 +56,7 @@ await run([
     const now = await ready();
     say(now);
     check(now.supported === true && now.root === true, 'supported, and it may become root');
-    check(now.items?.length === 9 && now.items.every((i) => i.can === true), 'nine things, all of them possible now', now.items?.map((i) => [i.id, i.can, i.why]));
+    check(now.items?.length === 14 && now.items.slice(0, 9).every((i) => i.can === true), 'the first nine things are all possible now', now.items?.map((i) => [i.id, i.can, i.why]));
     check(now.version?.id && now.busy === null, 'the version that runs, and no job');
     check(JSON.stringify(now.processes?.map((p) => p.name).sort()) === JSON.stringify(OURS), 'our processes, and not the other one', now.processes);
   }],
