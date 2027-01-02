@@ -1,0 +1,86 @@
+name: Our own solutions through the judge
+
+# Is each of our solutions accepted on the kind of computer the server has, and how near does it come to its limit?
+on:
+  push:
+    branches: ['linux-judge*']
+
+permissions:
+  contents: read
+
+jobs:
+  solutions:
+    name: ${{ matrix.lang }}-${{ matrix.part }}-of-${{ matrix.parts }}
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { lang: cpp, part: 1, parts: 1 }
+          - { lang: java, part: 1, parts: 1 }
+          - { lang: js, part: 1, parts: 1 }
+          - { lang: python, part: 1, parts: 6 }
+          - { lang: python, part: 2, parts: 6 }
+          - { lang: python, part: 3, parts: 6 }
+          - { lang: python, part: 4, parts: 6 }
+          - { lang: python, part: 5, parts: 6 }
+          - { lang: python, part: 6, parts: 6 }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - run: npm ci --no-audit --no-fund
+      - run: bash scripts/judge-setup.sh install small
+      # The server has two cores for everything: the API, the judge and its rooms. What asks them runs on the other two.
+      - name: The rooms stay on two cores
+        run: sudo systemctl set-property --runtime sidjudge.slice AllowedCPUs=0-1 && systemctl show sidjudge.slice -p AllowedCPUs -p EffectiveCPUs; free -m; lscpu | grep -iE 'model name|^cpu\(s\)'
+      - run: timeout 2700 taskset -c 2,3 node tests/judge/solutions.mjs ${{ matrix.lang }} --part=${{ matrix.part }}/${{ matrix.parts }}
+        env:
+          JUDGE_TEST_CORES: 0,1
+          SOLUTIONS_MINUTES: 40
+      # The same questions on the same computer, with the program for Python as it was before. Only for comparing, so it is never red.
+      - name: Before
+        if: ${{ !cancelled() && matrix.lang == 'python' }}
+        run: |
+          cp tests/judge/python-before.txt services/judge/shared/code/judge/python.js
+          timeout 1200 taskset -c 2,3 node tests/judge/solutions.mjs python --row --part=${{ matrix.part }}/${{ matrix.parts }} | sed 's/^WAIT/BEFORE/; s/^RED/red before/' || true
+        env:
+          JUDGE_TEST_CORES: 0,1
+          SOLUTIONS_MINUTES: 18
+      - name: What the services said
+        if: always()
+        run: sudo journalctl --no-pager -o cat -u 'sid-judge@*' | sort | uniq -c | sort -rn | head -40
+
+  # The program for Python has changed, and it runs with every version that the site offers.
+  versions:
+    name: python-versions
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - run: npm ci --no-audit --no-fund
+      - run: bash scripts/judge-setup.sh install small py310 py311 py312 py313 py315 pypy312
+      - name: The rooms stay on two cores
+        run: sudo systemctl set-property --runtime sidjudge.slice AllowedCPUs=0-1
+      - name: Each version
+        run: |
+          red=0
+          for v in 3.10 3.11 3.12 3.13 3.14 3.15 pypy3.12; do
+            timeout 200 taskset -c 2,3 node tests/judge/solutions.mjs python --version=$v --slugs=how-far-do-two-places-of-a-changing-text-agree,numbers-that-obey-range-rules,heavy-things-of-small-value,smallest-step-while-a-row-grows,k-th-largest-in-a-group-while-groups-join,search-tree-with-all-its-versions,add-numbers-written-as-lists,the-k-best-ways-in-a-tree || { echo "RED version $v"; red=1; }
+          done
+          [ $red = 0 ]
+        env:
+          JUDGE_TEST_CORES: 0,1
+      - name: What the sweep adds to 24 small tests
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/tree/src" && ln -s "$PWD/services/judge/shared" "$RUNNER_TEMP/tree/src/algorithms"
+          for v in 3.10 3.11 3.12 3.13 3.14 3.15; do
+            py=$(sudo find / -xdev -path "*/lang/py${v/./}/bin/python$v" 2>/dev/null | head -n 1)
+            echo "SWEEP $v ${py:-is not there}"; [ -z "$py" ] || node tests/judge/sweep-cost.mjs "$RUNNER_TEMP/tree" "$py" || true
+          done
