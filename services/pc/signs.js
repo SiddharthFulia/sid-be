@@ -81,6 +81,7 @@ export function readSign(req) {
   const kind = ['claim', 'give'].includes(first) ? String(says.queue ?? first).split(/[_.]/)[0] : first;
   const role = req.get('x-worker-role') ?? says.role ?? req.query.role ?? (['register', 'next'].includes(kind) ? 'worker' : 'local');
   if (!kind || String(role).toLowerCase() === 'worker') return;
+  if (kind === 'register' && String(says.worker).endsWith('.live')) return;       // it says only what it holds: its open link is its sign
   const tell = says.off === true || says.bye === true ? signs.over : signs.heard;
   if (['orders', 'state', 'logs'].includes(kind)) tell(req.get('x-role') === 'starter' ? 'starter' : 'window');
   else if (!['register', 'next'].includes(kind)) tell(OF[kind] ?? 'pictures');

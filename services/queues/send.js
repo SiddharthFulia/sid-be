@@ -1,9 +1,10 @@
 // Sends the messages. A message stands in its table before it is sent, and as long as the broker has not said that it
 // has it (`due`), it is sent again. That holds while the broker is away, and with a server that ends between the two.
 //
-// Three more things bring one back into the line, each looked for by the API alone (startQueues). The consumer is
+// Four more things bring one back into the line, each looked for by the API alone (startQueues). The consumer is
 // connected to the broker too, but what is on its way is known in the process that sent it.
 //   the time of whoever worked on it is over   late() in messages.js
+//   nobody has it any more                     its program ended, or is silent: gone()
 //   the broker lost it                         its queue is empty while messages wait for minutes: lost()
 //   nobody ever wrote it down                  a job from a version before this: adopt()
 //
@@ -14,7 +15,8 @@ import { closing, isAtWork, signIn } from '../care/work/atwork.js';
 import { addLine, allLines, dropLine } from '../care/work/lines.js';
 import { clearKeys } from './keys.js';
 import { LANES, laneOf } from './lanes.js';
-import { SEND_MS, adopt, allOut, clear, forget as drop, isSent, late, messageOf, parcel, put, stillWaits, toSend } from './messages.js';
+import { SEND_MS, adopt, allOut, clear, forget as drop, gone as takeBack, isSent, late, messageOf, parcel, put, stillWaits, toSend } from './messages.js';
+import { goneOnes } from './programs.js';
 import { ask, table } from './table.js';
 
 const LOST_MS = Number(process.env.QUEUE_LOST_MS ?? 120_000), LOOK_MS = Number(process.env.QUEUE_LOOK_MS ?? 60_000);
@@ -120,6 +122,19 @@ async function lost(now) {
   for (const [id, p] of pause) if (p.until < now - 3_600_000) pause.delete(id);
 }
 
+/** At work, and nobody has it any more. While more messages are ready at the broker than orders wait that were sent, theirs may be among them: then it comes back by itself, and costs no attempt. */
+async function gone() {
+  for (const queue of new Set(goneOnes().map((m) => m.queue))) {
+    const lane = LANES[queue], there = lane.again ? await countAt(lane.at[0]) : 0;
+    if (there === null || there > ask("SELECT count(*) AS n FROM messages WHERE queue = ? AND state = 'queued' AND due IS NULL").get(queue).n) continue;
+    for (const m of goneOnes()) {
+      if (m.queue !== queue) continue;
+      const over = takeBack(m);
+      if (over) { logger.warn(`${lane.label}: ${over.key} was given up`); whenGivenUp(over); }
+    }
+  }
+}
+
 let whenGivenUp = () => {};
 /** What else has to happen when a job is given up, for the lines where something waits for it. */
 export const onGivenUp = (fn) => { whenGivenUp = fn; };
@@ -135,7 +150,7 @@ export async function sendAgain() {
     if (rounds++ % 20 === 0) { takeOver(); adopt(); clear(); clearKeys(); }
     for (const gone of late()) { logger.warn(`${LANES[gone.queue].label}: ${gone.key} was given up`); whenGivenUp(gone); }
     const now = Date.now();
-    if (now - counted >= Math.min(LOOK_MS, 30_000)) { counted = now; await lost(now); }
+    if (now - counted >= Math.min(LOOK_MS, 30_000)) { counted = now; await gone(); await lost(now); }
     for (const ref of shown.keys()) { const at = ref.indexOf(':'); if (messageOf(ref.slice(0, at), ref.slice(at + 1))?.due == null) hide(ref); }
     let away = false;
     for (const { queue, key } of toSend()) {
@@ -151,7 +166,7 @@ export async function sendAgain() {
 }
 export function startQueues() {
   if (timer) return;
-  timer = setInterval(sendAgain, Math.min(SEND_MS, 15_000));
+  timer = setInterval(sendAgain, Math.min(SEND_MS, LOOK_MS, 15_000));
   timer.unref();
   sendAgain();
 }

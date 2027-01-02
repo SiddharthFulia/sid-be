@@ -6,6 +6,7 @@
 import { db } from '../aiVideo/db.js';
 import { LANES } from './lanes.js';
 import { note, plain } from './log.js';
+import { askedAgain, word } from './programs.js';
 import { ask, table } from './table.js';
 
 /** So long a message may be on its way before it is sent once more. */
@@ -100,14 +101,15 @@ export const forget = (queue, key) => { ask("DELETE FROM messages WHERE queue = 
  */
 export const claim = step((queue, key, worker = null) => {
   if (!table()) return undefined;
+  if (worker) word(worker);
   const now = Date.now(), lane = LANES[queue], k = String(key), m = follow(queue, k, now), who = { queue, key: k, worker, now, until: now + lane.holdMs };
   if (!m) return null;
-  const mine = worker && ask(`SELECT attempt, until FROM messages WHERE queue = @queue AND key = @key AND worker = @worker AND state = 'processing' AND until >= @now`).get(who);
+  const mine = worker && ask(`SELECT id, attempt, until FROM messages WHERE queue = @queue AND key = @key AND worker = @worker AND state = 'processing' AND until >= @now`).get(who);
   // The one line that decides. Two can't both change the row, and who has changed none has nothing.
   const got = mine || ask(`UPDATE messages SET state = 'processing', attempt = attempt + 1, open = 1, worker = @worker, started_at = @now, finished_at = NULL, until = @until, due = NULL, error = NULL
     WHERE queue = @queue AND key = @key AND attempt < most AND (state = 'queued' OR (state = 'processing' AND (worker IS NULL OR until < @now))) RETURNING attempt, until`).get(who);
   if (!got) return { claim: 'drop', why: OVER.has(m.state) ? m.state : 'other' };
-  if (!mine) { lane.begin?.(k, worker); tell(rowOf(queue, k)); }
+  if (mine) askedAgain(mine.id, mine.attempt); else { lane.begin?.(k, worker); tell(rowOf(queue, k)); }
   return { claim: mine ? 'yours' : 'taken', attempt: got.attempt, until: got.until };
 });
 
@@ -139,6 +141,7 @@ export const alive = step((queue, key, attempt = null, write = () => {}, { say, 
   const now = Date.now(), lane = LANES[queue], k = String(key), m = table() && follow(queue, k, now);
   if (!m) { const own = lane.own?.(k); if (own !== 'queued' && own !== 'processing') return false; if (own === 'queued') lane.begin(k, null); write(); return true; }
   if (OVER.has(m.state) || !counts(m, attempt) || (attempt !== null && !m.open)) return false;
+  if (m.worker) word(m.worker);
   if (m.state === 'queued') { set(m, attempt === null ? begun(m, lane, null, now) : { state: 'processing', started_at: m.started_at ?? now, until: now + lane.holdMs, due: null }, attempt === null ? undefined : `${who(lane)} is still at it.`); lane.begin?.(k, null); }
   else ask('UPDATE messages SET until = ? WHERE id = ?').run(now + lane.holdMs, m.id);
   write();
@@ -199,12 +202,18 @@ const lateOne = step((id, why) => {
   lane.fail?.(m.key, INTERRUPTED);
   return { queue: m.queue, key: m.key };
 });
-/** Whoever has it begins it again and again: as if its time were over. Gives the message if this was the last attempt, and it was given up. */
+/** As if its time were over. Gives the message if this was the last attempt, and it was given up. */
+const cut = (m, why) => { ask('UPDATE messages SET until = 0 WHERE id = ?').run(m.id); return lateOne(m.id, why); };
+/** Whoever has it begins it again and again. */
 export const noEnd = step((queue, key) => {
   const m = rowOf(queue, key);
-  if (m?.state !== 'processing') return null;
-  ask('UPDATE messages SET until = 0 WHERE id = ?').run(m.id);
-  return lateOne(m.id, `${who(LANES[queue])} has begun it several times and never came to its end.`);
+  return m?.state === 'processing' ? cut(m, `${who(LANES[queue])} has begun it several times and never came to its end.`) : null;
+});
+/** Nobody has it any more (programs.js). Silence alone never lets an order fail: without an attempt left it stays until its time is over. */
+export const gone = step(({ id, attempt, sure }) => {
+  const m = ask('SELECT * FROM messages WHERE id = ?').get(id);
+  if (m?.state !== 'processing' || m.attempt !== attempt || (!sure && m.attempt >= m.most)) return null;
+  return cut(m, sure ? `${who(LANES[m.queue])} has begun anew and does not have it any more.` : `Nothing was heard from ${who(LANES[m.queue]).replace('The', 'the')} for some minutes.`);
 });
 /** Those whose time is over: back into the line, or given up. Gives the ones that were given up. */
 export function late(now = Date.now()) {
