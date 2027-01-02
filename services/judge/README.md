@@ -37,6 +37,8 @@ With inputs of one's own, for a whole program that reads stdin:
 
     { lang, version?, code, tests: [{ input }], time?, memory? }       time in ms, memory in MB
 
+In Java the class may have any name and the file may name a package. What is said about the file always calls it `Main.java`.
+
 `position` is 1 for the next one, 0 when the result was there already. `estimateMs` is the time until it begins, from what
 presses like this one took until now, and with what probably still comes and goes before it: as much as came in the last minute.
 The stream tells every change of both.
@@ -105,6 +107,7 @@ Stops it. The stream ends with `done`, `verdict: 'stopped'`.
     input.js            what an order may be       press.js               one press, from the code to the result
     limits.js  who.js                              maker.js               a thread per slot: workers/judgeMaker.js
     turns.js            one after the other        answers.js, built.js   what is right, what was compiled
+    ask.js              for other parts of sid-be  java.js                the class of a whole program in Java
              order.js  store.js  events.js         room.js, languages.js  the closed room
              wire.js   broker.js                   shared/                the problems, copied from the website
              questions.js                          which of them are here, and in which version
@@ -125,6 +128,10 @@ Stops it. The stream ends with `done`, `verdict: 'stopped'`.
   steps of some ms. Between two requests of this section everybody else has their turn, and whoever
   reads doesn't stand behind those who press (`turns.js`). Too many requests of one address are refused from memory, before
   their body is read (`countCall`, `limits.js`).
+- **The examples of the lessons and the agent chat** (`services/codeRun`, `services/swarm/tools/code.js`) ask with `ask.js`, a whole
+  program at a time. They stand in the same line, run in the same room and have the same limits. A lesson counts for its address, a
+  chat for whoever wrote the message, and all chats together never have more than two places. Whoever can't get a result in time isn't let in, and nothing stays in
+  the line when they leave.
 - **What it costs:** the time of the processor, or a tenth of the time it had the slot when that is more. A program
   that does nothing for two seconds is ended, and its press with it.
 - **One press at a time** on two or three cores, two from four cores on (`JUDGE_SLOTS`). Two at once on two cores are both ready

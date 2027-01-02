@@ -172,7 +172,11 @@ export async function stopLine() {
 // ── What a visitor can do ───────────────────────────────────────
 
 const full = () => new JudgeError(503, 'FULL', 'Very many people are running code right now. Please try again in a minute.', { retryAfterMs: 30_000 });
-export function create(who, body) {
+/** What runs here now: the languages, none while the judge or its room isn't there. */
+export const offer = () => { const at = judge(); return at?.ok ? at.languages : []; };
+
+/** doorMs: whoever would have to wait for longer isn't let in. */
+export function create(who, body, { doorMs = LIMITS.doorMs } = {}) {
   const now = Date.now(), at = judge(now);
   if (!at?.ok) throw notReady();
   if (store.size() > KEEP.fileBytes) throw full();
@@ -190,7 +194,7 @@ export function create(who, body) {
   store.add(run, order);
   const place = places(now).all.get(run.id);
   // Its own place counts, not the length of the line: a first press stands before all second ones.
-  if (place.estimateMs > LIMITS.doorMs && store.endWaiting(run.id, 'failed', 'WAITED')) throw full();
+  if (place.estimateMs > doorMs && store.endWaiting(run.id, 'failed', 'WAITED')) throw full();
   wire?.send({ type: 'look' });
   publish(run.id);
   placesSoon();                                        // the others hear at once that somebody goes before them

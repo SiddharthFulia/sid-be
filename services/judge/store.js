@@ -33,7 +33,7 @@ const countEnd = `INSERT INTO ended (at, state, n) VALUES (NEW.finishedAt / ${QU
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS runs (
     id         TEXT    PRIMARY KEY NOT NULL CHECK (length(id) = 22),
-    owner      TEXT    NOT NULL,                 -- k:<hash> a browser, a:<number> an account. Empty: deleted, only the time it took is left (dropAll)
+    owner      TEXT    NOT NULL,                 -- k:<hash> a browser, a:<number> an account, i:<hash> an address at a lesson, w:<id> an agent chat. Empty: deleted, only the time it took is left (dropAll)
     ip         TEXT    NOT NULL,                 -- a hash
     status     TEXT    NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'running', 'done', 'failed')),
     code       TEXT,                             -- of a failed one
