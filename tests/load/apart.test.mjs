@@ -1,6 +1,7 @@
 // What holds up everybody for a moment doesn't do it twenty times in a row: helpers/apart.js.
 import assert from 'node:assert/strict';
 import { ChildProcess } from 'node:child_process';
+import https from 'node:https';
 import test from 'node:test';
 import '../ownFolder.mjs';
 import { apart } from '../../helpers/apart.js';
@@ -33,4 +34,16 @@ test('the programs for twenty clips and for the page of the settings begin one a
     });
     allDifferent(turns, supported() ? 23 : 20);
   } finally { ChildProcess.prototype.spawn = real; }
+});
+
+test('the files of many recordings that are deleted together are asked for one after the other', async () => {
+  Object.assign(process.env, { CLOUDINARY_CLOUD_NAME: 'made-up', CLOUDINARY_API_KEY: '1', CLOUDINARY_API_SECRET: 'made-up' });
+  const { deleteImageByUrl, deleteVideo } = await import('../../services/aiVideo/cloudinaryStore.js'), real = https.request;
+  try {
+    const turns = await turnsOf((said) => {
+      https.request = () => { said(); throw new Error('nobody is asked here'); };
+      return Promise.allSettled(Array.from({ length: 30 }, (_, i) => (i % 3 ? deleteImageByUrl(`https://res.cloudinary.com/made-up/image/upload/v1/a/${i}.png`) : deleteVideo(`v${i}`))));
+    });
+    allDifferent(turns, 30);
+  } finally { https.request = real; }
 });

@@ -5,6 +5,7 @@
 import { v2 as cloudinary } from 'cloudinary';
 import { publicOnly } from './hiddenVideos.js';
 import { SentFile, fileOf } from '../limits/readLarge.js';
+import { apart } from '../../helpers/apart.js';
 import { pour } from '../../helpers/pour.js';
 import {
   CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET, CLOUDINARY_FOLDER,
@@ -367,6 +368,7 @@ export async function getLatestVideo() {
 export async function deleteVideo(videoId) {
   configure();
   const publicId = `${FOLDER}/${videoId}`;
+  await apart();
   const r = await cloudinary.uploader.destroy(publicId, { resource_type: 'video' });
   return { ok: r?.result === 'ok' || r?.result === 'not found', result: r?.result };
 }
@@ -386,6 +388,7 @@ export async function deleteImageByUrl(url) {
   if (!m) return { ok: false, result: 'unparseable URL' };
   const publicId = m[1];
   configure();
+  await apart();                                         // a hundred recordings deleted together are three hundred files
   try {
     const r = await cloudinary.uploader.destroy(publicId, { resource_type: 'image' });
     return { ok: r?.result === 'ok' || r?.result === 'not found', result: r?.result };
