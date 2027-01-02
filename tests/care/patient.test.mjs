@@ -54,7 +54,9 @@ test('an answer that takes longer than the web server waits still arrives, and o
   assert.match(all, /^ {3,}\{/);
   assert.match(good.headers.get('content-type'), /^application\/json/);
   assert.equal(good.headers.get('cache-control'), 'no-store, no-transform');
-  assert.deepEqual([good.status, JSON.parse(all), gaveUp], [200, { status: true, message: 'OK', data: { items: [], trash: [] } }, 0]);
+  const { data: { lookedAt, ...data }, ...rest } = JSON.parse(all);
+  assert.deepEqual([good.status, rest, data, gaveUp], [200, { status: true, message: 'OK' }, { items: [], trash: [] }, 0]);
+  assert.ok(Math.abs(Date.parse(lookedAt) - Date.now()) < 60_000, lookedAt);      // when the list was asked for
 });
 
 test('what is ready soon keeps its status and has nothing in front', async () => {
