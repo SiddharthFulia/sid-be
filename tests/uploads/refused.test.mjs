@@ -92,6 +92,14 @@ test('a file over the limit is told so, before it is written', async () => {
   const r = await S.send('/room/analyze', form([['video', 'a.mp4', film(121.5)]])); assert.deepEqual(said(r), [413, 'TOO_LARGE', 'That file is too large. The limit is 120 MB.']); assert.deepEqual(S.disk(), before);
 });
 
+test('a file of a kind that is not taken is told so, also on a line that closes after it, and nothing is written', async () => {
+  await S.free(500 * GB); const before = S.disk(), text = (field, name = 'a.txt') => form([[field, name, film(12), 'text/plain']]);
+  for (const [url, field, words] of [['/combine/upload', 'file', /not a video/], ['/edit/upload', 'video', /MP4, WebM/], ['/room/analyze', 'video', /not a video/], ['/vision/extract-subject', 'image', /Only JPEG/], ['/tattoo/analyze', 'image', /Only JPEG/]]) for (const headers of [{}, { connection: 'close' }]) {
+    const r = await S.send(url, text(field), { headers }); assert.equal(r.http, 415, `${url} ${JSON.stringify(r)}`); assert.match(r.message, words, url);
+  }
+  assert.deepEqual(S.disk(), before);
+});
+
 test('files of the worker get in until 1 GB is left; below that the job says why', async () => {
   const add = (id, worker) => S.db.prepare("INSERT INTO yt_jobs (id, url, format, quality, status, worker, createdAt) VALUES (?, 'https://youtu.be/x', 'mp4', '720', 'processing', ?, ?)").run(id, worker, new Date().toISOString());
   const mesh = (id) => S.db.prepare("INSERT INTO mesh_jobs (jobId, status, prompt, model, createdAt) VALUES (?, 'processing', 'a chair', 'shap-e', ?)").run(id, new Date().toISOString());

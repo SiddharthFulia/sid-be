@@ -28,7 +28,7 @@ import logger from "../../helpers/logger.js";
 import { success, error } from "../../helpers/res_helper.js";
 import { halfOf } from "../../helpers/half.js";
 import { refuse } from "../../helpers/refuse.js";
-import { endingOf, roomStorage, withRoom } from "../../middlewares/uploads.js";
+import { endingOf, roomStorage, withRoom, wrongKind } from "../../middlewares/uploads.js";
 import { NoRoom } from "../../services/diskRoom.js";
 import { closing } from "../../services/care/work/atwork.js";
 import { cutOff } from "../../services/care/work/requests.js";
@@ -53,7 +53,7 @@ const storage = roomStorage({
   filename:    (_req, file, cb) => {
     const id  = crypto.randomBytes(8).toString("hex");
     const ext = (path.extname(file.originalname || "") || ".mp4").toLowerCase();
-    if (!VALID_EXTS.has(ext)) return cb(new Error(`Unsupported extension: ${ext}`));
+    if (!VALID_EXTS.has(ext)) return cb(wrongKind('That kind of file can not be edited here. MP4, WebM, MOV and MKV can.'));
     cb(null, `${id}${ext}`);
   },
 });

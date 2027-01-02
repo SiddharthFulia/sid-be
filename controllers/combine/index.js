@@ -21,7 +21,7 @@ import { isHalf } from '../../helpers/half.js';
 import { refuse } from '../../helpers/refuse.js';
 import { withoutPaths } from '../../helpers/withoutPaths.js';
 import { listFor } from '../../services/auth/vaultOnly.js';
-import { endingOf, roomStorage, withRoom } from '../../middlewares/uploads.js';
+import { endingOf, roomStorage, withRoom, wrongKind } from '../../middlewares/uploads.js';
 import { assertRoom } from '../../services/diskRoom.js';
 import { sizeOf } from '../../services/editor/storage.js';
 import { checkUrl } from '../../services/swarm/safeFetch.js';
@@ -296,7 +296,7 @@ const upload = multer({
     // Permissive on content-type because browsers/iOS occasionally send
     // application/octet-stream for valid mp4s.
     const ok = /^video\//i.test(file.mimetype) || file.mimetype === 'application/octet-stream';
-    if (!ok) return cb(new Error(`unsupported mimetype ${file.mimetype}`));
+    if (!ok) return cb(wrongKind('That file is not a video. Only videos can be joined.'));
     cb(null, true);
   },
 });
