@@ -28,10 +28,16 @@ await run([
     for (const f of ['/usr/local/bin/ollama', '/var/log/made-up/a.log.1', '/var/cache/apt/archives/made-up_1.0_arm64.deb']) check(there(f), `${f} is still there`);
   }],
   ['One of each kind', async () => {
-    const r = await job('clean', ['journal', 'pip-cache'], { wants: null }); say(r.status, r.last);
-    check(r.status !== 202 || r.end === 'failed', 'it does not claim to have done both', r.last);
-    if (r.status === 202) check(r.code === 'NOT_ALL', 'the code is NOT_ALL', r.last); else await job('clean', ['pip-cache']);
-    check(!there(`${H}/.cache/pip/http/a/b/one`), 'the cache of pip is gone');
+    // Only an order made by hand names something that can't go, the page has no button there. All of it is looked at before
+    // the first thing goes, so nothing does.
+    const one = `${H}/.cache/pip/http/a/b/one`, journal = () => Number(root('du -sb /var/log/journal | cut -f1').out), size = journal(), before = picture();
+    const r = await job('clean', ['journal', 'pip-cache'], { wants: 'failed' }), of = (id) => r.lines.find((l) => l.step === id);
+    check(r.code === 'NOT_DONE' && r.last?.say === 'Nothing was deleted.' && r.freed === 0, 'nothing was deleted, and it says so', r.last);
+    check(of('journal')?.ok === false && /administrator rights/.test(of('journal').say), 'the line of the journal names the rights', r.lines);
+    onlyThis('after an order with one thing that it may not delete', before, picture());
+    check(there(one) && size > 0 && journal() >= size, 'the cache of pip and the journal are still there', [size, journal()]);
+    await job('clean', ['pip-cache']);
+    check(!there(one), 'the cache of pip alone goes without those rights');
   }],
   ['What works as ever', async () => {
     await job('clean', ['npm-cache', 'site-logs', 'join-uploads']); await job('restart', ['all']);
