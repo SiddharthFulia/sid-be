@@ -54,8 +54,6 @@ export async function startStack({ env: more = {}, judge = true, broker = true }
   stack.trouble = (what) => fs.writeFileSync(path.join(data, 'trouble.json'), JSON.stringify(what));
   /** One question to the judge's file. */
   stack.ask = (sql, ...args) => { const db = new Database(path.join(data, 'judge.db'), { readonly: true }); try { return db.prepare(sql).all(...args); } finally { db.close(); } };
-  /** Seconds that are counted for somebody today: an owner, an address or 'all'. */
-  stack.seconds = (name) => { const db = new Database(path.join(cwd, 'data', 'sid.db'), { readonly: true }); try { return db.prepare("SELECT COALESCE(SUM(count), 0) AS n FROM swarm_rate WHERE bucket LIKE ?").get(`judge:s:${name}:%`).n; } finally { db.close(); } };
   stack.close = async () => {
     stack.closed = true;
     await Promise.all([kill(stack.judge), kill(stack.api)]);

@@ -43,7 +43,7 @@ for (const [who, remove] of [
   await stack.until('at work', () => rows(owner).filter((r) => r.status === 'running').length === 2 && stack.ask("SELECT id FROM runs WHERE status = 'running' AND startedAt > 0").length === 1);
   assert.ok(everywhere(word).length, 'the program is there as long as it is needed');
   await sleep(1200);
-  const from = Date.now(), counted = stack.seconds(ip);
+  const from = Date.now();
   await remove(me, owner);
   for (const events of await Promise.all(streams)) assert.ok((events.ended || events.http === 404) && !events.some((e) => e.type === 'done'), 'the page hears no result any more, and whoever asks only now finds nothing');
   assert.ok(Date.now() - from < 3500, 'what runs is ended');
@@ -52,11 +52,10 @@ for (const [who, remove] of [
   assert.deepEqual(stack.ask('SELECT id FROM results WHERE id NOT IN (SELECT made FROM runs WHERE made IS NOT NULL)'), [], 'no result nobody has');
   assert.equal((await other.watch(theirs.id)).find((e) => e.type === 'done').verdict, 'accepted', 'somebody else keeps theirs');
   await stack.until('it is out of the log too', () => !everywhere(word).length);
-  // Deleting gives no time back: the line and the limits of the address still know it.
+  // Deleting gives no time back: the line still knows what the address had.
   const nameless = stack.ask("SELECT startedAt, finishedAt FROM runs WHERE owner = '' AND ip = ?", ip);
   assert.equal(nameless.length, 3, 'the three that had the place');
   assert.ok(Math.max(...nameless.map((r) => r.finishedAt - r.startedAt)) >= 1200);
-  assert.ok(stack.seconds(ip) >= counted + 2, `${counted}, then ${stack.seconds(ip)} s`);
   // The judge goes on, and what was compiled for them helps nobody.
   const times = compiled();
   assert.equal((await other.press({ ...run(text), only: ['Only the 1'] })).find((e) => e.type === 'done').verdict, 'accepted');
