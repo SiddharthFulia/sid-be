@@ -32,6 +32,7 @@ const page = (b) => {
   const lookedAt = new Date().toISOString(), { items } = advice(b);
   return { lookedAt, shown: Object.fromEntries(items.map(({ id, advice: a }) => [id, { verdict: a?.verdict ?? null, lastUsedAt: a?.lastUsedAt ?? null }])) };
 };
+const second = () => Math.floor(Date.now() / 1000);
 const press = (b, on, ...ids) => b.job(...orderIn({ kind: 'clean', ids, ...on }).args);
 const PLACES = ['/usr/share/ollama/.ollama/models/blobs/sha256-1', '/usr/share/ollama/.bashrc', '/usr/local/lib/ollama/libggml.so', '/usr/local/bin/ollama'];
 const unused = (b, days = 200) => { disk(b); for (const p of [...PLACES, `${b.home}/.ollama/history`]) fs.utimesSync(b.at(p), ago(days), ago(days)); };
@@ -285,7 +286,7 @@ test('Node: programs installed with it, a name nobody can follow, and the only o
 
 const ID = (c) => `sha256:${c.repeat(64)}`;
 const docker = (b, { images = `${ID('a')} postgres ${ID('1')}\n${ID('b')} redis ${ID('2')}`, used = ID('b'), runs = true, driver = 'overlay2', tagged = 100, silent = false } = {}) => {
-  b.folder('/var/lib/docker/containers');
+  b.folder('/var/lib/docker/containers'); fs.utimesSync(b.at('/var/lib/docker/containers'), ago(90), ago(90));
   if (runs) b.process(40, ['/usr/bin/dockerd', '-H', 'fd://']);
   b.put('/images', images); b.put('/unused', '1.5GB (60%)');
   b.tool('docker', `case "$1 \${2-}" in
@@ -295,7 +296,7 @@ const docker = (b, { images = `${ID('a')} postgres ${ID('1')}\n${ID('b')} redis 
   "image inspect") ${silent ? `echo 'template parsing error: map has no entry for key "LastTagTime"' >&2; exit 1` : ''}
     cut -d' ' -f1 "${b.R}/images" | sed 's/$/ ${Math.floor(ago(tagged) / 1000)}/' ;;
   "system df") echo "Images|$(cat "${b.R}/unused")"; echo "Containers|0B (0%)"; echo "Local Volumes|7GB (100%)"; echo "Build Cache|200MB" ;;
-  "info --format") echo ${driver} ;;
+  "info --format") if [[ $3 == *RootDir* ]]; then echo /var/lib/docker; else echo ${driver}; fi ;;
   "image prune") echo "0B" >"${b.R}/unused" ;;
   esac`);
 };
@@ -496,6 +497,7 @@ const USED = {
   'packages that nothing was found to use': ['old-packages', () => pm2((b) => packages(b, { list: ['libold1', 'oldtool'] })), 'look', (b) => read(b, '/usr/bin/oldtool', 0)],
   'a library of theirs that a program has loaded': ['old-packages', () => pm2((b) => packages(b, { list: ['libold1', 'oldtool'] })), 'look', (b) => read(b, '/usr/lib/aarch64-linux-gnu/libold.so.1', 0)],
   'images, and one came since': ['docker-unused', () => pm2((b) => docker(b, { tagged: 4 })), 'look', (b) => docker(b, { tagged: 0 })],
+  'images, and a container ran with one and left nothing behind': ['docker-unused', () => pm2((b) => docker(b)), 'remove', (b) => { const one = b.at('/var/lib/docker/containers/c2'); fs.mkdirSync(one); fs.rmdirSync(one); }],
   'crash reports, and there was one more crash': ['crash-dumps', () => pm2((b) => old(b, '/var/crash/two.crash', 2)), 'look', (b) => old(b, '/var/crash/three.crash', 0.011)],      // one of the last ten minutes may still be written, and stays anyway
   'the copies of pip': ['pip-cache', () => { const b = filled(); old(b, `${b.home}/.cache/pip/http/a/b`, 9); return b; }, 'fine', (b) => read(b, `${b.home}/.cache/pip/http/a/b`, 0)],
   'the copies of npm': ['npm-cache', () => { const b = filled(); for (const p of ['.npm/_cacache/content-v2/x', '.nvm/.cache/bin/node.tar.xz']) old(b, `${b.home}/${p}`, 9); return b; }, 'fine', (b) => read(b, `${b.home}/.npm/_cacache/content-v2/x`, 0)],
@@ -509,7 +511,8 @@ for (const [name, [id, make, verdict, use]] of Object.entries(USED)) test(`used 
   assert.deepEqual([said(no, id).say, said(no, id).ok, said(no, id).used], [AFTER, false, true]);
   assert.deepEqual(b.all(), before);
   // The next press knows of it, and then it is the word of the owner. A use in the same second as the look counts as later.
-  await new Promise((r) => { setTimeout(r, 1000 - (Date.now() % 1000)); });
+  // A timer may end a millisecond before its time, so the clock itself is asked.
+  for (const used = second(); second() === used;) await new Promise((r) => { setTimeout(r, 20); });
   const yes = await press(b, page(b), id);
   assert.deepEqual([said(yes, id).ok, yes.end], [true, 'done'], JSON.stringify(yes.lines));
 });
@@ -563,6 +566,13 @@ test('when it was last used can no longer be told: it stays, unless the page has
   const now = page(b);
   assert.deepEqual([now.shown.ollama.verdict, now.shown.ollama.lastUsedAt], ['look', null]);
   assert.equal((await press(b, now, 'ollama')).end, 'done');
+});
+test('images: when a container last ran can not be told, so the press takes none', async () => {
+  const b = pm2((s) => docker(s)), on = page(b);
+  fs.rmdirSync(b.at('/var/lib/docker/containers'));
+  const no = await press(b, on, 'docker-unused');
+  assert.deepEqual([no.code, no.used, said(no, 'docker-unused').say], ['NOT_DONE', undefined, 'When it was last used could not be told just now, so it stays.']);
+  assert.deepEqual(b.calls().filter((c) => /^docker .*\bprune\b/.test(c)), []);
 });
 test('the site measures the disk, which names every large folder and uses none', () => {
   const b = pm2((s) => old(s, model(s), 60, MB)), can = () => { const i = of(b, 'old-models'); return [i.can, i.why]; };

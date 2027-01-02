@@ -715,14 +715,14 @@ holds_it() {   # how, who: the sentence, into J
   esac
 }
 # Was it used since the page has shown it to whoever pressed? Nobody has said yes to that, whatever the advice was. RECENT
-# has the time, or UNTOLD says that it could not be told just now, which whoever pressed has to know before, as UNKNOWN. J is
-# the sentence then, and MARK what the page gets with it.
+# has the time, or UNTOLD says that it could not be told just now, which whoever pressed has to know before, as UNKNOWN. With
+# `always` it stays even so. J is the sentence then, and MARK what the page gets with it.
 used_since() {
   [[ -n $SINCE ]] || return 1
   MARK=',"used":true' J=$MEANWHILE
   if [[ -n $RECENT ]] && (( RECENT >= SINCE )); then return 0; fi
   MARK='' J='When it was last used could not be told just now, so it stays.'
-  [[ -n $UNTOLD && -z $UNKNOWN ]] && has_root
+  [[ $UNTOLD == always ]] || { [[ -n $UNTOLD && -z $UNKNOWN ]] && has_root; }
 }
 # After `look`: is this thing still what the page has shown, or has it been used or has the advice become stricter? An
 # order without a time comes from the command line, where nobody was shown anything.
