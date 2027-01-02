@@ -8,6 +8,7 @@ import {
 } from '../../services/aiVideo/storage.js';
 import { LANES, laneOf } from '../../services/queues/lanes.js';
 import { alive, claim, giveBack, heldBy, noEnd, settle } from '../../services/queues/messages.js';
+import { sign, word } from '../../services/queues/programs.js';
 import { givenUp, onGivenUp } from '../../services/queues/send.js';
 
 const VALID_ROLES = new Set(['worker', 'local']);
@@ -87,12 +88,13 @@ export const postGiveBack = (req, res) => {
 
 export const postRegister = async (req, res) => {
   if (!checkAuth(req)) return error(res, 'Invalid worker token', 401);
-  const { workerId, role } = req.body || {};
+  const { workerId, role, worker, holds, after } = req.body || {};
   if (!workerId) return error(res, 'workerId is required', 400);
-  const r = normalizeRole(role);
+  const r = normalizeRole(role), said = typeof worker === 'string' && NAME.test(worker) ? sign(worker, holds, after) : null;
+  if (said && worker.endsWith('.live')) return success(res, said);        // it makes no videos, and its open link says that it is there
   const status = await recordWorkerHeartbeat(workerId, r);
   logger.info(`GPU worker registered: ${workerId} (role=${r})`);
-  return success(res, status);
+  return success(res, { ...status, ...said });
 };
 
 /**
@@ -126,6 +128,7 @@ export const getNextJob = async (req, res) => {
 
   // An older worker doesn't say by what name it claims (`worker`), and then doesn't name its attempt either.
   const name = NAME.test(req.query.worker ?? '') ? req.query.worker : null;
+  if (name) word(name);
   const held = heldFilm(name, req.query.has), job = held?.job ?? nextQueuedNow(role), mine = held?.mine ?? (job && claim('video', job.videoId, name));
   if (!job || mine === null || mine?.claim === 'drop') return success(res, null);
   if (!held) updateJobNow(job.videoId, { status: 'processing', startedAt: new Date().toISOString(), workerId, attemptCount: (job.attemptCount || 0) + 1 });
