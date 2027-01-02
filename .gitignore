@@ -14,3 +14,5 @@ data/*
 public/generated-videos/
 # Smoke-test output — regenerated on every `npm run test:endpoints` run.
 test-endpoints-results.json
+# Notes of the owner about the server: they stay on the own PC.
+commands.txt
