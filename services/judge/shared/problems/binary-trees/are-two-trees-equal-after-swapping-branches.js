@@ -25,7 +25,7 @@ function moved(r, cells) {
 const line = (n, side, value = (i) => i) => { const out = [value(0)]; for (let i = 1; i < n; i++) out.push(...(side(i) ? [null, value(i)] : i < n - 1 ? [value(i), null] : [value(i)])); return out }
 export default {
   level: 'medium',
-  sections: ['hashing'],
+  sections: ['hashing', 'tree-techniques'],
   call: {
     name: 'sameRiver',
     takes: {

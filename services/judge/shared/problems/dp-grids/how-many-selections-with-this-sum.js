@@ -15,18 +15,19 @@ export default {
     { in: { rooms: [4, 4, 4], time: 4 }, out: [2, 2, 2], why: 'Each room is a tour of its own. If one is closed, the other two are left.' },
     { in: { rooms: [6, 1], time: 7 }, out: [0, 0], why: 'The only tour needs both rooms, so neither may be closed.' },
   ],
-  cases: [
-    { name: 'Only one room', in: { rooms: [3], time: 3 } },
-    { name: 'The shortest tour', in: { rooms: [1, 1, 2], time: 1 } },
-    { name: 'All rooms together are too short', in: { rooms: [2, 1, 3], time: 9 } },
-    { name: 'A room that fits into no tour', in: { rooms: [2, 9, 4, 3], time: 6 } },
-    { name: 'The same length six times', in: { rooms: [1, 1, 1, 1, 1, 1], time: 3 } },
-    { name: 'A room twice as long as another', in: { rooms: [2, 4, 1, 3], time: 6 } },
-    { name: 'One room is in every tour', in: { rooms: [5, 1, 2, 1], time: 7 } },
-    { name: 'A short room and a long tour', in: { rooms: [1, 2, 3, 4, 5], time: 9 } },
-    { name: 'Two short and two long rooms', in: { rooms: [2, 2, 3, 3], time: 5 } },
+  hidden: [
+    { name: 'Only one room', in: { rooms: [3], time: 3 }, breaks: 'Code that takes it for granted that there is more than one. Here there is just one.' },
+    { name: 'The shortest tour', in: { rooms: [1, 1, 2], time: 1 }, breaks: 'Code that closes all rooms of the same length at once.', catches: ['Closes all rooms of the same length at once'] },
+    { name: 'All rooms together are too short', in: { rooms: [2, 1, 3], time: 9 }, breaks: 'Code that takes away the entry of the full row, where the room is still in.', catches: ['Takes away the entry of the full row, where the room is still in', 'Walks from left to right, so a tour can visit a room twice'] },
+    { name: 'A room that fits into no tour', in: { rooms: [2, 9, 4, 3], time: 6 }, breaks: 'Code that walks from left to right, so a tour can visit a room twice.', catches: ['Takes away the entry of the full row, where the room is still in', 'Walks from left to right, so a tour can visit a room twice'] },
+    { name: 'The same length six times', in: { rooms: [1, 1, 1, 1, 1, 1], time: 3 }, breaks: 'Code that closes all rooms of the same length at once.', catches: ['Takes away the entry of the full row, where the room is still in', 'Closes all rooms of the same length at once', 'Walks from left to right, so a tour can visit a room twice'] },
+    { name: 'A room twice as long as another', in: { rooms: [2, 4, 1, 3], time: 6 }, breaks: 'Code that takes away the entry of the full row, where the room is still in.', catches: ['Takes away the entry of the full row, where the room is still in', 'Walks from left to right, so a tour can visit a room twice'] },
+    { name: 'One room is in every tour', in: { rooms: [5, 1, 2, 1], time: 7 }, breaks: 'Code that walks from left to right, so a tour can visit a room twice.', catches: ['Takes away the entry of the full row, where the room is still in', 'Walks from left to right, so a tour can visit a room twice'] },
+    { name: 'A short room and a long tour', in: { rooms: [1, 2, 3, 4, 5], time: 9 }, breaks: 'Code that takes away the entry of the full row, where the room is still in.', catches: ['Takes away the entry of the full row, where the room is still in', 'Walks from left to right, so a tour can visit a room twice'] },
+    { name: 'Two short and two long rooms', in: { rooms: [2, 2, 3, 3], time: 5 }, breaks: 'Code that closes all rooms of the same length at once.', catches: ['Closes all rooms of the same length at once'] },
+    { name: 'Random, size 50', size: 50, make: 'random', breaks: 'Ways that are right but too slow. “Try every selection of rooms” runs out of time here.', catches: ['every-selection', 'Takes away the entry of the full row, where the room is still in', 'Closes all rooms of the same length at once', 'Walks from left to right, so a tour can visit a room twice', 'Counts with 32 bits'] },
+    { name: 'Hardest, size 50', size: 50, make: 'worst', breaks: 'Work that grows too fast, on the input that makes the most of it. “Try every selection of rooms” runs out of time here.', catches: ['every-selection', 'Takes away the entry of the full row, where the room is still in', 'Walks from left to right, so a tour can visit a room twice', 'Counts with 32 bits'] },
   ],
-  large: [16, 50],
   random: (r, n) => {
     if (n) { const rooms = r.ints(n, 1, 100); return { rooms, time: Math.floor(rooms.reduce((s, x) => s + x, 0) / 2) || 1 } }
     return { rooms: r.ints(r.int(1, 6), 1, r.pick([3, 5, 7])), time: r.int(1, 9) }

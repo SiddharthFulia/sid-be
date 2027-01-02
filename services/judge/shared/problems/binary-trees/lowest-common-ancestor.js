@@ -6,15 +6,16 @@ function deep(n) {
   for (let i = long; i < n; i++) cells.push(i)
   return cells
 }
+const lastFound = (n) => (n <= 500 ? n - 1 : 477 + 2 ** Math.floor(Math.log2(n - 478)))
 export default {
   level: 'medium',
   sections: ['tree-techniques'],
   call: {
     name: 'commonAncestor',
     takes: {
-      root: { type: 'tree', label: 'Tree, level by level', min: 0, max: 99999, least: 1, upTo: 100000, most: 11 },
-      a: { type: 'int', label: 'First number, a', min: 0, max: 99999 },
-      b: { type: 'int', label: 'Second number, b', min: 0, max: 99999 },
+      root: { type: 'tree', label: 'Tree, level by level', min: 0, max: 199999, least: 1, upTo: 200000, most: 11 },
+      a: { type: 'int', label: 'First number, a', min: 0, max: 199999 },
+      b: { type: 'int', label: 'Second number, b', min: 0, max: 199999 },
     },
     gives: 'int',
     valid: ({ root, a, b }) => {
@@ -38,15 +39,15 @@ export default {
     { name: '500 levels', in: { root: deep(500), a: 499, b: 250 }, breaks: 'Code that goes left or right by size, as in a search tree.', catches: ['Does not let a node stand above itself', 'Goes left or right by size, as in a search tree'] },
     { name: 'Values as in a search tree', in: { root: [50, 30, 70, 20, 40, 60, 80], a: 20, b: 40 }, breaks: 'Code that passes up the first of the two that it finds.', catches: ['Passes up the first of the two that it finds'] },
     { name: 'Twice the same number, 0', in: { root: [4, 0, 7], a: 0, b: 0 }, breaks: 'Code that takes the number 0 for “not found”, or that needs two different nodes.', catches: ['Does not let a node stand above itself'] },
-    { name: 'Random, size 100,000', size: 100000, make: 'random', breaks: 'Code that passes up the first of the two that it finds.', catches: ['Goes left or right by size, as in a search tree', 'Passes up the first of the two that it finds'] },
-    { name: 'Hardest, size 100,000', size: 100000, make: 'worst', breaks: 'Work that grows too fast, on the input that makes the most of it. “Go down while both are on the same side” runs out of time here in some languages.', catches: ['go-down: js, python', 'Goes left or right by size, as in a search tree', 'Passes up the first of the two that it finds'], near: ['go-down: java, cpp'] },
+    { name: 'Random, size 200,000', size: 200000, make: 'random', breaks: 'Code that passes up the first of the two that it finds.', catches: ['Goes left or right by size, as in a search tree', 'Passes up the first of the two that it finds'] },
+    { name: 'Hardest, size 200,000', size: 200000, make: 'worst', breaks: 'Work that grows too fast, on the input that makes the most of it. “Go down while both are on the same side” runs out of time here in some languages.', catches: ['go-down: js, python', 'Goes left or right by size, as in a search tree', 'Passes up the first of the two that it finds'], near: ['go-down: java, cpp'] },
   ],
   random(r, n = r.int(1, 10)) {
     const shape = r.tree(n), names = r.shuffle(r.list(n, (i) => i))
     let k = 0
     return { root: shape.map((x) => (x === null ? null : names[k++])), a: r.int(0, n - 1), b: r.int(0, n - 1) }
   },
-  worst: (n) => ({ root: deep(n), a: n - 1, b: Math.max(0, n - 2) }),
+  worst: (n) => ({ root: deep(n), a: lastFound(n), b: Math.max(0, lastFound(n) - 1) }),
   approaches: [{ code: { js: `
 function commonAncestor(root, a, b) {
   function search(node) {

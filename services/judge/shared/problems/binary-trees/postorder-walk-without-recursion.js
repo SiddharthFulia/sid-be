@@ -24,7 +24,7 @@ export default {
     { name: 'Smallest and largest number', in: { root: [0, 1000, -1000] }, breaks: 'Code that turns the order node, left, right around.', catches: ['Writes a node as soon as its left part is done', 'Turns the order node, left, right around'] },
     { name: '600 levels to the right', in: { root: branch(600, 1) }, breaks: 'Code that writes a node as soon as its left part is done.', catches: ['Writes a node as soon as its left part is done'] },
     { name: 'Random, size 50,000', size: 50000, make: 'random', breaks: 'Code that recognises the last node by its number, or that goes floor by floor and turns the list around.', catches: ['Writes a node as soon as its left part is done', 'Goes floor by floor and turns the list around', 'Turns the order node, left, right around', 'Recognises the last node by its number'] },
-    { name: 'Hardest, size 50,000', size: 50000, make: 'worst', breaks: 'Work that grows too fast, on the input that makes the most of it. “Follow the rule with a recursion” runs out of memory here in some languages.', catches: ['recursion: js, python'] },
+    { name: 'Hardest, size 50,000', size: 50000, make: 'worst', breaks: 'Work that grows too fast, on the input that makes the most of it. “Follow the rule with a recursion” runs out of memory here in Python.', catches: ['recursion: python'], near: ['recursion: js'] },
   ],
   random: (r, n = r.int(0, 11)) => ({ root: r.tree(n, 0, n > 11 ? 999 : r.pick([3, 30])) }),
   worst: (n) => ({ root: branch(n) }),

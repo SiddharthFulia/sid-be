@@ -6,8 +6,8 @@ export default {
   call: {
     name: 'howManyFaster',
     takes: {
-      times: { type: 'int[]', label: 'Times of the runners', min: 0, max: 1000000, least: 0, upTo: 50000, most: 9 },
-      asked: { type: 'int[]', label: 'Times that are asked for', min: 0, max: 1000000, least: 1, upTo: 50000, most: 6 },
+      times: { type: 'int[]', label: 'Times of the runners', min: 0, max: 1000000, least: 0, upTo: 100000, most: 9 },
+      asked: { type: 'int[]', label: 'Times that are asked for', min: 0, max: 1000000, least: 1, upTo: 100000, most: 6 },
     },
     gives: 'int[]',
   },
@@ -26,8 +26,8 @@ export default {
     { name: 'Between two equal groups', in: { times: [2, 8, 2, 8, 2, 8], asked: [5, 8, 2] }, breaks: 'Code that takes any place at which the time stands, or that gives the answers in the order of the sorted questions.', catches: ['Counts equal times as faster', 'Halves a list that is not sorted', 'Takes any place at which the time stands', 'Gives the answers in the order of the sorted questions'] },
     { name: 'Smallest and largest time', in: { times: [1000000, 0, 500], asked: [0, 1000000] }, breaks: 'Code that halves a list that is not sorted, or that counts equal times as faster.', catches: ['Counts equal times as faster', 'Halves a list that is not sorted'] },
     { name: 'A single question', in: { times: [5, 3, 8], asked: [8] }, breaks: 'Code that counts equal times too: only 5 and 3 are smaller than 8.', catches: ['Counts equal times as faster'] },
-    { name: 'Random, size 50,000', size: 50000, make: 'random', breaks: 'Ways that are right but too slow. “Count anew for each question” runs out of time here in some languages.', catches: ['count-each-time: js, python, java', 'Counts equal times as faster', 'Halves a list that is not sorted', 'Takes any place at which the time stands', 'Gives the answers in the order of the sorted questions'], near: ['count-each-time: cpp'] },
-    { name: 'Hardest, size 50,000', size: 50000, make: 'worst', breaks: 'Work that grows too fast, on the input that makes the most of it. “Count anew for each question” runs out of time here in Python.', catches: ['count-each-time: python', 'Counts equal times as faster', 'Halves a list that is not sorted', 'Gives the answers in the order of the sorted questions'], near: ['count-each-time: js, java, cpp'] },
+    { name: 'Random, size 100,000', size: 100000, make: 'random', breaks: 'Ways that are right but too slow. “Count anew for each question” runs out of time here in some languages.', catches: ['count-each-time: js, python, java', 'Counts equal times as faster', 'Halves a list that is not sorted', 'Takes any place at which the time stands', 'Gives the answers in the order of the sorted questions'], near: ['count-each-time: cpp'] },
+    { name: 'Hardest, size 100,000', size: 100000, make: 'worst', breaks: 'Work that grows too fast, on the input that makes the most of it. “Count anew for each question” runs out of time here in some languages.', catches: ['count-each-time: js, python, java', 'Counts equal times as faster', 'Halves a list that is not sorted', 'Gives the answers in the order of the sorted questions'], near: ['count-each-time: cpp'] },
   ],
   random(r, n) {
     const top = n ? 1000000 : 15
