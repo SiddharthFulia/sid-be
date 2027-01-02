@@ -8,7 +8,7 @@ import { AWAY_MS, KEEP, LIMITS } from './config.js';
 import { JudgeError, notFound, notReady } from './errors.js';
 import { ending, passedOn, said, stoppedResult } from './events.js';
 import { orderIn } from './input.js';
-import { countTime, limitsFor, takePress } from './limits.js';
+import { limitsFor, takePress } from './limits.js';
 import { careful, order as inOrder, waits } from './order.js';
 import * as store from './store.js';
 import { listenForJudge } from './wire.js';
@@ -65,14 +65,13 @@ const history = () => { book ??= import('../algo/fromJudge.js').catch((err) => {
 function forHistory(row) { const brief = row.status === 'done' && row.kept ? store.briefly(row.id) : null; return brief?.verdict in WORDS ? brief : null; }
 
 const settling = new Map(), later = new Map();         // id → promise, id → not before this moment
-/** Its time is counted and the history has it. → its name in there, or null. */
+/** The history has it, if it belongs there. → its name in there, or null. */
 function settle(id) {
   if (settling.has(id)) return settling.get(id);
   const work = (async () => {
     const row = store.runOf(id);
     if (!row?.finishedAt) return null;
     if (row.told === 2) return row.saved;
-    if (row.told === 0 && store.setCounted(id)) countTime(row);
     const brief = forHistory(row);
     let saved = null;
     if (brief) {
@@ -232,15 +231,14 @@ export function status(who) {
   return { ready: !!at?.ok, languages: at?.languages ?? [], queue: { waiting, running, slots: at?.slots ?? 0 }, limits: limitsFor(who) };
 }
 
-/** Somebody deletes their account, what this browser has here, or one run of their history (saved). What the programs needed stays counted. */
+/** Somebody deletes their account, what this browser has here, or one run of their history (saved). The time the programs had stays at the address (store.dropAll). */
 export function forgetOwner(owner, saved = null) {
   const all = store.dropAll(owner, { saved });
-  for (const { id, ip, cpuMs } of all) {
+  for (const id of all) {
     live.delete(id);
     told.delete(id);
     hangUp(id);
     wire?.send({ type: 'stop', id });
-    guarded('the time of a run could not be counted', () => countTime({ owner, ip, cpuMs }));
   }
   if (all.length) store.emptyLog();
 }

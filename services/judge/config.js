@@ -8,29 +8,23 @@ import { int } from '../editor/config.js';
 
 const KB = 1024, SECOND = 1000, MINUTE = 60 * SECOND;
 export const MB = 1024 * KB;
-export const DAY = 24 * 60 * MINUTE;
 
 // Who presses without an account, and who is signed in.
 const mine = (name, guest, account) => ({ guest: int(`JUDGE_GUEST_${name}`, guest), account: int(`JUDGE_ACCOUNT_${name}`, account) });
 
 export const LIMITS = {
   perMinute:      mine('PER_MINUTE', 12, 20),
-  perDay:         mine('PER_DAY', 300, 800),
-  seconds:        mine('SECONDS_PER_DAY', 15 * 60, 30 * 60),             // in a day. What costs how much: PRESS.clock
   atOnce:         mine('AT_ONCE', 3, 4),                                 // waiting or running
 
   // One address can be a school
   ipPerMinute:    int('JUDGE_IP_PER_MINUTE', 200),
-  ipPerDay:       int('JUDGE_IP_PER_DAY', 4000),
-  ipSeconds:      int('JUDGE_IP_SECONDS_PER_DAY', 2 * 3600),
   ipAtOnce:       int('JUDGE_IP_AT_ONCE', 60),
   ipCalls:        int('JUDGE_IP_CALLS_PER_MINUTE', 900),
   streamsPerIp:   int('JUDGE_STREAMS_PER_IP', 80),
   ipTold:         int('JUDGE_IP_TOLD_PER_MINUTE', 400),                  // how many streams may be opened
   ipBytes:        int('JUDGE_IP_MB_PER_MINUTE', 24) * MB,                // programs in and results out, together
 
-  // Everybody together
-  allSeconds:     int('JUDGE_ALL_SECONDS_PER_DAY', 14 * 3600),
+  // Everybody together. Nobody has a limit for the day: who used much stands behind the others (order.js)
   line:           int('JUDGE_LINE', 300),
   doorMs:         int('JUDGE_DOOR_MS', 10 * MINUTE),                     // nobody is let into a line that is longer than this
 
@@ -62,12 +56,11 @@ export const PRESS = {
   // A program that has its input and does nothing only holds the slot. When it used less than this part of the processor for so
   // long it is ended, and the press with it.
   idle:           { ms: int('JUDGE_IDLE_MS', 2 * SECOND), part: 0.02 },
-  clock:          int('JUDGE_CLOCK_PERCENT', 10) / 100,                  // a press costs its processor's time, or this much of the time it had the slot, whichever is more
   // What the compiler made for a Run starts again for the Submit of the same program (built.js). 0: it is compiled each time
   keepBuilt:      int('JUDGE_KEEP_BUILT', 1) === 1,
   builtMs:        3 * SECOND,                                            // to take it out of the room. After that it is compiled again next time
   makeMs:         int('JUDGE_MAKE_MS', 20 * SECOND),                     // our own part of one test: making the input, or the right answer
-  ownMs:          { one: int('JUDGE_OWN_MS', SECOND), all: int('JUDGE_OWN_ALL_MS', 3 * SECOND) },   // and to check inputs of a visitor and answer them. It counts as their time
+  ownMs:          { one: int('JUDGE_OWN_MS', SECOND), all: int('JUDGE_OWN_ALL_MS', 3 * SECOND) },   // and to check inputs of a visitor and answer them
   shown:          2000,                                                  // letters of an input or an answer that go to the page
   // What is kept and sent of it, in bytes of JSON (short.js): all tests together, what the first one that isn't right printed,
   // what each other one printed, a text of an error, one of a compiler, and the most a result ever has.

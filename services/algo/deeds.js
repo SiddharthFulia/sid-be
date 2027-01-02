@@ -162,7 +162,7 @@ export function deeds(q) {
     run({ who, ip, question, by, runId = null, run, slim = false, now }) {
       if (runId) { const old = q.judged.get(runId); if (old) return { id: idOf(old.at), solved: null }; }
       const p = personOf(who, ip, now), day = dayNo(now), judge = by === JUDGE, today = p.day === day ? p.today : 0;
-      // What our own judge has run was counted there.
+      // Our own judge has limits of its own.
       if (!judge) {
         if (today >= LIMITS.runsPerDay[p.guest ? 'guest' : 'account'] || used(day, `runs:${ip}`) >= LIMITS.ipRunsPerDay) throw tooMuch('Very many runs were kept for you today. You can go on, but new ones are not written down.', now);
         if (used(day, 'runs') >= LIMITS.allRunsPerDay) throw tooMuch('Very many runs were kept today. You can go on, but new ones are not written down.', now);

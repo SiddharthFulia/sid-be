@@ -26,7 +26,7 @@ test('GET /languages says what runs here, and the limits', async () => {
   assert.equal(data.ready, true);
   assert.deepEqual(data.languages.map((l) => [l.id, l.ready, l.versions.filter((v) => v.default).map((v) => v.id).join()]), [['js', true, '24'], ['python', true, '3.14'], ['cpp', false, '']]);
   assert.deepEqual(Object.keys(data.queue).sort(), ['running', 'slots', 'waiting']);
-  assert.ok(data.limits.perMinute > 0 && data.limits.left.runs === data.limits.perDay && data.limits.left.seconds === data.limits.secondsPerDay);
+  assert.deepEqual(Object.keys(data.limits), ['codeBytes', 'ownTests', 'ownBytes', 'perMinute', 'atOnce'], 'nothing for a day');
 });
 
 test('a submit comes live, test by test, and ends with the result', async () => {
@@ -117,10 +117,9 @@ test('the page has another version of a question than the server, newer or older
     assert.deepEqual([r.http, r.code], [409, 'QUESTION'], JSON.stringify(change));
     assert.match(r.message, /^This question is not the same .* load the page again\./);
   }
-  const left = async () => (await me.call('GET', '/languages')).data.limits.left.runs, had = await left();
   assert.equal(count(), before, 'nothing of it stands in the line');
   fine(last(await me.press({ ...good, state })));
-  assert.equal(await left(), had - 1, 'and only the one that ran was counted');
+  assert.equal(count(), before + 1, 'and only the one that ran did');
 });
 
 test('the server gets new questions while somebody waits: the press ends with that, and its page knows what to do', async () => {
