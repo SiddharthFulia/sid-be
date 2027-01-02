@@ -8,7 +8,7 @@ function farms(r, m, { row = false, chain, other, size = m >> 1 }) {
 }
 export default {
   level: 'hard',
-  sections: ['tree-techniques', 'graph-search'],
+  sections: ['tree-techniques', 'advanced-graphs'],
   call: {
     name: 'secondCheapest',
     takes: {

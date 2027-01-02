@@ -6,6 +6,20 @@ function treeOf(r, n, pick) {
   for (let k = 1; k < n; k++) after[at[k]] = at[pick(r, k)]
   return { at, after }
 }
+function behindOne(r, n) {
+  const half = n >> 1, chains = n - Math.floor(n / 10), long = Math.max(1, Math.floor(n / 200)), minutes = Array(n).fill(1), price = Array(n).fill(1)
+  const { at, after } = treeOf(r, n, (_, k) => (k < half || (k > chains && (k - chains) % long) ? k - 1 : half - 1))
+  at.forEach((i, k) => {
+    if (k < half) price[i] = 1 + Math.ceil((999 * k) / half)
+    else if (k >= chains) { minutes[i] = r.int(500, 1000); price[i] = 1 + Math.floor((r.int(300, 499) * ((k - chains) % long)) / long) }
+  })
+  return { minutes, price, after }
+}
+function manyChains(r, n) {
+  const c = Math.round(Math.sqrt(n)), { at, after } = treeOf(r, n, (_, k) => Math.max(0, k - c)), price = Array(n)
+  at.forEach((i, k) => { price[i] = 1 + Math.floor(((400 + ((k * 7) % c)) * k) / n) })
+  return { minutes: r.ints(n, 1, 1000), price, after }
+}
 export default {
   level: 'very hard',
   sections: ['linked-lists', 'tree-techniques'],
@@ -44,9 +58,10 @@ export default {
     { name: 'Urgent, but locked in', in: { minutes: [1, 2, 9], price: [1, 5, 1], after: [-1, 2, 0] }, breaks: 'Sorting all chores and not looking at who waits for whom. The urgent chore 1 has to wait for the 9 minutes of chore 2.', catches: ['Sorts as if nobody had to wait'] },
     { name: 'All equally urgent', in: { minutes: [2, 4, 1, 3, 5], price: [4, 8, 2, 6, 10], after: [-1, 0, 1, 0, 3] }, breaks: 'A comparison that gets stuck when prices for each minute are equal. Every order costs the same here.' },
     { name: 'A few hundred chores', size: 300, make: 'random', breaks: 'Whatever is right only for small trees. The chains and the heap have to agree here.', catches: ['every-order', 'The most urgent of those that may begin', 'Counts everything that waits behind', 'Divides without the part after the point', 'Forgets that the chore before has melted'] },
-    { name: 'Largest size, by chance', size: 100000, make: 'random', breaks: 'Trying the orders, or searching the most urgent chore among all of them in each step.', catches: ['every-order'] },
+    { name: 'Largest size, by chance', size: 100000, make: (r, n) => ({ minutes: r.ints(n, 1, 1000), price: r.ints(n, 1, 1000), after: treeOf(r, n, (q, k) => (q.chance(0.995) ? k - 1 : q.int(0, k - 1))).after }), breaks: 'Trying the orders, or searching the most urgent chore among all of them in each step.', catches: ['every-order', 'Compares products in 32 bits'] },
     { name: 'Largest size, one long chain', size: 100000, make(r, n) { const { after } = treeOf(r, n, (_, k) => k - 1); return { minutes: Array(n).fill(1000), price: Array(n).fill(1000), after } }, want: ({ after }) => { const n = after.length; return (1000000 * n * (n + 1)) / 2 }, breaks: 'A function that calls itself for each chore below, and sums in 32 bits. The loss is 5,000,050,000,000,000.', catches: ['every-order'] },
-    { name: 'Largest size, urgent at the far end', size: 100000, make(r, n) { const { at, after } = treeOf(r, n, (_, k) => k - 1), price = Array(n); at.forEach((i, k) => { price[i] = 1 + Math.floor((999 * k) / n) }); return { minutes: r.ints(n, 1, 1000), price, after } }, breaks: 'Handing a melted chore on from one to the next without a shortcut. In this chain almost everything melts from the far end.', catches: ['every-order'] },
+    { name: 'Largest size, many behind a chain', size: 100000, make: behindOne, breaks: 'Handing a melted chore on from one to the next without a shortcut. Half of all chores form one chain, and most of the others walk up the whole of it: 2 billion steps.', catches: ['every-order', 'Compares products in 32 bits'] },
+    { name: 'Largest size, many chains', size: 100000, make: manyChains, breaks: 'Comparing price times minutes in 32 bits. Each of the 316 chains melts into one block, and for two blocks such a product passes 10,000,000,000.', catches: ['every-order', 'Compares products in 32 bits'] },
     { name: 'Largest size, all wait for the first', size: 100000, make: (r, n) => ({ minutes: r.ints(n, 1, 1000), price: r.ints(n, 1, 1000), after: range(0, n).map((i) => (i ? 0 : -1)) }), want({ minutes, price }) { const o = range(1, minutes.length).sort((a, b) => price[b] * minutes[a] - price[a] * minutes[b]); let t = minutes[0], all = t * price[0]; for (const i of o) { t += minutes[i]; all += t * price[i] } return all }, breaks: 'Going through all chores that may begin in each step. After the first one that is every chore there is.', catches: ['every-order'] },
   ],
   random(r, n = r.int(1, 7)) {

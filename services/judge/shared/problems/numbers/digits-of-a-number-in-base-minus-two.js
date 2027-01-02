@@ -1,7 +1,7 @@
 // Cut from the file of the same name on the website by scripts/copy-algo.mjs. Change it there.
 const MOST = 9000000000000000
 export default {
-  level: 'hard',
+  level: 'medium',
   sections: ['bits'],
   call: {
     name: 'addWeight',
