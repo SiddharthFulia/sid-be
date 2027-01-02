@@ -49,7 +49,7 @@ readonly HALF='Not everything could be looked at, so this is not certain.'
 declare -A NAME=() WORDS=()
 declare -A MINE=() PROGRAM=()
 declare -A HELD=() OWN=() TWICE=()
-declare -a NODES=() MODELS=() BY=() DIRS=() LOST=() SHUT=() GIVEN=()                                      # filled by care-unused.sh
+declare -a NODES=() MODELS=() BY=() DIRS=() LOST=() GIVEN=()                                      # filled by care-unused.sh
 declare -a T=() USES=() INODES=() INSIDE=() ABOVE=() SAYS=() STARTS=() ENVS=() BOXES=() REACH=() LEADS=() PLACES=() HOMES=() HOW=()
 PM2_SAID='' PLACE='' SETTLED='' BARE='' OLLAMA_SAYS=''
 OUT='' RC=0 WAS_FULL='' WHY='' CAN='' BYTES='' ROOT='' FILE='' JOB='' ENDED='' CODE='' FREED=0 LAST_WORD=''
@@ -741,15 +741,14 @@ public() {
 # Everything that says what this server starts by itself and what it hands on to whom: units, cron, the
 # web servers and containers, into SAYS. And into STARTS the scripts they start, `<script>\036<who starts it>`,
 # and into DIRS the folders they start something in. Of files called .env only the names of the lines may be
-# read, so they stand apart, in ENVS. LOST are units with a path that is only put together when they start,
-# and SHUT those with one in a folder that only root may open, when there are no such rights.
+# read, so they stand apart, in ENVS. LOST are units with a path that is only put together when they start.
 settings() {
   if [[ $SETTLED == yes ]]; then return 0; fi
   local p l n rc=0 many=0 list='' also=''
   local -a at=()
-  local -A WHOM=() LOCAL=()
+  local -A WHOM=() LOCAL=() ON=()
   TWICE=()
-  SAYS=() STARTS=() DIRS=() ENVS=() LOST=() SHUT=()
+  SAYS=() STARTS=() DIRS=() ENVS=() LOST=()
   for p in "$R"/etc/systemd/{system,user} "$R"/run/systemd/{system,user,transient} "$R"/usr/{local/lib,lib}/systemd/{system,user} "$HOME"/{.config,.local/share}/systemd/user \
     "$R"/etc/{crontab,anacrontab,rc.local,init.d} "$R"/etc/cron.{d,hourly,daily,weekly,monthly} "$R/var/spool/cron" "$R"/etc/{nginx,apache2,caddy,haproxy,supervisor}; do
     if [[ -e $p ]]; then at+=("$p"); fi
@@ -802,7 +801,7 @@ settings() {
 # Which scripts do the lines in FOUND start? Into STARTS. What a script starts is started by whoever
 # starts that script.
 starts() {   # extended pattern: an absolute path only counts in a line that says it
-  local p f='' who='' in='' whole='' l t n word='[^][:space:]"'"'"';,&|()<>=]+'
+  local p f='' who='' w in='' whole='' l t n word='[^][:space:]"'"'"';,&|()<>=]+'
   local -a names=() try=() ask=()
   local -A where=() lies=()
   for l in "${FOUND[@]}"; do
@@ -833,9 +832,7 @@ starts() {   # extended pattern: an absolute path only counts in a line that say
           if [[ $t == "$R"/@(proc|sys|dev|run/docker|var/run/docker|var/lib/@(apt|containerd|docker|dpkg|snapd))/* ]]; then continue; fi
           if [[ -n $in && -d $t ]]; then DIRS+=("${t%/}"$'\036'"$who"); fi
           if [[ -d $t ]]; then where["$n"]+=${t%/}$'\036'; continue; fi
-          if hidden_from_us "$t"; then
-            if has_root; then ask+=("$t"); elif here "$who"; then SHUT+=("$who"); fi
-          fi ;;
+          if hidden_from_us "$t" && has_root; then ask+=("$t"); fi ;;
         ./*|*.sh|*.py|*.js|*.mjs|*.cjs|*.pl|*.rb) ;;
         # Any other word may be a file in the folder it begins in. What is written down about a container has too many.
         *) if [[ $who != "$f" || $f == */containers/* || ! $t =~ ^[[:alnum:]_.] ]]; then continue; fi ;;
@@ -856,8 +853,14 @@ starts() {   # extended pattern: an absolute path only counts in a line that say
       # A script may put the folder together by itself. Then its own is the likely one.
       elif [[ $n == /* && $n != "$who" ]]; then try+=("${n%/*}/${t##*/}"); fi
       for t in "${try[@]}"; do
-        if [[ -n ${WHOM["$t"]-} && ${WHOM["$t"]} != "$who" ]]; then TWICE["$t"]+=$'\036'$who; fi      # somebody else as well
-        if [[ -n ${WHOM["$t"]-} || $t == "$APP"/* ]]; then continue; fi
+        w=${WHOM["$t"]-}
+        if [[ $w == "$who" || $t == "$APP"/* ]]; then continue; fi
+        if [[ -n $w ]]; then
+          TWICE["$t"]+=$'\036'$who                              # somebody else as well
+          # The first one may be switched off, and this one not. Then what it starts is this one's, from here on.
+          if switched_on "$w" || ! switched_on "$who"; then continue; fi
+          WHOM["$t"]=$who; started "$t"; continue
+        fi
         # An empty one says nothing, and what the kernel shows as an empty file can't be read.
         if [[ -f $t && -s $t || ${lies["$t"]-} == f ]]; then WHOM["$t"]=$who; started "$t"
         elif [[ $p == no && -z ${lies["$t"]-} ]] && hidden_from_us "$t" && has_root; then ask+=("$t"); fi
@@ -867,6 +870,7 @@ starts() {   # extended pattern: an absolute path only counts in a line that say
     closed "${ask[@]}"
   done
 }
+switched_on() { local WHO; if [[ -z ${ON["$1"]-} ]]; then if author "$1"; then ON["$1"]=yes; else ON["$1"]=no; fi; fi; [[ ${ON["$1"]} == yes ]]; }
 # What are these, which lie where we may not look? Into lies: d for a folder, f for a file with something in it.
 closed() {
   local p
