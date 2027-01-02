@@ -23,7 +23,7 @@ const all = [];
 
 // Open and without a counter of their own in front, and why.
 const REASONS = {
-  'the engine thinks five seconds at most, and a page looks at a whole game with many questions': ['POST /chess/best-move', 'POST /chess/analyze', 'POST /chess/play', 'POST /chess/variant/play'],
+  'the engine thinks five seconds at most, and a page looks at a whole game with many questions': ['POST /chess/analyze', 'POST /chess/play'],
   'a game that is there already changes, nothing new is written down': ['POST /chess/matches/:id/join', 'POST /chess/matches/:id/move', 'POST /chess/matches/:id/resign', 'POST /chess/matches/:id/takeback/request', 'POST /chess/matches/:id/takeback/accept', 'POST /chess/matches/:id/takeback/decline'],
   'only reckons, with a limit for how much': ['POST /chess/openings/identify', 'POST /physics/pendulum/simulate', 'POST /physics/pendulum/phase', 'POST /physics/pendulum/lyapunov', 'POST /chernobyl/simulate', 'POST /chernobyl/scenario/az5'],
   'counts in its controller, once the request is complete': ['POST /generate-image', 'POST /code/run', 'POST /games/board', 'POST /games/like', 'POST /games/played', 'POST /auth/vault-login'],

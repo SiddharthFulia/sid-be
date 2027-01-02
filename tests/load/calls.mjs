@@ -48,8 +48,6 @@ export const CALLS = {
   // ── Chess ──
   'POST /api/chess/play': send({ fen: START, elo: 1500, thinkMs: 50 }),
   'POST /api/chess/analyze': send({ fen: START, multiPv: 1, depth: 4, thinkMs: 50 }, { fen: START, multiPv: 5, depth: 30, thinkMs: 200 }),
-  'POST /api/chess/best-move': send({ fen: START, depth: 4, thinkMs: 50 }),
-  'POST /api/chess/variant/play': send({ variant: 'koth', fen: START }, { variant: 'atomic', fen: 'r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4', options: { depth: 4, thinkMs: 1000 } }),
   'GET /api/chess/status': plain,
   'GET /api/chess/games': list('/api/chess/games', 'limit=200', 'limit=200&offset=5000', 'limit=200&result=1-0&variant=standard'),
   'POST /api/chess/games': send({ pgn: pgn(2000), fen: START, name: 'One' }, { pgn: pgn(99_000), fen: START, name: 'Long', movesUci: 'g1f3 g8f6 '.repeat(900) }),

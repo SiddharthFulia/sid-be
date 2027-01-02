@@ -5,14 +5,13 @@ import { Router } from 'express';
 import { maybeVault, requireVault } from '../../services/auth/vault.js';
 import { perVisitor } from '../../services/limits/perVisitor.js';
 import {
-  postBestMove, postAnalyze, postPlay, getStatus,
+  postAnalyze, postPlay, getStatus,
   postSaveGame, getGames, getOneGame, patchGame, removeGame,
   postBulkSaveGames,
   postCreateMatch, postJoinMatch, getMatchState, postMatchMove, postResignMatch,
   postTakebackRequest, postTakebackAccept, postTakebackDecline,
   listLiveMatches,
   getOpeningsList, getOpeningDetail, getOpeningExplorer, postIdentifyOpening,
-  postVariantPlay,
 } from '../../controllers/chess/index.js';
 import {
   getPuzzleUsersList, postPuzzleUser, removePuzzleUser,
@@ -25,15 +24,9 @@ import { largeBody } from '../../services/limits/bodies.js';
 const router = Router();
 
 // Engine analysis lane (Stockfish via node-uci)
-router.post('/chess/best-move', postBestMove);
 router.post('/chess/analyze',   postAnalyze);
 router.post('/chess/play',      postPlay);
 router.get( '/chess/status',    getStatus);
-
-// Variants lane — Chess960 / King-of-the-Hill / Three-Check.
-// Sits ABOVE any `/chess/:id` style routes so the `variant` literal
-// doesn't get swallowed by a slug matcher.
-router.post('/chess/variant/play', postVariantPlay);
 
 // Saved-games library. A browser reaches its own games with X-Client-Key, the
 // vault all of them. A page that sends no key can only delete with the vault, so

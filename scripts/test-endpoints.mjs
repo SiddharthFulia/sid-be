@@ -68,10 +68,8 @@ const FIXTURE_OVERRIDES = {
   'POST /api/chernobyl/simulate':        { body: { scenario: 'nominal', duration: 5, dt: 0.05 } },
   'POST /api/chernobyl/scenario/az5':    { body: {} },
   // Chess — needs stockfish, will 503 if not installed → SKIP
-  'POST /api/chess/best-move':           { body: { fen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1', depth: 8 } },
   'POST /api/chess/analyze':             { body: { fen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1', depth: 8 } },
   'POST /api/chess/play':                { body: { fen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1', move: 'e2e4' } },
-  'POST /api/chess/variant/play':        { body: { variant: 'chess960', fen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1' } },
   'POST /api/chess/openings/identify':   { body: { moves: ['e4', 'c5', 'Nf3'] } },
   'POST /api/chess/games':               { body: { name: `smoke-${Date.now()}`, pgn: '1. e4 e5', fen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1' } },
   'POST /api/chess/games/bulk':          { body: { collection: `smoke-${Date.now()}`, games: [{ name: `smoke-${Date.now()}`, pgn: '1. e4 e5', fen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1' }] } },

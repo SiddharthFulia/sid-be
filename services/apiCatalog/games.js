@@ -20,10 +20,6 @@ const chess = [
     what: 'The chess engine answers a position with a move of the strength that was picked, 1320 to 3190.' },
   { at: 'POST /api/chess/analyze', kind: 'chess/engine', page: '/chess', service: ENGINE, limit: `${THINKS}, five lines at most`, body: [`fen!=${START}`, 'multiPv:number=3', 'depth:number=12', 'thinkMs:number=800'],
     what: 'Rates a chess position and shows the best ways to go on.' },
-  { at: 'POST /api/chess/best-move', kind: 'chess/engine', service: ENGINE, limit: THINKS, body: [`fen!=${START}`, 'depth:number=14', 'thinkMs:number=800'],
-    what: 'Gives the best move for a chess position. No page calls it any more, because /chess uses the analysis.' },
-  { at: 'POST /api/chess/variant/play', kind: 'chess/engine', service: ENGINE, limit: THINKS, body: ['variant!=koth', `fen!=${START}`, 'options:json'],
-    what: 'The chess engine answers with a move in Chess960, King of the Hill or Three-Check. No page calls it any more.' },
   { at: 'GET /api/chess/status', kind: 'chess/engine', page: '/chess', service: ENGINE,
     what: 'Says whether the chess engine is there. The chess page asks once when it opens.' },
 
