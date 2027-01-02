@@ -19,9 +19,9 @@ function written(m, from) {
 }
 /** From the times in its row. Each step has its number, whenever it comes. */
 function told(r, from) {
-  const before = r.state === 'queued' ? rowsOf(r.queue, 'queued', { at: r.queuedAt - 1, limit: 1000 }).length : null, server = OTHERS[r.queue]?.where !== 'PC';
+  const before = r.state === 'queued' && OTHERS[r.queue].inTurn !== false ? rowsOf(r.queue, 'queued', { at: r.queuedAt - 1, limit: 1000 }).length : null, server = OTHERS[r.queue]?.where !== 'PC';
   const at = (ms) => new Date(ms ?? r.queuedAt).toISOString(), lines = [{ n: 1, at: at(r.queuedAt), step: 'received', say: 'Your order has arrived.' }];
-  if (before !== null) lines.push({ n: 2, at: at(r.queuedAt), step: 'line', say: waits(before), before });
+  if (r.state === 'queued') lines.push({ n: 2, at: at(r.queuedAt), step: 'line', ...(before === null ? { say: 'It waits for its turn.' } : { say: waits(before), before }) });
   if (r.startedAt || r.state === 'processing') lines.push({ n: 3, at: at(r.startedAt), step: 'taken', say: `The ${server ? 'server' : 'PC'} has begun${r.attempt > 1 ? ' anew' : ''}.` });
   if (r.state === 'processing' && r.part > 0) lines.push({ n: 4, at: at(r.startedAt), step: 'work', say: 'The work goes on.', part: Math.min(1, Math.round(r.part * 100) / 100) });
   if (OVER.has(r.state)) lines.push({ n: 5, at: at(r.finishedAt), step: r.state, say: { finished: 'It is ready.', failed: plain(r.error) || 'It did not work out.', stopped: 'It was stopped.' }[r.state] });

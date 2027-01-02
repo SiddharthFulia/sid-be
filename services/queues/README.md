@@ -68,6 +68,10 @@ messages out of the broker. What is at work goes on. What is ordered between the
 The lines of the agent chat, the editor, the tools and machine learning have a state, a claim and an attempt in tables of their
 own. They are shown there too (`own: true`) and are not written down twice.
 
+So are the programs of visitors (`program`, `services/judge/ownerLine.js`), from a file of their own: state, times, language and
+which question. Never the program, its output, its tests or whose it is. Their rows stay for an hour (`keptMs`), and how many
+ended on a day is counted beside them. They stand `apart`: without `queue` the list leaves them out, or there would be nothing else in it.
+
 ## Settings (env)
 
 | | |

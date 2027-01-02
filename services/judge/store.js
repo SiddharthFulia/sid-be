@@ -8,6 +8,7 @@
 //             the same program again stands here once, for all of them (`made`)
 //   pace      how long a press took until now, for honest waiting times
 //   judge     one line: the judge was here at `beatAt`, with so many slots and these languages
+//   ended     how many ended in each quarter of an hour, for three days. Only numbers, for the owner's list of all lines
 //
 // status: queued · running · done · failed. Done is every press that has a result, also "it does not compile". Failed is
 // our own trouble, and `code` says which.
@@ -19,6 +20,15 @@ import Database from 'better-sqlite3';
 import { DbLog } from '../../helpers/dbLog.js';
 import { DATA_DIR, HAD, KEEP, MB } from './config.js';
 import { briefOf, finished } from './short.js';
+
+/**
+ * What the owner's list of all lines calls it (services/queues). One that is only prepared still waits. Stopped is also what
+ * nobody listened to any more, and what was done without ever having begun, unless another run made its result.
+ */
+const stateOf = (r) => `CASE WHEN ${r}.status = 'queued' OR (${r}.status = 'running' AND ${r}.startedAt IS NULL) THEN 'queued' WHEN ${r}.status = 'running' THEN 'processing'
+    WHEN ${r}.stop = 1 OR ${r}.code = 'LEFT' OR (${r}.status = 'done' AND ${r}.startedAt IS NULL AND ${r}.made = ${r}.id) THEN 'stopped' WHEN ${r}.status = 'failed' THEN 'failed' ELSE 'finished' END`;
+const QUARTER = 15 * 60_000;
+const countEnd = `INSERT INTO ended (at, state, n) VALUES (NEW.finishedAt / ${QUARTER} * ${QUARTER}, ${stateOf('NEW')}, 1) ON CONFLICT (at, state) DO UPDATE SET n = n + 1`;
 
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS runs (
@@ -59,6 +69,10 @@ const SCHEMA = `
   CREATE TABLE IF NOT EXISTS results (id TEXT PRIMARY KEY NOT NULL, brief TEXT NOT NULL, body BLOB NOT NULL);
   CREATE TABLE IF NOT EXISTS pace    (name TEXT PRIMARY KEY NOT NULL, ms REAL NOT NULL, n INTEGER NOT NULL, at INTEGER NOT NULL) WITHOUT ROWID;
   CREATE TABLE IF NOT EXISTS judge   (id INTEGER PRIMARY KEY CHECK (id = 1), name TEXT NOT NULL, beatAt INTEGER NOT NULL, body TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS ended   (at INTEGER NOT NULL, state TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (at, state)) WITHOUT ROWID;
+  CREATE TRIGGER IF NOT EXISTS runs_over AFTER UPDATE OF status ON runs
+    WHEN NEW.status IN ('done', 'failed') AND OLD.status IN ('queued', 'running') AND NEW.owner <> '' BEGIN ${countEnd}; END;
+  CREATE TRIGGER IF NOT EXISTS runs_same AFTER INSERT ON runs WHEN NEW.finishedAt IS NOT NULL BEGIN ${countEnd}; END;
   CREATE TRIGGER IF NOT EXISTS runs_gone AFTER DELETE ON runs BEGIN
     DELETE FROM orders WHERE id = OLD.id;
     DELETE FROM results WHERE id = OLD.made AND NOT EXISTS (SELECT 1 FROM runs WHERE made = OLD.made);
@@ -119,6 +133,7 @@ export function tables() {
     pace: 'SELECT ms, n FROM pace WHERE name = @name',
     learn: 'INSERT INTO pace (name, ms, n, at) VALUES (@name, @ms, 1, @at) ON CONFLICT (name) DO UPDATE SET ms = ms + (@ms - ms) / MIN(n + 1, 12), n = n + 1, at = @at',
     oldPace: 'DELETE FROM pace WHERE at < @before',
+    oldEnded: 'DELETE FROM ended WHERE at < @before',
     beat: 'INSERT INTO judge (id, name, beatAt, body) VALUES (1, @name, @at, @body) ON CONFLICT (id) DO UPDATE SET name = @name, beatAt = @at, body = @body',
     judge: 'SELECT name, beatAt, body FROM judge WHERE id = 1',
   }).map(([name, sql]) => [name, db.prepare(sql)]));
@@ -213,6 +228,14 @@ export const dropAll = (owner, { saved = null, now = Date.now() } = {}) => (!own
   return all.map(({ id, ip, cpuMs, told, status, startedAt }) => ({ id, ip, cpuMs: told ? 0 : cpuMs + (status === 'running' && startedAt ? now - startedAt : 0) }));
 }));
 
+// ── For the owner's list of all lines (ownerLine.js) ────────────
+
+export const RUN_STATE = stateOf('t');
+/** A question about `runs`. Without the file there is nothing to ask. */
+export const askRuns = (sql, values = {}) => (isThere() ? tables().db.prepare(sql).all(values) : []);
+/** How many ended since then, by state: { finished, failed, stopped }. The day of every clock begins with a quarter of an hour. */
+export const endedSince = (since) => Object.fromEntries(askRuns('SELECT state, SUM(n) AS n FROM ended WHERE at >= @from GROUP BY state', { from: Math.floor(since / QUARTER) * QUARTER }).map((r) => [r.state, r.n]));
+
 // ── How long it takes ───────────────────────────────────────────
 
 // Before anything was measured. Seconds of the whole press: room, compiler, all tests.
@@ -247,6 +270,7 @@ export function tidy(now = Date.now(), most = KEEP.fileBytes * 0.75) {
   if (q.old.run({ before: now - KEEP.doneMs }).changes || (size() > most && q.old.run({ before: Number.MAX_SAFE_INTEGER }).changes)) return deleted = true;
   if (number('freelist_count') * number('page_size') > 4 * MB) { db.pragma(`incremental_vacuum(${MB / number('page_size')})`); return true; }
   q.oldPace.run({ before: now - 30 * 86_400_000 });
+  q.oldEnded.run({ before: now - 3 * 86_400_000 });
   if (deleted && Date.now() - emptiedAt > LOG_MS) { deleted = false; emptiedAt = Date.now(); emptyLog(); }
   return false;
 }

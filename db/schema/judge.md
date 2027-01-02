@@ -1,7 +1,7 @@
 # Schema: running the programs of visitors (`/api/judge`)
 
 Source: `services/judge/store.js`. A file of its own, `data/judge/judge.db`, which the API and the process `sid-be-judge`
-both open. It is not in the nightly copies: everything in it is gone after an hour, and what is deleted is overwritten
+both open. It is not in the nightly copies: everything of a visitor in it is gone after an hour, and what is deleted is overwritten
 (`secure_delete`) and leaves the log beside the file within minutes (`helpers/dbLog.js`). `runs.owner` is empty when its visitor
 deleted it: then only the address and the time are left of it, for the rest of the hour. The history of a visitor stands in `data/algo/algo.db` and belongs to `services/algo`.
 
@@ -15,6 +15,7 @@ Nothing is lost by it, the file is made anew at the start. The steps are in `ser
 | `orders` | press that isn't over, or that the history doesn't have yet | the program and its inputs. Goes as soon as nobody needs it |
 | `results` | result | `body`: what the page gets, as the finished bytes, 112 KB at most. `brief`: the little of it that goes into the history. `runs.made` says whose result a press has, so the same program again adds no second row. For an hour |
 | `pace` | language and kind | how long such a press took until now, for waiting times |
+| `ended` | quarter of an hour and state | how many presses were `finished`, `failed` or `stopped` in it, for the owner's list of all lines. Only numbers, for three days. Two triggers on `runs` count: `runs_over` when one ends, `runs_same` when one gets the result of another at once |
 | `judge` | always one | when the judge was here last, its slots, its languages, and why nothing runs |
 
 Only the judge moves a press from `queued` to `running`, with one UPDATE that says what the row has to be (`claim`). Only who

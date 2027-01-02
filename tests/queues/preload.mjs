@@ -30,12 +30,12 @@ registerHooks({
 const { fakeFetch } = await import(new URL('fake-models.mjs', tests).href);
 globalThis.fetch = fakeFetch;
 
-// Every sentence that services/queues asks the database, for the question to the indexes.
+// Every sentence that services/queues asks the database, for the question to the indexes. Those to the judge's own file: programs.test.mjs.
 if (process.env.CHECK_SQL) {
   const { createRequire } = await import('node:module');
   const { prototype } = createRequire(path.join(process.env.CHECK_VERSION, 'package.json'))('better-sqlite3'), prepare = prototype.prepare, known = new Set();
   prototype.prepare = function (sql) {
-    if (!known.has(sql) && /services.queues./.test(new Error().stack)) { known.add(sql); fs.appendFileSync(path.join(process.cwd(), 'sql.jsonl'), `${JSON.stringify(sql)}\n`); }
+    if (!known.has(sql) && /sid\.db$/.test(this.name) && /services.queues./.test(new Error().stack)) { known.add(sql); fs.appendFileSync(path.join(process.cwd(), 'sql.jsonl'), `${JSON.stringify(sql)}\n`); }
     return prepare.call(this, sql);
   };
 }

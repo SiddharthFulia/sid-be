@@ -108,6 +108,7 @@ Stops it. The stream ends with `done`, `verdict: 'stopped'`.
              order.js  store.js  events.js         room.js, languages.js  the closed room
              wire.js   broker.js                   shared/                the problems, copied from the website
              questions.js                          which of them are here, and in which version
+             ownerLine.js                          what the owner's list of all lines shows of them
 
 - **What is true stands in `data/judge/judge.db`**, which both processes open: who waits, who works on what, and the results of
   the last hour. A message in RabbitMQ (`code_runs`) carries only the id and wakes the judge. A short way between the two

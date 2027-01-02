@@ -98,7 +98,7 @@ test('N7 the answers of the agents that wait are stopped, the one at work goes o
 test('N7 a line that is none, and one that nobody empties from here', async () => {
   for (const name of ['none', 'mesh_queue', 'constructor', '..%2F']) assert.equal((await empty(name)).code, 404, name);
   const r = await empty('export'); assert.deepEqual([r.code, r.json.code], [409, 'NOT_NOW']);
-  assert.deepEqual((await s.call('GET', '/api/admin/queues/lines', undefined, vault())).data.lines.filter((l) => !l.can.length).map((l) => l.queue).sort(), ['export', 'learning', 'media', 'tool']);
+  assert.deepEqual((await s.call('GET', '/api/admin/queues/lines', undefined, vault())).data.lines.filter((l) => !l.can.length).map((l) => l.queue).sort(), ['export', 'learning', 'media', 'program', 'tool']);
 });
 test('N5 what he sees: what was ordered, and no addresses, no keys and no files', async () => {
   const id = await mesh(), a = await claim(id, 'w1');

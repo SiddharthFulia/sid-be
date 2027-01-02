@@ -39,7 +39,8 @@ const ORDER = {
 };
 const asked = new Map(Object.values(ORDER).flat().map((sql) => [sql, db.prepare(sql)]));
 const words = (v, most) => (v === null || v === undefined || v === '' ? null : plain(v, most));
-const short = (r, most) => (r ? { kind: words(r.kind, 60), model: words(r.model, 80), size: words(r.size, 40), seconds: Number.isFinite(r.seconds) ? Math.round(r.seconds * 10) / 10 : null, text: words(r.text, most) } : null);
+const language = (r) => r.language && { language: words(r.language, 60) };      // only of a program
+const short = (r, most) => (r ? { kind: words(r.kind, 60), model: words(r.model, 80), size: words(r.size, 40), seconds: Number.isFinite(r.seconds) ? Math.round(r.seconds * 10) / 10 : null, text: words(r.text, most), ...language(r) } : null);
 function orderOf(queue, key, most) {
   for (const sql of ORDER[queue]) { const r = asked.get(sql).get(key); if (r) return short(r, most); }
   return null;
@@ -69,7 +70,7 @@ function messageShape(m, whole) {
 }
 const otherShape = (r, whole) => ({
   id: `${r.queue}-${r.key}`, queue: r.queue, label: OTHERS[r.queue].label, job: r.key, own: true, state: r.state, attempt: r.attempt, worker: r.worker, queuedAt: iso(r.queuedAt), ...times(r.startedAt, r.finishedAt),
-  error: r.error ? plain(r.error) : null, can: r.queue === 'agents' && (r.state === 'queued' || r.state === 'processing') ? ['out'] : [], order: whole ? short(r, 300) : { text: words(r.text, 80) }, ...(whole && { body: null }),
+  error: r.error ? plain(r.error) : null, can: r.queue === 'agents' && (r.state === 'queued' || r.state === 'processing') ? ['out'] : [], order: whole ? short(r, 300) : { text: words(r.text, 80), ...language(r) }, ...(whole && { body: null }),
 });
 /** One message with what it says and orders, by the id of the list. */
 export function one(id) {
@@ -81,11 +82,12 @@ export function one(id) {
 
 const NEWEST = 'SELECT * FROM messages WHERE queue = @queue AND state = @state AND queued_at <= @at ORDER BY queued_at DESC, id DESC LIMIT @limit';
 const FOUND = 'SELECT * FROM messages WHERE queue = @queue AND key >= @q AND key < @q || char(1114111) AND state = @state AND queued_at <= @at ORDER BY queued_at DESC, id DESC LIMIT @limit';
-/** `queue`, `state`: names, or null for all. `q`: the beginning of a number. `before`: what `next` said. */
+const apart = (queue) => !!OTHERS[queue]?.apart;
+/** `queue`, `state`: names, or null for all (but not those that stand apart, unless one is looked for). `q`: the beginning of a number. `before`: what `next` said. */
 export function page({ queue = null, state = null, q = null, before = null } = {}) {
   const [, at, last] = /^(\d{1,15})\.(.+)$/s.exec(before ?? '') ?? [null, String(Date.now() + DAY), null], found = [];
   const limit = PAGE + 1 + (last ? 20 : 0);          // some may be of the same millisecond as the last one of the page before
-  for (const name of queue ? [queue] : NAMES) for (const s of state ? [state] : STATES) {
+  for (const name of queue ? [queue] : q === null ? NAMES.filter((n) => !apart(n)) : NAMES) for (const s of state ? [state] : STATES) {
     if (Object.hasOwn(OTHERS, name)) found.push(...rowsOf(name, s, { at: Number(at), limit, q }).map((r) => ({ at: r.queuedAt, id: `${r.queue}-${r.key}`, r })));
     else found.push(...(ask(q === null ? NEWEST : FOUND)?.all({ queue: name, state: s, at: Number(at), limit, ...(q !== null && { q }) }) ?? []).map((m) => ({ at: m.queued_at, id: String(m.id).padStart(16, '0'), m })));
   }
@@ -117,7 +119,7 @@ function ofMessages(queue, since) {
     typicalMs: middle(took), oldestAt: iso(waits.oldest), lastError: wrong?.error ? { at: iso(wrong.finished_at), text: plain(wrong.error) } : null, broker: atBroker(lane.at),
   };
 }
-const AT = { agents: ['agent_runs'], learning: ['ml_queue'] };
+const AT = { agents: ['agent_runs'], learning: ['ml_queue'], program: ['code_runs'] };
 function ofOthers(queue, since) {
   const o = OTHERS[queue], c = countsOf(queue, since), last = lastOf(queue);
   return {
@@ -129,9 +131,9 @@ function ofOthers(queue, since) {
 const AT_PC = { video: 'video', image: 'picture', lipsync: 'lipsync', audio: 'sound', mesh: 'model3d', deepfake: 'face', room: 'room', download: 'download', live: 'live', learning: 'training' };
 /** Where the owner's day begins. At most two days ago, otherwise midnight in UTC. */
 export const dayOf = (since, now = Date.now()) => (Number.isFinite(since) && since <= now && since >= now - 2 * DAY ? since : Math.floor(now / DAY) * DAY);
-/** Can it be emptied? Not what the editor, the tools and machine learning keep for themselves. */
+/** Can it be emptied? Not what the editor, the tools, machine learning and the judge keep for themselves. */
 export const canEmpty = (queue) => Object.hasOwn(LANES, queue) || queue === 'agents';
-export const lineNow = (queue, since) => ({ ...(Object.hasOwn(OTHERS, queue) ? ofOthers(queue, since) : ofMessages(queue, since)), kind: AT_PC[queue] ?? null, can: canEmpty(queue) ? ['empty'] : [] });
+export const lineNow = (queue, since) => ({ ...(Object.hasOwn(OTHERS, queue) ? ofOthers(queue, since) : ofMessages(queue, since)), kind: AT_PC[queue] ?? null, can: canEmpty(queue) ? ['empty'] : [], keptMs: OTHERS[queue]?.keptMs ?? null, ...(apart(queue) && { apart: true }) });
 const linesNow = (since) => NAMES.map((queue) => lineNow(queue, since));
 /** `messages`: whether the table is there. `pc`: whether it is on, when it last spoke, and for each `kind` whether its program runs. */
 export async function lines(since) { await askBroker(); return { lines: linesNow(since), since, messages: !!table(), pc: signs.look() }; }

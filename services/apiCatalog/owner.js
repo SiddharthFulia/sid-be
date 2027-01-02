@@ -24,7 +24,7 @@ const settings = [
   { at: 'GET /api/admin/queues', part: 'queues', service: QUEUE, keep: 5, query: ['page:number=1', 'pageSize:number=20', 'q', 'sort=messages'], what: 'Lists the queues of orders and how many orders wait in each.' },
   { at: 'POST /api/admin/queues/purge', part: 'queues', service: QUEUE, body: ['queue!'], what: 'Empties one queue of orders. The orders that wait in it are taken out, what is at work goes on.' },
   { at: 'GET /api/admin/queues/lines', part: 'queues', query: ['since:number'], what: 'Says for every line how many orders wait, are at work and have ended today, how long one takes, and what the queue service itself counts.' },
-  { at: 'GET /api/admin/queues/messages', part: 'queues', limit: '50 in one answer', query: ['queue=image', 'state=failed', 'q', 'before'], what: 'Lists the orders of every line, the newest first, with their state.' },
+  { at: 'GET /api/admin/queues/messages', part: 'queues', limit: '50 in one answer', query: ['queue=image', 'state=failed', 'q', 'before'], what: 'Lists the orders of every line, the newest first, with their state. Programs of visitors only when their line is chosen, because they are so many.' },
   { at: 'GET /api/admin/queues/messages/:id', part: 'queues', example: '/api/admin/queues/messages/1', what: 'Shows one order: what goes to the queue, and what was ordered.' },
   { at: 'POST /api/admin/queues/messages/:id/again', part: 'queues', example: '/api/admin/queues/messages/1/again', what: 'Puts an order that failed or was taken out into its line once more.' },
   { at: 'POST /api/admin/queues/messages/:id/out', part: 'queues', example: '/api/admin/queues/messages/1/out', what: 'Takes an order out of its line. Whoever works on it is not listened to any more.' },

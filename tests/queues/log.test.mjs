@@ -38,7 +38,7 @@ test('only the one who ordered and the owner: for everybody else it is an order 
   const id = await mesh(), none = await log('mesh_never', head(1));
   assert.equal(none.code, 404);
   for (const who of [{}, head(people + 1), { 'x-client-key': 'x' }, { 'x-workspace-key': person(people) }, { authorization: 'Bearer x' }, { authorization: 'Bearer made-up-worker-token' }]) { const r = await log(id, who); assert.deepEqual([r.code, r.text], [404, none.text]); }
-  for (const queue of ['image', 'audio', 'nope', '__proto__', 'constructor', 'deepfake', 'learning']) assert.equal((await log(id, head(people), '', queue)).code, 404, queue);
+  for (const queue of ['image', 'audio', 'nope', '__proto__', 'constructor', 'deepfake', 'learning', 'program']) assert.equal((await log(id, head(people), '', queue)).code, 404, queue);
   assert.equal((await log(id)).code, 200); assert.equal((await log(id, vault())).code, 200);
   for (const more of ['?since=x', '?since=-4', '?since=99999999999999', '?since=1&since=2']) assert.equal((await log(id, head(people), more)).code, 200, more);
   assert.equal((await log('%00', vault())).code, 404); assert.equal((await log('x'.repeat(500), vault())).code, 404);
