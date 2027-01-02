@@ -1,83 +1,84 @@
-name: Looking after the server, on Linux
+name: Two red places
 
-# Runs on the kind of computer the server has, for branches of this name only. It deploys nothing and
-# knows no secret: each job makes its own machine look like the server (tests/care/linux/machine.sh),
-# does one part really, through the API as the page does it, and compares the whole disk afterwards.
+# Runs on the kind of computer the server has. It deploys nothing and knows no secret.
 on:
   push:
-    branches: ['linux-check-care*']
+    branches: ['linux-check*']
 
 permissions:
   contents: read
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  care:
-    name: ${{ matrix.part }}
+  line:
+    name: the line ${{ matrix.what }}
     runs-on: ubuntu-22.04-arm
-    timeout-minutes: 28
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { part: the machine itself, run: machine.mjs, sudo: sudo }
-          - { part: cleaning, run: clean.mjs, sudo: sudo }
-          - { part: Ollama, run: ollama.mjs, sudo: sudo }
-          - { part: home folder, run: home.mjs, sudo: sudo }
-          - { part: what nobody uses, run: unused.mjs, sudo: sudo }
-          - { part: restarting, run: restart.mjs, sudo: sudo }
-          - { part: without root, run: password.mjs, sudo: password }
-          - { part: full disk, run: full.mjs, sudo: sudo, size: small }
-          - { part: full disk and PM2 by hand, run: alone.mjs hand, sudo: sudo, size: small }
-          - { part: full disk again and again, run: alone.mjs systemd, sudo: sudo, size: small }
-          - { part: deploy, run: deploy.mjs good, sudo: sudo }
-          - { part: deploy beside GitHub, run: deploy.mjs github, sudo: sudo }
-          - { part: a version that does not start, run: deploy.mjs start, sudo: sudo }
-          - { part: a version that dies later, run: deploy.mjs late, sudo: sudo }
-          - { part: a version that answers wrongly, run: deploy.mjs answer, sudo: sudo }
-          - { part: packages that fail, run: deploy.mjs install, sudo: sudo }
-          - { part: files that are broken, run: deploy.mjs files, sudo: sudo }
-          - { part: ended in the middle, run: deploy.mjs middle, sudo: sudo }
-          - { part: no version starts, run: deploy.mjs both, sudo: sudo }
+        what: [live, row, notShared, notInMemory]
     steps:
       - uses: actions/checkout@v4
-      - name: Make it look like the server
-        timeout-minutes: 7
-        run: sudo --preserve-env=GITHUB_ACTIONS bash tests/care/linux/machine.sh ${{ matrix.sudo }} ${{ matrix.size }}
-      - name: ${{ matrix.part }}
-        run: sudo /home/ubuntu/.nvm/versions/node/v22.22.2/bin/node tests/care/linux/${{ matrix.run }}
-      - name: What the processes said last
-        if: failure()
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - run: npm ci --no-audit --no-fund
+      - name: Which version
         run: |
-          sudo tail -n 40 /home/ubuntu/.pm2/pm2.log || true
-          sudo sh -c 'tail -n 25 /home/ubuntu/.pm2/logs/sid-be*-error*.log' || true
-          sudo sh -c 'for f in $(ls -t /home/ubuntu/sid-be/data/care/*.jsonl 2>/dev/null | head -4); do echo "$f"; tail -n 30 "$f"; done' || true
-  # The script by itself, as it is checked on any computer.
-  script:
-    runs-on: ubuntu-22.04-arm
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22.22.2
-      - run: npm ci --no-audit --no-fund
-      - run: shellcheck --version | head -2; shellcheck -S warning scripts/care.sh scripts/care-unused.sh
-      - name: Its own tests
+          cp -r arm "$RUNNER_TEMP/arm"
+          case "${{ matrix.what }}" in
+            live) git checkout -q 4c9fbb18 ;;
+            notShared) sed -i 's/ shared: true,//' services/judge/limits.js ;;
+            notInMemory) sed -i '/^inMemory();/d' api.js ;;
+          esac
+          git status --short; git diff | grep '^[+-]' || true
+      - name: The situation, many times
+        run: |
+          for i in 1 2; do timeout 200 node "$RUNNER_TEMP/arm/leave.mjs" 25; done
+      - name: The test, five times alone
         if: always()
-        run: node --test --test-concurrency=2 "tests/care/*.test.mjs"
-  # Broken on purpose, one thing at a time: the tests have to notice each of them.
-  breaks:
-    name: the script, broken on purpose
+        run: |
+          for i in 1 2 3 4 5; do
+            c=0; timeout 300 node --test --test-force-exit --test-reporter=tap tests/codeRun/own.test.mjs > out.txt 2>&1 || c=$?
+            echo "$i alone: ended with $c, $(grep -E '^# (pass|fail)' out.txt | tr '\n' ' ') $(grep -E '^not ok' out.txt | tr '\n' ' ')"
+            grep -A3 'timed out' out.txt | head -4 || true
+          done
+      - name: The test among the others, twice as in the round
+        if: always()
+        run: |
+          files=$(for d in games chess codeRun lab judge code; do ls tests/$d/*.test.mjs 2>/dev/null; done)
+          for i in 1 2; do
+            c=0; timeout 400 node --test --test-force-exit --test-reporter=tap --test-concurrency=2 $files > out.txt 2>&1 || c=$?
+            echo "$i among the others: ended with $c, $(grep -E '^# (pass|fail)' out.txt | tr '\n' ' ') $(grep -E '^not ok' out.txt | tr '\n' ' ')"
+          done
+
+  start:
+    name: starting a program
     runs-on: ubuntu-22.04-arm
-    timeout-minutes: 45
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22.22.2
       - run: npm ci --no-audit --no-fund
-      - run: node tests/care/linux/breaks.mjs
+      - name: What a start costs
+        run: |
+          nproc; free -m; getconf PAGESIZE; cat /sys/kernel/mm/transparent_hugepage/enabled
+          mkdir -p "$RUNNER_TEMP/home" && cd "$RUNNER_TEMP/home"
+          for i in 1 2; do timeout 200 node "$GITHUB_WORKSPACE/arm/start.mjs"; done
+          ROOT=$GITHUB_WORKSPACE CRONS=off ROOMS=off COPIES=off DOTENV_CONFIG_PATH=none.env timeout 200 node "$GITHUB_WORKSPACE/arm/start.mjs" api
+      - name: The route of the settings by itself, and after everything else
+        if: always()
+        run: |
+          timeout 300 node tests/load/standstill.mjs --full=0.2 --rounds=8 admin/care | head -30
+          timeout 600 node tests/load/standstill.mjs --full=0.2 --rounds=3 | grep -vE '^\{' | head -60
+      - name: The test, five times
+        if: always()
+        run: |
+          for i in 1 2 3 4 5; do
+            c=0; timeout 300 node --test --test-reporter=tap tests/load/standstill.test.mjs > out.txt 2>&1 || c=$?
+            echo "$i: ended with $c, $(grep -E '^# (pass|fail)' out.txt | tr '\n' ' ')"; grep -E "^ *\+ .* ms " out.txt || true
+          done
