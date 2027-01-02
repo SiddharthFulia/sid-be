@@ -4,7 +4,7 @@ import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { GB, SLUGS, atOnce, browser, close, config, disk, judged, keep, log, look, one, second, sleep, store, unlook, until, wrongNumbers } from './stand.mjs';
+import { GB, SLUGS, atOnce, browser, close, config, disk, judged, keep, log, look, one, second, sleep, store, unlook, wrongNumbers } from './stand.mjs';
 const { guestOwner } = await import('../../services/ml/who.js');
 
 after(close);

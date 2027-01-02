@@ -2,7 +2,7 @@ import '../ownFolder.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Reader, Writer } from '../../services/rooms/shared/codec.js';
-import game, { BACK, DOWN, DROP, LEFT, RIGHT, TURN } from '../../services/rooms/shared/games/row-rush.js';
+import game, { BACK, DROP, LEFT, RIGHT, TURN } from '../../services/rooms/shared/games/row-rush.js';
 import { Track } from '../../services/rooms/shared/track.js';
 
 const { W, TOP, ROWS, RUBBLE, GROUND, NONE, WARN } = game.look, still = { b: 0, hit: 0, col: 0, seen: 0 };

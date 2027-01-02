@@ -105,7 +105,7 @@ test('the clocks: what a page works out is what the server says, and a move brin
 });
 
 test('a line that breaks: the clock runs on, the same seat and the same table come back, a watcher sees all', async () => {
-  const t = await seated('checkers'), { a, b } = t;
+  const t = await seated('checkers'), { a } = t;
   await step('checkers', t); await step('checkers', t); await step('checkers', t);
   const w = await S.player({ name: 'Cleo' });
   w.send('join', { code: a.room.id, watch: true });

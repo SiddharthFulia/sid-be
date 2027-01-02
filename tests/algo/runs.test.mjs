@@ -2,7 +2,7 @@
 import test, { after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 process.env.ALGO_GUEST_RUNS = '40'; process.env.ALGO_GUEST_TEXTS = '20'; process.env.ALGO_GUEST_RUNS_PER_DAY = '90';
-const { DAY, RUN, SLUGS, accounts, address, browser, clock, close, config, judged, keep, later, look, one, questions, wrongNumbers } = await import('./stand.mjs');
+const { DAY, SLUGS, accounts, address, browser, clock, close, config, judged, keep, later, look, one, questions, wrongNumbers } = await import('./stand.mjs');
 
 after(close);
 beforeEach(() => later(DAY));

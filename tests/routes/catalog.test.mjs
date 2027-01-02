@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 
 const { default: app } = await import('../../app.js');
 const { default: routes } = await import('../../routes/index.js');
-const { API_CATALOG, guide } = await import('../../services/apiCatalog/index.js');
+const { guide } = await import('../../services/apiCatalog/index.js');
 const { entryFor, theOne } = await import('../../services/apiCatalog/names.js');
 const { OWN_NAMES } = await import('../../services/nasa.js');
 const { signVaultToken } = await import('../../services/auth/vault.js');

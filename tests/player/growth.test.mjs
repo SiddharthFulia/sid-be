@@ -2,7 +2,7 @@
 // a day. A few people with many addresses must not fill the room of everybody.
 import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-const { DAY, MINUTE, address, browser, close, counted, db, later, player } = await import('./stand.mjs');
+const { DAY, MINUTE, address, close, counted, db, later, player } = await import('./stand.mjs');
 test.after(() => { const { totals, real, wrong } = counted(); assert.deepEqual(totals, real); assert.deepEqual(wrong, []); close(); });
 beforeEach(() => { db.prepare('DELETE FROM swarm_rate').run(); });
 

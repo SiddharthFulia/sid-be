@@ -22,7 +22,7 @@ const photo = (bytes) => data('image/jpeg', bytes), sound = (bytes) => data('aud
 /** Large enough, and in the order a PNG has. What it shows is noise. */
 const drawing = (bytes) => { const part = (type, of) => { const size = Buffer.alloc(4); size.writeUInt32BE(of.length); return Buffer.concat([size, Buffer.from(type), of, Buffer.alloc(4)]); }; return Buffer.concat([PNG, part('IHDR', Buffer.from([0, 0, 4, 0, 0, 0, 4, 0, 8, 6, 0, 0, 0])), part('IDAT', fill(bytes)), part('IEND', Buffer.alloc(0))]); };
 const form = (fields, files) => () => { const f = new FormData(); for (const [k, v] of Object.entries(fields)) f.set(k, v); for (const [k, [bytes, name, type]] of Object.entries(files)) f.set(k, new Blob([once(`${name}${bytes}`, () => fill(bytes))], { type }), name); return f; };
-const clip = { a: 1 }, film = (bytes) => [bytes, 'film.mp4', 'video/mp4'];
+const film = (bytes) => [bytes, 'film.mp4', 'video/mp4'];
 
 const one = (path, more = {}) => ({ path, ...more });
 const large = (path, more = {}) => ({ path, size: 'largest', ...more });
@@ -32,7 +32,7 @@ const send = (...bodies) => () => bodies.map((json, i) => ({ json, ...(i && { si
 const ids = (kind, n, from) => Array.from({ length: n }, (_, i) => `${kind}-${from + i}`);
 
 const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
-const ROUND = 'Nf3 Nf6 Ng1 Ng8', pgn = (chars) => { let s = ''; for (let i = 1; s.length < chars - 40; i += 2) s += `${i}. Nf3 Nf6 ${i + 1}. Ng1 Ng8 `; return `[Event "x"]\n\n${s}*`; };
+const pgn = (chars) => { let s = ''; for (let i = 1; s.length < chars - 40; i += 2) s += `${i}. Nf3 Nf6 ${i + 1}. Ng1 Ng8 `; return `[Event "x"]\n\n${s}*`; };
 const pendulum = { L1: 1, L2: 1, m1: 1, m2: 1, g: 9.81 }, hanging = { t1: 2, t2: 1, w1: 0, w2: 0 };
 /** The first three are the largest ones, the others have 3 MB of roads and 1500 places. */
 const city = (k, has) => has.cities[3 + k % (has.cities.length - 3)];
@@ -42,7 +42,6 @@ const saves = (n, size, rev = 0) => ({ changes: Array.from({ length: n }, (_, i)
 const results = (n) => ({ results: Array.from({ length: n }, (_, i) => ({ game: 'tetris', difficulty: 'Easy', level: '', kind: 'points', value: 100 + i, seconds: 60 })) });
 const signed = (sid) => { const ts = String(Date.now()); return { 'x-timestamp': ts, 'x-signature': crypto.createHmac('sha256', SECRETS.GPU_WORKER_TOKEN).update(`${sid}:${ts}`).digest('hex') }; };
 const talk = (n, chars) => Array.from({ length: n }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: words(chars) }));
-const MATCH = 'this-browser-has-no-session';
 const outside = (...queries) => (k) => queries.map((query, i) => ({ query: `${query}${query ? '&' : ''}round=${k}`, ...(i && { size: 'largest' }) }));
 
 export const CALLS = {
