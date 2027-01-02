@@ -23,7 +23,8 @@ function surroundings(what) {
   }
   check(same(saved(), [...OURS, 'other-tool'].sort()), `${what}: PM2 has all five written down`, saved());
 }
-const scripts = () => user("pgrep -af 'care[^ ]*[.]sh' | grep -v pgrep || true").out.trim().split('\n').filter(Boolean);
+const LOOK = /care\.sh advice$/;                          // the API itself looks for what nobody uses, and that is no job
+const all = () => user("pgrep -af 'care[^ ]*[.]sh' | grep -v pgrep || true").out.trim().split('\n').filter(Boolean), scripts = () => all().filter((l) => !LOOK.test(l));
 
 await run([
   ['Before', async () => { await ready(); first = environments(); say(names(first)); check(Object.values(first).every((e) => !e.secret), 'the surroundings of the processes hold no secret'); }],
@@ -36,6 +37,7 @@ await run([
     surroundings('restart sid-be');
     const now = (await look()).data;
     check(now.busy === null, 'no job is left running', now.busy); check(!scripts().length, 'and no script', scripts());
+    const looks = all().filter((l) => /^\d+ timeout /.test(l) && LOOK.test(l)); check(looks.length <= 1, 'the look of the API that was there before has ended with it', looks);
   }],
   ['An open line does not hold the API back', async () => {
     await ready();
