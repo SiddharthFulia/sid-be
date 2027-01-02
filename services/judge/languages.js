@@ -54,10 +54,13 @@ const python = (v) => ({
 // Reads the grammar of every file without running anything of it.
 const CHECK = 'import glob,sys\nfor f in sorted(glob.glob("/box/*.py")):\n  try: compile(open(f,encoding="utf8").read(),f[5:],"exec")\n  except (SyntaxError,ValueError) as e:\n    import traceback; traceback.print_exception(type(e),e,None); sys.exit(1)'
 
+// Node keeps what it has only just made beside the heap: three times 64 MB in version 24, three times 16 in version 22. Without a limit for that a program
+// with much rubbish and little in use goes over the room's memory. It costs about a tenth more time where a program makes the most of it.
+const YOUNG = 16
 const node = (v) => ({
   id: String(v), name: `Node.js ${v}`, needs: [`node${v}`],
   compile: [`/lang/node${v}/bin/node`, '--check', 'main.js'],
-  run: (memory) => [`/lang/node${v}/bin/node`, `--max-old-space-size=${memory}`, `--stack-size=${Math.min(63000, Math.floor(stackOf(memory) * 1024 * 0.85))}`, '/box/main.js'],
+  run: (memory) => [`/lang/node${v}/bin/node`, `--max-old-space-size=${memory}`, `--max-semi-space-size=${YOUNG}`, `--stack-size=${Math.min(63000, Math.floor(stackOf(memory) * 1024 * 0.85))}`, '/box/main.js'],
 })
 
 const ts = (v, tsc) => ({

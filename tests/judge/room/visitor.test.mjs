@@ -2,6 +2,7 @@
 // Runs everywhere: here a warden of straw speaks the worst, so that the room itself isn't needed.
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { createServer } from 'node:net'
 import { readFileSync, rmSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
@@ -13,6 +14,8 @@ import { once, skip, wait } from './help.mjs'
 const INNER = '/opt/sid-judge/gvisor/runsc --root /state --network=none /home/someone/.sid-judge /sys/fs/cgroup/x /run/sid-judge.sock'
 const SERVER = /\/(opt|home|root|run|sys|etc|var|state|bundle|gvisor|room)\b|runsc|bwrap|sid-judge|--[a-z]+=|[A-Z]:\\/
 const WALLS = Object.fromEntries(['kernel', 'network', 'readonly', 'apart', 'locked', 'held', 'limits', 'service'].map((k) => [k, true]))
+
+const number = (text, what) => { const m = what.exec(text); assert.ok(m, String(what)); return Number(m[1]) }
 
 /** Every way in which an object could reach a page: as JSON, copied, as text, with its own fields. */
 function clean(x, name) {
@@ -113,9 +116,18 @@ test('what the compilers and programs of every language say: no path of this ser
   }
 })
 
+test('Node with its heap full and everything it keeps beside that: fits into the room', () => {
+  for (const l of LANGUAGES.filter((x) => ['js', 'ts'].includes(x.id))) for (const v of l.versions) for (const memory of [64, 256, 512]) {
+    const { run } = commandsOf({ ...v, lang: l, base: { held: 0, rss: 0 } }, memory), flags = run.argv.slice(1, -1), own = flags.filter((f) => f.startsWith('--max-'))
+    const young = 3 * number(own.join(' '), /--max-semi-space-size=(\d+)/)
+    assert.ok(memory + young <= run.memory, `${l.id}/${v.id}: ${memory} and ${young} MB, and the room has ${run.memory}`)
+    const most = Number(execFileSync(process.execPath, [...own, '-p', "require('v8').getHeapStatistics().heap_size_limit / 1048576"]))
+    assert.ok(most <= run.memory, `${l.id}/${v.id}: this Node would take ${most} MB, and the room has ${run.memory}`)
+  }
+})
+
 test('the largest task in every language, in two rooms at once: both stay below what a room and all rooms may have', () => {
   const at = (path) => readFileSync(new URL(`../../../${path}`, import.meta.url), 'utf8'), warden = at('services/judge/room/warden.py'), setup = at('scripts/judge-setup.sh')
-  const number = (text, what) => { const m = what.exec(text); assert.ok(m, String(what)); return Number(m[1]) }
   const spare = number(warden, /^SPARE = (\d+)/m), behind = number(warden, /^BEHIND = (\d+) << 20/m), all = number(setup, /^MemoryMax=(3\d+)M$/m), one = number(setup, /^MemoryMax=(1\d+)M$/m)
   // The empty program of every version needs less than 60 MB, and gVisor, bubblewrap and the warden together less than 120. Both are larger than anything measured.
   const needs = (memory) => memory + (memory >> 5) + spare + behind + 120; let most = 0
