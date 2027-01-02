@@ -5,7 +5,7 @@ export default {
   sections: ['arrays', 'binary-search'],
   call: {
     name: 'mostDays',
-    takes: { stretches: { type: 'int[]', label: 'Distances from hut to hut', min: 1, max: 1000000, least: 1, upTo: 100000, most: 8 } },
+    takes: { stretches: { type: 'int[]', label: 'Distances from hut to hut', min: 1, max: 1000000, least: 1, upTo: 200000, most: 8 } },
     gives: 'int',
   },
   examples: [
@@ -23,10 +23,10 @@ export default {
     { name: 'A long stretch at the front', in: { stretches: [20, 1, 2, 3, 4, 5, 6] }, breaks: 'Starting over with the short stretches. After 20 every later day has to be at least as long, and together the others make 21.', catches: ['Joins days from the end'] },
     { name: 'Two hundred stretches', make: (r) => ({ stretches: r.ints(200, 1, 50) }), breaks: 'Small mistakes that only add up on a longer trail, such as one day too few for each bad night.', catches: ['Stops as early as possible', 'Joins days from the end'] },
     { name: 'Six thousand stretches', make: (r) => ({ stretches: r.ints(6000, 1, 1000000) }), breaks: 'A total in 32 bits. The trail is about 3 billion long, and an `int` ends at 2,147,483,647.', catches: ['every-last-day', 'Adds up in 32 bits'] },
-    { name: 'Largest size, by chance', make: 'random', size: 100000, breaks: 'A table for each pair of huts. It would have 5 billion entries.', catches: ['every-last-day'] },
-    { name: 'Largest size, one long stretch first', make: 'worst', size: 100000, want: () => 1, breaks: 'Going back hut by hut. None of the 99,999 short stretches ever opens a new day, so the way back always leads to the beginning.', catches: ['every-last-day', 'go-back'] },
-    { name: 'Largest size, all ones', make: () => ({ stretches: range(0, 100000).fill(1) }), want: () => 100000, breaks: 'Taking huts out of the queue from the front by copying the rest. Here 100,000 huts go in and out.', catches: ['every-last-day'] },
-    { name: 'The longest trail of all', make: () => ({ stretches: range(0, 100000).fill(1000000) }), want: () => 100000, breaks: 'Sums in 32 bits, even without a sign. The trail is 100 billion long.', catches: ['every-last-day'] },
+    { name: 'Largest size, by chance', make: 'random', size: 200000, breaks: 'A table for each pair of huts. It would have 20 billion entries.', catches: ['every-last-day'], near: ['go-back: python'] },
+    { name: 'Largest size, one long stretch first', make: 'worst', size: 200000, want: () => 1, breaks: 'Going back hut by hut. None of the 199,999 short stretches ever opens a new day, so the way back always leads to the beginning.', catches: ['every-last-day', 'go-back'] },
+    { name: 'Largest size, all ones', make: () => ({ stretches: range(0, 200000).fill(1) }), want: () => 200000, breaks: 'Taking huts out of the queue from the front by copying the rest. Here 200,000 huts go in and out.', catches: ['every-last-day'] },
+    { name: 'The longest trail of all', make: () => ({ stretches: range(0, 200000).fill(1000000) }), want: () => 200000, breaks: 'Sums in 32 bits, even without a sign. The trail is 200 billion long.', catches: ['every-last-day'] },
   ],
   random: (r, n = r.int(1, 8)) => ({ stretches: r.ints(n, 1, n > 8 ? 1000000 : r.pick([3, 6, 9])) }),
   worst: (n) => ({ stretches: [Math.min(1000000, 10 * n), ...range(1, n).fill(1)] }),

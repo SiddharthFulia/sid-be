@@ -14,7 +14,7 @@ function signposted(r, m, lost = 0) {
   while (roads.length < m) { const a = r.int(0, n - 1), b = (a + r.int(1, n - 1)) % n; if ((signs[a] < 0) === (signs[b] < 0)) roads.push([a, b, r.chance(0.1) ? 10000 : Math.min(10000, Math.max(1, Math.abs(signs[a] - signs[b]) + r.int(0, 300)))]) }
   return { signs, roads: r.shuffle(roads).map(([a, b, length]) => (r.chance(0.5) ? [a, b, length] : [b, a, length])) }
 }
-const inARow = (n, m, length) => ({ signs: range(0, n).map((v) => v * length), roads: [...range(1, n).map((v) => [n - v - 1, n - v, length]), ...range(0, m - n + 1).map((i) => [i % (n - 1), (i % (n - 1)) + 1, length])] })
+const inARow = (n, m, length) => ({ signs: range(0, n).map((v) => v * length), roads: [...range(1, n).map((v) => [n - v - 1, n - v, length]), ...range(0, m - n + 1).map((i) => [i % (n - 1), (i % (n - 1)) + 1, length]).reverse()] })
 export default {
   level: 'easy',
   sections: ['graph-search', 'advanced-graphs'],

@@ -4,8 +4,8 @@ export default {
   call: {
     name: 'samePieces',
     takes: {
-      text: { type: 'string', label: 'Text', least: 1, upTo: 100000, most: 9, letters: 'a-z', lettersSay: 'only small letters from a to z' },
-      questions: { type: 'int[][]', label: 'Questions', min: 0, max: 100000, least: 0, upTo: 20000, most: 5 },
+      text: { type: 'string', label: 'Text', least: 1, upTo: 200000, most: 9, letters: 'a-z', lettersSay: 'only small letters from a to z' },
+      questions: { type: 'int[][]', label: 'Questions', min: 0, max: 200000, least: 0, upTo: 100000, most: 5 },
     },
     gives: 'bool[]',
     valid({ text, questions }) {
@@ -29,17 +29,17 @@ export default {
     { name: 'All letters equal', in: { text: 'aaaaaaaa', questions: [[0, 1, 7], [0, 5, 3], [2, 3, 1]] }, breaks: 'Code that subtracts the beginning without moving it up.', catches: ['Takes the third number for the place where the piece ends', 'Subtracts the beginning without moving it up'] },
     { name: 'The second piece stands in front', in: { text: 'papaya', questions: [[2, 0, 2], [3, 1, 3], [5, 1, 1]] }, breaks: 'Code that takes the third number for the place where the piece ends, or that subtracts the beginning without moving it up.', catches: ['Takes the third number for the place where the piece ends', 'Subtracts the beginning without moving it up'] },
     { name: 'A difference in the middle', in: { text: 'abcdefgabcxefg', questions: [[0, 7, 7], [0, 7, 3], [4, 11, 3]] }, breaks: 'Code that takes the third number for the place where the piece ends, or that subtracts the beginning without moving it up.', catches: ['Takes the third number for the place where the piece ends', 'Subtracts the beginning without moving it up'] },
-    { name: 'Random, size 100,000', size: 100000, make: 'random', breaks: 'Code that compares only which letters occur, not their order.', catches: ['Compares only which letters occur, not their order', 'Takes the third number for the place where the piece ends', 'Subtracts the beginning without moving it up', 'Covers only the front of a piece with a known length'], near: ['letter-by-letter: python'] },
-    { name: 'Hardest, size 100,000', size: 100000, make: 'worst', breaks: 'Work that grows too fast, on the input that makes the most of it. “Compare letter by letter” runs out of time here.', catches: ['letter-by-letter', 'Takes the third number for the place where the piece ends', 'Subtracts the beginning without moving it up', 'Covers only the front of a piece with a known length'] },
+    { name: 'Random, size 200,000', size: 200000, make: 'random', breaks: 'Code that compares only which letters occur, not their order.', catches: ['Compares only which letters occur, not their order', 'Takes the third number for the place where the piece ends', 'Subtracts the beginning without moving it up', 'Covers only the front of a piece with a known length'], near: ['letter-by-letter: js, python, java'] },
+    { name: 'Hardest, size 200,000', size: 200000, make: 'worst', breaks: 'Work that grows too fast, on the input that makes the most of it. “Compare letter by letter” runs out of time here.', catches: ['letter-by-letter', 'Takes the third number for the place where the piece ends', 'Subtracts the beginning without moving it up', 'Covers only the front of a piece with a known length'] },
   ],
   random(r, n = r.int(2, 9)) {
     const big = n > 9, period = r.int(1, big ? 40 : 4), piece = r.word(period, 'abc')
     const letters = [...piece.repeat(Math.ceil(n / period))].slice(0, n)
     for (let k = 0; k < (big ? n / 5000 + 3 : 1); k++) letters[r.int(0, n - 1)] = r.pick(['a', 'b', 'z'])
     const one = () => { const a = r.int(0, n - 1), b = r.chance(0.7) ? (a + period * r.int(1, 3)) % n : r.int(0, n - 1); return [a, b, r.int(1, n - Math.max(a, b))] }
-    return { text: letters.join(''), questions: r.list(big ? Math.floor(n / 5) : r.int(1, 4), one) }
+    return { text: letters.join(''), questions: r.list(big ? Math.floor(n / 2) : r.int(1, 4), one) }
   },
-  worst: (n) => ({ text: `${'a'.repeat(n - 1)}b`, questions: Array.from({ length: Math.floor(n / 5) }, (_, i) => [i % (n >> 2), (n >> 1) - (i % 2), n - (n >> 1)]) }),
+  worst: (n) => ({ text: `${'a'.repeat(n - 1)}b`, questions: Array.from({ length: Math.floor(n / 2) }, (_, i) => [i % (n >> 2), (n >> 1) - (i % 2), n - (n >> 1)]) }),
   approaches: [{ code: { js: `
 const PRIME = 1000000007, BASE = 31;
 // A product of two remainders has up to 60 bits. Two parts keep it exact.
