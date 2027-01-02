@@ -218,6 +218,9 @@ test('the names in the home folder need the second key, and no job carries them'
   const no = await ended({ kind: 'trash', ids: [thing.key], ...on(list) });
   assert.deepEqual([no.end, no.code, no.used, no.say], ['failed', 'REFUSED', true, 'It was used after this page has shown it, so it stays. Look at it again, then you can press again.']);
   assert.deepEqual((await call('/jobs')).data.jobs.filter((j) => 'used' in j).map((j) => [j.kind, j.code, j.used]), [['trash', 'REFUSED', true]]);      // the list of the last jobs says it too
+  // A use in the same second as the look counts as later. A timer may end a millisecond before its time, so the clock itself is asked.
+  const clock = () => Math.floor(Date.now() / 1000);
+  for (const used = clock(); clock() === used;) await new Promise((r) => { setTimeout(r, 20); });      // eslint-disable-line no-await-in-loop
   assert.equal((await ended({ kind: 'trash', ids: [thing.key], ...on(await look()) })).end, 'done');
   const [lying] = (await look()).trash;
   assert.deepEqual([lying.name, b.there(`${b.home}/old things`)], ['old things', false]);
