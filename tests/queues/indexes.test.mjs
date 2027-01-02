@@ -8,7 +8,7 @@ import { Database, person, sleep, stand, vault } from './stand.mjs';
 
 const TABLES = 'messages|message_lines|order_keys|swarm_runs|editor_renders|editor_jobs|toolbox_jobs|ml_runs|enhanced_images|mesh_jobs|audio_jobs|lipsync_jobs|room_jobs|yt_jobs|sessions|jobs';
 test('no sentence goes through a whole table, with 30,000 messages and as many of the others', async () => {
-  const s = await stand('indexes', { consumer: false, env: { CHECK_SQL: '1' } });
+  const s = await stand('indexes', { consumer: false, env: { CHECK_SQL: '1', QUEUE_LOOK_MS: '1000' } });
   try {
     const now = Date.now(), many = (sql, n, row) => { const one = s.db.prepare(sql); s.db.transaction(() => { for (let i = 0; i < n; i++) one.run(...row(i)); })(); };
     s.db.pragma('foreign_keys = OFF');
@@ -23,7 +23,10 @@ test('no sentence goes through a whole table, with 30,000 messages and as many o
     await owner('/lines'); for (const queue of ['mesh', 'agents']) await s.call('GET', `/api/orders/${queue}/${queue === 'mesh' ? id : 'run_5'}/log`, undefined, vault());
     const a = (await s.pc('POST', '/claim', { queue: 'mesh', jobId: id, worker: 'w' })).data; await s.pc('POST', '/mesh-progress', { jobId: id, attempt: a.attempt, message: 'on' }); await s.pc('POST', '/mesh-complete', { jobId: id, attempt: a.attempt, glbUrl: 'https://x.test/a.glb' });
     for (const queue of ['mesh', 'agents']) assert.equal((await s.call('POST', `/api/admin/queues/lines/${queue}/empty`, {}, vault())).code, 200);
+    const lostOne = (await s.call('POST', '/api/mesh/generate', { prompt: 'a boat', model: 'shap-e' }, { 'x-client-key': person(2), 'x-real-ip': '203.0.113.10' })).data.jobId; await s.until('its message', () => s.broker.depth('mesh_queue') > 0); await s.pc('POST', '/claim', { queue: 'mesh', jobId: lostOne, worker: 'w' }); s.broker.empty();
+    for (let i = 0, after = 0; i < 3; i++) after = (await s.pc('POST', '/register', { workerId: 'PC', role: 'local', worker: 'w', holds: [], after })).data.now;
     await sleep(17_000);                                    // one round of the look
+    assert.equal(s.db.prepare('SELECT state FROM messages WHERE key = ?').pluck().get(lostOne), 'queued', 'its program does not have it any more');
     const said = fs.readFileSync(path.join(s.home, 'sql.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((q) => /^\s*(SELECT|UPDATE|DELETE|WITH)/i.test(q) && !/sqlite_master/.test(q));
     assert.ok(said.length > 40, `${said.length} sentences`);
     const db = new Database(path.join(s.home, 'data/sid.db'), { readonly: true }), slow = [];

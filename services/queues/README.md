@@ -20,7 +20,7 @@ One row in `messages` for each job, known by its line and the number of the job 
 broker delivers it, it is the same row.
 
     queued -> processing -> finished | failed | stopped
-    processing -> queued       given back, or nothing was heard for too long
+    processing -> queued       given back, nobody has it any more, or nothing was heard for too long
     failed | stopped -> queued only by the owner's "again", or when it is ordered once more
 
 The row of the message and the job's own row (`enhanced_images`, `jobs`, ...) change in one transaction. The pages read the
@@ -78,6 +78,22 @@ answer was lost, or the worker ended in the middle. The server believes this wor
 shares its name with another program, makes that video twice, and one result counts. After two times it costs an attempt, so that one which ends the worker each time
 doesn't stand before the others for hours. Others the worker had fetched with it lose nothing and come first then. Without `has` nothing is given twice.
 
+**A program that is gone.** `POST /gpu-worker/register` is the sign of life, every 10 to 25 seconds. With `{ worker, holds:
+[{ queue, jobId }], after }` in it the program says what it still answers for: at work, waiting for the card, fetched ahead,
+finished and not sent yet. `after` is `now` from the last answer it has read. An order at work goes back into the line under
+the next attempt
+
+- when two lists in a row don't name it, the first written after its last claim and the second after the answer to the first.
+  Its program ended and came back. Without an attempt left it has failed;
+- when its program is silent for five minutes while somebody else is heard, and it gave such signs before. Without an attempt
+  left it stays as it is until its time is over (`holdMs`, six hours).
+
+Nothing happens while more messages lie ready at the broker than orders wait that were sent: then the message is there and
+comes back by itself, and the program goes on with the same attempt. Nothing happens either while nobody at all is heard, the
+PC is off or the way here is cut. The result of the old attempt counts until somebody has begun anew. A program without
+`worker` in its sign keeps the six hours. The rules are in `programs.js`, in the memory of the API: after its start it counts
+anew. What they can't see: a program that leaves out something it is working on makes that work twice, and one result counts.
+
 ## The consumer
 
 `consumers/consumer.js` has one line to the broker at a time. Whatever breaks, the whole line is closed and the next one
@@ -125,6 +141,7 @@ ended on a day is counted beside them. They stand `apart`: without `queue` the l
 | `ORDERS_AGAIN_MS` | 15000. So long a message may be on its way before it is sent once more |
 | `ORDER_WAIT_MS` | 20000. So long a repeat waits for the first |
 | `QUEUE_LOST_MS`, `QUEUE_LOOK_MS` | 120000 and 60000. After that a queue that is empty while messages wait is filled again |
+| `QUEUE_SILENT_MS` | 300000. So long a program of the PC may be silent before its orders go back into the line |
 | `SWARM_CONCURRENCY`, `QUEUE_PLACES_KEEPALIVE`, `FILMS_AT_ONCE` | 3, 2 and 2, see "Several at a time" |
 | `FILMS_QUIET_MS` | 300000. So long ffmpeg may come no further before it is ended |
 
