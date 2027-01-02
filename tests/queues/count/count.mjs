@@ -25,10 +25,10 @@ await sleep(3000); times.before.length = 0; await sleep(12_000 * FAST); phase = 
 
 // ── Orders, as a page sends them: a key for each, and the same again until somebody has answered ──
 const orders = []; let n = 0;
-async function order(kind) {
+async function order(kind, text) {
   const i = n++, who = i % 60, key = randomBytes(24).toString('base64url'), o = { kind, key, ids: new Set(), codes: [], who }; orders.push(o);
   const head = { 'x-real-ip': `203.0.${100 + Math.floor(who / 250)}.${(who % 250) + 1}`, 'idempotency-key': key, [kind === 'agents' ? 'x-workspace-key' : 'x-client-key']: person(who) };
-  const [url, body] = { mesh: ['/api/mesh/generate', { prompt: `boat ${i}`, model: 'shap-e' }], audio: ['/api/audio', { kind: 'music', prompt: `song ${i}`, duration: 5 }], image: ['/api/image-enhance', { type: 't2i', workflow: 'sdxl-t2i', engine: 'atelier', prompt: `picture ${i}` }], agents: ['/api/swarm/messages', { text: `hello ${i}` }] }[kind];
+  const [url, body] = { mesh: ['/api/mesh/generate', { prompt: `boat ${i}`, model: 'shap-e' }], audio: ['/api/audio', { kind: 'music', prompt: `song ${i}`, duration: 5 }], image: ['/api/image-enhance', { type: 't2i', workflow: 'sdxl-t2i', engine: 'atelier', prompt: `picture ${i}` }], agents: ['/api/swarm/messages', { text: text ?? `hello ${i}` }] }[kind];
   const once = async () => {
     for (let tries = 0; tries < 60; tries++) {
       try { const r = await s.call('POST', url, body, head); o.codes.push(r.code); if (r.code < 300) { o.ids.add(r.data.jobId ?? r.data.imageId ?? r.data.run?.runId); return; } if (r.code === 409 && /ORDER_BUSY/.test(r.text)) { await sleep(r.json.retryAfterMs ?? 1000); continue; } if (r.code < 500) { o.refused = `${r.code} ${r.text.slice(0, 160)}`; return; } } catch { o.codes.push(0); }
@@ -60,7 +60,7 @@ async function inTheMiddle(name, lanes, queue) {
 const died = [];      // orders that were at work with somebody who ended
 let gone = [];        // what the database calls queued and sent, and the broker has lost
 const moments = [
-  ['the consumer ends by force while it answers', async () => { await busy(answering); await s.kill(s.consumer); await sleep(1500); await s.startConsumer(); }],
+  ['the consumer ends by force while it answers', async () => { jobs.push(order('agents', 'slow please'), order('agents', 'slow please')); await busy(answering); await s.kill(s.consumer); await sleep(1500); await s.startConsumer(); }],
   ['the broker is away for 12 s, with orders coming in', async () => { await broker.stop(); await sleep(12_000 * FAST); await broker.start(); }],
   ['the API ends by force with orders on their way', async () => { const many = Array.from({ length: 6 }, (_, i) => order(['mesh', 'audio', 'agents'][i % 3])); jobs.push(...many); await sleep(4); await s.kill(s.api); await sleep(1000); await s.startApi(); }],
   ['the PC ends by force while it works', async () => { died.push(...await inTheMiddle('pc.pictures', 'mesh,image', 'image')); await sleep(1500); pc('pc.pictures', 'mesh,image'); }],
