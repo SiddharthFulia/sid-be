@@ -13,6 +13,9 @@ const write = (o) => fs.appendFileSync(book, `${JSON.stringify({ at: Date.now(),
 const box = `${book}.${worker}.box`;                 // results the server has not taken yet
 const held = () => { try { return JSON.parse(fs.readFileSync(box, 'utf8')); } catch { return {}; } };
 const keep = (all) => fs.writeFileSync(box, JSON.stringify(all));
+// Its sign of life: who it is, every order it still answers for, and the last answer it has read.
+const hands = new Map(); let after = 0;       // id -> the queue it came from
+(async () => { for (;;) { try { const r = await fetch(`${base}/api/gpu-worker/register`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${PC_TOKEN}` }, body: JSON.stringify({ role: 'local', workerId: 'the PC', worker, holds: [...new Map([...Object.entries(held()).map(([id, x]) => [id, x.queue]), ...hands])].map(([jobId, queue]) => ({ queue, jobId })), after }), signal: AbortSignal.timeout(15_000) }); after = (await r.json()).data?.now ?? after; } catch { /* the server is away */ } await sleep(1000); } })();
 /** Asks until somebody answers, as long as it takes. */
 async function ask(url, body) {
   for (;;) {
@@ -23,7 +26,7 @@ async function ask(url, body) {
     await sleep(500);
   }
 }
-async function send(id, { url, body }) { const r = await ask(url, body); write({ what: 'result', id, attempt: body.attempt, taken: r.data?.taken ?? null, status: r.status }); const all = held(); delete all[id]; keep(all); }
+async function send(id, { url, body }) { const r = await ask(url, body); write({ what: 'result', id, attempt: body.attempt, taken: r.data?.taken ?? null, status: r.status }); const all = held(); delete all[id]; keep(all); hands.delete(id); }
 for (const [id, item] of Object.entries(held())) await send(id, item);
 
 let channel = null;
@@ -41,14 +44,15 @@ for (;;) {
     if (!m) continue;
     any = true;
     const { jobId, imageId } = JSON.parse(m.content), id = jobId ?? imageId, ok = () => { try { ch.ack(m); } catch { /* it comes again */ } };
+    hands.set(id, queue);          // before it asks, so that no list lacks an order whose claim is on its way
     const c = await ask('/claim', { queue, jobId: id, worker });
-    if (c.status !== 200 || c.data.claim === 'drop') { write({ what: 'dropped', id, why: c.data?.why ?? c.code ?? c.status }); ok(); continue; }
+    if (c.status !== 200 || c.data.claim === 'drop') { write({ what: 'dropped', id, why: c.data?.why ?? c.code ?? c.status }); hands.delete(id); ok(); continue; }
     const { attempt } = c.data; write({ what: 'begun', id, attempt, claim: c.data.claim });
     const key = lane === 'image' ? 'imageId' : 'jobId';
     await ask(`/${name}-progress`, { [key]: id, message: 'at work', logLine: 'at work', attempt });
     await sleep(40 + Math.random() * 160);
     write({ what: 'worked', id, attempt });
-    const item = { url: `/${name}-complete`, body: { [key]: id, attempt, ...(lane === 'mesh' ? { glbUrl: `https://x.test/${attempt}-${worker}.glb` } : { outputUrl: `https://x.test/${attempt}-${worker}` }) } };
+    const item = { queue, url: `/${name}-complete`, body: { [key]: id, attempt, ...(lane === 'mesh' ? { glbUrl: `https://x.test/${attempt}-${worker}.glb` } : { outputUrl: `https://x.test/${attempt}-${worker}` }) } };
     keep({ ...held(), [id]: item }); await send(id, item); ok();
   }
   if (!any) await sleep(150);
