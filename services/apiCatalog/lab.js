@@ -34,7 +34,7 @@ const maps = [
 export default [
   ...simulations, ...reactor, ...maps,
   { at: 'POST /api/pathfinding/recommend', kind: 'pathfinding/assist', page: ROUTES, service: GROQ, limit: ASSIST, keep: 6 * 3600, query: ['model'], body: ['city!=Mumbai', 'query!=a quiet cafe'], what: 'Proposes three to five places in a city for a wish in plain words.' },
-  { at: 'POST /api/code/run', kind: 'code/run', page: '/algorithms/:slug', service: 'Piston, a public sandbox for programs at emkc.org', keep: LIMITS.cacheMs / 1000, body: ['language!=python', 'code!=print(1)', 'stdin', 'own:json'],
-    limit: `${LIMITS.perMinute} a minute and ${LIMITS.perDay} a day for one address, ${LIMITS.sitePerMinute} a minute for everybody; ${LIMITS.sourceBytes / 1024} KB of code`, what: 'Runs the code of a lesson and gives back what it prints.' },
+  { at: 'POST /api/code/run', kind: 'code/run', page: '/algorithms/:slug', service: 'Our own judge. While that is not set up: Piston, a public sandbox for programs at emkc.org', keep: LIMITS.cacheMs / 1000, body: ['language!=python', 'code!=print(1)', 'stdin', 'own:json'],
+    limit: `${LIMITS.sourceBytes / 1024} KB of code. On our own judge its limits count, in the sandbox ${LIMITS.perMinute} a minute and ${LIMITS.perDay} a day for one address and ${LIMITS.sitePerMinute} a minute for everybody`, what: 'Runs the code of a lesson and gives back what it prints.' },
   { at: 'POST /api/lab/copies', kind: 'lab/count', page: '/lab', limit: '60 in ten minutes for one visitor', body: ['demo!=marquee', 'kit!=vue'], what: 'Counts which code of the Lab gets copied, for the owner. Nothing about the visitor is kept.' },
 ].map(entry('lab'));

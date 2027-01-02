@@ -1,5 +1,6 @@
-// The Run button of the lessons. Programs go to a public sandbox, never to this
-// server: services/codeRun. The contract is at the top of routes/codeRun/index.js.
+// The Run button of the lessons. Programs run on our own judge, in its closed room, and in a
+// public sandbox while that isn't set up: services/codeRun. The contract is at the top of
+// routes/codeRun/index.js.
 
 import { success } from '../../helpers/res_helper.js';
 import { jsonBody } from '../../helpers/jsonBody.js';
@@ -52,12 +53,14 @@ export const postCodeRun = async (req, res) => {
   const wrong = wrongWith({ language, code, stdin: stdin ?? '', own });
   if (wrong) return refuse(res, ...wrong);
 
-  const started = Date.now();
+  const started = Date.now(), gone = new AbortController(), ip = ipHash(req);
+  res.once('close', () => gone.abort());
   try {
-    const answer = await runProgram({ language, code, stdin: stdin ?? '', own: own && { file: own.file, offset: own.offset ?? 0, lines: own.lines }, who: ipHash(req) });
+    const answer = await runProgram({ language, code, stdin: stdin ?? '', own: own && { file: own.file, offset: own.offset ?? 0, lines: own.lines }, who: { owner: `i:${ip}`, ip }, signal: gone.signal });
     logger.info(`CODE RUN | ${language} | ${answer.cached ? 'cache-hit' : `exit=${answer.exit_code ?? 'x'} | ${answer.runtime_ms}ms`}`);
     return success(res, answer);
   } catch (err) {
+    if (gone.signal.aborted) return undefined;
     if (!(err instanceof RunError)) logger.error('Code run failed', err?.message);
     const { status, code: why, message, retryAfterMs } = err instanceof RunError ? err : new RunError(502, 'SANDBOX_BROKEN', 'The code could not be run just now. Try again in a minute.');
     // The lessons read the words from `message`; `data` keeps the shape of a result.
