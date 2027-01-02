@@ -193,7 +193,7 @@ export async function press({ order, rooms, maker, tell, signal, gate = async ()
       const over = lookAfter(p), d = await ended(p).finally(over), slept = over(), fine = d.end === 'exit' && !d.code, slow = d.cpuMs > time;
       const { status, ms, ...fault } = fine ? { status: slow ? 'slow' : 'unknown', ms: d.cpuMs, ...(slow && { fault: 'slow' }) } : slept ? didNothing(time) : late ? { ...WHOLE, ms: d.cpuMs } : fateOf(d, time, order);
       const test = budget.take({
-        ...about, status, ms: round(ms), memory: d.memory ?? null, limit: time, output: Buffer.concat(parts).subarray(0, PRESS.printBytes).toString('utf8'), ...(d.stderr && { stderr: ends(said(d.stderr), PRESS.result.error) }),
+        ...about, status, ms: round(ms), memory: d.memory ?? null, limit: time, output: Buffer.concat(parts).subarray(0, PRESS.printBytes).toString('utf8'), ...(d.stderr && { stderr: ends(said(d.stderr), PRESS.result.error, d.stderrCut) }),
         ...(fault.fault && { fault: Object.fromEntries(Object.entries(fault).filter(([, v]) => v != null)) }),
       });
       tests.push(test);

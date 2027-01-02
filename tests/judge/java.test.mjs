@@ -65,3 +65,9 @@ test('a long message keeps its beginning and its end', () => {
     assert.ok(Buffer.byteLength(JSON.stringify(is)) <= 2048 && is.isWellFormed() && !is.includes('\0'));
   }
 });
+test('a long message is cut between two lines', () => {
+  const trace = `Exception in thread "main" java.lang.StackOverflowError\n${'\tat Main.f(Main.java:2)\n'.repeat(900)}`, lines = (text) => [...new Set(text.split('\n'))];
+  assert.deepEqual(lines(ends(trace, 2048)), ['Exception in thread "main" java.lang.StackOverflowError', '\tat Main.f(Main.java:2)', '…', '']);
+  assert.deepEqual(lines(ends(trace.slice(0, -18), 2048, true)), ['Exception in thread "main" java.lang.StackOverflowError', '\tat Main.f(Main.java:2)', '…'], 'the program wrote more than was kept');
+  assert.equal(ends('one line that was cut', 2048, true), 'one line that was cut');
+});

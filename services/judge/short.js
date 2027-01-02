@@ -18,10 +18,18 @@ export function short(text, most) {
   return cut || s.length < clean.length ? `${s.replace(/[\uD800-\uDBFF]$/, '')}\n…` : clean;
 }
 
-/** The same for what stopped a program: its beginning and its end, because some languages say first what it was and others last. */
-export function ends(text, most) {
-  let s = short(text, Infinity);
-  for (let n = most; size(s) > most; n = Math.floor(n * 0.9)) s = short(`${text.slice(0, Math.floor(n * 0.4))}\n…\n${text.slice(-Math.floor(n * 0.5))}`, Infinity);
+// Without the line that was cut in two, unless that is most of it.
+const toLine = (piece) => { const at = piece.lastIndexOf('\n'); return at > piece.length / 2 ? piece.slice(0, at) : piece; };
+const fromLine = (piece) => { const at = piece.indexOf('\n'); return at >= 0 && at < piece.length / 2 ? piece.slice(at + 1) : piece; };
+
+/**
+ * The same for what stopped a program: its beginning and its end, because some languages say first what it was and others last.
+ * cut: the program wrote more than this, and the end of it is missing.
+ */
+export function ends(text, most, cut = false) {
+  const all = cut ? toLine(text) : text;
+  let s = short(all, Infinity);
+  for (let n = most; size(s) > most; n = Math.floor(n * 0.9)) s = short(`${toLine(all.slice(0, Math.floor(n * 0.4)))}\n…\n${fromLine(all.slice(-Math.floor(n * 0.5)))}`, Infinity);
   return s;
 }
 
