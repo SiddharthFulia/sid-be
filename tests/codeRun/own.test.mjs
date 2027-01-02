@@ -81,8 +81,10 @@ test('a mistake far behind a long message is still told', async () => {
 });
 
 test('a language that our judge does not have goes the old way', async () => {
-  const no = await run({ language: 'go', code: 'package main\nfunc main() {}' });
-  assert.deepEqual([no.http, no.code], [502, 'SANDBOX_OFFLINE']);
+  // Go is nothing this judge knows, and C++ is not installed.
+  for (const no of [await run({ language: 'go', code: 'package main\nfunc main() {}' }), await run({ language: 'cpp', code: 'int main() {}' })]) {
+    assert.deepEqual([no.http, no.code, /^The sandbox that runs the code cannot be reached/.test(no.message)], [502, 'SANDBOX_OFFLINE', true]);
+  }
   assert.match((await ask({ language: 'bash', code: 'echo hi' })).text, /sandbox.* cannot be reached/);
 });
 
@@ -148,11 +150,13 @@ test('the judge goes away in the middle: one sentence in time, then the old way,
   const from = Date.now(), cut = run({ code: busy(2900) });
   await stack.until('it runs', () => active("status = 'running' AND kind = 'program'").length === 1);
   await kill(stack.judge);
-  const r = await cut;
+  // Somebody who presses right before that is noticed still has the time for the other way.
+  const [{ beatAt }] = stack.ask('SELECT beatAt FROM judge');
+  await sleep(beatAt + 6 * 1500 - 1000 - Date.now());
+  const soon = run({ code: print() }), r = await cut;
   assert.deepEqual([r.http, r.code, r.message], [502, 'SANDBOX_OFFLINE', 'The server that runs code is not there right now. Please try again in a moment.']);
   assert.ok(Date.now() - from < 25_000);
-  const now = await run({ code: print() });
-  assert.match(now.message, /^The sandbox that runs the code cannot be reached/);
+  for (const no of [await soon, await run({ code: print() })]) assert.match(no.message, /^The sandbox that runs the code cannot be reached/);
   await stack.startJudge();
   await stack.until('what was cut off is not begun again', () => active().length === 0, 2000);
   assert.equal((await run({ code: print() })).http, 200);

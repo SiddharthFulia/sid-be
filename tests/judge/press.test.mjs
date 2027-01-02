@@ -181,6 +181,7 @@ test('code that does not compile', async () => {
     const { result, events } = await go(order);
     assert.equal(result.verdict, 'compile');
     assert.match(result.error, /SyntaxError|expected ':'/);
+    assert.equal('why' in result, false, 'the compiler came to its end by itself');
     assert.ok(!/sid-judge-room/.test(result.error) && result.total > 15 && result.tests.length === 0);
     assert.deepEqual(events.map((e) => e.type), ['compiling']);
   }
