@@ -6,6 +6,7 @@ import { execFile } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { apart } from '../../helpers/apart.js';
 
 // The made-up server of the tests, by the same rule as in the script: on the real one the folder three
 // levels above the app is `/`, which has no such file.
@@ -21,7 +22,7 @@ function surroundings() {
 }
 
 /** What the script says, as JSON. `codes`: the ends that are an answer and not a fault. `before`: a command that starts it. */
-export const ask = (args, { codes = [0], timeout = 60_000, before = [] } = {}) => new Promise((done, fail) => {
+export const ask = (args, { codes = [0], timeout = 60_000, before = [] } = {}) => apart().then(() => new Promise((done, fail) => {
   const test = isTest(), bash = test ? process.env.CARE_BASH || 'bash' : '/bin/bash';
   const [first, ...more] = [...before, bash, 'scripts/care.sh', ...args];
   execFile(first, more, { env: surroundings(), timeout: test ? timeout * 4 : timeout, maxBuffer: 4 * 1024 * 1024, windowsHide: true, encoding: 'utf8' }, (err, out, words) => {
@@ -29,4 +30,4 @@ export const ask = (args, { codes = [0], timeout = 60_000, before = [] } = {}) =
     if (!codes.includes(code)) { fail(new Error(`care.sh ${args[0]} ended with ${code ?? err?.signal}: ${String(words).trim().slice(0, 200)}`)); return; }
     try { done(JSON.parse(out)); } catch { fail(new Error(`care.sh ${args[0]} said no JSON`)); }
   }).stdin?.end();
-});
+}));

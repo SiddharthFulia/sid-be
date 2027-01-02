@@ -2,8 +2,10 @@
 // Null when ffprobe can't tell.
 
 import { spawn } from 'child_process';
+import { apart } from '../../helpers/apart.js';
 
-export function probeClip(file) {
+export async function probeClip(file) {
+  await apart();                                         // a film is made of up to twenty clips
   return new Promise((resolve) => {
     const proc = spawn('ffprobe', ['-v', 'error', '-show_streams', '-of', 'json', file], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
     let out = '';
