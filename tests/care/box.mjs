@@ -61,6 +61,7 @@ export function box({ sudo = true, flock = true } = {}) {
   put(`${app}/package.json`, '{ "name": "sid-be", "type": "module" }');
   put(`${app}/ecosystem.config.cjs`, 'module.exports = { apps: [{ name: "sid-be" }, { name: "sid-be-consumer" }, { name: "sid-be-editor" }] };\n');
   put(`${app}/scripts/care.sh`, fs.readFileSync(SCRIPT, 'utf8').replaceAll('\r', ''), { mode: 0o755 });
+  put(`${app}/scripts/care-unused.sh`, fs.readFileSync(SCRIPT.replace(/care\.sh$/, 'care-unused.sh'), 'utf8').replaceAll('\r', ''), { mode: 0o755 });
   put(`${app}/data/sid.db`, 'the database');
   folder('/var/log'); folder('/var/cache'); folder('/var/lib'); folder('/usr/local/bin'); folder('/proc'); folder('/etc/systemd/system');
   if (sudo) tool('sudo', `[[ -e "${R}/no-sudo" ]] && { echo "sudo: a password is required" >&2; exit 1; }\n[[ $1 == -n ]] && shift\nexec "$@"`);

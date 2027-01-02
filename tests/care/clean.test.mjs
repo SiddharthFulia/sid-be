@@ -36,7 +36,8 @@ test('all of it is cleaned, and nothing but that is gone', async () => {
   b.link('/var/log/link.gz', `${b.app}/data/sid.db`);
   const before = b.all();
   const all = b.state().items;
-  assert.deepEqual(all.filter((i) => !i.can).map((i) => i.id), ['journal']);
+  // the last five take long to look at: `state` leaves them to `advice`
+  assert.deepEqual(all.filter((i) => !i.can).map((i) => i.id), ['journal', ...ids.slice(9)]);
   const job = await b.job('clean', ...ids.filter((i) => i !== 'journal'));
   assert.deepEqual([job.end, job.code], ['done', null], JSON.stringify(job.lines));
   const after = new Set(b.all());
@@ -50,7 +51,7 @@ test('all of it is cleaned, and nothing but that is gone', async () => {
   assert.deepEqual([...after].filter((l) => !before.includes(l)).map((l) => l.replace(/^\S+ \S+ /, '')).sort(), ['etc/group', 'etc/passwd', 'home/ubuntu/.pm2/logs/face-service-out.log', 'home/ubuntu/.pm2/logs/long-gone-out.log', 'home/ubuntu/.pm2/logs/sid-be-error.log', 'home/ubuntu/.pm2/logs/sid-be-out.log']);
 
   // the log: one line for each, no name and no path of a file, and the sum
-  assert.deepEqual(job.lines.map((l) => l.step).filter((s, i, a) => s && a.indexOf(s) === i), ['start', ...ids.filter((i) => !['journal', 'site-logs'].includes(i)), 'site-logs']);
+  assert.deepEqual(job.lines.map((l) => l.step).filter((s, i, a) => s && a.indexOf(s) === i), ['start', ...ids.filter((i) => !['journal', 'apt-cache', 'site-logs'].includes(i)), 'apt-cache', 'site-logs']);
   assert.ok(!/mp4|\/home|\/var|sid\.db/.test(fs.readFileSync(b.file(job.id), 'utf8')));
   assert.equal(job.freedBytes, job.lines.reduce((n, l) => n + (l.bytes || 0), 0));
   assert.ok(job.freedBytes > 15 * MB);

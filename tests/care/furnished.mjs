@@ -62,7 +62,10 @@ export function furnish(options) {
   b.put('/proc/net/tcp', '  sl  local_address rem_address   st\n');
 
   const R = b.R;
-  b.tool('apt-get', `[[ $1 == clean ]] && rm -f "${R}"/var/cache/apt/archives/*.deb`);
+  // Without these three the machine the tests run on would be asked about its own packages and services.
+  b.tool('dpkg', 'exit 0');
+  b.tool('dpkg-query', 'exit 1');
+  b.tool('apt-get', `if [[ $1 == clean ]]; then rm -f "${R}"/var/cache/apt/archives/*.deb; fi`);
   b.tool('journalctl', `case $1 in --rotate) ;; --vacuum-size=200M) truncate -s 200000 "${R}/var/log/journal/abc/system.journal" ;; *) exit 1 ;; esac`);
   b.tool('snap', `case $1 in list) cat "${R}/snaps" ;; remove) rm -f "${R}/var/lib/snapd/snaps/$2_\${3#--revision=}.snap" ;; esac`);
   b.put('/snaps', LIST);
