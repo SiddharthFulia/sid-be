@@ -30,14 +30,15 @@ old "$H/.cache/huggingface/hub/models--org--forgotten-model"; chown -R ubuntu:ub
 echo '== Ollama: nobody has asked it for long'
 old /usr/share/ollama/.ollama/models "$H/.ollama"
 
+# Not one with a name like `sl`: that is a language too, and stands in the settings of Apache.
 echo '== Packages: one nobody needs, one that cron calls, and needrestart, which would restart services by itself'
 apt-get update -q >/dev/null 2>&1 || true
-if apt-get install -y -q needrestart sl cowsay >/dev/null 2>&1; then
+if apt-get install -y -q needrestart cmatrix cowsay >/dev/null 2>&1; then
   mkdir -p /etc/needrestart/conf.d; echo "\$nrconf{restart} = 'a';" > /etc/needrestart/conf.d/care-test.conf
   # What the machine itself no longer needs is looked at by itself later.
   apt-get -s autoremove | awk '$1 == "Remv" { print $2 }' > /root/of-the-machine
   xargs -r apt-mark manual < /root/of-the-machine >/dev/null
-  apt-mark auto sl cowsay >/dev/null
+  apt-mark auto cmatrix cowsay >/dev/null
   echo '7 7 1 1 * root cowsay hello' > /etc/cron.d/calls-cowsay
   for p in $(apt-get -s autoremove | awk '$1 == "Remv" { print $2 }'); do
     dpkg -L "$p" | while IFS= read -r f; do if [ -f "$f" ]; then touch -d "$AGO" "$f"; fi; done
