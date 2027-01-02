@@ -133,10 +133,13 @@ test('V7 a job from the version before has no row: it is claimed once all the sa
 const video = (n) => { s.db.prepare("INSERT INTO jobs (videoId, provider, originalProvider, status, prompt, model, attemptCount, createdAt) VALUES (?, 'local', 'local', 'queued', 'p', 'wan-2.2', 0, ?)").run(n, new Date().toISOString()); return n; };
 const next = (w) => s.pc('GET', `/next-job?role=local&workerId=${w}`).then((r) => r.data);
 const state = (id) => s.db.prepare('SELECT status FROM jobs WHERE videoId = ?').get(id)?.status;
-test('M1 videos: asked for and sent over the broker as well, each goes to one', async () => {
+for (const first of ['together', 'next-job first', 'the broker first']) test(`M1 videos: asked for and sent over the broker as well, each goes to one (${first})`, async () => {
   const ids = Array.from({ length: 6 }, (_, i) => video(`vid_${Date.now()}_${i}`));
-  const got = (await Promise.all([...Array.from({ length: 12 }, (_, i) => next(`n${i}`)), ...ids.map((id) => claim(id, 'over.the.broker', 'video_quality_queue').then((r) => r.claim === 'taken' && { jobId: id }))])).filter(Boolean).map((r) => r.jobId);
-  assert.equal(got.length, 6); assert.equal(new Set(got).size, 6);
+  // Each by its name. What a program without one has is taken over by the first that gives a name: that is the older version, and it has ended then.
+  const asks = (n) => Promise.all(Array.from({ length: n }, (_, i) => s.pc('GET', `/next-job?role=local&workerId=PC&worker=n${i}`).then((r) => r.data && [r.data.jobId, `n${i}`])));
+  const claims = (n) => Promise.all(ids.slice(0, n).map((id) => claim(id, 'over.the.broker', 'video_quality_queue').then((r) => r.claim === 'taken' && [id, 'over.the.broker'])));
+  const all = first === 'together' ? await Promise.all([asks(12), claims(6)]) : first === 'next-job first' ? [await asks(3), await claims(6)] : [await claims(3), await asks(12)];
+  const got = all.flat().filter(Boolean), who = `who got what: ${JSON.stringify(got)}`; assert.equal(got.length, 6, who); assert.equal(new Set(got.map(([id]) => id)).size, 6, who);
   for (const id of ids) await s.pc('POST', '/job-failed', { jobId: id, error: 'x', requeue: false, attempt: 1 });
 });
 test('V1 "failed" of a video twice: it goes back into the line once and has its second try', async () => {
