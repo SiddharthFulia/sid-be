@@ -179,9 +179,16 @@ pm2_says() {   # extended pattern, extended pattern for the name of a setting
   for i in "${OTHERS[@]}"; do
     at=()
     f=${i%%$'\036'*}; f=$R${f#"$R"}; d=${i#*$'\036'}; d=$R${d#"$R"}
-    if [[ -f $f ]]; then at+=("$f"); fi
-    # A folder that holds the home folder or the site holds too much to belong to it.
-    for d in "$d" "${f%/*}"; do if [[ -n ${d#"$R"} && $d != / && -d $d && "$HOME/" != "${d%/}"/* && "$APP/" != "${d%/}"/* ]]; then at+=("$d"); fi; done
+    # What runs a script of Python or Node is no text, and it isn't its own. By reading it its time of reading is lost, and
+    # with a whole folder like /usr/bin that of every program in there.
+    if [[ -f $f && ${f#"$R"} != @(/usr|)/@(bin|sbin)/@(python|node|nodejs|bash|sh|dash|perl|ruby|php|java)*([0-9.]) ]]; then at+=("$f"); fi
+    for d in "$d" "${f%/*}"; do
+      [[ -n ${d#"$R"} && -d $d ]] || continue
+      # What npm has installed for all lies in a wide place and is a folder of its own all the same.
+      if [[ $d == */node_modules/?* ]] || ! wide "$d"; then at+=("$d"); continue; fi
+      # The code of the site is asked by itself, and a folder that holds it, the home folder or programs says nothing.
+      if [[ ${d##*/} != @(bin|sbin) && $d/ != "$APP"/* && "$APP/" != "${d%/}"/* && "$HOME/" != "${d%/}"/* ]]; then DOUBT='Nothing was found that uses it, but the folder of another program of PM2 could not be looked through.'; fi
+    done
     if (( ${#at[@]} == 0 )); then continue; fi
     limit 20; rc=0
     timeout -k 5 "$LIMIT" grep -rqIiE --exclude-dir={node_modules,venv,.venv,env,site-packages,__pycache__,.git} --exclude='*.md' --exclude='*.log' --exclude='.env*' -e "$1" -- "${at[@]}" 2>/dev/null </dev/null || rc=$?
@@ -784,7 +791,8 @@ weigh_old_packages() {
   VERDICT=look SAY='Ubuntu itself no longer needs them, and nothing was found that uses them.'
   for i in "${PKGS[@]}"; do
     me 20 dpkg -L "$i" || continue
-    while IFS= read -r f; do if [[ $f != /usr/share/@(doc|man|info|locale|lintian|bug)/* && -f $R$f && ! -L $R$f ]]; then at+=("$R$f"); fi; done <<<"$OUT"
+    # Settings and units are read by the system and by this look as well, so that says nothing.
+    while IFS= read -r f; do if [[ $f != /usr/share/@(doc|man|info|locale|lintian|bug)/* && $f != @(/etc|/lib/systemd|/usr/lib/systemd)/* && -f $R$f && ! -L $R$f ]]; then at+=("$R$f"); fi; done <<<"$OUT"
   done
   if (( ${#at[@]} )); then
     for (( i = 0; i < ${#at[@]}; i += 1000 )); do

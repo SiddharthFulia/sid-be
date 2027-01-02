@@ -567,6 +567,34 @@ test('when it was last used can no longer be told: it stays, unless the page has
   assert.deepEqual([now.shown.ollama.verdict, now.shown.ollama.lastUsedAt], ['look', null]);
   assert.equal((await press(b, now, 'ollama')).end, 'done');
 });
+// The time of reading is how the advice knows a use, so a look may not open what it judges. Windows can't tell that: there it
+// counts what `grep` was asked to open. A program that a unit names is opened, which is known.
+test('a program of Python in the list of PM2 does not make /usr/bin its folder, and its own folder is still read', () => {
+  const b = filled(90), files = ['/usr/bin/python3', '/usr/bin/oldtool', '/usr/lib/aarch64-linux-gnu/libold.so.1', PLACES[0]];
+  bot(b, 'print(1)\n', { pm_exec_path: '/usr/bin/python3' });
+  for (const p of files) old(b, p, 90, '\x7fELF\0\x01 a program\n');
+  b.tool('grep', 'exec /usr/bin/grep "$@"');
+  const open = (c) => { const given = c.slice(c.lastIndexOf(' -- ') + 4).split(' '); return files.filter((f) => given.some((p) => p === b.R + f || (/^grep -\w*r/.test(c) && `${b.R}${f}`.startsWith(`${p}/`)))); };
+  for (const look of ['state', 'advice']) {
+    b.care([look]);
+    if (KEEPS) assert.deepEqual(files.map((p) => Math.round((Date.now() - fs.statSync(b.at(p)).atimeMs) / DAY)), files.map(() => 90), look);
+    assert.deepEqual([...new Set(b.calls().filter((c) => c.startsWith('grep ')).flatMap(open))], [], look);
+  }
+  assert.equal(of(b, 'ollama').advice.verdict, 'remove');
+  b.put(`${b.home}/bot/lib/ask.py`, "ask('http://127.0.0.1:11434/api/generate')\n");
+  const i = of(b, 'ollama');
+  assert.deepEqual([i.can, i.advice.verdict, i.advice.usedBy], [false, 'keep', ['another program of PM2']]);
+});
+test('packages: that somebody read or wrote their settings and units is no use of them', () => {
+  const b = pm2((s) => packages(s, { list: ['libold1', 'oldtool'] }));
+  b.tool('systemctl', "printf 'ActiveState=inactive\\nUnitFileState=disabled\\nWantedBy=\\nRequiredBy=\\nTriggeredBy=\\n'");
+  b.put('/dpkg/oldtool', '/.\n/usr\n/usr/bin/oldtool\n/lib/systemd/system/oldtool.service\n/usr/lib/systemd/system/oldtool.timer\n/etc/oldtool.conf\n');
+  for (const p of ['/lib/systemd/system/oldtool.service', '/usr/lib/systemd/system/oldtool.timer', '/etc/oldtool.conf']) b.put(p, 'a = 1\n');
+  const days = () => { const i = of(b, 'old-packages'); return [i.can, i.advice.verdict, Math.round((Date.now() - Date.parse(i.advice.lastUsedAt)) / DAY)]; };
+  assert.deepEqual(days(), [true, 'look', 90]);
+  read(b, '/usr/bin/oldtool', 3);
+  assert.deepEqual(days(), [true, 'look', 3]);
+});
 test('images: when a container last ran can not be told, so the press takes none', async () => {
   const b = pm2((s) => docker(s)), on = page(b);
   fs.rmdirSync(b.at('/var/lib/docker/containers'));
