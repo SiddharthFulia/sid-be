@@ -48,7 +48,7 @@ declare -A NAME=() WORDS=()
 declare -A MINE=() PROGRAM=()
 declare -A HELD=() OWN=()
 declare -a T=() USES=() INODES=() INSIDE=() ABOVE=() SAYS=() STARTS=() ENVS=() BOXES=() REACH=() PLACES=() HOMES=() HOW=()
-PM2_SAID='' PLACE='' SETTLED=''
+PM2_SAID='' PLACE='' SETTLED='' BARE=''
 OUT='' RC=0 WAS_FULL='' WHY='' CAN='' BYTES='' ROOT='' FILE='' JOB='' ENDED='' CODE='' FREED=0
 
 quit() { printf '%s\n' "$2" >&2; exit "$1"; }
@@ -688,9 +688,9 @@ containers() {
 # web servers and containers, into SAYS. And into STARTS the scripts they start, `<script>\036<who starts it>`.
 settings() {
   if [[ $SETTLED == yes ]]; then return 0; fi
-  local p f='' l t n rc=0 word='[^][:space:]"'"'"';,&|()<>=]+'
-  local -a at=() dirs=() names=() try=()
-  local -A had=()
+  local p f='' l t n rc=0 also='' what whole word='[^][:space:]"'"'"';,&|()<>=]+'
+  local -a at=() names=() try=()
+  local -A had=() where=()
   SAYS=() STARTS=() ENVS=()
   for p in "$R"/etc/systemd/{system,user} "$R"/run/systemd/{system,user,transient} "$R"/usr/{local/lib,lib}/systemd/{system,user} "$HOME"/{.config,.local/share}/systemd/user \
     "$R"/etc/{crontab,anacrontab,rc.local,init.d} "$R"/etc/cron.{d,hourly,daily,weekly,monthly} "$R/var/spool/cron" "$R"/etc/{nginx,apache2,caddy,haproxy,supervisor}; do
@@ -705,39 +705,70 @@ settings() {
     wait "$!" || rc=$?
   fi
   if (( rc )) && { (( WATCHING == 0 )) || ! sure; }; then WHY=$UNSEEN; return 1; fi
-  lines_with '/(home|opt|srv|root|usr/local|data|mnt)/|~/|\./|%h/|\$HOME|\$\{HOME\}|\.(sh|py|[cm]?js|pl|rb)([^[:alnum:]]|$)' "${SAYS[@]}" || return 1
-  for (( n = 0; n <= ${#FOUND[@]}; n++ )); do      # one further than the last: then its file is read to the end as well
-    l=${FOUND[n]-}
-    if [[ ${l%%$'\036'*} != "$f" ]]; then
-      for t in "${names[@]}"; do
-        try=("$t")
-        if [[ $t != /* ]]; then try=(); for p in "${dirs[@]}"; do try+=("$p/$t"); done; fi
-        for p in "${try[@]}"; do
-          if [[ -z ${had["$p"]-} && $p != "$APP"/* ]]; then
-            had["$p"]=yes
-            if [[ -f $p ]] || { [[ $p == "$R"/root/* ]] && has_root && root 10 test -f "$p"; }; then
-              if [[ ${p##*/} == .env* ]]; then ENVS+=("$f"); else STARTS+=("$p"$'\036'"$f"); fi
-            fi
-          fi
-        done
-      done
-      f=${l%%$'\036'*} dirs=() names=()
+  # Folders with a name of their own at the top and in /var may hold programs as well.
+  for p in "$R"/*/ "$R"/var/*/; do
+    p=${p%/}; p=${p#"$R"/}
+    case $p in
+      bin|boot|dev|etc|lib|lib32|lib64|libx32|'lost+found'|proc|run|sbin|snap|sys|tmp|usr|var) ;;
+      var/backups|var/cache|var/crash|var/lock|var/log|var/mail|var/run|var/snap|var/spool|var/tmp) ;;
+      *) also+="|$(sed 's/[].[*^$+?(){}|\\]/\\&/g' <<<"$p")" ;;
+    esac
+  done
+  what="/(home|opt|srv|root|usr/local|data|mnt$also)([^[:alnum:]_.-]|\$)|"'(~|%h)(/|[^[:alnum:]]|$)|\./|\$HOME|\$\{HOME\}|\.(sh|py|[cm]?js|pl|rb)([^[:alnum:]]|$)'
+  lines_with "$what|^[[:space:]]*(Exec[A-Za-z]+=|[0-9*@])" "${SAYS[@]}" || return 1
+  for l in "${FOUND[@]}"; do
+    f=${l%%$'\036'*} l=${l#*$'\036'}; l=${l//'\ '/$'\2'}
+    # A unit and the files beside it, x.service.d/y.conf, belong together. Cron begins in the home folder.
+    n=$f
+    if [[ $f == */systemd/* ]]; then n=${f%.d/*}; n=${n##*/}; elif [[ $f == */cron* && -z ${where["$n"]-} ]]; then where["$n"]=$HOME$'\036'; fi
+    # Every other line that starts something is only asked for names in the folder it begins in.
+    whole=''; if [[ $l =~ $what ]]; then whole=yes; fi
+    # A file of settings may be a pattern, and then it is all that fit.
+    if [[ $l =~ ^[[:space:]]*EnvironmentFile=(.*[]*?[].*)$ ]]; then
+      t=${BASH_REMATCH[1]}; bare "${t%"${t##*[![:space:]]}"}"; t=$R${BARE#"$R"}
+      if ! has_root && { hidden_from_us "$t" || [[ -d ${t%/*} && ! -r ${t%/*} ]]; }; then WHY=$UNSEEN; return 1; fi
+      as "$(who_can)" 10 bash -c 'compgen -G "$0" || true' "$t" || { WHY=$UNSEEN; return 1; }
+      while IFS= read -r t; do if [[ -n $t ]]; then names+=("$n"$'\036'"$f"$'\036'"$t"); fi; done <<<"$OUT"
     fi
-    l=${l#*$'\036'}; l=${l//'\ '/$'\2'}
     while [[ $l =~ $word ]]; do
-      t=${BASH_REMATCH[0]}; l=${l#*"$t"}; t=${t//$'\2'/ }
-      case $t in \~/*) t=$HOME/${t:2} ;; '%h/'*) t=$HOME/${t:3} ;; '$HOME/'*) t=$HOME/${t:6} ;; '${HOME}/'*) t=$HOME/${t:8} ;; esac
+      t=${BASH_REMATCH[0]}; l=${l#*"$t"}; bare "${t//$'\2'/ }"; t=$BARE
       case $t in
         /*)
+          if [[ -z $whole ]]; then continue; fi
           t=$R${t#"$R"}
-          # What the kernel shows is no script, and some of it can't be read. Docker names it beside each container.
-          if [[ $t == "$R"/@(proc|sys|dev)/* ]]; then continue; fi
-          if [[ -d $t ]]; then dirs+=("${t%/}"); else names+=("$t"); fi ;;
-        ./*|*.sh|*.py|*.js|*.mjs|*.cjs|*.pl|*.rb) names+=("${t#./}") ;;
+          # What the kernel shows is no script, and some of it can't be read. Docker names it beside each container,
+          # and of one that runs its network in /run as well.
+          if [[ $t == "$R"/@(proc|sys|dev|run/docker|var/run/docker|var/lib/@(apt|containerd|docker|dpkg|snapd))/* ]]; then continue; fi
+          if [[ -d $t ]] || { hidden_from_us "$t" && has_root && root 10 test -d "$t"; }; then where["$n"]+=${t%/}$'\036'; continue; fi ;;
+        ./*|*.sh|*.py|*.js|*.mjs|*.cjs|*.pl|*.rb) ;;
+        # Any other word may be a file in the folder it begins in. What is written down about a container has too many.
+        *) if [[ $f == */containers/* || ! $t =~ ^[[:alnum:]_.] ]]; then continue; fi ;;
       esac
+      names+=("$n"$'\036'"$f"$'\036'"$t")
+    done
+  done
+  for l in "${names[@]}"; do
+    n=${l%%$'\036'*} l=${l#*$'\036'}; f=${l%%$'\036'*} t=${l#*$'\036'}; try=("$t")
+    if [[ $t != /* ]]; then try=(); n=${where["$n"]-}; while [[ -n $n ]]; do try+=("${n%%$'\036'*}/${t#./}"); n=${n#*$'\036'}; done; fi
+    for p in "${try[@]}"; do
+      if [[ -n ${had["$p"]-} || $p == "$APP"/* ]]; then continue; fi
+      had["$p"]=yes
+      # An empty one says nothing, and what the kernel shows as an empty file can't be read.
+      if [[ -f $p && -s $p ]] || { hidden_from_us "$p" && has_root && root 10 test -s "$p" && root 10 test -f "$p"; }; then
+        if [[ ${p##*/} == .env* ]]; then ENVS+=("$f"); else STARTS+=("$p"$'\036'"$f"); fi
+      fi
     done
   done
 }
+# systemd lets signs stand before a path, also several of them: `-` when it may be missing or may fail, and @ + ! : for
+# how a program is started. The path behind them, into BARE. Whoever takes one out of a line asks this.
+bare() {
+  BARE=${1%\"}
+  if [[ $BARE != --* ]]; then while [[ $BARE == [-@+!:\"]* ]]; do BARE=${BARE:1}; done; fi
+  case $BARE in \~|%h|'$HOME'|'${HOME}') BARE=$HOME ;; \~/*) BARE=$HOME/${BARE:2} ;; '%h/'*) BARE=$HOME/${BARE:3} ;; '$HOME/'*) BARE=$HOME/${BARE:6} ;; '${HOME}/'*) BARE=$HOME/${BARE:8} ;; esac
+}
+# Is it not there, or does it lie in a folder we may not look into?
+hidden_from_us() { local p=$1; [[ ! -e $p ]] || return 1; p=${p%/*}; while [[ -n $p && ! -e $p ]]; do p=${p%/*}; done; [[ -n $p && ! -x $p ]]; }
 # A service that is switched off, doesn't run and is wanted by nobody needs nothing. When systemd doesn't
 # say exactly that, it counts as on.
 is_on() {
@@ -1015,8 +1046,8 @@ ollama_needed() {
   local -a clients=() given=()
   if [[ -r $UNITS/ollama.service ]]; then
     words=$(cat -- "$UNITS/ollama.service" "$UNITS"/ollama.service.d/*.conf 2>/dev/null) || words=''
-    while [[ $words =~ EnvironmentFile=-?\"?([^[:space:]\"]+) ]]; do
-      f=$R${BASH_REMATCH[1]#"$R"} words=${words/EnvironmentFile=/}
+    while [[ $words =~ EnvironmentFile=([^[:space:]]+) ]]; do
+      bare "${BASH_REMATCH[1]}"; f=$R${BARE#"$R"} words=${words/EnvironmentFile=/}
       if [[ ! -e $f ]] && ! root 10 test -e "$f"; then continue; fi
       root 10 cat -- "$f" || { WHY='A file with its settings could not be read, so it stays.'; return 0; }
       words+=$'\n'$OUT given+=("$f")
@@ -1879,7 +1910,7 @@ holders() {
     while IFS=: read -r who _ _ _ _ i _; do if [[ -n $i && $i == "${HOME#"$R"}" ]]; then break; fi; who=''; done <"$R/etc/passwd" || true
     who=$(sed 's/[].[*^$+?(){}|\\]/\\&/g' <<<"$who")
     if (( ${#SAYS[@]} )); then
-      mapfile -d '' -t -O "${#short[@]}" short < <("${HOW[@]}" grep -IlZE -e "^[[:space:]]*WorkingDirectory=-?\"?($f|~|%h)/?\"?[[:space:]]*\$" -- "${SAYS[@]}" 2>/dev/null </dev/null)
+      mapfile -d '' -t -O "${#short[@]}" short < <("${HOW[@]}" grep -IlZE -e "^[[:space:]]*WorkingDirectory=[-@+!:\"]*($f|~|%h)/?\"?[[:space:]]*\$" -- "${SAYS[@]}" 2>/dev/null </dev/null)
     fi
     mapfile -t NAMED < <( {
       cat -- "$APP/.env" "$R/proc/swaps" "$HOME/.profile" "$HOME/.bashrc" "$HOME/.bash_profile" || true

@@ -72,7 +72,7 @@ jobs:
   breaks:
     name: the script, broken on purpose
     runs-on: ubuntu-22.04-arm
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

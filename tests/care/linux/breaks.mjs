@@ -29,7 +29,18 @@ const CASES = [
   ['a helper that saw something vanish has said nothing', 'heldElsewhere', (s) => s.replace(/^just_gone\(\) \{.*$/m, 'just_gone() {\n  return 1')],
   ['it does not see a second mount without a container', 'heldElsewhere', (s) => s.replace('hung self "$R/proc/self/mountinfo" "$1"; fi', 'fi')],
   ['it does not see a file that is mounted as a disk', 'heldElsewhere', (s) => s.replace('"$R"/sys/block/loop*/loop/backing_file', '"$R"/sys/nothing*')],
-  ['what the kernel shows is read like a script', 'heldElsewhere', (s) => s.replace('if [[ $t == "$R"/@(proc|sys|dev)/* ]]; then continue; fi', ':')],
+  ['what the kernel shows is read like a script', 'heldElsewhere', (s) => s.replace('if [[ $t == "$R"/@(proc|sys|dev|run/docker|var/run/docker|var/lib/@(apt|containerd|docker|dpkg|snapd))/* ]]; then continue; fi', ':')],
+  ['a sign before a path in a service hides it', 'heldElsewhere', (s) => s.replace('if [[ $BARE != --* ]]; then while', 'if false; then while'), 'care.sh', 'whatever sign'],
+  ['only one sign before a path is taken away', 'heldElsewhere', (s) => s.replace('BARE=${BARE:1}; done; fi', 'BARE=${BARE:1}; break; done; fi'), 'care.sh', 'whatever sign'],
+  ['a program in a folder of its own at the top is not looked for', 'heldElsewhere', (s) => s.replace('data|mnt$also)(', 'data|mnt)('), 'care.sh', 'not one of the usual'],
+  ['a service that begins in such a folder itself is passed over', 'heldElsewhere', (s) => s.replace('mnt$also)([^[:alnum:]_.-]|\\$)|', 'mnt$also)/|'), 'care.sh', 'every way.*/app'],
+  ['the network of a container that runs is read like a script', 'heldElsewhere', (s) => s.replace('dev|run/docker|var/run/docker|', 'dev|'), 'care.sh', 'container that runs'],
+  ['an empty file is read like a script', 'heldElsewhere', (s) => s.replace('[[ -f $p && -s $p ]]', '[[ -f $p ]]'), 'care.sh', 'container that runs'],
+  ['a unit and the files beside it are read each by itself', 'heldElsewhere', (s) => s.replace('then n=${f%.d/*}; n=${n##*/};', 'then :;'), 'care.sh', 'every way.*/app'],
+  ['a name alone in the folder a service begins in is not followed', 'heldElsewhere', (s) => s.replace('! $t =~ ^[[:alnum:]_.] ]]; then continue', '-n $t ]]; then continue'), 'care.sh', 'every way.*/app'],
+  ['cron is not known to begin in the home folder', 'heldElsewhere', (s) => s.replace('then where["$n"]=$HOME', 'then where["$n"]=$R/nowhere'), 'care.sh', 'every way.*home folder is'],
+  ['~ and %h alone are no folder', 'heldElsewhere', (s) => s.replace(`\\~|%h|'$HOME'|'\${HOME}') BARE=$HOME ;;`, `'') ;;`), 'care.sh', 'every way.*home folder is'],
+  ['settings given by a pattern are not read', 'heldElsewhere', (s) => s.replace('EnvironmentFile=(.*[]*?[].*)$ ]]', 'EnvironmentFile=(.*[]*?[].*)$ && -z yes ]]'), 'care.sh', 'one of many files'],
   ['it does not ask where links and named paths lead', 'heldElsewhere', (s) => s.replace('near "$@" && far "$@" || rc=1', 'near "$@" || rc=1')],
   ['it does not read the settings that services are given', 'heldElsewhere', (s) => s.replace('if (( ${#PLACES[@]} )); then\n', 'if false; then\n')],
   ['what is in use may go into the trash', 'home', (s) => s.replace("  WHY=${HELD[\"$1\"]-}\n  [[ -z $WHY ]] || return 1", "  WHY=''")],
@@ -45,8 +56,8 @@ const copy = (n) => {
   if (!fs.existsSync(`${at}/node_modules`)) fs.symlinkSync(fs.realpathSync(`${from}/node_modules`), `${at}/node_modules`, 'junction');
   return at;
 };
-const run = (at, file) => new Promise((done) => {
-  const p = spawn(process.execPath, ['--test', '--test-concurrency=1', `tests/care/${file}.test.mjs`], { cwd: at, env: { ...process.env, TEMP: `${at}/tmp`, TMP: `${at}/tmp`, TMPDIR: `${at}/tmp` } });
+const run = (at, file, about) => new Promise((done) => {
+  const p = spawn(process.execPath, ['--test', '--test-concurrency=1', ...(about ? [`--test-name-pattern=${about}`] : []), `tests/care/${file}.test.mjs`], { cwd: at, env: { ...process.env, TEMP: `${at}/tmp`, TMP: `${at}/tmp`, TMPDIR: `${at}/tmp` } });
   let out = ''; for (const s of [p.stdout, p.stderr]) s.on('data', (d) => { out += d; }); const t = setTimeout(() => p.kill(), 400_000);
   p.on('close', (code) => { clearTimeout(t); done({ code, red: [...out.matchAll(/^\s*(?:not ok \d+ - |✖ )(.+?)(?: \([\d.]+ms\))?$/gm)].map((m) => m[1]) }); });
 });
@@ -54,9 +65,9 @@ const todo = CASES.filter(([n]) => !only || n.includes(only)); let missed = 0;
 await Promise.all([0, 1].map(async (n) => {
   const at = copy(n), good = fs.readFileSync(`${from}/scripts/care.sh`, 'utf8').replaceAll('\r\n', '\n');
   for (let c; (c = todo.shift());) {
-    const [name, file, change] = c, bad = change(good);
+    const [name, file, change, , about] = c, bad = change(good);      // about: only the tests whose name fits
     if (bad === good) { console.log('NOT BROKEN ', name); missed += 1; continue; }
-    fs.writeFileSync(`${at}/scripts/care.sh`, bad); const r = await run(at, file), seen = [...new Set(r.red)].filter((l) => !/\.test\.mjs$/.test(l)); if (!r.code) missed += 1;
+    fs.writeFileSync(`${at}/scripts/care.sh`, bad); const r = await run(at, file, about), seen = [...new Set(r.red)].filter((l) => !/\.test\.mjs$/.test(l)); if (!r.code) missed += 1;
     console.log(r.code ? 'seen   ' : 'MISSED ', `${name} (${file}): ${seen.slice(0, 4).join(' | ')}`);
   }
 }));
