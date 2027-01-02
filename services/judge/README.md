@@ -128,10 +128,10 @@ Stops it. The stream ends with `done`, `verdict: 'stopped'`.
   steps of some ms. Between two requests of this section everybody else has their turn, and whoever
   reads doesn't stand behind those who press (`turns.js`). Too many requests of one address are refused from memory, before
   their body is read (`countCall`, `limits.js`).
-- **The examples of the lessons and the agent chat** (`services/codeRun`, `services/swarm/tools/code.js`) ask with `ask.js`, a whole
-  program at a time. They stand in the same line, run in the same room and have the same limits. A lesson counts for its address, a
-  chat for whoever wrote the message, and all chats together never have more than two places. Whoever can't get a result in
-  time isn't let in, and nothing stays in the line when they leave.
+- **The examples of the lessons** press Run like everybody, with a whole program. **The agent chat** (`services/swarm/tools/code.js`)
+  asks with `ask.js`. It stands in the same line, runs in the same room and has the same limits. It counts for whoever wrote
+  the message, and all chats together never have more than two places. Whoever can't get a result in time isn't let in, and
+  nothing stays in the line when they leave.
 - **Nobody has a limit for the day**, with an account or without one. What is limited is one program (time, memory, print), how
   many presses of somebody are in the line and how many come in a minute. Somebody with slow programs all day keeps nobody
   waiting for longer than the press at work, because their next ones stand behind everybody else's (a test in

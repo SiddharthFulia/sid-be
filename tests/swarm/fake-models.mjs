@@ -76,7 +76,6 @@ export async function fakeFetch(url, init = {}) {
   const href = String(url?.url || url);
   if (/127\.0\.0\.1|localhost/.test(href)) return realFetch(url, init);
   const body = typeof init.body === 'string' ? JSON.parse(init.body) : {};
-  if (href.includes('piston')) return json({ ran: true, stdout: '42\n', stderr: '' });
   if (href.startsWith('https://res.cloudinary.com/')) return new Response(Buffer.from([0xff, 0xd8, 0xff]));
   if (/ai\/run\//.test(href) && /hang/.test(body.prompt)) return new Promise(() => {});      // ignores its signal on purpose
   if (/ai\/run\//.test(href)) return json({ success: true, result: { image: Buffer.from([0x89, 0x50, 0x4e, 0x47]).toString('base64') } });

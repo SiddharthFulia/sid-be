@@ -8,7 +8,6 @@ import { apiMetricsMiddleware } from './services/metrics/apiMetrics.js';
 import { notFound, errorHandler } from './middlewares/errorHandler.js';
 import { readBody as editorBody } from './controllers/editor/index.js';
 import { readBody as toolboxBody } from './controllers/toolbox/index.js';
-import { readBody as codeBody } from './controllers/codeRun/index.js';
 import { readBody as boardBody } from './controllers/games/board.js';
 import { readBody as careBody } from './controllers/care/index.js';
 import { readLike, readPlayed } from './controllers/games/counts.js';
@@ -90,12 +89,11 @@ app.use(compression({
   },
 }));
 
-// Body parsing. The video editor, the tools, the code of the lessons, the scoreboards, the jobs
+// Body parsing. The video editor, the tools, the scoreboards, the jobs
 // on the server and the accounts have limits of their own. Everything else gets 200 KB here; the few routes that take
 // pictures, recordings or long texts read them later, by themselves (services/limits/bodies.js).
 app.use('/api/editor', editorBody);
 app.use('/api/toolbox', toolboxBody);
-app.use('/api/code/run', codeBody);
 app.use('/api/games/board', boardBody);
 app.use('/api/admin/care', careBody);
 app.use('/api/games/like', readLike);

@@ -213,7 +213,7 @@ test('a length that nobody announced counts in full', async () => {
 test('whatever is wrong with a body, the answer is a sentence', async () => {
   const form = 'application/x-www-form-urlencoded', json = 'application/json';
   const wrong = [['{"a":', json], ['{}', `${json}; charset=klingon`], ['{}', json, { 'content-encoding': 'zip' }], ['no', json, { 'content-encoding': 'gzip' }], [Array.from({ length: 2000 }, (_, i) => `a${i}=1`).join('&'), form], [`a${'[b]'.repeat(500)}=1`, form]];
-  for (const at of ['/tts', '/lipsync', '/swarm/messages', '/editor/projects', '/toolbox/help', '/code/run', '/games/like', '/gpu-worker/audio-progress']) for (const [body, type, headers] of wrong) {
+  for (const at of ['/tts', '/lipsync', '/swarm/messages', '/editor/projects', '/toolbox/help', '/games/like', '/gpu-worker/audio-progress']) for (const [body, type, headers] of wrong) {
     const no = await send('POST', at, { 'x-workspace-key': 'w'.repeat(40), 'x-client-key': 'c'.repeat(48), ...headers }, body, type);
     assert.ok(no.http >= 400 && no.http < 500, `${at} ${body.slice(0, 20)}: ${no.http}`);
     assert.doesNotMatch(no.message, /header check|unsupported|parameter|klingon|zip|JSON at|JSON input|depth/i, `${at} ${body.slice(0, 20)}`);

@@ -319,7 +319,6 @@ export const CALLS = {
   'GET /api/city-graphs/:slug/graph.json.gz': (k, has) => [one(`/api/city-graphs/${city(k, has)}/graph.json.gz`), large('/api/city-graphs/bangalore/graph.json.gz')],
   'GET /api/city-graphs/:slug': (k, has) => [one(`/api/city-graphs/${city(k, has)}`), large('/api/city-graphs/bangalore')],
   'POST /api/pathfinding/recommend': (k) => [{ json: { city: 'pune', query: `tea number ${k}` } }],
-  'POST /api/code/run': send({ language: 'python', code: 'print(1)' }, { language: 'python', code: `# ${words(19_000)}\nprint(1)` }),
   'POST /api/lab/copies': send({ demo: 'aurora', kit: 'react' }),
 
   // ── Machine learning ──
