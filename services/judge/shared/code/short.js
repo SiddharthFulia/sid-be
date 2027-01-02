@@ -1,6 +1,6 @@
-// The compiler service takes a program of 20 KB with all its tests. A list of 100,000
-// numbers fits into that only when it is regular, and the hardest inputs mostly are: all
-// equal, rising, the same few again and again. So such a list is written as steps:
+// A program in Java or C++ has its inputs in it (programs.js). A list of 100,000 numbers
+// makes it short only when it is regular, and the hardest inputs mostly are: all equal,
+// rising, the same few again and again. So such a list is written as steps:
 //
 //   n, back, add     the next n numbers: each is the one `back` places before, plus `add`
 //   -n, a, b, …      n numbers as they are

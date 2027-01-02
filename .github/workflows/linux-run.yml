@@ -75,10 +75,10 @@ jobs:
           node-version: 22.22.2
       - run: npm ci --no-audit --no-fund
       - name: The parts that were touched
-        run: timeout 900 node --test --test-force-exit --test-concurrency=2 "tests/routes/*.test.mjs" "tests/swarm/*.test.mjs" "tests/player/*.test.mjs" "tests/ml/*.test.mjs" "tests/codeRun/*.test.mjs" "tests/admin/*.test.mjs"
+        run: timeout 900 node --test --test-force-exit --test-concurrency=2 "tests/routes/*.test.mjs" "tests/swarm/*.test.mjs" "tests/player/*.test.mjs" "tests/ml/*.test.mjs" "tests/admin/*.test.mjs"
 
   compilers:
-    name: The Run button with the real compilers
+    name: Whole programs with the real compilers
     runs-on: ubuntu-22.04-arm
     timeout-minutes: 30
     steps:
@@ -88,4 +88,4 @@ jobs:
           node-version: 22.22.2
       - run: npm ci --no-audit --no-fund
       - run: bash scripts/judge-setup.sh install small go127
-      - run: timeout 900 node tests/codeRun/real.mjs
+      - run: timeout 900 node tests/judge/programs.mjs

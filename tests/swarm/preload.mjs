@@ -13,3 +13,6 @@ registerHooks({
 globalThis.fetch = fakeFetch;
 // Windows can't deliver SIGTERM to a child, so tests ask for a clean shutdown over IPC.
 process.on('message', (m) => { if (m === 'shutdown') process.emit('SIGTERM'); });
+// There is no judge beside these servers. What the tool makes of one stands in tests/judge/chat.test.mjs.
+const [code] = (await import('../../services/swarm/tools/code.js')).default;
+code.run = async (args) => ({ ok: true, text: /^print\((\d+)\)$/.exec(args.code)[1] });

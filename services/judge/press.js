@@ -9,6 +9,7 @@ import { PRESS } from './config.js';
 import { javaFiles } from './java.js';
 import { MakerError } from './maker.js';
 import { FELL, timeOf } from './shared/code/judged.js';
+import { signalSaid } from './shared/code/mistakes.js';
 import { Budget, ends, short } from './short.js';
 
 /** Our trouble. It is tried again, and never counts against the program. `detail` is what the room says about it, for our log only. */
@@ -45,12 +46,17 @@ const noCompile = (order, { ms, end, text, line, ours }, more) => ({
   error: end === 'time' ? 'The compiler took too long and was stopped.' : end === 'memory' ? 'The compiler needed more memory than there is for it.' : short(String(text ?? ''), PRESS.result.compiler),
 });
 
+// What ended a program, in the words of a shell. Where somebody divides by zero stands a trap (languages.js).
+const SIGNALS = { SIGSEGV: 'Segmentation fault', SIGBUS: 'Bus error', SIGABRT: 'Aborted', SIGFPE: 'Division by zero', SIGTRAP: 'Division by zero', SIGILL: 'Illegal instruction' };
+// The one that names no reason gets a sentence about it.
+export const signOf = (signal, { lang, code }) => (signal === 'SIGSEGV' ? `${SIGNALS[signal]}. ${signalSaid(lang, signal, code)}` : SIGNALS[signal]);
+
 /** What a process that ended says about the test it had at work. 'cut': we ended it, so nobody knows how long it would have taken. */
-function fateOf(d, limit) {
+function fateOf(d, limit, order) {
   if (d.end === 'time') return { status: 'slow', ms: Math.max(limit, d.cpuMs), fault: d.cpuMs < limit / 2 ? 'idle' : 'cut' };
   if (d.end === 'memory') return { status: 'memory', ms: d.cpuMs, fault: 'memory' };
   if (d.end === 'output') return { status: 'loud', ms: d.cpuMs, fault: 'loud' };
-  return { status: 'error', ms: d.cpuMs, fault: 'ended', code: d.code, signal: d.signal };
+  return { status: 'error', ms: d.cpuMs, fault: 'ended', code: d.code, signal: d.signal, text: signOf(d.signal, order) };
 }
 const WHOLE = { status: 'slow', fault: 'whole' };
 
@@ -185,7 +191,7 @@ export async function press({ order, rooms, maker, tell, signal, gate = async ()
       p.write(Buffer.from(input)).catch(() => {});
       p.end();
       const over = lookAfter(p), d = await ended(p).finally(over), slept = over(), fine = d.end === 'exit' && !d.code, slow = d.cpuMs > time;
-      const { status, ms, ...fault } = fine ? { status: slow ? 'slow' : 'unknown', ms: d.cpuMs, ...(slow && { fault: 'slow' }) } : slept ? didNothing(time) : late ? { ...WHOLE, ms: d.cpuMs } : fateOf(d, time);
+      const { status, ms, ...fault } = fine ? { status: slow ? 'slow' : 'unknown', ms: d.cpuMs, ...(slow && { fault: 'slow' }) } : slept ? didNothing(time) : late ? { ...WHOLE, ms: d.cpuMs } : fateOf(d, time, order);
       const test = budget.take({
         ...about, status, ms: round(ms), memory: d.memory ?? null, limit: time, output: Buffer.concat(parts).subarray(0, PRESS.printBytes).toString('utf8'), ...(d.stderr && { stderr: ends(said(d.stderr), PRESS.result.error) }),
         ...(fault.fault && { fault: Object.fromEntries(Object.entries(fault).filter(([, v]) => v != null)) }),
@@ -284,7 +290,7 @@ export async function press({ order, rooms, maker, tell, signal, gate = async ()
           continue;
         }
         // No test can be tried when it says so before it is ready, like a function that isn't there.
-        const { ms, ...why } = broken ? { status: 'error', ms: 0, fault: broken.fault, text: broken.text, line: broken.line } : slept ? didNothing(limit) : late ? { ...WHOLE, ms: d.cpuMs } : fateOf(d, limit);
+        const { ms, ...why } = broken ? { status: 'error', ms: 0, fault: broken.fault, text: broken.text, line: broken.line } : slept ? didNothing(limit) : late ? { ...WHOLE, ms: d.cpuMs } : fateOf(d, limit, order);
         mail.send({ t: 'fate', n, ...why, stderr: tail(d.stderr ?? ''), ready: !!ready });
         const { result, compile: mistake } = await mail.next('fate', PRESS.makeMs);
         if (mistake) return broke(mistake);

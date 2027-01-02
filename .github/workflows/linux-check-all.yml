@@ -23,7 +23,7 @@ jobs:
           - { name: rooms 0, folders: rooms, part: 0, of: 3 }
           - { name: rooms 1, folders: rooms, part: 1, of: 3 }
           - { name: rooms 2, folders: rooms, part: 2, of: 3 }
-          - { name: games and code, folders: games chess codeRun lab code, part: 0, of: 1 }
+          - { name: games and code, folders: games chess lab code, part: 0, of: 1 }
           - { name: films and files, folders: editor uploads toolbox studio, part: 0, of: 1 }
           - { name: helpers, folders: swarm sentinel nasa imageGen aiVideo ai3d care pc drain scripts, part: 0, of: 1 }
           - { name: learning 0, folders: ml, part: 0, of: 2 }

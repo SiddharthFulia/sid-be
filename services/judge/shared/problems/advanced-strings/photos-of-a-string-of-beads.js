@@ -42,7 +42,7 @@ export default {
     },
   },
   examples: [
-    { in: { moves: 'la*la*----al*', questions: [[0, 1], [2, 1], [1, 0]] }, out: [2, 1, 0], why: 'The photos show “la”, “lala” and “al”. “la” occurs twice in “lala” and “al” once, in the middle. “lala” is longer than “la”.' },
+    { in: { moves: 'la*la*----al*', questions: [[2, 1], [0, 1], [1, 0]] }, out: [1, 2, 0], why: 'The photos show “la”, “lala” and “al”. “al” occurs once in “lala”, in the middle, and “la” twice. “lala” is longer than “la”.' },
     { in: { moves: 'bb*b*', questions: [[0, 1], [0, 0]] }, out: [2, 1], why: '“bb” occurs twice in “bbb”, because the places may overlap. Each string occurs once in itself.' },
     { in: { moves: 'ok*-*', questions: [[1, 0], [0, 1], [1, 0]] }, out: [1, 0, 1], why: 'After the k is taken off, the second photo shows only “o”. The same question may come twice.' },
   ],

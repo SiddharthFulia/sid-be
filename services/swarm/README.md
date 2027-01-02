@@ -140,8 +140,8 @@ slightly from the saved message in `run.done`, which is the one to keep.
   a URL. Searches refuse addresses for the same reason. `safeFetch.js` checks
   the IP address at connection time.
 - Code runs on our own judge (`services/judge`), in its closed room and in the same line as the programs of visitors. It counts for
-  whoever wrote the message, and all chats together have at most two places there (`SWARM_CODE_PLACES`). While the judge isn't set up, and for Bash,
-  it runs in a public sandbox (Piston) through `services/codeRun`, whose limits for the whole site count for the lessons and the chats together.
+  whoever wrote the message, and all chats together have at most two places there (`SWARM_CODE_PLACES`). While the judge isn't set up,
+  or doesn't have the language, nothing runs and the agent says so.
 - Text from pages, documents and tools is marked as information, not
   instructions. Agents have no tool that can touch the server or other people's
   workspaces.

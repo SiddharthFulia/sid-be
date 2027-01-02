@@ -1,8 +1,8 @@
 import { hasPoint } from './values.js'
 
-// The public compiler service stops a program that prints much more than 1,000
-// letters, and then most of its answers are lost. So a program keeps count. What it
-// prints is one line for each thing, and nothing else gets through:
+// A whole program in Java or C++ with its inputs in it, as programs.js writes it, prints
+// about 1,000 letters at most, and keeps count. One line for each thing, and nothing else
+// gets through:
 //
 //   @abc                  it begins, with the word of this visit
 //   =0a7[1,2]             an answer: time in tenths of a millisecond, base 36, then the text

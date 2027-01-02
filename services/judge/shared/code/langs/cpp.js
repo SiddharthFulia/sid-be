@@ -5,7 +5,7 @@ import { fieldsOf, given, inner, isClass, isNode, isVoid, json, real, some, stay
 const F = FORMS.cpp
 const type = (t, std = '') => { const { base, depth } = typeOf(t); return `${std}vector<`.repeat(depth) + (base === 'string' ? std : '') + F.type(base) + '>'.repeat(depth) }
 
-// What goes out of the sandbox, see code/room.js. The solution writes to std::cout and
+// What the program prints, see code/room.js. The solution writes to std::cout and
 // std::cerr of its own, and what C functions such as printf write goes to a small file.
 const tell = (token, room, tests, how) => `int left = ${room}, open = ${tests}, spare = ${ROOM.prints}, real = 1, prints = -1;
 long long lost = 0;

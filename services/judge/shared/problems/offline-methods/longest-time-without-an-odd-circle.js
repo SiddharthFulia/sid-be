@@ -4,7 +4,7 @@ export default {
   level: 'very hard',
   sections: ['graph-search', 'sliding-window'],
   call: {
-    name: 'longestFestival',
+    name: 'longestSeries',
     takes: {
       n: { type: 'int', label: 'Puppets', min: 2, max: 50000, most: 8 },
       duels: { type: 'int[][]', label: 'Duels, evening by evening', min: 0, max: 49999, least: 1, upTo: 50000, most: 9 },
@@ -45,7 +45,7 @@ export default {
     return { n, duels: range(0, n).map((t) => { const at = 3 * (t % k), e = Math.floor(t / k) % 3; return [at + e, at + ((e + 1) % 3)] }) }
   },
   approaches: [{ code: { js: `
-function longestFestival(n, duels) {
+function longestSeries(n, duels) {
   const parent = Array.from({ length: n }, (_, i) => i);              //@ begin
   const side = new Array(n).fill(0), size = new Array(n).fill(1);     //@ begin
   const log = [];                                                     //@ begin

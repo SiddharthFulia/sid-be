@@ -3,7 +3,7 @@ const upTo = (n) => Array.from({ length: n }, (_, i) => i)
 const sidesOf = (r, n, least, most) => upTo(n).map(() => r.int(least, most))
 export default {
   level: 'easy',
-  sections: ['number-theory'],
+  sections: ['number-theory', 'dp-advanced'],
   call: {
     name: 'casesWon',
     takes: {

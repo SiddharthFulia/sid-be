@@ -1,8 +1,8 @@
 // Whole programs around a solution: the inputs written into the source, and a
 // main that calls the solution and prints what came out. One program runs all
-// inputs, because the public sandbox allows few requests.
+// inputs.
 //
-//   program(lang, problem, code, inputs, { token })   for the sandbox and the tests
+//   program(lang, problem, code, inputs, { token })   for the tests of the library
 //   program(lang, problem, code, inputs, { wants })   to save: prints answer and expected answer
 //
 // What such a program prints has to stay short. How it is written: code/room.js.
@@ -38,7 +38,7 @@ export function expression(lang, problem, input, { apart = false } = {}) {
 /** The node classes and the converters that such an expression needs. */
 export const support = (lang, problem) => some(BUILT[lang], problem, ['tree', 'treeOf', 'list', 'listOf', 'ringOf', 'plain'])
 
-/** Reads what the sandbox printed (code/room.js):
+/** Reads what such a program printed (code/room.js):
     { begun, results: [{ out, ms } | { mark, long, ms } | { changed, ms } | { error, kind, line, ms } | null], printed, lost } */
 export function readPrinted(text, count, token = '') {
   const results = Array(count).fill(null), from = text.indexOf(`@${token}\n`)

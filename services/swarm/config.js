@@ -58,6 +58,7 @@ export const RUN = {
   codeRunsPerRun: 4,
   codePlaces:     int('SWARM_CODE_PLACES', 2),   // of all chats together in the line of our own judge
   codeWaitMs:     15_000,                       // for one of them
+  codeMs:         25_000,                       // until a program has its result, or is taken out of the line
   searchesPerRun: 10,
   browserSearchesPerRun: 4, // of those, on the model provider's metered search
   pagesPerRun:    8,

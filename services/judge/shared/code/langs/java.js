@@ -4,7 +4,7 @@ import { fieldsOf, given, inner, isClass, isNode, isVoid, json, real, some, stay
 
 const F = FORMS.java, type = F.type
 
-// The sandbox starts the first class of the file, so Main has to stand before the
+// `java Main.java` starts the first class of the file, so Main has to stand before the
 // solution. It goes behind the last import on the same line: no line moves.
 const MAIN = 'public class Main { public static void main(String[] args) { Runs.main(args); } }'
 function mainFirst(code) {
@@ -14,7 +14,7 @@ function mainFirst(code) {
   return `${code.slice(0, at)}${at ? ' ' : ''}${MAIN} ${code.slice(at)}`
 }
 
-// What goes out of the sandbox, see code/room.js. System.out is taken away from the solution.
+// What the program prints, see code/room.js. System.out is taken away from the solution.
 const tell = (token, room, tests, how) => `  static java.io.PrintStream out, err;
   static int left = ${room}, open = ${tests}, spare = ${ROOM.prints};
   static long lost;

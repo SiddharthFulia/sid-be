@@ -1,4 +1,4 @@
-// For what runs a program on behalf of somebody: the examples of the lessons and the agent chat. It stands in the same line
+// For what runs a program on behalf of somebody: the agent chat. It stands in the same line
 // as everybody's own presses, with the same limits, and runs in the same room. It works in the process of the API and in any
 // other one of this server, because it only reads and writes the file of the line.
 
