@@ -94,6 +94,9 @@ test('a language that our judge does not have goes the old way', async () => {
 });
 
 test('the limits are those of the judge: three at once and twelve a minute, and what ran here costs nothing of the other service', async () => {
+  // What counts is the minute of the clock, and all thirteen have to lie in the same one.
+  const left = 60_000 - Date.now() % 60_000;
+  if (left < 15_000) await sleep(left + 50);
   const ip = address(), four = await Promise.all([1, 2, 3, 4].map(() => run({ code: busy(300) }, { ip })));
   assert.deepEqual(four.map((r) => r.http).sort(), [200, 200, 200, 429]);
   const no = four.find((r) => r.http === 429);
