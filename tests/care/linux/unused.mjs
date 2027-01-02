@@ -67,6 +67,8 @@ print(r.returncode, len(r.stdout), 'bytes,', round(time.time() - t, 1), 's,', ro
   }],
   ['What it says', async () => {
     await looked(); say(now.items.map((i) => [i.id, i.sizeBytes, i.can, i.advice?.verdict, i.advice?.why]), now.advice);
+    // Nothing has read it since it was planted, and the look itself must not either: that would count as a use.
+    say('the forgotten model was read', root(`stat -c '%x, written %y' ${HUB}/models--org--forgotten-model/blobs/one`).out.trim());
     check(now.rights === 'all', 'it may do everything');
     for (const id of FINE) if (item(id).can && item(id).sizeBytes) check(item(id).advice?.verdict === 'fine', `${id}: fine`, item(id));
     for (const id of ['ollama', 'old-node', 'crash-dumps']) check(item(id).advice?.verdict === 'remove' && item(id).can, `${id}: remove`, item(id));
@@ -112,9 +114,9 @@ print(r.returncode, len(r.stdout), 'bytes,', round(time.time() - t, 1), 's,', ro
   ['Packages', async () => {
     if (!packages) return;
     const ran = services(), site = pids(), kernel = `/boot/vmlinuz-${root('uname -r').out.trim()}`, had = there(kernel);
-    for (let i = 0; i < 3 && there('/usr/games/sl'); i += 1) { await looked(); say(item('old-packages')); await job('clean', ['old-packages']); }      // kernels go first, and by themselves
+    for (let i = 0; i < 3 && there('/usr/bin/cmatrix'); i += 1) { await looked(); say(item('old-packages')); await job('clean', ['old-packages']); }      // kernels go first, and by themselves
     say('packages that went:', root("awk '$3 == \"remove\" { print $4 }' /var/log/dpkg.log | sort -u | tr '\\n' ' '").out);
-    check(!there('/usr/games/sl') && there('/usr/games/cowsay'), 'the one nobody needs went, the one cron calls stays'); check(there(kernel) === had, 'the kernel that runs stays');
+    check(!there('/usr/bin/cmatrix') && there('/usr/games/cowsay'), 'the one nobody needs went, the one cron calls stays'); check(there(kernel) === had, 'the kernel that runs stays');
     check(root('dpkg --audit').out.trim() === '' && root('apt-get check').code === 0, 'the package system is whole');
     const still = new Set(services()), restarted = ran.filter((l) => !still.has(l) && !/^(snap|apt|packagekit|polkit|man-db|dpkg)/.test(l));
     check(!restarted.length, 'no service was restarted by it', { restarted, now: [...still].filter((l) => !ran.includes(l)) }); check(JSON.stringify(site) === JSON.stringify(pids()), 'nor one of the site');

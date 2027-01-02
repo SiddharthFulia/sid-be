@@ -55,6 +55,13 @@ test('a server with something of everything: what it says about each', () => {
   assert.deepEqual(b.state().items.slice(9).map((i) => i.why), Array(5).fill('It was not looked at yet.'));
 });
 
+const CODE = "URL = 'http://127.0.0.1:11434'\n";
+const unit = (b, lines, name = 'bot') => b.put(`/etc/systemd/system/${name}.service`, `[Service]\n${lines}\n`);
+const own = (b, line) => {
+  b.put('/etc/default/ollama', 'OLLAMA_HOST=127.0.0.1\n');
+  b.put('/etc/systemd/system/ollama.service', `[Service]\n${line}\nExecStart=/usr/local/bin/ollama serve\n[Install]\nWantedBy=default.target\n`);
+  b.link('/etc/systemd/system/default.target.wants/ollama.service', `${b.R}/etc/systemd/system/ollama.service`);
+};
 const OLLAMA = {
   'its service was started a few days ago': [(b) => { for (const p of [PLACES[2], PLACES[3]]) read(b, p, 2); }, 'remove', /^No program, service or timer uses it, and nobody has since/, true],
   'somebody read its models a few days ago': [(b) => read(b, PLACES[0], 3), 'look', /something used it on/, true],
@@ -72,6 +79,16 @@ const OLLAMA = {
   'its second file of settings says where its models are': [(b) => { b.put('/etc/systemd/system/ollama.service.d/o.conf', '[Service]\nEnvironmentFile=/etc/ollama/env\n'); b.put('/etc/ollama/env', 'OLLAMA_MODELS=/data/models\n'); }, 'look', /its models are in another folder/, true],
   'its second file of settings is given to somebody else too': [(b) => { for (const n of ['ollama.service.d/o.conf', 'bot.service']) b.put(`/etc/systemd/system/${n}`, '[Service]\nEnvironmentFile=/etc/ai/env\n'); b.put('/etc/ai/env', 'OLLAMA_HOST=127.0.0.1:11434\n'); }, 'keep', /^bot has settings that name it, so it stays\.$/, false, ['bot']],
   'the last of the questions was killed': [(b) => { b.put(`${b.home}/tools/x.sh`, 'true\n'); b.put('/bin/grep', '#!/usr/bin/env bash\ncase " $* " in *" -IliE "*) kill -9 $$ ;; esac\nexec /usr/bin/grep "$@"\n', { mode: 0o755 }); }, 'look', /^Not everything could be looked at, so this is not certain\.$/, true],
+  'its own file of settings, and the link that starts it with the server': [(b) => own(b, 'EnvironmentFile=/etc/default/ollama'), 'remove', /nobody has since/, true],
+  'its own settings by a pattern say another port, and a service asks that one': [(b) => { own(b, 'EnvironmentFile=-/etc/ollama/*.conf'); b.put('/etc/ollama/port.conf', 'OLLAMA_HOST=127.0.0.1:9999\n'); unit(b, 'ExecStart=/opt/bot/ask'); b.put('/opt/bot/ask', 'curl -s http://127.0.0.1:9999/\n'); }, 'keep', /^bot starts a script that names it/, false, ['bot']],
+  'a service begins in /app, and its code is a module there': [(b) => { b.put('/app/bot/__main__.py', CODE); unit(b, 'WorkingDirectory=/app\nExecStart=/usr/bin/python3 -m bot'); }, 'keep', /^bot starts a program that names it/, false, ['bot']],
+  'a service begins in /var/lib, and its code is a module there': [(b) => { b.put('/var/lib/bot/bot/__main__.py', CODE); unit(b, 'WorkingDirectory=-/var/lib/bot\nExecStart=/usr/bin/python3 -m bot'); }, 'keep', /^bot starts a program that names it/, false, ['bot']],
+  'cron goes to /app and starts a module there': [(b) => { b.put('/app/bot/__main__.py', CODE); b.put('/etc/cron.d/bot', '5 3 1 * * root cd /app && python3 -m bot\n'); }, 'keep', /^A line of cron starts a program that names it/, false, ['cron']],
+  'a program of a service that is no text has its address built in': [(b) => { b.put('/opt/bot/bot', Buffer.concat([Buffer.from('7f454c460201010000000000', 'hex'), Buffer.from('\0http://127.0.0.1:11434/api\0')])); unit(b, 'ExecStart=-/opt/bot/bot'); }, 'look', /seems to have its name or address built in\.$/, true],
+  'a program of a service that is no text and says nothing of it': [(b) => { b.put('/opt/bot/bot', Buffer.from('7f454c4602010100000000000068656c6c6f00', 'hex')); unit(b, 'ExecStart=-/opt/bot/bot'); }, 'remove', /nobody has since/, true],
+  'a service names a path that is put together when it starts': [(b) => unit(b, 'ExecStart=-/opt/%p/run', 'bot@'), 'look', /^Nothing was found that uses it, but bot@ names a path that is only put together when it starts\.$/, true],
+  'a service names a path by a variable': [(b) => unit(b, 'ExecStart=@${PLACE}/run x'), 'look', /only put together when it starts\.$/, true],
+  'a service names its own number and the home folder': [(b) => unit(b, 'ExecStart=/usr/bin/true %i $MAINPID ${HOME}/x\nExecStart=%h/x --pid=%t/x'), 'remove', /nobody has since/, true],
   'the code of the site names it': [(b) => b.put(`${b.app}/services/llm.js`, "fetch('http://127.0.0.1:11434/api/generate')\n"), 'keep', /^The code of the site names it/, false, ['sid-be']],
   'a program has its address among its variables': [(b) => b.process(70, ['python3', '/opt/x.py'], { environ: { LLM: 'http://localhost:11434' } }), 'keep', /^python3 has its address in its settings/, false, ['python3']],
   'nginx hands requests on to it': [(b) => b.put('/etc/nginx/sites-enabled/ai', 'proxy_pass http://127.0.0.1:11434/;\n'), 'keep', /^nginx hands requests on/, false, ['nginx']],
@@ -250,7 +267,7 @@ test('Node: programs installed with it, a name nobody can follow, and the only o
 // ── Docker ──────────────────────────────────────────────────────
 
 const ID = (c) => `sha256:${c.repeat(64)}`;
-const docker = (b, { images = `${ID('a')} postgres ${ID('1')}\n${ID('b')} redis ${ID('2')}`, used = ID('b'), runs = true, driver = 'overlay2', tagged = 100 } = {}) => {
+const docker = (b, { images = `${ID('a')} postgres ${ID('1')}\n${ID('b')} redis ${ID('2')}`, used = ID('b'), runs = true, driver = 'overlay2', tagged = 100, silent = false } = {}) => {
   b.folder('/var/lib/docker/containers');
   if (runs) b.process(40, ['/usr/bin/dockerd', '-H', 'fd://']);
   b.put('/images', images); b.put('/unused', '1.5GB (60%)');
@@ -258,7 +275,8 @@ const docker = (b, { images = `${ID('a')} postgres ${ID('1')}\n${ID('b')} redis 
   "ps -aq") echo c1 ;;
   "inspect --type") echo "${used}" ;;
   "image ls") if [[ $3 == -q ]]; then cut -d' ' -f1 "${b.R}/images"; else cat "${b.R}/images"; fi ;;
-  "image inspect") cut -d' ' -f1 "${b.R}/images" | sed 's/$/ ${Math.floor(ago(tagged) / 1000)}/' ;;
+  "image inspect") ${silent ? `echo 'template parsing error: map has no entry for key "LastTagTime"' >&2; exit 1` : ''}
+    cut -d' ' -f1 "${b.R}/images" | sed 's/$/ ${Math.floor(ago(tagged) / 1000)}/' ;;
   "system df") echo "Images|$(cat "${b.R}/unused")"; echo "Containers|0B (0%)"; echo "Local Volumes|7GB (100%)"; echo "Build Cache|200MB" ;;
   "info --format") echo ${driver} ;;
   "image prune") echo "0B" >"${b.R}/unused" ;;
@@ -284,6 +302,9 @@ const DOCKER = {
   'one was built here': [(b) => docker(b, { images: `${ID('a')} mine <none>` }), 'look', /built on this server/],
   'one came a few days ago': [(b) => docker(b, { tagged: 4 }), 'look', /came to this server on/],
   'its store says nothing about that': [(b) => docker(b, { driver: 'overlayfs' }), 'look', /could not be told/],
+  'Docker says no time, and its files do not either': [(b) => docker(b, { silent: true }), 'look', /Since when they are here could not be told\.$/],
+  'Docker says no time, and its file is old': [(b) => { docker(b, { silent: true }); old(b, `/var/lib/docker/image/overlay2/imagedb/content/sha256/${ID('a').slice(7)}`, 100); }, 'remove', /^No container uses them, not even a stopped one/],
+  'Docker says no time, and its file is of this week': [(b) => { docker(b, { silent: true }); old(b, `/var/lib/docker/image/overlay2/imagedb/content/sha256/${ID('a').slice(7)}`, 4); }, 'look', /came to this server on/],
   'cron starts one now and then': [(b) => { docker(b); b.put('/etc/cron.d/x', '5 3 * * * root docker run --rm postgres pg_dump\n'); }, 'keep', /^A line of cron starts one of them/],
   'cron starts one by its full name': [(b) => { docker(b); b.put('/etc/cron.d/x', '5 3 * * * root docker run --rm docker.io/library/postgres:16 pg_dump\n'); }, 'keep', /^A line of cron starts one of them/],
   'a service starts what stands in a file beside it': [(b) => { docker(b); b.put('/etc/systemd/system/db.service', '[Service]\nWorkingDirectory=/opt/db\nExecStart=/usr/bin/docker compose up\n'); b.put('/opt/db/docker-compose.yml', 'services:\n  db:\n    image: postgres:16\n'); }, 'keep', /^db starts one of them/],
@@ -422,6 +443,9 @@ test('models: only those no code names and nobody read for 30 days, and only to 
   b.put(`${b.app}/python/x.py`, "load('org/Named-Model')\n");
   const i = of(b, 'old-models');
   assert.deepEqual([i.can, i.advice.verdict], [true, 'look'], i.why);
+  b.put('/etc/cron.d/x', `5 3 * * * root ls ${b.home}/.cache/huggingface\n`);
+  assert.equal(of(b, 'old-models').why, 'Something on this server uses them or names where they lie, so they stay.');
+  fs.rmSync(b.at('/etc/cron.d/x'));
   disk(b, 'rw,noatime');
   assert.deepEqual([of(b, 'old-models').can, (await b.job('clean', 'old-models')).end], [false, 'failed']);
   disk(b);
