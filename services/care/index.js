@@ -7,7 +7,7 @@ import fs from 'node:fs/promises';
 import logger from '../../helpers/logger.js';
 import { diskUsage } from '../admin/diskUsage.js';
 import { askRooms } from '../rooms/handover.js';
-import { advise, adviseHome, asRecommended, changed } from './advice.js';
+import { advise, adviseHome, changed } from './advice.js';
 import { ITEMS, PROGRAMS } from './items.js';
 import { ID, atWork, beforeTheEnd, jobOf, look, prepare, tellScript, waiting } from './jobs.js';
 import { tools } from './judge.js';
@@ -59,8 +59,9 @@ function sizeOf({ id, bytes }) {
 const disk = () => fs.statfs('.').then(({ bavail, blocks, bsize }) => ({ freeBytes: bavail * bsize, sizeBytes: blocks * bsize })).catch(() => null);
 
 export async function view(open) {
+  const at = new Date().toISOString();
   if (!supported()) {
-    return { supported: false, why: WHY_NOT, root: false, disk: await disk(), busy: null, version: null, processes: [], rights: 'own', playing: await playing(), bootsByItself: null, items: ITEMS.map(({ id, label }) => ({ id, label, sizeBytes: null, can: false, why: WHY_NOT, command: null, advice: null })), advice: { ids: [], bytes: 0, locked: { ids: [], bytes: 0 }, lookedAt: null, looking: false }, hidden: null, open };
+    return { at, supported: false, why: WHY_NOT, root: false, disk: await disk(), busy: null, version: null, processes: [], rights: 'own', playing: await playing(), bootsByItself: null, items: ITEMS.map(({ id, label }) => ({ id, label, sizeBytes: null, can: false, why: WHY_NOT, command: null, advice: null })), advice: { ids: [], bytes: 0, locked: { ids: [], bytes: 0 }, lookedAt: null, looking: false }, hidden: null, open };
   }
   const [all, people, busy, latest, room, unseen] = await Promise.all([everything(), playing(), busyJob(), newest(), disk(), hidden()]);
   const now = Date.now() - all.at < 10_000 ? all : await programs();
@@ -70,7 +71,7 @@ export async function view(open) {
     return { id, label, sizeBytes: sizeOf({ id, bytes }), can, why, command: command && !all.root && bytes !== 0 ? command : null };
   }));
   const processes = PROGRAMS.flatMap((name) => now.processes.filter((p) => p.name === name));
-  return { supported: true, why: null, root: all.root, rights: all.root ? 'all' : 'own', disk: room, busy, version: now.version && { ...now.version, newest: latest }, processes, playing: people, bootsByItself: now.bootsByItself, items, advice, hidden: unseen, missing: all.missing, open };
+  return { at, supported: true, why: null, root: all.root, rights: all.root ? 'all' : 'own', disk: room, busy, version: now.version && { ...now.version, newest: latest }, processes, playing: people, bootsByItself: now.bootsByItself, items, advice, hidden: unseen, missing: all.missing, open };
 }
 
 /** The room for programs of visitors: what is there, and what the setup could put there. Asked each time, so that a switch shows at once what was done to it. */
@@ -83,7 +84,7 @@ export async function judge() {
 }
 
 /** The home folder and its trash, with names: only for who has the second key. */
-export const home = () => keep('home', 30_000, () => ask(['home'], { timeout: 110_000 })).then(adviseHome);
+export const home = () => keep('home', 30_000, () => { const at = new Date(); return ask(['home'], { timeout: 110_000 }).then((said) => ({ lookedAt: at.toISOString(), ...said })); }).then(adviseHome);
 
 // The deploy of GitHub holds the same lock and writes no job.
 const GITHUB = { id: null, kind: 'deploy', ids: [], startedAt: null, endedAt: null, end: null, freedBytes: null, code: null, say: 'GitHub is bringing a new version to the server right now.' };
@@ -118,10 +119,10 @@ export async function force(id) {
 
 /** Starts a job: { job }, { busy: Job } or { refused: words }. */
 export async function start({ args, ids = [], mode }) {
-  const came = Date.now(), order = args[0] === 'clean' ? ['clean', ...asRecommended(args.slice(1))] : args;
+  const came = Date.now();
   let said;
   for (let i = 0; i < 4; i++) {
-    said = await ask(['start', ...order], { codes: [0, 64, 75], timeout: 30_000 });      // eslint-disable-line no-await-in-loop
+    said = await ask(['start', ...args], { codes: [0, 64, 75], timeout: 30_000 });      // eslint-disable-line no-await-in-loop
     if (said.refused) return said;
     if (said.job) break;
     if (!said.busy) return { busy: GITHUB };
@@ -135,7 +136,7 @@ export async function start({ args, ids = [], mode }) {
   forget();
   changed();
   if (mode === 'force') writeDown(said.job, ids).then(() => tellScript('written', said.job)).catch((err) => logger.warn(`[care] ${err.message}`));
-  watch(said.job, args).catch((err) => logger.warn(`[care] ${err.message}`));
+  watch(said.job, [args[0], ...ids]).catch((err) => logger.warn(`[care] ${err.message}`));
   logger.info(`[care] job ${said.job}`);
   return { job: await jobOf(said.job) };
 }
@@ -148,7 +149,7 @@ function atEnd(id, kind, ids) {
   if (over.has(id)) return;
   over.add(id);
   forget();
-  changed(kind === 'clean' ? ids : []);
+  changed(['clean', 'trash'].includes(kind) ? ids : []);
   if (kind !== 'clean' && kind !== 'empty-trash') return;
   for (const i of ids) cleaned.set(i, Date.now());
   diskUsage.measure({ again: true });

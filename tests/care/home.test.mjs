@@ -97,6 +97,30 @@ test('into the trash, back again, and gone for good only when it is emptied', as
   assert.equal((await b.job('empty-trash')).say, 'The trash is empty already.');
 });
 
+test('what somebody used after the page has shown it stays: in the home folder, and what is in the trash already', async () => {
+  const b = server();
+  if (process.platform === 'win32') b.put('/bin/find', '#!/usr/bin/env bash\nexec /usr/bin/find "${@//%A@/%T@}"\n', { mode: 0o755 });      // there a look changes the time of reading
+  const day = (n) => new Date(Date.now() - n * 86_400_000), since = () => Math.floor(Date.now() / 1000);
+  for (const f of ['old/one', 'old-site/server.js']) fs.utimesSync(b.at(`${b.home}/${f}`), day(50), day(50));
+  const { items } = home(b), { key } = at(items, 'old'), on = since();
+  fs.utimesSync(b.at(`${b.home}/old/one`), new Date(), new Date());
+  const no = await b.job('trash', `${key}:look:${on}`);
+  assert.deepEqual([no.end, no.code, no.used, no.lines[0].ids], ['failed', 'REFUSED', true, [key]]);
+  assert.match(no.say, /^It was used after this page has shown it/);
+  await new Promise((r) => { setTimeout(r, 1100); });
+  assert.equal((await b.job('trash', `${key}:look:${since()}`)).end, 'done');
+  assert.equal((await b.job('trash', `${at(home(b).items, 'old-site').key}:look:${since()}:unknown`)).end, 'done');
+  const then = since(), lying = at(home(b).trash, 'old');
+  const [path] = b.sh('cd "$R/home/ubuntu/.care-trash" && ls -d *-old').trim().split('\n');
+  fs.utimesSync(b.at(`${b.home}/.care-trash/${path}/one`), new Date(), new Date());
+  const some = await b.job('empty-trash', `all:any:${then}`);
+  assert.deepEqual([some.end, some.code, home(b).trash.map((t) => t.key), some.lines[0].ids], ['failed', 'NOT_ALL', [lying.key], []], JSON.stringify(some.lines));
+  assert.ok(some.lines.some((l) => l.say === 'One thing stays: It was used after this page has shown it, so it stays. Look at it again, then you can press again.'));
+  await new Promise((r) => { setTimeout(r, 1100); });
+  assert.equal((await b.job('empty-trash', `all:any:${since()}`)).end, 'done');
+  for (const word of ['all:any', 'all:any:1', 'all:no:1767340800', 'x:any:1767340800', 'all:any:1767340800:known']) assert.equal(b.start('empty-trash', word).code, 64, word);
+});
+
 test('a key that fits nothing any more, and a trash that is not ours', async () => {
   const b = server();
   const { items } = home(b);

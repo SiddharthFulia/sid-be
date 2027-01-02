@@ -6,14 +6,18 @@
 //     or null: without administrator rights, or not looked at yet
 //     rights: 'all' | 'own'; each item has `advice`, and the whole answer too: what nobody uses (services/care/advice.js)
 //   POST /admin/care/open  { password }    the second key, good for 15 minutes
-//   GET  /admin/care/home                  the things in the home folder, with `advice`, and in its trash
+//   GET  /admin/care/home                  the things in the home folder, with `advice`, and in its trash. lookedAt: as of when
 //   GET  /admin/care/judge                 the room for programs of visitors: { supported, why, root, state, tools, disk, busy }
 //     state: what scripts/judge-setup.sh state says, or null. tools: [{ id, label, sets, bytes, loadBytes }].
 //     Its orders are jobs: { kind: 'judge', ids: [order, …] }, order: plan, install, check, look, renew, switch-on,
 //     switch-off, undo. Behind plan and install a set (small, all) or ids of tools; with nothing behind them it is the small one.
 //     A failed one has code WALL, MISSING, NO_ROOM, NOT_READY, TOO_LONG or NOT_DONE, and its last words say why
 //   GET  /admin/care/jobs                  the last 50 jobs
-//   POST /admin/care/jobs  { kind, ids, again, mode }    starts one: 202 { job }, or 409 BUSY { job }
+//   POST /admin/care/jobs  { kind, ids, again, mode, lookedAt, shown }    starts one: 202 { job }, or 409 BUSY { job }
+//     lookedAt, shown: for clean, trash and empty-trash, what the owner had on show when he pressed. lookedAt is that of the
+//     `advice` (or `at` before the first look), for what lies in the home folder that of /home. shown is, for each id,
+//     { verdict, lastUsedAt }, null when it had none. If one of them was used since, or the advice is stricter now, nothing
+//     goes, and its line says so with `used`. 400 OLD_LOOK: the order says nothing of what was shown
 //   POST /admin/care/jobs/:id/force        a restart that waits for what is at work waits no longer
 //   GET  /admin/care/jobs/:id/events?after=        its lines as they come, then its end
 
