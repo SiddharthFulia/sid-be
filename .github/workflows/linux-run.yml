@@ -88,4 +88,4 @@ jobs:
           node-version: 22.22.2
       - run: npm ci --no-audit --no-fund
       - run: bash scripts/judge-setup.sh install small go127
-      - run: timeout 900 node tests/codeRun/real.mjs
+      - run: timeout 900 node tests/codeRun/real.mjs tests/codeRun/lessons.json
