@@ -135,6 +135,8 @@ const QUIET = {
   'it is mounted at a second place': [(b, p) => second(b, p), 'It is mounted at a second place too.'],
   'what lies above it is mounted at a second place, and a program has a file open there': [(b, p) => { second(b, p.slice(0, p.lastIndexOf('/'))); b.put('/usr/bin/python3', ''); b.process(70, ['python3', '/opt/x.py'], { open: [`/mnt/thing${p.slice(p.lastIndexOf('/'))}/disk.img`] }); }, 'python3 uses it right now.'],
   'a file of settings names it': [(b, p) => { b.put('/etc/default/reads-it', `DATA=${p}\n`); unit(b, 'EnvironmentFile=/etc/default/reads-it\nExecStart=/bin/sleep infinity'); }, '/etc/default/reads-it names it.'],
+  'a service names it in settings that may be missing': [(b, p) => { b.put('/opt/reads-it.conf', `DATA=${p}\n`); unit(b, 'EnvironmentFile=-/opt/reads-it.conf\nExecStart=/bin/sleep infinity'); }, '/opt/reads-it.conf names it.'],
+  'a service names it in one of many files of settings': [(b, p) => { b.put('/opt/reads-it.d/2.conf', `DATA=${p}\n`); unit(b, 'EnvironmentFile=-/opt/reads-it.d/*.conf\nExecStart=/bin/sleep infinity'); }, '/opt/reads-it.d/2.conf names it.'],
   'a link leads to it, and a service names the link': [(b, p) => { b.link('/opt/data', b.R + p); unit(b, 'ExecStart=/usr/bin/serve /opt/data'); }, '/opt/data is a link that leads to it.'],
   'a link further down than anybody searches': [(b, p) => { b.link('/opt/1/2/3/4/5/6/data', b.R + p); unit(b, 'ExecStart=/usr/bin/serve /opt/1/2/3/4/5/6/data'); }, '/etc/systemd/system/reads-it.service names it.'],
   'a pattern behind such a link': [(b, p) => { b.link('/opt/1/2/3/4/5/6/data', b.R + p); b.put('/etc/cron.d/x', '5 3 1 * * root rm -f /opt/1/2/3/4/5/6/data/*.old\n'); }, '/etc/cron.d/x names it.'],
@@ -242,6 +244,34 @@ for (const [name, [plant, why]] of Object.entries(NEEDS)) test(`Ollama stays: ${
   assert.doesNotMatch(JSON.stringify([item, job.lines]), /my-secret-plan/);
   assert.deepEqual(b.all(), before);
   assert.ok(!b.calls().some((c) => c.startsWith('systemctl stop')));
+});
+
+// systemd takes signs before a path: `-` when it may be missing or may fail, the others for how a program is started.
+test('Ollama stays: whatever sign stands before the path in a service', () => {
+  const b = furnish(), SCRIPT = 'chat starts a script that names it, so it stays.', DOTENV = 'chat has settings in a file called .env, which is not read here, so it stays.';
+  b.put('/opt/chat/.env', 'LLM_URL=http://localhost:11434\n');
+  for (const p of ['/opt/chat/conf', '/opt/chat/ask']) b.put(p, 'curl -s http://localhost:11434/\n');
+  b.put('/opt/chat/other', 'true\n');
+  const why = (line) => { b.put('/etc/systemd/system/chat.service', `[Service]\n${line}\nExecStart=/usr/bin/chat\n`); return b.item('ollama').why; };
+  for (const sign of ['', '-', '"-']) {
+    const end = sign.startsWith('"') ? '"' : '';
+    assert.equal(why(`EnvironmentFile=${sign}/opt/chat/.env${end}`), DOTENV, sign);
+    assert.equal(why(`EnvironmentFile=${sign}/opt/chat/conf${end}`), SCRIPT, sign);
+  }
+  for (const sign of ['-', '@', '+', '!', '!!', ':', '-+', '@-:']) assert.equal(why(`ExecStartPre=${sign}/opt/chat/ask now`), SCRIPT, sign);
+  assert.equal(why('WorkingDirectory=-/opt/chat\nExecStartPre=/bin/sh ./ask'), SCRIPT);
+  for (const line of ['-/opt/chat/con*', '"-/opt/chat/con*"  ']) assert.equal(why(`EnvironmentFile=${line}`), SCRIPT, line);
+  assert.equal(why('EnvironmentFile=-/opt/chat/nothing*\nExecStartPre=-/opt/chat/other'), null);
+});
+
+test('Ollama stays: a service starts a script in a folder that is not one of the usual', () => {
+  const b = furnish(), ask = 'curl -s http://localhost:11434/\n';
+  for (const p of ['/app/ask', '/srv/chat/ask', '/data/chat/ask', '/var/lib/chat/ask', '/var/www/chat/ask', '/my.own+one/ask']) {
+    b.put(p, ask); b.put('/etc/systemd/system/chat.service', `[Service]\nExecStart=${p}\n`);
+    assert.equal(b.item('ollama').why, 'chat starts a script that names it, so it stays.', p);
+    b.put(p, 'true\n');
+  }
+  assert.equal(b.item('ollama').why, null);
 });
 
 test('Ollama goes: what only stands beside it needs nothing of it', () => {
