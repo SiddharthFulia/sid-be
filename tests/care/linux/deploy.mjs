@@ -25,7 +25,7 @@ async function wentBack(what, was, r, { quiet = false } = {}) {
   check(await healthy(20_000) && await answers() === was.answers, `${what}: the version before answers`, await answers());
   check(sha() === was.sha && state() === was.state, `${what}: its code is back`, user('git -C ~/sid-be status --short | head; git -C ~/sid-be log --oneline -2').out);
   const now = processes();
-  check(same(now.map((p) => p.name).sort(), Object.keys(was.pids).sort()) && now.every((p) => p.status === 'online'), `${what}: the same five processes run, and no other`, now);
+  check(same(now.map((p) => p.name).sort(), Object.keys(was.pids).sort()) && now.every((p) => p.status === 'online'), `${what}: the same six processes run, and no other`, now);
   if (quiet) check(same(was.pids, pids()), `${what}: nothing was restarted at all`, [was.pids, pids()]);
   check(now.find((p) => p.name === 'face-service')?.pid === was.pids['face-service'], `${what}: the other services were left alone`);
   check(same(saved(), was.saved), `${what}: PM2 has written down what it had`, saved());
@@ -102,7 +102,7 @@ const parts = {
       const other = deployOfGithub(), mine = await follow(r.data.job.id), theirs = await other.ends;
       check(mine.end === 'done' && theirs.code === 0, 'both end well, one after the other', [mine.last, theirs.code, theirs.out.slice(-900)]);
       check(await healthy() && await answers() === 'C' && sha() === to, 'the new version runs', [await answers(), sha()]);
-      check(processes().length === 5 && processes().every((p) => p.status === 'online'), 'all five processes run', processes());
+      check(processes().length === 6 && processes().every((p) => p.status === 'online'), 'all six processes run', processes());
       check(!user('cd ~/sid-be && npm ls --omit=dev --depth=0 2>&1 | grep -iE "missing|invalid|extraneous"').out.trim() && !state().split('\n').some((l) => l && !l.startsWith('??')), 'packages and code are whole', state());
     }],
     ['We come while GitHub is at work', async () => {

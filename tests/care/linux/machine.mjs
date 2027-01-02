@@ -10,7 +10,7 @@ import { deployOfGithub, release } from './versions.mjs';
 await run([
   ['Like the server', async () => {
     check(await healthy(), 'the API answers');
-    const all = processes(); say(all); check(all.length === 5 && all.every((p) => p.status === 'online' && p.pid), 'five processes run');
+    const all = processes(); say(all); check(all.length === 6 && all.every((p) => p.status === 'online' && p.pid), 'six processes run');
     const env = environments(); say(Object.fromEntries(Object.entries(env).map(([n, e]) => [n, e.names]))); check(Object.values(env).every((e) => !e.secret), 'their surroundings hold no secret');
     check(JSON.stringify(saved()) === JSON.stringify([...OURS, 'other-tool'].sort()), 'PM2 has them written down', saved());
     say(root('systemctl status pm2-ubuntu --no-pager | head -8; id ubuntu; which -a node npm; ls -la /home/ubuntu').all);
@@ -49,7 +49,7 @@ await run([
     check(there(`${APP}/data/copies`) && fs.readdirSync(`${APP}/data/copies`).some((n) => n.endsWith('.db')), 'with a copy of the database before it');
   }],
   ['After a start of the machine', async () => {
-    root('systemctl restart pm2-ubuntu'); check(await healthy(), 'the API is there again'); await sleep(2000); check(processes().length === 5 && processes().every((p) => p.status === 'online'), 'and the others', processes());
+    root('systemctl restart pm2-ubuntu'); check(await healthy(), 'the API is there again'); await sleep(2000); check(processes().length === 6 && processes().every((p) => p.status === 'online'), 'and the others', processes());
   }],
   ['Without a network', async () => {
     root('iptables -I OUTPUT -m owner --uid-owner ubuntu ! -o lo -j REJECT; ip6tables -I OUTPUT -m owner --uid-owner ubuntu ! -o lo -j REJECT');
