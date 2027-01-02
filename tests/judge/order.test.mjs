@@ -8,7 +8,7 @@ import test, { after } from 'node:test';
 import { Worker } from 'node:worker_threads';
 
 process.env.NODE_ENV = 'test';
-const { ADDRESS_ROUND, AGED_MS, DATA_DIR, HAD, KEEP, LIMITS, QUICK } = await import('../../services/judge/config.js');
+const { ADDRESS_ROUND, AGED_MS, DATA_DIR, HAD, KEEP, LIMITS, PRESS, QUICK } = await import('../../services/judge/config.js');
 const { careful, order, waits } = await import('../../services/judge/order.js');
 const { forgetRun } = await import('../../services/judge/account.js');
 const { Built } = await import('../../services/judge/built.js');
@@ -53,6 +53,38 @@ test('what counts is how long an address had the place, not how often', () => {
   assert.equal(ids(order(rows, { spent: new Map([['busy', HAD.round - 1]]), now })), 'b1 y b2 z1 z2');
   assert.equal(ids(order(rows, { spent: new Map([['busy', 5 * HAD.round]]), last: 'z', now: T + AGED_MS * 9 })), 'y z1 z2 b1 b2', 'waiting does not make it good');
   assert.equal(ids(order(rows.slice(0, 2), { spent: new Map([['busy', 5 * HAD.round]]), last: 'busy', now })), 'b1 b2', 'alone it has the place');
+});
+/**
+ * Hours of one place. At so many addresses somebody has the slowest programs there are, always as many as they may have in the
+ * line, and never stops. Every 97 seconds somebody else comes with one quick press. → how long those waited, in ms, sorted.
+ */
+function hoursOf(slow, { hours = 6, addresses = 1 } = {}) {
+  const waiting = [], served = new Map(), had = [], waited = [];
+  let now = 0, n = 0, running = null, next = 41_000;
+  const press = (owner, guess, queuedAt) => waiting.push({ id: `r${n++}`, owner, ip: owner, guess, queuedAt });
+  const again = () => { for (let i = 0; i < addresses; i++) while (waiting.filter((r) => r.owner === `slow${i}`).length + (running?.owner === `slow${i}`) < LIMITS.atOnce.guest) press(`slow${i}`, slow, now); };
+  for (again(); now < hours * 3_600_000; again()) {
+    const spent = new Map(), from = now - HAD.ms;
+    for (const t of had) if (t.to > from) spent.set(t.ip, (spent.get(t.ip) ?? 0) + t.to - Math.max(t.from, from));
+    [running] = order(waiting, { served, spent, last: had.at(-1)?.ip, now });
+    waiting.splice(waiting.indexOf(running), 1);
+    served.set(running.owner, now);
+    if (running.owner.startsWith('other')) waited.push(now - running.queuedAt);
+    again();
+    const to = now + running.guess;
+    for (; next <= to; next += 97_000) press(`other${n}`, 1000, next);
+    had.push({ ip: running.ip, from: now, to });
+    now = to;
+    running = null;
+  }
+  return waited.sort((a, b) => a - b);
+}
+test('nobody has a limit for the day, and somebody with slow programs without end never keeps others waiting for more than the one at work', () => {
+  const slowest = PRESS.wholeMs + 12_000;
+  for (const [slow, addresses] of [[slowest, 1], [20_000, 1], [slowest, 5]]) {
+    const waited = hoursOf(slow, { addresses });
+    assert.ok(waited.length > 200 && waited.at(-1) <= slow + 1000, `${addresses} with ${slow}: ${waited.length} people, at most ${waited.at(-1)} ms`);
+  }
 });
 test('nobody is overtaken for ever', () => {
   const now = T + AGED_MS * 3 + 5, rows = [row('old1', 'a', T), row('old2', 'a', T + 1), row('old3', 'a', T + 2), ...Array.from({ length: 50 }, (_, i) => row(`n${i}`, `n${i}`, now - 10))];
@@ -137,10 +169,10 @@ test('only one can begin a run, and only who has it can end it', () => {
   assert.equal(store.claim(id, 'one'), true);
   assert.equal(store.claim(id, 'two'), false);
   assert.equal(store.end(id, 'two', {}), false);
-  assert.equal(store.end(id, 'one', { result: { verdict: 'accepted' }, cpuMs: 12.4 }), true);
+  assert.equal(store.end(id, 'one', { result: { verdict: 'accepted' } }), true);
   assert.equal(store.end(id, 'one', {}), false, 'once');
-  const { status, attempt, turn, cpuMs } = store.runOf(id);
-  assert.deepEqual([status, attempt, turn, cpuMs, store.briefly(id).verdict], ['done', 1, 1, 12, 'accepted']);
+  const { status, attempt, turn } = store.runOf(id);
+  assert.deepEqual([status, attempt, turn, store.briefly(id).verdict], ['done', 1, 1, 'accepted']);
 });
 test('what was cut off comes again with its old place; what we ended ourselves does not count as an attempt', () => {
   const id = add({ queuedAt: 5 });
@@ -148,9 +180,9 @@ test('what was cut off comes again with its old place; what we ended ourselves d
   assert.equal(store.takeBack('new'), 1);
   assert.deepEqual([store.runOf(id).status, store.runOf(id).attempt, store.runOf(id).queuedAt], ['queued', 1, 5]);
   store.claim(id, 'new');
-  assert.equal(store.giveBack(id, 'new', { free: true, cpuMs: 7 }), true);
-  const { attempt, turn, cpuMs } = store.runOf(id);
-  assert.deepEqual([attempt, turn, cpuMs], [1, 1, 7], 'one that was only prepared never began');
+  assert.equal(store.giveBack(id, 'new', { free: true }), true);
+  const { attempt, turn } = store.runOf(id);
+  assert.deepEqual([attempt, turn], [1, 1], 'one that was only prepared never began');
   store.claim(id, 'new');
   store.begin(id, 'new');
   store.giveBack(id, 'new', { free: true });
@@ -236,8 +268,6 @@ test('the program goes as soon as nobody needs it, and everything after an hour'
   store.claim(id, 'j');
   store.end(id, 'j', { result: { verdict: 'accepted' } });
   assert.ok(store.orderOf(id));
-  assert.equal(store.setCounted(id), true);
-  assert.equal(store.setCounted(id), false, 'its time is counted once');
   store.setTold(id, 'name');
   assert.equal(store.orderOf(id), null);
   assert.equal(store.runOf(id).saved, 'name');
@@ -247,10 +277,10 @@ test('the program goes as soon as nobody needs it, and everything after an hour'
 test('somebody who goes takes everything along, and only the time it took stays', () => {
   const now = Date.now(), ip = 'gone', mine = ['over', 'works', 'waits'].map((same) => add({ owner: 'k:gone', ip, same })), [over, works, waits] = mine, other = add({ owner: 'k:b' });
   for (const [id, at] of [[over, now - 9000], [works, now - 4000]]) { store.claim(id, 'j'); store.begin(id, 'j', at); }
-  store.end(over, 'j', { result: { verdict: 'accepted', tests: [] }, again: true, cpuMs: 1500 }, now - 6000);
+  store.end(over, 'j', { result: { verdict: 'accepted', tests: [] }, again: true }, now - 6000);
   const spent = () => store.line(now).spent.get(ip);
   assert.deepEqual([store.sameRun('over', now), spent()], [over, 7000]);
-  assert.deepEqual(store.dropAll('k:gone', { now }).sort((a, b) => mine.indexOf(a.id) - mine.indexOf(b.id)), [{ id: over, ip, cpuMs: 1500 }, { id: works, ip, cpuMs: 4000 }, { id: waits, ip, cpuMs: 0 }]);
+  assert.deepEqual(store.dropAll('k:gone', { now }).sort((a, b) => mine.indexOf(a) - mine.indexOf(b)), mine);
   for (const id of mine) assert.deepEqual([store.runOf(id), store.orderOf(id), store.textOf(id), store.briefly(id), store.claim(id, 'j'), store.end(id, 'j', {})], [null, null, null, null, false, false]);
   assert.deepEqual([store.sameRun('over', now), store.countAt(ip), store.untold().filter((r) => r.ip === ip), spent()], [null, 0, [], 7000], 'the address had its turn all the same');
   assert.deepEqual([store.dropAll('k:gone'), store.dropAll('')], [[], []]);
