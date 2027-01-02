@@ -37,7 +37,7 @@ function lead(said, results, messages) {
   const n = results.length;
   if (/busy/.test(said) && Date.now() - started < Number(process.env.FAKE_BUSY_MS || 0)) return 'busy';
   if (/broken/.test(said)) return 'broken';
-  if (/slow/.test(said)) return { text: 'word '.repeat(240), delay: 18 };
+  if (/slow/.test(said)) return { text: 'word '.repeat(240), delay: 31 };       // over five seconds: what there is of it is written down every three
   if (/recall/.test(said)) return { text: `HISTORY ${messages.filter((m) => m.role !== 'system').map((m) => `${m.role}:${m.content.slice(0, 30)}`).join(' | ')}` };
   if (/invent/.test(said)) {
     return n === 0 ? { calls: [['delegate', { tasks: [{ specialist: 'researcher', title: 'Look', goal: 'Search the web for the facts and report them.' }] }]] } : { text: 'It was 121,963 units and 555,777 others.' };
