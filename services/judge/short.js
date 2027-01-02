@@ -18,6 +18,13 @@ export function short(text, most) {
   return cut || s.length < clean.length ? `${s.replace(/[\uD800-\uDBFF]$/, '')}\n…` : clean;
 }
 
+/** The same for what stopped a program: its beginning and its end, because some languages say first what it was and others last. */
+export function ends(text, most) {
+  let s = short(text, Infinity);
+  for (let n = most; size(s) > most; n = Math.floor(n * 0.9)) s = short(`${text.slice(0, Math.floor(n * 0.4))}\n…\n${text.slice(-Math.floor(n * 0.5))}`, Infinity);
+  return s;
+}
+
 const there = (fields) => Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined && v !== null && v !== ''));
 /** What is always told of a test, some 200 bytes. */
 const bare = ({ name, group, status, ms, memory, limit, changed, breaks, fault: f }) => ({

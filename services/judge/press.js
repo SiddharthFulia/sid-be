@@ -6,9 +6,10 @@
 // are larger, and nobody has to wait for each of them to fail as well.
 
 import { PRESS } from './config.js';
+import { javaFiles } from './java.js';
 import { MakerError } from './maker.js';
 import { FELL, timeOf } from './shared/code/judged.js';
-import { Budget, short } from './short.js';
+import { Budget, ends, short } from './short.js';
 
 /** Our trouble. It is tried again, and never counts against the program. `detail` is what the room says about it, for our log only. */
 export class Broken extends Error { constructor(message, detail) { super(message); this.name = 'Broken'; this.detail = detail; } }
@@ -40,7 +41,7 @@ function resultOf({ slug = null, kind, lang, version }, { tests = [], ...more })
   };
 }
 const noCompile = (order, { ms, end, text, line, ours }, more) => ({
-  ...resultOf(order, more), verdict: 'compile', compileMs: compiled({ ms }), ...(line && { line }), ...(ours && { ours }), ...(end && { why: end }),
+  ...resultOf(order, more), verdict: 'compile', compileMs: compiled({ ms }), ...(line && { line }), ...(ours && { ours }), ...(end && end !== 'exit' && { why: end }),
   error: end === 'time' ? 'The compiler took too long and was stopped.' : end === 'memory' ? 'The compiler needed more memory than there is for it.' : short(String(text ?? ''), PRESS.result.compiler),
 });
 
@@ -181,9 +182,9 @@ export async function press({ order, rooms, maker, tell, signal, gate = async ()
   // ── A whole program that reads its input by itself ──
 
   async function programs() {
-    const { code, file, tests: given, time, memory } = order, tests = [];
-    const c = await compile({ [file]: code }, given.length);
-    if (!c.ok) return noCompile(order, c, { total: given.length });
+    const { code, file, tests: given, time, memory } = order, tests = [], { files, said } = order.lang === 'java' ? javaFiles(code) : { files: { [file]: code }, said: (text) => text };
+    const c = await compile(files, given.length);
+    if (!c.ok) return noCompile(order, { ...c, text: said(c.text ?? '') }, { total: given.length });
     for (const [n, { input }] of given.entries()) {
       const about = { name: `Input ${n + 1}`, group: 'own' };
       if (late || idle || tests.some((t) => t.status === 'slow')) { tests.push({ ...about, status: 'skipped' }); continue; }
@@ -193,7 +194,7 @@ export async function press({ order, rooms, maker, tell, signal, gate = async ()
       const over = lookAfter(p), d = await ended(p).finally(over), slept = over(), fine = d.end === 'exit' && !d.code, slow = d.cpuMs > time;
       const { status, ms, ...fault } = fine ? { status: slow ? 'slow' : 'unknown', ms: d.cpuMs, ...(slow && { fault: 'slow' }) } : slept ? didNothing(time) : late ? { ...WHOLE, ms: d.cpuMs } : fateOf(d, time);
       const test = budget.take({
-        ...about, status, ms: round(ms), memory: d.memory ?? null, limit: time, output: Buffer.concat(parts).subarray(0, PRESS.printBytes).toString('utf8'), ...(d.stderr && { stderr: tail(d.stderr) }),
+        ...about, status, ms: round(ms), memory: d.memory ?? null, limit: time, output: Buffer.concat(parts).subarray(0, PRESS.printBytes).toString('utf8'), ...(d.stderr && { stderr: ends(said(d.stderr), PRESS.result.error) }),
         ...(fault.fault && { fault: Object.fromEntries(Object.entries(fault).filter(([, v]) => v != null)) }),
       });
       tests.push(test);
