@@ -122,7 +122,7 @@ Stops it. The stream ends with `done`, `verdict: 'stopped'`.
   before a slow one that came up to eight times the difference earlier, so a place can also go back by one. Somebody who waits
   for two minutes isn't overtaken by new people any more. One address never has two turns in a row while somebody else waits.
   A turn can be half a second or a minute, so the time counts as well: for each 30 seconds an address had the place in the last
-  ten minutes, its next presses stand one round further back. Who is alone notices nothing of that.
+  hour, its next presses stand one round further back. Who is alone notices nothing of that.
 - **The API only passes bytes on.** The judge makes the text of every event and every result once, and the API neither reads
   nor builds it again. The same program with the same tests gets the same row of the file. The judge deletes what is old, in
   steps of some ms. Between two requests of this section everybody else has their turn, and whoever

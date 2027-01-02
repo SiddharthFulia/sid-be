@@ -6,7 +6,7 @@
 // their turn together and the next ones count as the second press, so a hundred made-up browsers are not a hundred
 // people, and a school still moves. In the same round a quick one goes before a slow one that came up to QUICK times the
 // difference earlier: a Python program of half a second doesn't stand behind forty compilers, and the slow ones hardly
-// notice it. A turn can be half a second or a minute, so what an address had of the place in the last ten minutes counts too:
+// notice it. A turn can be half a second or a minute, so what an address had of the place in the last hour counts too:
 // each HAD.round of it is one round later. Among those who had as little, one address never has two turns in a row while
 // somebody from another one waits. For every AGED_MS of waiting a press counts as one round earlier: nobody is overtaken
 // for ever. What the address had isn't made good by waiting, it is forgotten by itself.
