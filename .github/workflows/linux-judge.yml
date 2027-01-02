@@ -1,0 +1,71 @@
+name: Our own solutions through the judge
+
+# Is each of our solutions accepted on the kind of computer the server has, and how near does it come to its limit?
+on:
+  push:
+    branches: ['linux-judge*']
+
+permissions:
+  contents: read
+
+jobs:
+  solutions:
+    name: ${{ matrix.lang }}-${{ matrix.part }}-of-${{ matrix.parts }}
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { lang: cpp, part: 1, parts: 2 }
+          - { lang: cpp, part: 2, parts: 2 }
+          - { lang: java, part: 1, parts: 2 }
+          - { lang: java, part: 2, parts: 2 }
+          - { lang: js, part: 1, parts: 2 }
+          - { lang: js, part: 2, parts: 2 }
+          - { lang: python, part: 1, parts: 4 }
+          - { lang: python, part: 2, parts: 4 }
+          - { lang: python, part: 3, parts: 4 }
+          - { lang: python, part: 4, parts: 4 }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - run: npm ci --no-audit --no-fund
+      - run: bash scripts/judge-setup.sh install small
+      # The server has two cores for everything: the API, the judge and its rooms. What asks them runs on the other two.
+      - name: The rooms stay on two cores
+        run: sudo systemctl set-property --runtime sidjudge.slice AllowedCPUs=0-1 && systemctl show sidjudge.slice -p AllowedCPUs -p EffectiveCPUs; free -m; lscpu | grep -iE 'model name|^cpu\(s\)'
+      - run: timeout 2700 taskset -c 2,3 node tests/judge/solutions.mjs ${{ matrix.lang }} --part=${{ matrix.part }}/${{ matrix.parts }}
+        env:
+          JUDGE_TEST_CORES: 0,1
+          SOLUTIONS_MINUTES: 40
+      - name: What the services said
+        if: always()
+        run: sudo journalctl --no-pager -o cat -u 'sid-judge@*' | sort | uniq -c | sort -rn | head -40
+
+  # The copy of who starred and solved what, thirty times alone and ten times with all tests of its file before it.
+  nightly:
+    name: nightly-copy
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+      - run: npm ci --no-audit --no-fund
+      - name: Again and again
+        run: |
+          red=0
+          once() {
+            name=$1; shift
+            timeout 180 node --test --test-force-exit --test-reporter=tap "$@" tests/algo/going.test.mjs > run.txt 2>&1 < /dev/null || true
+            if grep -qE '^ok [0-9]+ - every day a copy of who starred' run.txt && ! grep -q '^not ok' run.txt; then echo "$name: right"
+            else echo "$name: RED"; grep -E -A 20 '^not ok' run.txt | cut -c1-300; tail -n 15 run.txt | cut -c1-300; red=$((red + 1)); fi
+          }
+          for i in $(seq 1 30); do once "alone $i" --test-name-pattern='every day a copy of who starred'; done
+          for i in $(seq 1 10); do once "whole file $i"; done
+          echo "NIGHTLY: $red of 40 red"
+          [ "$red" = 0 ]
