@@ -38,17 +38,6 @@ export function trigrams(token) {
   return out;
 }
 
-// Sørensen-Dice-style overlap: 2 * |A ∩ B| / (|A| + |B|). 1.0 = identical
-// bag, 0 = no shared trigrams. Cheap Set-iteration — smaller set drives
-// the loop.
-export function overlap(a, b) {
-  if (!a || !b || !a.size || !b.size) return 0;
-  const [small, big] = a.size <= b.size ? [a, b] : [b, a];
-  let hits = 0;
-  for (const g of small) if (big.has(g)) hits++;
-  return (2 * hits) / (a.size + b.size);
-}
-
 // Convenience: build the trigram bag for a whole phrase by unioning its
 // per-token 3grams. Keeps multi-word landmarks ("Cubbon Park") comparable
 // against a single-token query.

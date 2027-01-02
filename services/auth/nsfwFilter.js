@@ -49,8 +49,3 @@ export function classifyPrompt(prompt) {
   }
   return null;
 }
-
-/** Boolean shortcut for `if (isNsfw(prompt))`. */
-export function isNsfw(prompt) {
-  return classifyPrompt(prompt) !== null;
-}
