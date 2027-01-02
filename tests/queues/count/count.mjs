@@ -50,7 +50,8 @@ const answering = "SELECT count(*) n FROM swarm_runs WHERE status = 'running'";
 /** Ends a program of the PC in the middle of an order, and gives the orders nobody has now. */
 async function inTheMiddle(name, lanes, queue) {
   const has = s.db.prepare("SELECT queue, key FROM messages WHERE state = 'processing' AND worker = ? AND queue = ?");
-  for (let i = 0; i < 60; i++) {
+  for (let i = 0; i < 40; i++) {
+    jobs.push(order(queue), order(queue));          // whatever the others order just now
     await s.until('it is at work', () => has.all(name, queue).length > 0, 20_000).catch(() => {});
     await s.kill(pcs[name]); await sleep(300); const left = has.all(name, queue); if (left.length) return left; pc(name, lanes); await sleep(300);
   }
