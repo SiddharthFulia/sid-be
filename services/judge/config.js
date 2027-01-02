@@ -107,6 +107,8 @@ export const ADDRESS_ROUND = int('JUDGE_ADDRESS_ROUND', 8);
 
 export const QUEUES = { runs: 'code_runs', failed: 'code_runs_failed', dlx: 'code_runs.dlx' };
 export const BEAT_MS = int('JUDGE_BEAT_MS', 2 * SECOND);
+/** The disk was full: so long nobody of the judge tries to write again. */
+export const FULL_MS = int('JUDGE_FULL_MS', 30 * SECOND);
 /** The judge is there as long as it was heard of within this time. */
 export const AWAY_MS = 6 * BEAT_MS;
 

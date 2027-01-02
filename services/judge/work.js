@@ -7,7 +7,7 @@ import os from 'node:os';
 import logger from '../../helpers/logger.js';
 import { receive } from './broker.js';
 import { Built } from './built.js';
-import { BEAT_MS, MB, PRESS, ROOM } from './config.js';
+import { BEAT_MS, FULL_MS, MB, PRESS, ROOM } from './config.js';
 import { seqOf, stoppedResult } from './events.js';
 import { Maker } from './maker.js';
 import { order as inOrder } from './order.js';
@@ -54,6 +54,11 @@ export function startJudge({ rooms, languages, slots: many = PRESS.slots, exitMs
   const used = meter(), timers = [], atTheGate = new Map();                  // at → enter
   const refused = new Map();                           // id → how often its room didn't open
   const built = PRESS.keepBuilt ? new Built({ alive: (id) => Boolean(store.runOf(id)) }) : null;
+
+  // A full disk: nothing can be written down, so nobody new begins, and only now and then somebody tries again. What is at work goes on.
+  let fullUntil = 0;
+  const full = () => Date.now() < fullUntil;
+  const fault = (what, err) => { if (err.code === 'SQLITE_FULL') fullUntil = Date.now() + FULL_MS; logger.error(`[judge] ${what}`, err.code ?? err.message); };
 
   // ── What it says ──
 
@@ -163,7 +168,7 @@ export function startJudge({ rooms, languages, slots: many = PRESS.slots, exitMs
     at.stop.abort();
   }
   function look() {
-    if (looking) return;
+    if (looking || full()) return;
     looking = true;
     try {
       for (const run of store.stoppedWaiting()) if (store.endWaiting(run.id, 'done', null, stoppedResult(run))) { broker.settle(run.id, 'done'); wire.send({ type: 'over', id: run.id }); }
@@ -173,15 +178,15 @@ export function startJudge({ rooms, languages, slots: many = PRESS.slots, exitMs
         if (!next) break;
         if (next.attempt >= PRESS.attempts) { store.endWaiting(next.id, 'failed', 'BROKEN'); broker.settle(next.id, 'failed'); continue; }
         if (!store.claim(next.id, name)) continue;
-        work(slots.find((s) => !s.at), store.runOf(next.id)).catch((err) => logger.error('[judge] a press could not be ended', err.code ?? err.message));
+        work(slots.find((s) => !s.at), store.runOf(next.id)).catch((err) => fault('a press could not be ended', err));
       }
-    } catch (err) { logger.error('[judge] the line could not be read', err.code ?? err.message); } finally { looking = false; }
+    } catch (err) { fault('the line could not be read', err); } finally { looking = false; }
   }
 
   function checkStops() {
     const at = slots.filter((s) => s.at), stops = store.stops();
     // At work, and in no slot: its end could not be written down. It goes back into the line.
-    for (const id of stops.keys()) if (!at.some((s) => s.at.run.id === id) && store.giveBack(id, name)) logger.warn('[judge] a press whose end could not be written down goes back into the line');
+    if (!full()) for (const id of stops.keys()) if (!at.some((s) => s.at.run.id === id) && store.giveBack(id, name)) logger.warn('[judge] a press whose end could not be written down goes back into the line');
     if (!at.length) return;
     for (const { at: { run, stop, why: because }, at: one } of at) {
       if (because) continue;
@@ -213,7 +218,7 @@ export function startJudge({ rooms, languages, slots: many = PRESS.slots, exitMs
       clearTimeout(again);
       if (!fit && !stopping) { again = setTimeout(lookAtRoom, ROOM.againMs); again.unref(); }
       // When that can't be written down right now the next beat says it.
-      try { beat(); } catch (err) { logger.error('[judge] ', err.code ?? err.message); }
+      try { beat(); } catch (err) { fault('it could not say that it is there', err); }
     })().finally(() => { checking = null; look(); });
     return checking;
   }
@@ -231,13 +236,13 @@ export function startJudge({ rooms, languages, slots: many = PRESS.slots, exitMs
     },
   });
   const broker = receive({ heard: look, isOver: (id) => { const run = store.runOf(id); return !run || run.finishedAt ? (run?.code === 'BROKEN' ? 'failed' : 'done') : null; } });
-  const every = (ms, what) => { timers.push(setInterval(() => { try { what(); } catch (err) { logger.error('[judge] ', err.code ?? err.message); } }, ms)); };
-  every(BEAT_MS, beat);
+  const every = (ms, name, what) => { timers.push(setInterval(() => { try { what(); } catch (err) { fault(name, err); } }, ms)); };
+  every(BEAT_MS, 'it could not say that it is there', () => { if (!full()) beat(); });
   let tidying = null;
-  const tidy = () => { tidying = null; try { if (store.tidy() && !stopping) { tidying = setTimeout(tidy, 25); } } catch (err) { logger.error('[judge] old runs could not be deleted', err.code ?? err.message); } };
-  every(TIDY_MS, () => { built?.tidy(); tidying ??= setTimeout(tidy, 0); });
-  every(LOOK_MS, () => { checkStops(); look(); });
-  every(ROOM.lookMs, () => {
+  const tidy = () => { tidying = null; try { if (store.tidy() && !stopping) { tidying = setTimeout(tidy, 25); } } catch (err) { fault('old runs could not be deleted', err); } };
+  every(TIDY_MS, 'what was built could not be tidied', () => { built?.tidy(); if (!full()) tidying ??= setTimeout(tidy, 0); });
+  every(LOOK_MS, 'the line could not be looked at', () => { checkStops(); look(); });
+  every(ROOM.lookMs, 'the computer could not be looked at', () => {
     const { busy, own } = used(), at = working;
     roomy = isRoomy();
     // A program takes one core at most, so what is above that is somebody else.

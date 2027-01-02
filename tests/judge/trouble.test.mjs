@@ -231,6 +231,28 @@ test('the room breaks while the file is out of reach: it is looked at again all 
   fine(last(await stack.person().press(quick())));
 }));
 
+test('the disk is full: it tries to write only now and then, nobody new begins, and with room again everything goes on', () => at({ env: { JUDGE_BEAT_MS: '2000', JUDGE_FULL_MS: '6000' } }, async (stack) => {
+  const me = stack.person(), tries = () => (stack.judge.log.match(/^\[full\]$/gm) ?? []).length;
+  fine(last(await me.press(quick())));
+  stack.judge.send({ full: true });
+  await stack.until('it has noticed', () => tries() > 0);
+  const { id } = await me.post(quick(code.straw(1))), heard = later(me.watch(id));
+  await sleep(4500);
+  assert.equal(tries(), 1, `it says that it is there every 2 s, and looks for work every second:\n${stack.judge.log.slice(-1500)}`);
+  assert.equal(stack.judge.log.match(/SQLITE_FULL/g).length, 1, 'one line in the log');
+  assert.equal(stack.ask('SELECT status FROM runs WHERE id = ?', id)[0].status, 'queued');
+  stack.judge.send({ full: false });
+  fine(last(await heard));
+  // One that is at work when it happens: nobody could write down how it ended, so it is run once more.
+  const two = await me.post(quick(code.straw(1500))), twice = later(me.watch(two.id));
+  await working(stack);
+  stack.judge.send({ full: true });
+  await stack.until('its end went nowhere', () => /could not be ended/.test(stack.judge.log));
+  stack.judge.send({ full: false });
+  fine(last(await twice));
+  assert.equal(stack.ask('SELECT attempt FROM runs WHERE id = ?', two.id)[0].attempt, 2);
+}));
+
 test('no judge, no room: the page is told so at once, and nothing runs without the walls', () => at({ judge: false }, async (stack) => {
   const me = stack.person(), none = await me.call('POST', '/runs', quick());
   assert.deepEqual([none.http, none.code, none.data], [503, 'NOT_READY', null]);

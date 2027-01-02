@@ -112,6 +112,8 @@ Stops it. The stream ends with `done`, `verdict: 'stopped'`.
 - **What is true stands in `data/judge/judge.db`**, which both processes open: who waits, who works on what, and the results of
   the last hour. A message in RabbitMQ (`code_runs`) carries only the id and wakes the judge. A short way between the two
   processes (`wire.js`) carries what is live. Either may be away: then it takes a second longer and nothing is lost.
+- **When the disk is full** the judge tries to write only every 30 s (`FULL_MS`), and nobody new begins until that works. What
+  is at work goes on; a result that could not be written down is made once more.
 - **Fair:** first one press of everybody, then the second one of everybody (`order.js`). In the same round a quick one goes
   before a slow one that came up to eight times the difference earlier, so a place can also go back by one. Somebody who waits
   for two minutes isn't overtaken by new people any more. One address never has two turns in a row while somebody else waits.

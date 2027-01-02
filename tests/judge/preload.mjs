@@ -25,6 +25,18 @@ if (HELD) {
     was = now; used = at;
   }, 5).unref();
 }
+// A full disk, for the file of the judge only, and a line for each try to write.
+let full = false;
+async function fullDisk(on) {
+  if (!on || full) { full = on; return; }
+  full = on;
+  const { default: Database } = await import('better-sqlite3'), empty = new Database(':memory:'), { prototype } = empty.prepare('SELECT 1').constructor, { run } = prototype;
+  empty.close();
+  prototype.run = function (...args) {
+    if (full && /judge\.db$/.test(this.database.name)) { console.log('[full]'); throw Object.assign(new Error('database or disk is full'), { code: 'SQLITE_FULL' }); }
+    return run.apply(this, args);
+  };
+}
 // Windows can't deliver SIGTERM to a child, so tests ask for a clean shutdown over IPC.
 process.on('message', async (m) => {
   if (m === 'shutdown') process.emit('SIGTERM');
@@ -34,5 +46,6 @@ process.on('message', async (m) => {
     const { runOf } = await import('../../services/judge/store.js'), { forgetVisitor } = await import('../../services/judge/index.js');
     forgetVisitor(runOf(m.forget).owner);
   }
+  if (m?.full !== undefined) await fullDisk(m.full);
   if (m?.remove) (await import('../../services/player/store.js')).removeByOwner(m.remove);
 });
