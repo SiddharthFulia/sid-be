@@ -99,15 +99,17 @@ export function cut(source, acorn) {
 }
 
 /** What Node has and a problem doesn't need. It runs in the judge itself, so it is looked at again here. Ours are all fine, this is for the day one isn't. */
-const NODE = 'process|require|globalThis|global|eval|Function|fetch|Buffer|WebSocket|Worker|setTimeout|setInterval|importScripts', CALLED = new RegExp(`(?<![.\\w$])(?:${NODE})(?=\\.[\\w$]|[([])`), NAME = new RegExp(`^(?:${NODE})$`);
+const NODE = 'process|require|globalThis|global|eval|Function|fetch|Buffer|WebSocket|Worker|setTimeout|setInterval|importScripts', CALLED = new RegExp(`(?<![.\\w$])(?:${NODE})(?=[.([])`), NAME = new RegExp(`^(?:${NODE})$`);
 /** A method of a class that only has the same name: what follows its brackets in the same line is a body. After a call that would be no JavaScript. */
 const METHOD = new RegExp(`(?<![.\\w$])(?:${NODE})\\([^()\\n]*\\) *\\{`, 'g');
+/** A sentence of ours in quotes that ends with such a word: a full stop, and then a new sentence or nothing. Solutions stand in backticks, so none is one. */
+const SENTENCE = new RegExp(`\\b(?:${NODE})\\.(?= +[A-Z][a-z]* |$)`, 'g');
 /** The first thing a cut problem reaches for that is none of its business, or null. The code of its solution is a text in it. */
 export function reaches(source, acorn) {
   const all = [...acorn.tokenizer(source, SYNTAX)];
   let before = '';
   for (const [i, { type: { label }, value }] of all.entries()) {
-    const inText = label === 'template' || label === 'string', text = inText ? String(value ?? '').replace(METHOD, '{') : String(value ?? label);
+    const inText = label === 'template' || label === 'string', text = inText ? (label === 'string' ? String(value ?? '').replace(SENTENCE, '') : String(value ?? '')).replace(METHOD, '{') : String(value ?? label);
     if (label === 'import') return 'import';
     const key = (before === '{' || before === ',') && all[i + 1]?.type.label === ':';        // { fetch: … }: the name of a verb of ours
     if (label === 'name' && NAME.test(text) && !/^(\.|\?\.)$/.test(before) && !key) return text;
