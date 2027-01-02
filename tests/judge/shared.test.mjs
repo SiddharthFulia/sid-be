@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import test, { after } from 'node:test';
@@ -11,7 +12,7 @@ import { questionOf, stateHere } from '../../services/judge/questions.js';
 import { stateOf } from '../../services/judge/shared/code/state.js';
 import { testsOf } from '../../services/judge/shared/code/tests.js';
 import { TIMES } from '../../services/judge/shared/run/limits.js';
-import { differences, said, there } from '../../scripts/copy-algo.mjs';
+import { differences, reaches, said, there } from '../../scripts/copy-algo.mjs';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url)), SHARED = path.join(ROOT, 'services/judge/shared');
 const { slugs } = JSON.parse(fs.readFileSync(path.join(SHARED, 'list.json'), 'utf8'));
@@ -111,5 +112,10 @@ test('the script: questions come over by themselves, code only when somebody say
     fs.writeFileSync(file, was.replace(/js: `/, 'js: `require("fs");\n'));
     assert.match(run().said, /reaches for require/, 'its solution too');
     fs.writeFileSync(file, was);
+  });
+  await t.test('a verb of ours may have the name of something in Node, but nobody may use that', () => {
+    const acorn = createRequire(new URL('../../package.json', import.meta.url))('acorn'), says = (text) => reaches(text, acorn);
+    for (const fine of ['export default { does: { bring: 1, fetch: { gives: "bool" } } }', 'export default { js: `class A {\n  fetch(size) {\n    return this.fetch(size)\n  }\n}` }', 'export default { js: `class A { global() { return 1 } }` }', 'export default { in: [["fetch", 1]], why: "There is nothing to fetch. Nobody was here." }']) assert.equal(says(fine), null, fine);
+    for (const bad of ['export default { a: fetch }', 'export default { fetch }', 'export default { fetch: fetch }', 'export default { a: x ? fetch : 1 }', 'export default { fetch: (x) => fetch(x) }', 'export default { js: `fetch(a)` }', 'export default { js: `fetch(a)\n{ }` }', 'export default { js: `class A { fetch(size) { return fetch(size) } }` }', 'export default { js: `class A { fetch(a = eval("1")) { } }` }', 'export default { js: `x = [fetch(1)]` }', 'export default { js: `process.exit(1)` }', 'export default { js: `globalThis["a"]` }']) assert.ok(says(bad), bad);
   });
 });

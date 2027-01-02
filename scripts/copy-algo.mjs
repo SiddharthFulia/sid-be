@@ -99,16 +99,20 @@ export function cut(source, acorn) {
 }
 
 /** What Node has and a problem doesn't need. It runs in the judge itself, so it is looked at again here. Ours are all fine, this is for the day one isn't. */
-const NODE = 'process|require|globalThis|global|eval|Function|fetch|Buffer|WebSocket|Worker|setTimeout|setInterval|importScripts', CALLED = new RegExp(`(?<![.\\w$])(?:${NODE})(?=[.([])`), NAME = new RegExp(`^(?:${NODE})$`);
+const NODE = 'process|require|globalThis|global|eval|Function|fetch|Buffer|WebSocket|Worker|setTimeout|setInterval|importScripts', CALLED = new RegExp(`(?<![.\\w$])(?:${NODE})(?=\\.[\\w$]|[([])`), NAME = new RegExp(`^(?:${NODE})$`);
+/** A method of a class that only has the same name: what follows its brackets in the same line is a body. After a call that would be no JavaScript. */
+const METHOD = new RegExp(`(?<![.\\w$])(?:${NODE})\\([^()\\n]*\\) *\\{`, 'g');
 /** The first thing a cut problem reaches for that is none of its business, or null. The code of its solution is a text in it. */
 export function reaches(source, acorn) {
+  const all = [...acorn.tokenizer(source, SYNTAX)];
   let before = '';
-  for (const { type: { label }, value } of acorn.tokenizer(source, SYNTAX)) {
-    const text = String(value ?? label);
+  for (const [i, { type: { label }, value }] of all.entries()) {
+    const inText = label === 'template' || label === 'string', text = inText ? String(value ?? '').replace(METHOD, '{') : String(value ?? label);
     if (label === 'import') return 'import';
-    if (label === 'name' && NAME.test(text) && !/^(\.|\?\.)$/.test(before)) return text;
-    const inText = (label === 'template' || label === 'string') && (CALLED.exec(text)?.[0] ?? (/\bimport\s*[(.]/.test(text) ? 'import' : null));
-    if (inText) return inText;
+    const key = (before === '{' || before === ',') && all[i + 1]?.type.label === ':';        // { fetch: … }: the name of a verb of ours
+    if (label === 'name' && NAME.test(text) && !/^(\.|\?\.)$/.test(before) && !key) return text;
+    const wants = inText && (CALLED.exec(text)?.[0] ?? (/\bimport\s*[(.]/.test(text) ? 'import' : null));
+    if (wants) return wants;
     before = label;
   }
   return null;
