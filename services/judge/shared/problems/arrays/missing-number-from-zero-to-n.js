@@ -5,7 +5,7 @@ export default {
   sections: ['numbers', 'bits'],
   call: {
     name: 'findMissing',
-    takes: { nums: { type: 'int[]', label: 'Numbers', min: 0, max: 100000, least: 1, upTo: 100000, most: 9 } },
+    takes: { nums: { type: 'int[]', label: 'Numbers', min: 0, max: 200000, least: 1, upTo: 200000, most: 9 } },
     gives: 'int',
     valid({ nums }) {
       const far = nums.find((x) => x > nums.length)
@@ -26,8 +26,8 @@ export default {
     { name: 'Backwards, a gap in the middle', in: { nums: [6, 5, 4, 2, 1, 0] }, breaks: 'Code that relies on the list being in order.', catches: ['Relies on the list being in order'] },
     { name: 'The gap is right after the 0', in: { nums: [3, 0, 2, 4] }, breaks: 'Code that relies on the list being in order.', catches: ['Relies on the list being in order'] },
     { name: 'The gap is right before the end', in: { nums: [0, 3, 1, 5, 2] }, breaks: 'Code that relies on the list being in order.', catches: ['Relies on the list being in order'] },
-    { name: 'Random, size 100,000', size: 100000, make: 'random', breaks: 'Ways that are right but too slow. “Search the list for each number” runs out of time here in Python.', catches: ['search-each: python', 'Relies on the list being in order'], near: ['search-each: js, java, cpp'] },
-    { name: 'Hardest, size 100,000', size: 100000, make: 'worst', breaks: 'Work that grows too fast, on the input that makes the most of it. “Search the list for each number” runs out of time here in some languages.', catches: ['search-each: js, python', 'Looks only for a gap between two numbers', 'Takes the largest number of the list for n', 'Relies on the list being in order'], near: ['search-each: java, cpp'] },
+    { name: 'Random, size 200,000', size: 200000, make: 'random', breaks: 'Ways that are right but too slow. “Search the list for each number” runs out of time here in Python.', catches: ['search-each: python', 'Relies on the list being in order'], near: ['search-each: js, java, cpp'] },
+    { name: 'Hardest, size 200,000', size: 200000, make: 'worst', breaks: 'Work that grows too fast, on the input that makes the most of it. “Search the list for each number” runs out of time here in some languages.', catches: ['search-each: js, python', 'Looks only for a gap between two numbers', 'Takes the largest number of the list for n', 'Relies on the list being in order'], near: ['search-each: java, cpp'] },
   ],
   random(r, n = r.int(1, 8)) {
     const out = r.int(0, n)

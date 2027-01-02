@@ -4,7 +4,7 @@ export default {
   sections: ['numbers'],
   call: {
     name: 'fewestMultiplications',
-    takes: { n: { type: 'int', label: 'Exponent', min: 1, max: 500, most: 80 } },
+    takes: { n: { type: 'int', label: 'Exponent', min: 1, max: 500, most: 160 } },
     gives: 'int',
   },
   examples: [
@@ -18,8 +18,8 @@ export default {
     { name: 'One doubling after the other', in: { n: 64 }, breaks: 'Giving up when doubling ends exactly at n. That is no reason to stop: 64 is reached with 6 doublings, just in time.', catches: ['Gives up when doubling just gets there'] },
     { name: 'One less than a power of two', in: { n: 31 }, breaks: 'Halving the exponent. For 31 that takes 8 multiplications, and 7 are enough.', catches: ['Halves the exponent'] },
     { name: 'A prime number', in: { n: 23 }, breaks: 'Building 23 from its factors, or from 22 and one more. That takes 7. The way 1, 2, 3, 5, 10, 20, 23 takes 6.', catches: ['Uses the best numbers for the factors', 'Halves the exponent'] },
-    { name: 'Two rows for one number', in: { n: 77 }, breaks: 'Keeping a single row of powers for each exponent. The one that is best for a part is not always the one that 77 needs.', catches: ['Keeps one row for each exponent'] },
-    { name: 'Two rows for one number, doubled', in: { n: 154 }, breaks: 'The same with twice the exponent: 9 are enough, and with one kept row for each exponent it seems to take 10.', catches: ['Keeps one row for each exponent'] },
+    { name: 'Two rows for one number', in: { n: 154 }, breaks: 'Keeping a single row of powers for each exponent. The one that is best for a part is not always the one that 154 needs: 9 are enough, and it seems to take 10.', catches: ['Keeps one row for each exponent'] },
+    { name: 'Two rows for a prime number', make: () => ({ n: 233 }), want: () => 10, breaks: 'The same with a number that has no factors. 10 are enough, and with one kept row for each exponent it seems to take 11.', catches: ['Keeps one row for each exponent'], near: ['every-row: python'] },
     { name: 'Not more than its half', make: () => ({ n: 382 }), want: () => 11, breaks: 'Believing that an even exponent takes one more than its half. 191 takes 11, and 382 takes 11 as well.', catches: ['Takes the half and one more', 'Keeps one row for each exponent', 'every-row: python'], near: ['every-row: js, java, cpp'] },
     { name: 'The first one with twelve', make: () => ({ n: 379 }), want: () => 12, breaks: 'Following every row to its end. Of all exponents that take 12 multiplications this is the smallest.', catches: ['every-row', 'Halves the exponent'] },
     { name: 'The most work', make: () => ({ n: 383 }), want: () => 12, breaks: 'Going on with rows that come too late even if they only double from there. Without that look ahead there are 1.76 billion calls.', catches: ['every-row', 'Halves the exponent'] },

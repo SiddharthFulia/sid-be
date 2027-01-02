@@ -4,7 +4,7 @@ export default {
   sections: ['strings'],
   call: {
     name: 'countPalindromes',
-    takes: { text: { type: 'string', label: 'Text', least: 1, upTo: 50000, most: 10, letters: 'a-z', lettersSay: 'only small letters from a to z' } },
+    takes: { text: { type: 'string', label: 'Text', least: 1, upTo: 100000, most: 10, letters: 'a-z', lettersSay: 'only small letters from a to z' } },
     gives: 'int',
   },
   examples: [
@@ -23,8 +23,8 @@ export default {
     { name: 'Nothing new for a long time', in: { text: 'abcabcabcabcabc' }, breaks: 'Code that counts a palindrome again at each place where it stands.', catches: ['Counts a palindrome again at each place where it stands'] },
     { name: 'All letters different', in: { text: 'abcdefghijklmnopqrstuvwxyz' }, breaks: 'A start value that is not quite right, such as 1 where nothing has been counted yet.' },
     { name: 'A step back over several cards', in: { text: 'xaaaaaay' }, breaks: 'Code that looks only for palindromes with a letter in the middle, or that counts a palindrome again at each place where it stands.', catches: ['Counts a palindrome again at each place where it stands', 'Looks only for palindromes with a letter in the middle'] },
-    { name: 'Random, size 50,000', size: 50000, make: 'random', breaks: 'Ways that are right but too slow. “Read every piece from both sides” runs out of time here.', catches: ['read-every-piece', 'Counts a palindrome again at each place where it stands', 'Looks only for palindromes with a letter in the middle', 'Never tries a beginning further left', 'Takes only the longest one around each middle'] },
-    { name: 'Hardest, size 50,000', size: 50000, make: 'worst', breaks: '“Read every piece from both sides” and “Only the longest one at the end can be new” do not get through here.', catches: ['read-every-piece', 'only-the-longest-at-the-end'] },
+    { name: 'Random, size 100,000', size: 100000, make: 'random', breaks: 'Ways that are right but too slow. “Read every piece from both sides” runs out of time here.', catches: ['read-every-piece', 'Counts a palindrome again at each place where it stands', 'Looks only for palindromes with a letter in the middle', 'Never tries a beginning further left', 'Takes only the longest one around each middle'], near: ['only-the-longest-at-the-end: js'] },
+    { name: 'Hardest, size 100,000', size: 100000, make: 'worst', breaks: '“Read every piece from both sides” and “Only the longest one at the end can be new” do not get through here.', catches: ['read-every-piece', 'only-the-longest-at-the-end'] },
   ],
   random(r, n = r.int(1, 10)) {
     const letters = r.pick(n > 10 ? ['ab', 'abc', 'abcdefghijklmnopqrstuvwxyz'] : ['ab', 'abc', 'abc', 'abcd'])
@@ -35,7 +35,7 @@ export default {
     }
     return { text: text.slice(0, n) }
   },
-  worst: (n) => ({ text: 'a'.repeat(n) }),
+  worst: (n) => ({ text: n < 4 ? 'a'.repeat(n) : `${'a'.repeat((n >> 1) - 1)}b${'a'.repeat(n - (n >> 1))}` }),
   approaches: [{ code: { js: `
 function countPalindromes(text) {
   const length = [-1, 0], shorter = [0, 0];            //@ begin

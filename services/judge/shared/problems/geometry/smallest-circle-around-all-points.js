@@ -13,7 +13,7 @@ export default {
     valid({ houses }) { if (houses.some((p) => p.length !== 2)) return 'Every house needs exactly two numbers, x and y.' },
   },
   examples: [
-    { in: { houses: [[6, 3], [2, 9], [7, 6], [2, 1], [10, 5]] }, out: [5, 5, 5], why: 'From (5, 5) the houses (2, 9), (2, 1) and (10, 5) are exactly 5 away. The other two are closer.' },
+    { in: { houses: [[8, 3], [4, 9], [9, 6], [4, 1], [12, 5]] }, out: [7, 5, 5], why: 'From (7, 5) the houses (4, 9), (4, 1) and (12, 5) are exactly 5 away. The other two are closer.' },
     { in: { houses: [[1, 2], [6, 6], [7, 10], [3, 7]] }, out: [4, 6, 5], why: 'Two houses are enough to hold the circle here: (1, 2) and (7, 10) are its opposite ends.' },
     { in: { houses: [[3, -2], [3, -2]] }, out: [3, -2, 0], why: 'Both houses have the same place. The siren stands there, and its reach is 0.' },
   ],
