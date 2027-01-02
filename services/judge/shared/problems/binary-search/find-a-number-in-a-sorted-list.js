@@ -18,17 +18,18 @@ export default {
     { in: { nums: [2, 5, 9, 14], target: 10 }, out: -1, why: '10 would belong between 9 and 14, but it is not there.' },
     { in: { nums: [4, 6, 7], target: 4 }, out: 0, why: 'The first place has the number 0.' },
   ],
-  cases: [
-    { name: 'Empty list', in: { nums: [], target: 5 } },
-    { name: 'One number, the right one', in: { nums: [5], target: 5 } },
-    { name: 'One number, a wrong one', in: { nums: [5], target: 6 } },
-    { name: 'The last number', in: { nums: [1, 4, 6, 9, 12, 20], target: 20 } },
-    { name: 'Smaller than all', in: { nums: [4, 7, 9], target: 1 } },
-    { name: 'Larger than all', in: { nums: [4, 7, 9, 10], target: 12 } },
-    { name: 'Smallest and largest values', in: { nums: [-1000000, 0, 1000000], target: 1000000 } },
-    { name: 'Smaller than all, the smallest number', in: { nums: [-999999, 0, 5], target: -1000000 } },
+  hidden: [
+    { name: 'Empty list', in: { nums: [], target: 5 }, breaks: 'Code that returns the place where a missing number would go.', catches: ['Returns the place where a missing number would go'] },
+    { name: 'One number, the right one', in: { nums: [5], target: 5 }, breaks: 'Code that stops when one place is left, without looking at it.', catches: ['Stops when one place is left, without looking at it'] },
+    { name: 'One number, a wrong one', in: { nums: [5], target: 6 }, breaks: 'Code that keeps the middle in the range and never ends.', catches: ['Returns the place where a missing number would go', 'Keeps the middle in the range and never ends'] },
+    { name: 'The last number', in: { nums: [1, 4, 6, 9, 12, 20], target: 20 }, breaks: 'Code that returns the place inside the half that was cut out.', catches: ['Stops when one place is left, without looking at it', 'Returns the place inside the half that was cut out', 'Keeps the middle in the range and never ends'] },
+    { name: 'Smaller than all', in: { nums: [4, 7, 9], target: 1 }, breaks: 'Code that returns the place where a missing number would go, or that keeps the middle in the range and never ends.', catches: ['Returns the place where a missing number would go'] },
+    { name: 'Larger than all', in: { nums: [4, 7, 9, 10], target: 12 }, breaks: 'Code that returns the place where a missing number would go, or that keeps the middle in the range and never ends.', catches: ['Returns the place where a missing number would go'] },
+    { name: 'Smallest and largest values', in: { nums: [-1000000, 0, 1000000], target: 1000000 }, breaks: 'Code that returns the place inside the half that was cut out.', catches: ['Stops when one place is left, without looking at it', 'Returns the place inside the half that was cut out'] },
+    { name: 'Smaller than all, the smallest number', in: { nums: [-999999, 0, 5], target: -1000000 }, breaks: 'A search that walks out of the list on the left side.', catches: ['Returns the place where a missing number would go'] },
+    { name: 'Random, size 100,000', size: 100000, make: 'random', breaks: 'Code that does much more than it has to. This is the largest size there is.' },
+    { name: 'Hardest, size 100,000', size: 100000, make: 'worst', breaks: 'Code that stops when one place is left, without looking at it.', catches: ['Stops when one place is left, without looking at it', 'Returns the place inside the half that was cut out'] },
   ],
-  large: [1000, 100000],
   random(r, n = r.int(0, 11)) {
     let x = r.int(-9, 5)
     const nums = r.list(n, () => (x += r.int(1, n > 11 ? 10 : 4)))

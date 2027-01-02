@@ -35,19 +35,20 @@ export default {
     { in: { large: [3, 5, 6, 2, 8, null, null, null, null, 1], small: [5, 2, 8] }, out: false, why: 'The three figures are there and hang the right way, but a 1 falls down with them.' },
     { in: { large: [4, 9, 6, null, 7], small: [9, 7] }, out: false, why: 'In the large mobile the 7 hangs on the right of the 9, in the small one on the left.' },
   ],
-  cases: [
-    { name: 'Both have one equal figure', in: { large: [6], small: [6] } },
-    { name: 'The right number, but not alone', in: { large: [6, null, 2], small: [6] } },
-    { name: 'Equal figures in a row', in: { large: [1, 1, null, 1, null, 1, null, 1], small: [1, 1, null, 1, null, 1] } },
-    { name: 'Only the last figure differs', in: { large: [7, 5, 4, 2, 8], small: [5, 2, 9] } },
-    { name: 'Only a figure at the bottom', in: { large: [8, 6, 7, 5, 4], small: [4] } },
-    { name: 'The parts lie apart', in: { large: [5, 9, 8, 2], small: [5, 2, 8] } },
-    { name: 'One figure in between', in: { large: [6, 3, null, 4], small: [6, 4] } },
-    { name: 'Equal figures, one more below', in: { large: [1, 1, 1, 1, 1, 1], small: [1, 1, 1, 1] } },
-    { name: 'Smallest and largest number', in: { large: [0, -1000, 1000, 1000], small: [-1000, 1000] } },
-    { name: '500 levels, one figure differs', in: { large: chain(500, 1), small: chain(300, 2) } },
+  hidden: [
+    { name: 'Both have one equal figure', in: { large: [6], small: [6] }, breaks: 'Code that takes it for granted that there is more than one. Here there is just one.' },
+    { name: 'The right number, but not alone', in: { large: [6, null, 2], small: [6] }, breaks: 'Code that does not notice that more hangs below, or that writes down the numbers without the sides.', catches: ['Does not notice that more hangs below', 'Writes down the numbers without the sides'] },
+    { name: 'Equal figures in a row', in: { large: [1, 1, null, 1, null, 1, null, 1], small: [1, 1, null, 1, null, 1] }, breaks: 'Code that tries only the first figure with the right number.', catches: ['Tries only the first figure with the right number'] },
+    { name: 'Only the last figure differs', in: { large: [7, 5, 4, 2, 8], small: [5, 2, 9] }, breaks: '“And” where “or” is meant, or the other way round, in the one condition that matters here.' },
+    { name: 'Only a figure at the bottom', in: { large: [8, 6, 7, 5, 4], small: [4] }, breaks: 'Bounds that are off by one: a walk that stops a step too early or goes one too far.' },
+    { name: 'The parts lie apart', in: { large: [5, 9, 8, 2], small: [5, 2, 8] }, breaks: 'Code that searches and compares with one and the same function.', catches: ['Searches and compares with one and the same function'] },
+    { name: 'One figure in between', in: { large: [6, 3, null, 4], small: [6, 4] }, breaks: 'Code that searches and compares with one and the same function.', catches: ['Searches and compares with one and the same function'] },
+    { name: 'Equal figures, one more below', in: { large: [1, 1, 1, 1, 1, 1], small: [1, 1, 1, 1] }, breaks: 'Code that does not notice that more hangs below, or that writes down the numbers without the sides.', catches: ['Does not notice that more hangs below', 'Writes down the numbers without the sides'] },
+    { name: 'Smallest and largest number', in: { large: [0, -1000, 1000, 1000], small: [-1000, 1000] }, breaks: 'Bounds that are off by one: a walk that stops a step too early or goes one too far.' },
+    { name: '500 levels, one figure differs', in: { large: chain(500, 1), small: chain(300, 2) }, breaks: 'Code that searches and compares with one and the same function.', catches: ['Searches and compares with one and the same function'] },
+    { name: 'Random, size 50,000', size: 50000, make: 'random', breaks: 'Code that does much more than it has to. This is the largest size there is.' },
+    { name: 'Hardest, size 50,000', size: 50000, make: 'worst', breaks: 'Work that grows faster than it has to, on the input that makes the most of it.' },
   ],
-  large: [1000, 50000],
   random(r, n = r.int(1, 10)) {
     const large = r.tree(n, 1, n > 11 ? 9 : 4), places = large.map((_, i) => i).filter((i) => large[i] !== null)
     let small = n > 11 ? [...large] : piece(large, r.pick(places))

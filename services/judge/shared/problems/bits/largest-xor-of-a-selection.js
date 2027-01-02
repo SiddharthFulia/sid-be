@@ -14,18 +14,19 @@ export default {
     { in: { buttons: [12, 10, 6] }, out: 12, why: 'Two buttons together do the same as the third one: 10 ^ 6 is 12. So no selection makes more than 12.' },
     { in: { buttons: [1, 2, 4] }, out: 7, why: 'Each button has its own lamp. Press all three.' },
   ],
-  cases: [
-    { name: 'A single button', in: { buttons: [9] } },
-    { name: 'The same button twice', in: { buttons: [6, 6] } },
-    { name: 'The lamp 1 gets a keeper too', in: { buttons: [3, 1] } },
-    { name: 'All together put everything out', in: { buttons: [5, 9, 12] } },
-    { name: 'The highest lamp comes last', in: { buttons: [3, 5, 6, 17] } },
-    { name: 'All have the same highest lamp', in: { buttons: [24, 20, 18, 17] } },
-    { name: 'The last keeper stays out', in: { buttons: [21, 9, 3] } },
-    { name: 'Two flips before a place is free', in: { buttons: [28, 21, 11, 26] } },
-    { name: 'The largest numbers', in: { buttons: [1000000000, 999999999, 536870912] } },
+  hidden: [
+    { name: 'A single button', in: { buttons: [9] }, breaks: 'Code that takes it for granted that there is more than one. Here there is just one.' },
+    { name: 'The same button twice', in: { buttons: [6, 6] }, breaks: 'A start value that is not quite right, such as 1 where nothing has been counted yet.' },
+    { name: 'The lamp 1 gets a keeper too', in: { buttons: [3, 1] }, breaks: 'A start value that is not quite right, such as 1 where nothing has been counted yet.' },
+    { name: 'All together put everything out', in: { buttons: [5, 9, 12] }, breaks: 'Code that takes every lamp that some button flips.', catches: ['Takes every lamp that some button flips'] },
+    { name: 'The highest lamp comes last', in: { buttons: [3, 5, 6, 17] }, breaks: 'A start value that is not quite right, such as 1 where nothing has been counted yet.' },
+    { name: 'All have the same highest lamp', in: { buttons: [24, 20, 18, 17] }, breaks: 'Code that looks only at single buttons and pairs.', catches: ['Presses a button whenever it brings more points', 'Looks only at single buttons and pairs', 'Forgets a newcomer whose place is taken', 'Takes every lamp that some button flips'] },
+    { name: 'The last keeper stays out', in: { buttons: [21, 9, 3] }, breaks: 'Code that looks only at single buttons and pairs.', catches: ['Looks only at single buttons and pairs'] },
+    { name: 'Two flips before a place is free', in: { buttons: [28, 21, 11, 26] }, breaks: 'Code that presses a button whenever it brings more points.', catches: ['Presses a button whenever it brings more points', 'Forgets a newcomer whose place is taken', 'Takes every lamp that some button flips'] },
+    { name: 'The largest numbers', in: { buttons: [1000000000, 999999999, 536870912] }, breaks: 'Code that takes every lamp that some button flips.', catches: ['Takes every lamp that some button flips'] },
+    { name: 'Random, size 100,000', size: 100000, make: 'random', breaks: 'Code that takes every lamp that some button flips.', catches: ['Takes every lamp that some button flips'], near: ['every-pattern: python, cpp'] },
+    { name: 'Hardest, size 100,000', size: 100000, make: 'worst', breaks: 'Work that grows too fast, on the input that makes the most of it. “Collect every pattern that can be reached” runs out of time here.', catches: ['every-pattern', 'Presses a button whenever it brings more points', 'Forgets a newcomer whose place is taken', 'Takes every lamp that some button flips'] },
   ],
-  large: [16, 1000, 100000],
   random(r, n) {
     if (!n) return { buttons: range(0, r.int(1, 5)).map(() => r.int(1, 31)) }
     // All buttons are made of the same eight, so that only 256 patterns exist
