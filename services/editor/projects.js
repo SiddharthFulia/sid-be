@@ -12,7 +12,7 @@ import { projectDir, renderDir, makeDir, newId, isId, remove } from './storage.j
 import { assertRoom, takeProject, takeOverlay } from './limits.js';
 import { cancelJobs } from './jobs.js';
 import { mediaShape, dropMedia, shorten, text } from './media.js';
-import { fileLink } from './links.js';
+import { fileLink, inTurns } from './links.js';
 import { listRenders } from './renders.js';
 
 const getStmt = db.prepare('SELECT * FROM editor_projects WHERE projectId = ? AND workspaceId = ?');
@@ -72,12 +72,12 @@ export function listProjects(workspaceId) {
 const mediaOf = (projectId) => db.prepare('SELECT m.* FROM editor_project_media u JOIN editor_media m ON m.mediaId = u.mediaId WHERE u.projectId = ? ORDER BY m.createdAt').all(projectId);
 const overlayShape = (projectId, o) => ({ key: o.key, width: o.width, height: o.height, bytes: o.bytes, url: fileLink('o', projectId, o.key) });
 
-export function projectShape(p) {
+export async function projectShape(p) {
+  // Read in one go, so that all of it is of the same moment.
+  const files = mediaOf(p.projectId), drawn = db.prepare('SELECT * FROM editor_overlays WHERE projectId = ?').all(p.projectId), renders = listRenders(p.projectId);
   return {
     id: p.projectId, title: p.title, rev: p.rev, doc: JSON.parse(p.doc), createdAt: p.createdAt, updatedAt: p.updatedAt,
-    media: mediaOf(p.projectId).map(mediaShape),
-    overlays: db.prepare('SELECT * FROM editor_overlays WHERE projectId = ?').all(p.projectId).map((o) => overlayShape(p.projectId, o)),
-    renders: listRenders(p.projectId),
+    media: await inTurns(files, mediaShape), overlays: await inTurns(drawn, (o) => overlayShape(p.projectId, o)), renders,
   };
 }
 export function openProject(workspaceId, projectId) {

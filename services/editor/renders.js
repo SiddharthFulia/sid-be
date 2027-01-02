@@ -11,7 +11,7 @@ import { renderDir, projectDir, makeDir, newId, isId, remove } from './storage.j
 import { assertRoom, takeRender } from './limits.js';
 import { enqueue, cancelJobs, positionOf } from './jobs.js';
 import { projectFor, mediaIdsOf, overlayKeysOf } from './projects.js';
-import { fileLink } from './links.js';
+import { fileLink, inTurns } from './links.js';
 import { bitrateOf } from './encode.js';
 
 const ACTIVE = "('queued', 'running')";
@@ -33,9 +33,9 @@ export function renderShape(r) {
   };
 }
 /** All exports of a workspace, newest first, for the library. */
-export const allRenders = (workspaceId) => db.prepare(`SELECT r.*, p.title AS projectTitle, m.mediaId AS poster FROM editor_renders r JOIN editor_projects p ON p.projectId = r.projectId
+export const allRenders = (workspaceId) => inTurns(db.prepare(`SELECT r.*, p.title AS projectTitle, m.mediaId AS poster FROM editor_renders r JOIN editor_projects p ON p.projectId = r.projectId
   LEFT JOIN editor_media m ON m.mediaId = p.posterMediaId AND m.workspaceId = p.workspaceId AND m.status = 'ready' AND m.kind != 'audio'
-  WHERE r.workspaceId = ? ORDER BY r.createdAt DESC LIMIT 200`).all(workspaceId).map((r) => ({ ...renderShape(r), projectTitle: r.projectTitle, posterUrl: r.poster ? fileLink('m', r.poster, 'poster') : null }));
+  WHERE r.workspaceId = ? ORDER BY r.createdAt DESC LIMIT 200`).all(workspaceId), (r) => ({ ...renderShape(r), projectTitle: r.projectTitle, posterUrl: r.poster ? fileLink('m', r.poster, 'poster') : null }));
 export const listRenders = (projectId) => db.prepare('SELECT * FROM editor_renders WHERE projectId = ? ORDER BY createdAt DESC LIMIT 50').all(projectId).map(renderShape);
 
 export function mediaFacts(workspaceId, ids) {

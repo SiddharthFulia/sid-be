@@ -11,7 +11,7 @@ import { mediaDir, makeDir, newId, isId, remove, sizeOf } from './storage.js';
 import { takeUpload, takeClean, assertRoom, assertDisk, size } from './limits.js';
 import { drain } from '../../helpers/refuse.js';
 import { enqueue, cancelJobs } from './jobs.js';
-import { fileLink } from './links.js';
+import { fileLink, inTurns } from './links.js';
 
 const parse = (text) => { try { return JSON.parse(text) || {}; } catch { return {}; } };
 const chunkCount = (m) => Math.ceil(m.bytes / m.chunkBytes);
@@ -47,7 +47,7 @@ export function mediaShape(m) {
   };
 }
 
-export const listMedia = (workspaceId) => db.prepare('SELECT * FROM editor_media WHERE workspaceId = ? ORDER BY createdAt DESC').all(workspaceId).map(mediaShape);
+export const listMedia = (workspaceId) => inTurns(db.prepare('SELECT * FROM editor_media WHERE workspaceId = ? ORDER BY createdAt DESC').all(workspaceId), mediaShape);
 
 // ── Uploading ──────────────────────────────────────────────────
 
